@@ -2,22 +2,25 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**A compliance-first, cross-platform native desktop workbench (Tauri 2 + Rust) and LAN collaboration vessel for multi-agent software engineering.**
+**A native desktop workbench for solo engineering and a self-hosted Vessel for teams on a trusted LAN.**
 
-**面向多智能体工程协作的合规极简三端原生桌面舰桥（Tauri 2 + Rust）与局域网协作舰艇。**
+**桌面舰桥可单机工作。团队可在自己的可信局域网部署舰艇，共用项目舱、金卡和验收记录。**
+
+- Start a local terminal or join your team's Vessel from a project Pod. [Quickstart](docs/QUICKSTART.md)
+- 在 Ubuntu/Linux 上配置专户、HTTPS、SSH 门卫及可选组件。 [局域网部署](docs/LAN-DEPLOYMENT.md)
 
 ---
 
 ## Highlights / 核心特性
 
-- **100% Provider-ToS Compliant Local Execution / 个人订阅严格本机直用**
+- **Personal subscriptions stay local / 个人订阅留在本机**
   - Personal subscriptions never leave the user's machine — zero credential extraction, zero raw API proxying, zero account sharing.
   - Machine-wide OS exclusive lock (`personal.lock`) enforces at most 1 active personal Claude slot per host, paired with a fixed-egress IP/ASN circuit breaker (`egress.rs` + `cell-runner`).
   - Free-runner track supports local Git worktrees (Orca) and compliant `agy acp` light-shell / whole-agent delegation.
-- **Cross-Platform Pecan Dark Workbench / 三端原生暗黑三栏桌面端（Windows · macOS · Linux）**
+- **Cross-platform workbench / 三端原生工作台（Windows · macOS · Linux）**
   - Native `portable-pty` + `xterm.js` streaming (32 KiB micro-batches, UTF-8/ANSI/OSC 7501 byte-exact), Windows Job Object & Unix process-tree reaping with zero orphan processes.
-  - 50,000-line virtualized `git diff` viewer (`<= 60` mounted DOM rows, `< 1 ms` frame budget), `Ctrl+K` / `Cmd+K` command palette, WCAG AA contrast, full keyboard accessibility, and **zero `innerHTML`**.
-  - On-demand local LLM diff explainer (with offline static risk fallback) + read-only tool summary cards.
+  - Virtualized `git diff` viewer tested with 50,000 lines and at most 60 mounted rows, `Ctrl+K` / `Cmd+K` command palette, and keyboard navigation.
+  - Diff risk reports use offline rules by default. A local SystemOne endpoint can add model analysis. / Diff 默认离线分析风险，可用本机 SystemOne 兼容端点补充结果。
 - **LAN Team Vessel & Read-Only `vessel://` MCP / 局域网强隔离舰艇与智力中枢**
   - `bridge --profile vessel` + `vessel-intel` with Linux B-tier isolation (`ProtectHome=tmpfs`, `bridge-co.nft` outbound block, Rust SSH `git-gate` branch ACLs).
   - Project Pods (`#pod`): multi-topic group chat, `@bot` architecture review, and **`vessel-help` gold cards** with deterministic 4-check Proof-of-Work (`commit` ancestor + test exit 0 + diff scope + dual independent reviews) before fast-forward merge.
@@ -27,7 +30,13 @@
 - **Zero GPL/AGPL in Main Binaries / 零 GPL 许可门禁**
   - Enforced across all 5 Cargo targets and npm packages by `desktop/scripts/release-preflight.mjs`.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [desktop/HARDENING-R3.md](desktop/HARDENING-R3.md), and [tools/company/README.md](tools/company/README.md) for deep technical details.
+Configure your own DNS name, HTTPS origin, project mappings and Git root. Keep tokens in the device or member workflow and use only public project identifiers in shared join JSON.
+
+舰艇地址、项目映射和 Git 根目录由部署者填写。入舰配置仅共享公开字段，设备和成员令牌单独交付。
+
+Orca Desktop and Claude Cage are independent upstream apps with their own installers and license terms. Bridge can create Git worktrees locally and call a separately installed Cage. [Orca releases](https://github.com/stablyai/orca/releases) · [Claude Cage releases](https://github.com/Lee-xeo/Claude-Cage/releases)
+
+舰桥可在本机创建 Git 工作树，也可调用单独安装的 Claude Cage。Orca 桌面版和 Claude Cage 由各自上游分发、授权和更新。 [架构与边界](docs/ARCHITECTURE.md)
 
 ---
 
@@ -36,7 +45,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [desktop/HARDENING-R3.md](desk
 ### Prerequisites
 
 - **Server (`rust/`)**: Rust toolchain (Edition 2024, `rustc >= 1.97` nightly/stable matching `rust/Cargo.toml`)
-- **Desktop (`desktop/`)**: Rust `>= 1.92`, Node.js `>= 22`, npm; Linux native packaging requires `libwebkit2gtk-4.1-dev` & `libgtk-3-dev`
+- **Desktop (`desktop/`)**: Rust `>= 1.92`, Node.js 24 LTS and npm. Linux native packaging requires `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`.
 
 ### 1. Build & Test the Vessel Server (`bridge` + `vessel-intel`)
 
