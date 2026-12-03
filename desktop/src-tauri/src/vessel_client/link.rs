@@ -265,6 +265,23 @@ pub struct HelpCard {
     pub status: CardState,
 }
 
+/// 项目看板上的一张卡：谁出的，走到哪一步（待接 open、在做 doing、待验收 verify、已合并 merged）。
+pub struct BoardCard {
+    pub card: HelpCard,
+    pub from_member: String,
+    pub stage: String,
+}
+
+#[derive(Deserialize)]
+struct BoardRow {
+    #[serde(flatten)]
+    card: Card,
+    from_member: String,
+    stage: String,
+}
+
+const STAGES: [&str; 4] = ["open", "doing", "verify", "merged"];
+
 impl Card {
     fn scoped(self, project: &str) -> Result<HelpCard, String> {
         if self
@@ -634,6 +651,56 @@ impl VesselClient {
         Ok(cards
             .into_iter()
             .filter_map(|card| card.scoped(project).ok())
+            .collect())
+    }
+
+    /// 一句话出卡。`to_member` 为空时出给自己；`command` 为空时由舰艇按仓库认验收命令。不重试，免得出两张。
+    pub async fn create_card(
+        &self,
+        project: &str,
+        goal: &str,
+        to_member: Option<&str>,
+        command: Option<&[String]>,
+    ) -> Result<HelpCard, String> {
+        project_id(project)?;
+        let goal = goal.trim();
+        if !public_text(goal, 640) {
+            return Err("卡的目标为空、太长或含私密内容".into());
+        }
+        let mut body = json!({ "goal": goal });
+        if let Some(member) = to_member {
+            if !git::safe_id(member, 80) {
+                return Err("接卡成员标识无效".into());
+            }
+            body["to_member"] = json!(member);
+        }
+        if let Some(argv) = command {
+            body["command"] = json!(argv);
+        }
+        let card: Card = receive_once(self.intel(Method::POST, &format!("/v1/projects/{project}/cards")).json(&body))
+            .await
+            .map_err(ReplyError::message)?;
+        card.scoped(project)
+    }
+
+    /// 项目看板。格式不对或越出公开范围的卡跳过，不让一张坏卡挡住整个看板。
+    pub async fn cards(&self, project: &str) -> Result<Vec<BoardCard>, String> {
+        project_id(project)?;
+        let rows: Vec<Value> = receive_once(self.intel(Method::GET, &format!("/v1/projects/{project}/cards")))
+            .await
+            .map_err(ReplyError::message)?;
+        Ok(rows
+            .into_iter()
+            .take(200)
+            .filter_map(|row| serde_json::from_value::<BoardRow>(row).ok())
+            .filter(|row| STAGES.contains(&row.stage.as_str()) && git::safe_id(&row.from_member, 80))
+            .filter_map(|row| {
+                Some(BoardCard {
+                    card: row.card.scoped(project).ok()?,
+                    from_member: row.from_member,
+                    stage: row.stage,
+                })
+            })
             .collect())
     }
 
@@ -1028,6 +1095,65 @@ mod loopback_tests {
                 .unwrap(),
             0
         );
+    }
+
+    async fn reply_json(socket: &mut TcpStream, status: &str, body: &Value) {
+        let body = body.to_string();
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_sentence_cards_post_only_the_goal_and_read_back_the_board() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client(&listener);
+        let work = "wk-20261204-0100-0001";
+        let card = json!({"card_type":"vessel-help","thread_id":3,"from_member":"alice","work_id":work,
+            "repo":"demo","branch":format!("handback/alice/{work}"),"goal":"把导出按钮挪到右上角",
+            "prompt":"把导出按钮挪到右上角","criteria":["cargo","test","--locked"],"to_member":"alice",
+            "status":"accepted","proof":null});
+        let server = async {
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with("post /v1/projects/demo/cards http/1.1"), "{headers}");
+            let length: usize = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let mut body = vec![0; length];
+            socket.read_exact(&mut body).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"goal":"把导出按钮挪到右上角"}));
+            reply_json(&mut socket, "201 Created", &card).await;
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with("get /v1/projects/demo/cards http/1.1"), "{headers}");
+            let mut row = card.clone();
+            row["stage"] = json!("doing");
+            let mut odd = row.clone();
+            odd["stage"] = json!("lost");
+            reply_json(&mut socket, "200 OK", &json!([row, odd, {"card_type":"vessel-help","work_id":"bad"}])).await;
+        };
+        let calls = async {
+            let made = client.create_card("demo", " 把导出按钮挪到右上角 ", None, None).await.unwrap();
+            let board = client.cards("demo").await.unwrap();
+            (made, board)
+        };
+        let ((), (made, board)) = tokio::join!(server, calls);
+        assert_eq!((made.help.work_id.as_str(), made.status), (work, CardState::Accepted));
+        assert_eq!(made.help.criteria, ["cargo", "test", "--locked"]);
+        assert_eq!(board.len(), 1);
+        assert_eq!((board[0].stage.as_str(), board[0].from_member.as_str()), ("doing", "alice"));
+        assert!(client.create_card("demo", "   ", None, None).await.is_err());
+        assert!(client.create_card("demo", "x", Some("Bad Name"), None).await.is_err());
     }
 
     #[tokio::test]
