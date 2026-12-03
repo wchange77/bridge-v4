@@ -148,6 +148,8 @@ export async function auditDesktopOnboarding(page, fromPod) {
   await dialog.getByRole('button', { name: '断开' }).click();
   await page.getByText('单机 · 本地自由身', { exact: true }).waitFor();
   await control.click();
+  const advanced = dialog.locator('#vessel-advanced');
+  if (!(await advanced.evaluate((node) => node.open))) await advanced.locator('summary').click();
   const lanModel = 'http://' + [192, 168, 20, 5].join('.') + ':8009/v1/systemone';
   await model.fill(lanModel);
   await dialog.locator('#vessel-local-model-name').fill('team/decision:v1');

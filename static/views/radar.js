@@ -33,11 +33,11 @@ const normKey = (s) => cleanTitle(s).toLowerCase();
 const objs = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x === "object") : []);
 
 const UP_STATE = {
-  same: ["ok", "Karpo 4B：已是最新"],
-  "auto-updated": ["ok", "Karpo 4B：已自动合入"],
-  "waiting-kev": ["warn", "等 Karpo 4B 筛查"],
-  "waiting-karpo": ["warn", "等 Karpo 4B 筛查"],
-  "card-open": ["warn", "Karpo 4B 标疑点 · 已开卡"],
+  same: ["ok", "本地模型：已是最新"],
+  "auto-updated": ["ok", "本地模型：已自动合入"],
+  "waiting-kev": ["warn", "等本地模型筛查"],
+  "waiting-karpo": ["warn", "等本地模型筛查"],
+  "card-open": ["warn", "本地模型标疑点 · 已开卡"],
   skipped: ["idle", "这版跳过"],
   "watch-same": ["ok", "观察中 · 无变更"],
   "watch-new": ["run", "官方有新提交"],
@@ -273,11 +273,11 @@ function renderBody({ pioneers, news, repos, commits, hotRepos, collectedAt, fin
 
   const codePane = html`${part("上游仓库门禁", {
     note: "固定提交、最新提交与筛查状态。",
-    more: html`<p>由中枢每小时巡检并交 Karpo 4B 筛查。</p><p>有疑点时开金色闪卡，点确认前不自动合并。</p>`,
+    more: html`<p>由中枢每小时巡检并交本地模型筛查。</p><p>有疑点时开金色闪卡，点确认前不自动合并。</p>`,
   }, html`${collectedAt ? html`<p class="small muted">上次巡检：${ago(collectedAt)}</p>` : ""}
     ${fRepos.length ? table({
       cards: true,
-      cols: [{ th: "上游仓", wide: true }, { th: "固定 / 最新", wide: true }, { th: "Karpo 4B 筛查", wide: true }, { th: "", act: true }],
+      cols: [{ th: "上游仓", wide: true }, { th: "固定 / 最新", wide: true }, { th: "本地模型筛查", wide: true }, { th: "", act: true }],
       rows: fRepos.map((r) => [
         html`<b>${r.name}</b>${r.role === "watch" ? html` <span class="muted small">只看</span>` : ""} ${extLink(r.url, "仓库 ↗")}`,
         html`<span class="mono small">固定 ${sha7(r.pin) || "—"} · 最新 ${sha7(r.latest) || "—"}</span>`,

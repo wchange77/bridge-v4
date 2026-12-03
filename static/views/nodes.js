@@ -54,7 +54,7 @@ const lifeShown = () => (S.pair.life || S.pair.cap ? html`<div class="small">这
 const picks = () => html`${osPick()}${epPick()}${S.pair ? lifeShown() : html`<div>${lifePick()}</div>${lifeHint()}`}`;
 
 function pairBlock() {
-  if (!S.pair) return html`${picks()}<form class="filters" id="nx-pair-form"><input type="text" id="nx-newname" maxlength="60" placeholder="这台叫什么（可空，默认用它的计算机名）" value="${S.name}">
+  if (!S.pair) return html`${picks()}<form class="filters" id="nx-pair-form"><input type="text" id="nx-newname" aria-label="节点显示名称（可空）" maxlength="60" placeholder="这台叫什么（可空，默认用它的计算机名）" value="${S.name}">
       <button type="submit" class="btn primary">接入新电脑</button></form>
     <div class="small muted">出一行命令：在新电脑上${S.os === "windows" ? " Win+R " : "的终端里"}粘贴、回车，剩下的它自己装好。30 分钟内有效，用一次就作废。</div>`;
   const left = Math.max(0, Math.round((S.pair.until - Date.now()) / 1000));

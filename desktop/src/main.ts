@@ -187,7 +187,7 @@ function selectTerminal(id: number, pointer = false) {
 
 function renderContext() {
   const count = Object.values(context).filter(Boolean).length;
-  el('context-count').textContent = `${count} SOURCES`;
+  el('context-count').textContent = `${count} 项来源`;
   app.querySelectorAll<HTMLButtonElement>('.source').forEach((control) => {
     const source = control.dataset.source as Source;
     control.querySelector('span')!.textContent = context[source] || sources[source];
@@ -487,18 +487,16 @@ function agentRow(rowKey: string, title: string, detail: string, highlighted: bo
   const portrait = document.createElement('span');
   portrait.className = `portrait pixel${cage ? ' cage' : ''}`;
   portrait.setAttribute('aria-hidden', 'true');
-  const caption = document.createElement('span');
   const name = document.createElement('strong');
   const metadata = document.createElement('small');
   name.textContent = title;
   metadata.textContent = detail;
-  caption.append(name, metadata);
   const light = document.createElement('span');
   light.className = 'agent-presence';
   light.dataset.state = status || 'idle';
   light.textContent = status === 'waiting_approval' ? '待确认' : status === 'checking' ? '核验中'
     : status === 'stopping' ? '停机中' : status === 'running' ? '运行中' : '待机';
-  row.append(portrait, caption, light);
+  row.append(portrait, name, light, metadata);
   row.title = detail;
   row.onclick = click;
   return row;
@@ -912,7 +910,7 @@ el<HTMLFormElement>('compose').onsubmit = async (event) => {
   if (ticket !== pendingIntent) return;
   pendingIntent = undefined;
   if (action === 'manual') {
-    brain('请选择下方快捷动作');
+    brain('请直接选择左侧伙伴、agy 派活或查看差异');
   } else {
     brain(intents[action]);
     await run(action).catch(report);
@@ -1168,6 +1166,7 @@ if (native) {
       localModelUrl = url;
       localModelName = model ?? null;
       diffAndSummary.setModelUrl(url, localModelName);
+      brain(url ? (localModelName ? `${localModelName} · 局域网建议` : '局域网小模型 · 建议就绪') : '离线规则 · 手动选用动作');
     },
     onInbox: (count) => { pendingVessel = count; render(); },
     onVesselState: (next) => {

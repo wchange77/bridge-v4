@@ -308,7 +308,7 @@ function chatScaffold() {
   const composer = add(compose, "div", null, "bar");
   add(composer, "button", "@bot", "mention", { type:"button" });
   const provider = add(composer, "select", null, "provider", { "aria-label":"@bot 模型" });
-  provider.append(new Option("Karpo 4B", "karpo"), new Option("DeepSeek", "deepseek"));
+  provider.append(new Option("局域网小模型", "karpo"), new Option("DeepSeek", "deepseek"));
   add(composer, "button", "重试 @bot", "retry", { type:"button", hidden:"" });
   add(composer, "button", "重发保留草稿", "retry-send", { type:"button", hidden:"" });
   add(composer, "span", "Ctrl / ⌘ + Enter 发送", "keys");

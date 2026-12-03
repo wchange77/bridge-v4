@@ -250,7 +250,7 @@ async function incCapabilitiesFlow(page, row, out) {
   const explainBtn = page.locator('#explain-diff');
   await activate(page, explainBtn);
   const explainBox = page.locator('#diff-explain');
-  await explainBox.getByText('Karpo 4B').waitFor();
+  await explainBox.getByText('局域网小模型').waitFor();
   await explainBox.getByText('中风险').waitFor();
   await explainBox.getByText(/多步门卫二次确认/).waitFor();
   await audit(page, row, 'diff-explain', out);

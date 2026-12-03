@@ -354,13 +354,13 @@ test('handover three-action validator enforces strike/comment/insert boundaries 
   assert.equal(parseRecallIdList('rc-invalid').ok, false);
 });
 
-test('diffExplain formatter and tool summary mapper format Karpo, fallback, and test status', () => {
+test('diffExplain formatter and tool summary mapper format local model, fallback, and test status', () => {
   const karpo = formatDiffExplain({
     source: 'karpo', risk_level: 'high', change_kind: 'security', review_focus: 'boundaries',
     summary: '加固多步门卫校验', risks: ['需复核跨项目边界'], files: 2, insertions: 34, deletions: 8,
     file_list: [{ path: 'src/guard.rs', insertions: 30, deletions: 5 }],
   });
-  assert.equal(karpo.sourceLabel, 'Karpo 4B');
+  assert.equal(karpo.sourceLabel, '局域网小模型');
   assert.equal(karpo.riskLabel, '高风险');
   assert.equal(karpo.riskState, 'failed');
   assert.equal(karpo.changeKind, '安全/门卫加固');

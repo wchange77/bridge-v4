@@ -150,7 +150,7 @@ function view(d) {
       <div class="minis">${disks}</div></article>`;
   }).join("");
   const asks = (d.notes?.asks || []).filter((a) => a.level !== "idle"), nCards = CARDS()?.count || 0;
-  const rp = recPlan(CARDS()?.open), recAll = rp.n ? `<button type="button" class="btn sm primary" data-ov-rec-all title="${esc(rp.summary)}">${ico("sparkle")}${S.recArm ? `确认：${esc(rp.summary)}` : `全部按推荐（${rp.n}）`}</button>` : "";
+  const rp = recPlan(CARDS()?.open), recAll = rp.n ? `<button type="button" class="btn sm primary" data-ov-rec-all title="${esc(rp.summary)}">${S.recArm ? `确认：${esc(rp.summary)}` : `全部按推荐（${rp.n}）`}</button>` : "";
   const decide = nCards || asks.length ? card("decide", "decide", "blue", "待你决定", nCards + asks.length,
     (NAV() ? decideGrouped() : cardsPart()) + (asks.length ? `<div class="asks">${asks.map((a) => `<div class="ask"><div>${pill(a.level, a.tag)}</div><p>${esc(a.text)}</p></div>`).join("")}</div>` : ""), recAll) : "";
   const vis = block.vis.length, ackAll = vis ? `<button type="button" class="btn sm" data-ov-ack-all>${S.ackAllArm ? `确认：${vis} 条都标为知道了` : `全部知道了（${vis}）`}</button>` : "";
@@ -226,7 +226,7 @@ function deckPart(d, vis, stats, crit, warn) {
 // ---------- 问舰桥（/api/ask，见 ask.py） ----------
 function askPart() {
   const a = S.ask, r = a.res;
-  return `<form class="filters" id="ov-ask-form"><input type="text" id="ov-ask-q" value="${esc(a.q)}" placeholder="问舰桥：比如 mac 为什么又满了" maxlength="1000" ${a.busy ? "disabled" : ""}>
+  return `<form class="filters" id="ov-ask-form"><input type="text" id="ov-ask-q" aria-label="向舰桥提问" value="${esc(a.q)}" placeholder="问舰桥：比如为什么磁盘快满了" maxlength="1000" ${a.busy ? "disabled" : ""}>
     <label class="small"><input type="checkbox" id="ov-ask-local" ${a.local ? "checked" : ""} ${a.busy ? "disabled" : ""}> 用本地模型</label>
     <button type="submit" class="btn primary" ${a.busy ? "disabled" : ""}>${a.busy ? "在想…" : "问"}</button></form>`
     + (a.local ? `<div class="small warn">会先启动 ubuntu 上的本地模型，要等 1–2 分钟。</div>` : "")
@@ -279,7 +279,7 @@ async function winsOk(el) {
 
 function cardsPart(open = CARDS()?.open || []) {
   return open.map((c, i) => `<div class="ask flash${flashDeal("ov:" + c.id, i)}" data-ov-card="${esc(c.id)}"><div><span class="flash-badge">待你决定</span><div class="small">${esc(c.source || "审批")}</div></div><div><p><b>${esc(c.title)}</b></p>
-    <p class="small">${esc(c.reason || "")}</p>${flashOpts(c)}${recLine(c)}${c.options.some((o) => o.key === "continue") ? `<input type="text" class="card-text" placeholder="补一句话（可空）" maxlength="2000">` : ""}
+    <p class="small">${esc(c.reason || "")}</p>${flashOpts(c)}${recLine(c)}${c.options.some((o) => o.key === "continue") ? `<input type="text" class="card-text" aria-label="补充说明（可空）" placeholder="补一句话（可空）" maxlength="2000">` : ""}
     <div class="filters">${cardOptions(c, (o) => `data-ov-choice="${esc(o.key)}"`)}
     ${c.link && c.link !== "#overview" ? `<a class="link" href="${esc(c.link)}">去看看</a>` : ""}<span class="muted small">${ago(c.created)}</span></div></div></div>`).join("");
 }

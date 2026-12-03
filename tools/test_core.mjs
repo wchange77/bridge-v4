@@ -731,7 +731,7 @@ ${ed.slice(0, 3000)}`);
       'id="rd-tab-news"', 'id="rd-tab-pioneers"', 'id="rd-tab-code"', 'data-rd-who="poteto"', 'id="rd-q"',
       "实时博客", "实战", "Prove It Works &lt;script&gt;x&lt;/script&gt;", "怎么借力到我们四机体系",
       'href="https://github.com/cursor/plugins/tree/main/pstack" target="_blank" rel="noopener noreferrer"',
-      '<span class="pill ok">已在需求池</span>', "Karpo 4B 标疑点 · 已开卡", 'href="#today">去处理金卡 →</a>',
+      '<span class="pill ok">已在需求池</span>', "本地模型标疑点 · 已开卡", 'href="#today">去处理金卡 →</a>',
       "feat: add formal check &lt;script&gt;", "命中规则 &lt;img onerror=x&gt;", "把下一步记入灵感池",
     ]) assert.ok(out.includes(w), `风向页缺少「${w}」：\n${out.slice(0, 3500)}`);
     assert.ok(!/<script>|<img\b|href="javascript:|href="http:\/\/insecure/i.test(out), "风向页未拦截 XSS 或不安全外链");

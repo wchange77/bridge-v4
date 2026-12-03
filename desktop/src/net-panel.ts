@@ -588,7 +588,6 @@ export function setupNetPanel(api: NetPanelApi) {
   }
 
   button('net-control').onclick = openPanel;
-  button('net-workbench-open').onclick = openPanel;
   button('net-refresh').onclick = () => {
     void refresh().catch(api.report);
   };

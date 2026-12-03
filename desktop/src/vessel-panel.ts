@@ -253,6 +253,7 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
   const memberToken = field('vessel-member-token');
   const model = field('vessel-local-model');
   const modelName = field('vessel-local-model-name');
+  const advanced = el<HTMLDetailsElement>('vessel-advanced');
   const inputs = new Map<HTMLFieldSetElement, { id: HTMLInputElement; repo: HTMLInputElement; path: HTMLInputElement }>();
 
   button('unlink').onclick = () => dialog.close('disconnect');
@@ -324,6 +325,9 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
       field('vessel-clean-key').value = config.clean_signing_key ?? '';
       model.value = config.local_llm_url ?? '';
       modelName.value = config.local_llm_model ?? '';
+      if (config.intel_endpoint || config.clean_signing_key || config.local_llm_url || config.local_llm_model) {
+        advanced.open = true;
+      }
       rows.replaceChildren();
       inputs.clear();
       for (const { project_id, repo } of config.projects) {
@@ -375,6 +379,12 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
     if (control.disabled || dialog.open) return;
     button('unlink').hidden = !configured();
     connectionError.textContent = '';
+    advanced.open = Boolean(
+      field('vessel-intel-origin').value.trim()
+      || field('vessel-clean-key').value.trim()
+      || model.value.trim()
+      || modelName.value.trim(),
+    );
     const first = inputs.values().next().value;
     if (first && !first.path.value && !first.id.value && !first.repo.value) first.path.value = api.project().repo;
     const close = new AbortController();
@@ -385,7 +395,9 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
       catch (error) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        connectionError.textContent = error instanceof Error ? error.message : '请核对连接设置。';
+        const message = error instanceof Error ? error.message : '请核对连接设置。';
+        if (/成员令牌|公钥|小模型|智力中枢/.test(message)) advanced.open = true;
+        connectionError.textContent = message;
       }
     }, { signal: close.signal });
     const confirmed = await api.present('vessel-config');

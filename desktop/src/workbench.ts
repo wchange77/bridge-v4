@@ -690,7 +690,7 @@ const REVIEW_FOCUS_ZH: Record<string, string> = {
 };
 
 export function formatDiffExplain(explain: DiffExplain) {
-  const sourceLabel = explain.source === 'karpo' ? 'Karpo 4B' : '离线摘要';
+  const sourceLabel = explain.source === 'karpo' ? '局域网小模型' : '离线摘要';
   const risk = explain.risk_level === 'high'
     ? { state: 'failed' as const, label: '高风险' }
     : explain.risk_level === 'medium'

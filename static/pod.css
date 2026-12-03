@@ -43,7 +43,7 @@ html:has(> .pod-shell) { background: #09090b; scrollbar-color: #4a4558 #09090b; 
 }
 .pod-bar nav a:hover { color: var(--ink); background: #ffffff0f; }
 .pod-bar nav a:active { background: #ffffff1a; }
-.pod-brand { display: inline-flex; align-items: center; gap: .63rem; border-radius: .4rem; color: var(--ink); font-weight: 700; font-size: 1rem; text-decoration: none; white-space: nowrap; }
+.pod-brand { display: inline-flex; align-items: center; gap: .63rem; min-height: 28px; padding-block: 2px; border-radius: .4rem; color: var(--ink); font-weight: 700; font-size: 1rem; text-decoration: none; white-space: nowrap; }
 .pod-brand::before { content: ''; width: .77rem; height: .77rem; transform: rotate(45deg); border: 1px solid #c2b4ff; box-shadow: inset 0 0 0 2px #000; background: #6366f1; }
 .pod-main { max-width: 70rem; margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); }
 .pod-title h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.2rem); letter-spacing: -.03em; }

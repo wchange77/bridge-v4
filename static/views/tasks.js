@@ -23,7 +23,7 @@ function form() {
   return html`<form class="taskform" id="ts-form" autocomplete="off">
     <div class="filters"><select id="ts-host" aria-label="发给哪台">${HOSTS.map((h) => html`<option${S.host === h ? " selected" : ""}>${h}</option>`)}</select>
       <input id="ts-title" type="text" maxlength="120" placeholder="标题：一句话说清要做什么" value="${S.title}" aria-label="标题"></div>
-    <textarea id="ts-body" rows="9" aria-label="任务内容" placeholder="目标、步骤（要用户亲手做的标 👤）、要回传什么。可以先点“填入模板”。">${S.body}</textarea>
+    <textarea id="ts-body" rows="9" aria-label="任务内容" placeholder="目标、步骤（要用户亲手做的标 [人工]）、要回传什么。可以先点“填入模板”。">${S.body}</textarea>
     <div class="filters"><button type="submit" class="btn primary"${S.sending ? " disabled" : ""}>${S.sending ? "正在写入…" : "发出任务卡"}</button>
       <button type="button" class="link small" data-ts-template="1">填入模板</button><span class="muted small">${commitText(S.res?.commit)}</span></div></form>`;
 }

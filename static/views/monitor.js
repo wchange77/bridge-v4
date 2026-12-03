@@ -110,7 +110,7 @@ function memPart(d) {   // 内存过载时帮忙处理：每台的内存 / 交�
 
 function ondemandPart() {   // 按需启停的服务（kit-ondemand，agent-kit 决策 47）：停着是设计如此，调用会自动拉起
   const r = S.od;
-  const note = { note: "本地大模型：用的时候才开，闲着自动停。", more: raw(`<p>四台上的人和 agent 都能用：直接调 ubuntu（Karpo 4B）<span class="mono">http://127.0.0.1:8009</span>（局域网直连，不经代理；停着会自动拉起，mac 本机 Kev 4B 已停）。</p>
+  const note = { note: "本地大模型：用的时候才开，闲着自动停。", more: raw(`<p>在舰艇配置中填写局域网本地小模型地址后按需启用；闲置到达阈值后自动休眠，下次调用自动拉起。</p>
     <p>停了以后第一次调用要等冷启动（表里「冷启动」一列），客户端超时设长一点，或者失败了重试一次。</p><p>闲着自动停是设计如此，不是故障，不用另起一份。</p>`) };
   if (!r) return pane(note.note, empty("和内存一起查（点「内存」里的「刷新」）。"));
   if (r.ok === false) return pane(note.note, empty(r.error));
