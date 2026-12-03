@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
-export const allowances = JSON.parse(readFileSync(new URL('./privacy-allowlist.json', import.meta.url), 'utf8'));
+let allowances;
+const loadAllowances = () => allowances ??= JSON.parse(readFileSync(new URL('./privacy-allowlist.json', import.meta.url), 'utf8'));
 
 export function networkAddress(input) {
   const address = input.replace(/^\[|\]$/g, '').split('%', 1)[0];
@@ -33,7 +34,7 @@ export function networkAddress(input) {
 }
 
 export function literalUrls(text) {
-  return [...text.matchAll(/\b(?:https?|wss?):\/\/(?:[\w\d]|(?=\[[\da-f:]))[^\s"'\x60<>)\\;]*|["'\x60(=](\/\/(?:[\w\d]|(?=\[[\da-f:]))[^\s"'\x60<>)\\;]*)/gi)]
+  return [...text.matchAll(/\b(?:https?|wss?):\/\/(?:[\p{L}\p{N}_%@]|(?=\[[\da-f:]))[^\s"'\x60<>)\\;]*|["'\x60(=](\/\/(?:[\p{L}\p{N}_%@]|(?=\[[\da-f:]))[^\s"'\x60<>)\\;]*)/giu)]
     .map(([value, relativeUrl]) => relativeUrl ?? value);
 }
 
@@ -58,7 +59,7 @@ export function findingKey(file, line, rule) {
   return createHash('sha256').update(file + '\0' + rule + '\0' + line.trim()).digest('hex');
 }
 
-export function auditText(file, text, detect, used = new Map(), approved = allowances) {
+export function auditText(file, text, detect, used = new Map(), approved = loadAllowances()) {
   const findings = [];
   const lines = text.split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
