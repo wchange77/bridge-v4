@@ -938,11 +938,15 @@ const POW_CHECKS = [['commit', '提交祖先链'], ['test', '验收测试'], ['d
 
 export function describeTaskPow(task) {
   const checks = task?.pow?.checks || {};
-  const passed = POW_CHECKS.filter(([key]) => checks[key] === true).length;
-  const ready = Boolean(task?.pow?.ready) && passed === 4;
-  const expired = passed === 4 && !ready;
-  const summary = ready ? '四项验证通过' : (expired ? '四项记录已过期 · 待复验' : `${passed} / 4 项已通过`);
-  const lamps = POW_CHECKS.map(([key, label]) => {
+  // 轻档（自己办的卡）不要独立审查：只数前三项。
+  const required = checks.reviews_required === false ? POW_CHECKS.slice(0, 3) : POW_CHECKS;
+  const total = required.length;
+  const passed = required.filter(([key]) => checks[key] === true).length;
+  const ready = Boolean(task?.pow?.ready) && passed === total;
+  const expired = passed === total && !ready;
+  const label = total === 4 ? '四项' : '三项';
+  const summary = ready ? `${label}验证通过` : (expired ? `${label}记录已过期 · 待复验` : `${passed} / ${total} 项已通过`);
+  const lamps = required.map(([key, label]) => {
     const ok = checks[key] === true;
     const pass = ready && ok;
     const state = pass ? '通过' : (ok ? (expired ? '已过期' : '已记录') : '待验');

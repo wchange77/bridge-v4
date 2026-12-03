@@ -50,9 +50,11 @@ function render(content, data) {
   ], "", ([title, fact]) => [element("small", title), element("span", fact)]);
   const tasks = panel("共享任务板", values(data.tasks), "暂无任务", task => {
     const checks = task.pow?.checks || {};
-    const passed = ["commit", "test", "diff_scope", "blind_reviews"].filter(key => checks[key] === true).length;
-    const ready = Boolean(task.pow?.ready) && passed === 4;
-    const label = ready ? "四项验证通过" : (passed === 4 ? "四项记录已过期 · 待复验" : passed + " / 4 项已通过");
+    const keys = ["commit", "test", "diff_scope", "blind_reviews"].slice(0, checks.reviews_required === false ? 3 : 4);
+    const passed = keys.filter(key => checks[key] === true).length;
+    const ready = Boolean(task.pow?.ready) && passed === keys.length;
+    const count = keys.length === 4 ? "四项" : "三项";
+    const label = ready ? count + "验证通过" : (passed === keys.length ? count + "记录已过期 · 待复验" : passed + " / " + keys.length + " 项已通过");
     return [element("span", task.title), element("code", task.work_id),
       element("small", label, ready ? "pod-verified" : "")];
   });
