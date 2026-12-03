@@ -25,10 +25,15 @@ async function save(c, body, msg) {
   c.rerender();
 }
 
-function diskFree(d, drive) {   // "win-desktop:F" → F: 盘的剩余；mac / ubuntu 不带盘符
-  const [host, letter] = drive.split(":");
-  const k = letter ? (d.env?.[host]?.disks || []).find((x) => x.mount.toUpperCase().startsWith(letter)) : null;
-  return k ? { free: k.free, pct: k.used / k.total * 100 } : null;
+function diskFree(d, drive) {
+  const separator = drive.indexOf(":");
+  const host = separator === -1 ? drive : drive.slice(0, separator);
+  const disks = d.env?.[host]?.disks || [];
+  const volume = drive.slice(separator + 1);
+  const letter = /^[a-z]:?$/i.test(volume) ? volume[0].toUpperCase() + ":" : "";
+  const disk = separator === -1 ? (disks.length === 1 ? disks[0] : null)
+    : disks.find(({ mount }) => mount === volume || (letter && mount.slice(0, 2).toUpperCase() === letter));
+  return disk?.total > 0 ? { free: disk.free, pct: disk.used / disk.total * 100 } : null;
 }
 
 // 推荐（用户 11-12：要人定的都给推荐）：只推荐"恢复校验时拷的"和"下载包"这两类整体多余的拷贝；备份、快照、数据集、看不出的不推荐（备份就是用来多留一份的）。

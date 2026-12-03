@@ -11,7 +11,8 @@ use crate::py::{self, Fail, Res, py_str};
 use crate::sign;
 
 pub(super) const ACTIONS: [&str; 2] = ["add-agent", "upgrade-node"];
-pub(super) const FOUR: [&str; 4] = ["ubuntu", "mac", "win-desktop", "win-laptop"];
+// onboard::hosts still imports this symbol for its unconfigured case.
+pub(super) static FOUR: [&str; 0] = [];
 pub(super) const CLI: [(&str, Option<&str>, &str); 3] = [
     ("codex", Some("@openai/codex"), "在那台终端执行 codex login --device-auth，按屏幕上的码在手机或浏览器确认"),
     ("claude", Some("@anthropic-ai/claude-code"), "在那台终端执行 claude，按提示登录（/login）"),
@@ -92,7 +93,8 @@ fn conf(place: &str, title: &str, cmd: &str, file: &str) -> Value {
 
 pub(super) fn add(params: &Value, hosts: &[String], status: &Value) -> Res<Value> {
     let (host, agent) = (s(&params["host"]), s(&params["agent"]));
-    if !hosts.contains(&host) { return Err(Fail::value(format!("只能给四台加：{}", hosts.join("、")))); }
+    if hosts.is_empty() { return Err(Fail::value("先配置主机，再添加 agent")); }
+    if !hosts.contains(&host) { return Err(Fail::value(format!("只能给已配置的主机加：{}", hosts.join("、")))); }
     let Some((_, package, login)) = CLI.iter().find(|(id, _, _)| id == &agent) else {
         return Err(Fail::value("只能加 codex、claude、agy（新电脑只接 codex，在节点页接入）"));
     };
@@ -141,6 +143,9 @@ pub(super) fn upgrade(params: &Value, nodes: &Value, net: Network<'_>) -> Res<Va
         return Err(Fail::value("这台是访客（朋友的机器，地址在 guest_cidrs 里）：访客只能接节点、只能有时效，不能升为正式成员。真要把它当自己的机器，先在 Tailscale 给它换成成员标签、从 guest_cidrs 去掉，再重新接入"));
     }
     if truthy(n.get("expired")) { return Err(Fail::value("这台的有效期到了：先在节点页「有效期」里续期，再升为正式成员")); }
+    if !net.known.iter().any(|h| h == net.hub) {
+        return Err(Fail::value("先配置主机并登记中枢，再升级节点"));
+    }
     let name = s(&params["name"]);
     let user = s(&params["user"]);
     let (name, user) = (py::strip(&name), py::strip(&user));
@@ -151,7 +156,7 @@ pub(super) fn upgrade(params: &Value, nodes: &Value, net: Network<'_>) -> Res<Va
     let ip = py::strip(&ip);
     let pubkey = s(&params["pubkey"]).split_whitespace().collect::<Vec<_>>().join(" ");
     if !NAME.is_match(name).unwrap_or(false) { return Err(Fail::value("机器名用小写字母开头，只用小写字母、数字、-（2–31 个字）")); }
-    if FOUR.contains(&name) || matches!(name, "sandbox" | "hub") { return Err(Fail::value(format!("已经有叫 {name} 的机器了，换个名字"))); }
+    if name == net.hub || matches!(name, "sandbox" | "hub") { return Err(Fail::value(format!("已经有叫 {name} 的机器了，换个名字"))); }
     if !USER.is_match(user).unwrap_or(false) { return Err(Fail::value("那台的登录用户名只能是字母、数字、. _ -")); }
     if !matches!(os, "windows" | "mac" | "linux") { return Err(Fail::value("系统要选 windows / mac / linux")); }
     if ip.split('.').count() != 4 || !ip.split('.').all(|p| p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok()) {
@@ -214,7 +219,7 @@ pub(super) fn upgrade(params: &Value, nodes: &Value, net: Network<'_>) -> Res<Va
     let gate = if win { format!(r#"ssh {name} "python {home}/work/agent-kit/bin/kit-net-verify --gate""#) }
         else { format!("ssh {name} '~/work/agent-kit/bin/kit-net-verify --gate'") };
     steps.extend([
-        step("human", name, "在那台装 agent-kit", &format!("git clone ubuntu:/srv/git/agent-kit.git ~/work/agent-kit && ~/work/agent-kit/install.sh --host {name}")),
+        step("human", name, &format!("在那台取一份 {hub} 的 agent-kit 正本，在仓库内运行安装"), &format!("./install.sh --host {name}")),
         step("human", hub, "管理员把那台的公钥加进 authorized_keys（要人确认）", ""),
         step("human", hub, "那台装好并配通钥匙后，再点一次「升为正式成员」出准入验收卡（舰桥真跑 --gate 闸门并做首次采集；中枢手动等价命令如下）",
             &format!("kit-net test && {gate} && kit-collect kit-net-verify {name} && kit-collect kit-env {name} && kit-collect kit-projects {name} && kit-collect kit-scan {name}")),
@@ -222,6 +227,33 @@ pub(super) fn upgrade(params: &Value, nodes: &Value, net: Network<'_>) -> Res<Va
         step("note", "舰桥", &format!("节点「{node_name}」留着；正式接好后可以在节点页停用它"), ""),
     ]);
     Ok(make("upgrade-node", p, format!("把节点「{node_name}」升为正式成员 {name}"), steps, "只往 agent-kit 加几行配置、重写 ssh 设置，不删东西".into()))
+}
+
+#[test]
+fn add_agent_requires_a_registered_host() {
+    let params = json!({"host": "box-c", "agent": "codex"});
+    let status = json!({});
+    assert!(add(&params, &[], &status).unwrap_err().text().contains("先配置主机"));
+    let hosts = ["box-a".into(), "box-b".into()];
+    assert!(add(&params, &hosts, &status).unwrap_err().text().contains("box-a、box-b"));
+    let plan = add(&params, &["box-c".into()], &status).unwrap();
+    assert!(list(&plan["steps"]).iter().all(|s| s["where"] == "box-c"));
+}
+
+#[test]
+fn upgrade_uses_the_registered_hub_and_checks_name_conflicts() {
+    let kit = Path::new("unused-fixture");
+    let hosts = ["box-a".into(), "box-b".into()];
+    let nodes = json!({"nodes": [{"id": "sample", "ip": "192.0.2.21", "hello": {"os": "linux"}}]});
+    let stage1 = Value::Null;
+    let net = |known| Network { hub: "box-a", kit, guests: &[], hosts: &hosts, known, stage1: &stage1 };
+    let mut params = json!({"node": "sample", "name": "box-b", "user": "operator"});
+    assert!(upgrade(&params, &nodes, net(&[])).unwrap_err().text().contains("先配置主机"));
+    assert!(upgrade(&params, &nodes, net(&hosts)).unwrap_err().text().contains("已经有叫 box-b"));
+    params["name"] = json!("box-c");
+    let plan = upgrade(&params, &nodes, net(&hosts)).unwrap();
+    assert!(list(&plan["steps"]).iter().any(|s| s["where"] == "box-c"
+        && s["title"].as_str().unwrap().contains("box-a") && s["cmd"] == "./install.sh --host box-c"));
 }
 
 #[test]
@@ -236,9 +268,10 @@ fn matches_python_plans_and_card_text() {
     let hosts = strings("hosts");
     let known = strings("known");
     let guests = strings("guests");
+    let hub = fixture["hub"].as_str().unwrap();
     for case in list(&fixture["steps"]) {
         let plan = if case[0] == "add-agent" { add(&case[1], &hosts, &fixture["status"]) }
-        else { upgrade(&case[1], &fixture["nodes"], Network { hub: fixture["hub"].as_str().unwrap(), kit: &dir,
+        else { upgrade(&case[1], &fixture["nodes"], Network { hub, kit: &dir,
             guests: &guests, hosts: &hosts, known: &known, stage1: &fixture["stage1"] }) };
         let got = match plan {
             Ok(v) => json!({"reason": reason(&v), "plan": v}),
@@ -252,7 +285,19 @@ fn matches_python_plans_and_card_text() {
                 assert!(steps.iter().any(|step| step["tool"] == "kit-net-verify" && step["args"] == json!(["--gate"])));
             }
         } else {
-            assert_eq!(got, case[2], "{} {}", case[0], case[1]);
+            let mut expected = case[2].clone();
+            if let Some(error) = expected["error"].as_str().filter(|text| text.starts_with("只能给四台加")) {
+                expected["error"] = json!(error.replacen("只能给四台加", "只能给已配置的主机加", 1));
+            }
+            let old = &expected["plan"];
+            let mut steps = list(&old["steps"]).to_vec();
+            if let Some(install) = steps.iter_mut().find(|s| s["title"] == "在那台装 agent-kit") {
+                let name = old["params"]["name"].as_str().unwrap();
+                *install = step("human", name, &format!("在那台取一份 {hub} 的 agent-kit 正本，在仓库内运行安装"), &format!("./install.sh --host {name}"));
+                let plan = make("upgrade-node", old["params"].clone(), s(&old["title"]), steps, s(&old["rec_why"]));
+                expected = json!({"plan": plan, "reason": reason(&plan)});
+            }
+            assert_eq!(got, expected, "{} {}", case[0], case[1]);
         }
     }
     std::fs::remove_dir_all(dir).unwrap();

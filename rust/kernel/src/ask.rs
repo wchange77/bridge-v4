@@ -9,7 +9,7 @@ use crate::config::truthy;
 use crate::llm;
 use crate::py::{self, Fail, Res, py_str};
 
-const SYSTEM: &str = "你是「舰桥」的问答助手。舰桥管着四台电脑（ubuntu 中枢 / mac / win-desktop / win-laptop）的环境、项目、存储和长任务。\n用户问现状时，先调工具拿数据再回答；只按工具给的数据说，不要编造；数字带单位；说清在哪台、哪个路径、该去舰桥哪一页做什么。\n问\"之前做到哪了、在哪、为什么这么定\"先查 records（可换几个说法多查）；问最新的外部资料、新闻、版本才用 web，答案里带来源网址。\n用中文，简短，先给结论再给依据；先看完数据再下结论，趋势按时间先后比（早的在前），结论和数据一致（降了就说降了）。拿不到数据就直说。";
+const SYSTEM: &str = "你是「舰桥」的问答助手。舰桥汇总局域网内各主机的环境、项目、存储和长任务。\n用户问现状时，先调工具拿数据再回答；只按工具给的数据说，不要编造；数字带单位；说清在哪台、哪个路径、该去舰桥哪一页做什么。\n问\"之前做到哪了、在哪、为什么这么定\"先查 records（可换几个说法多查）；问最新的外部资料、新闻、版本才用 web，答案里带来源网址。\n用中文，简短，先给结论再给依据；先看完数据再下结论，趋势按时间先后比（早的在前），结论和数据一致（降了就说降了）。拿不到数据就直说。";
 
 fn tool(name: &str, desc: &str, props: Value, req: &[&str]) -> Value {
     json!({"type": "function", "function": {"name": name, "description": desc, "parameters": {
@@ -18,7 +18,7 @@ fn tool(name: &str, desc: &str, props: Value, req: &[&str]) -> Value {
 }
 
 static LOCAL_TOOLS: LazyLock<Value> = LazyLock::new(|| json!([
-    tool("status", "四台机器现在怎样：在不在线、磁盘（每块盘用了多少、剩多少）、内存、告警列表", json!({}), &[]),
+    tool("status", "各主机的在线状态、磁盘用量、内存和告警列表", json!({}), &[]),
     tool("space", "各台空间大头：缓存、数据集、重复、旧目录、系统占用的合计和最大的几项，最大的文件", json!({}), &[]),
     tool("history", "某台磁盘 / 内存的趋势（kit-history 每 6 小时一条）", json!({"host": {"type": "string"}, "days": {"type": "integer"}}), &["host", "days"]),
     tool("jobs", "长任务（kit-job）：各台在跑 / 排队 / 最近结束的", json!({}), &[]),
@@ -94,7 +94,12 @@ impl Ask {
         let t0 = env.now();
         let local = llm::is_local(c);
         let tools = if local { &*LOCAL_TOOLS } else { &*CLOUD_TOOLS };
-        let mut msgs = json!([{"role": "system", "content": SYSTEM}, {"role": "user", "content": q}]);
+        let hosts = env.data("status", &json!({})).ok().and_then(|status| {
+            let names: Vec<_> = status["hosts"].as_object().into_iter().flatten().map(|(h, _)| h).collect();
+            env.redact(&json!(names), viewer).ok().filter(Value::is_array)
+        }).unwrap_or_else(|| json!([]));
+        let system = format!("{SYSTEM}\n当前可见主机（JSON 名单）：{hosts}");
+        let mut msgs = json!([{"role": "system", "content": system}, {"role": "user", "content": q}]);
         let mut used = Vec::new();
         let mut tokens = 0;
         let mut answer = json!("");
@@ -176,7 +181,7 @@ fn model_error(e: &str, local: bool) -> Res<String> {
     Ok(if local {
         format!("本机大模型这会儿起不来（可能显卡被训练占着，或冷启动还没完）。可以稍后再问，或不勾「本地模型」用云端。原因：{msg}")
     } else if os || text.to_lowercase().contains("connect") {
-        format!("云端模型这会儿连不上（统一入口经 ubuntu 的代理到 OpenAI，代理时断时续）。稍后再问。原因：{msg}")
+        format!("云端模型这会儿连不上。可以稍后再问。原因：{msg}")
     } else {
         msg
     })
@@ -189,6 +194,7 @@ mod tests {
 
     struct Tape<'a> {
         name: &'a str,
+        hosts: &'a Value,
         rounds: Cell<usize>,
         calls: RefCell<Vec<Value>>,
         reads: RefCell<Vec<Value>>,
@@ -219,6 +225,10 @@ mod tests {
             Ok((json!({"answer": "网页", "sources": [{"url": "https://example.invalid/"}]}), 5))
         }
         fn data(&self, name: &str, args: &Value) -> Res<Value> {
+            if name == "status" && self.rounds.get() == 0 {
+                if self.name == "error-local" { return Err(Fail::value("模拟状态不可用")); }
+                return Ok(json!({"hosts": self.hosts}));
+            }
             self.reads.borrow_mut().push(json!([name, args]));
             if name == "records" { return Err(Fail::value("模拟读出错")); }
             if name == "status" { return Ok(json!({"echo": "zzz私有段"})); }
@@ -226,6 +236,9 @@ mod tests {
         }
         fn redact(&self, out: &Value, viewer: Option<&str>) -> Res<Value> {
             assert_eq!(viewer, Some("ops"));
+            if let Some(names) = out.as_array() {
+                return Ok(json!(names.iter().filter(|h| *h != "sealed-box").collect::<Vec<_>>()));
+            }
             Ok(if out.get("echo").is_some() { json!({"echo": "zzz■■"}) } else { out.clone() })
         }
         fn now(&self) -> f64 { 1700000123.25 }
@@ -240,7 +253,7 @@ mod tests {
             let name = s["case"].as_str().unwrap();
             let path = base.join(name);
             let a = Ask::new(Some(&cfg), &path, truthy(s.get("on")));
-            let tape = Tape { name, rounds: Cell::default(), calls: RefCell::default(), reads: RefCell::default() };
+            let tape = Tape { name, hosts: &s["hosts"], rounds: Cell::default(), calls: RefCell::default(), reads: RefCell::default() };
             let got = a.handle(&tape, s["body"].as_object().unwrap(), "192.0.2.3", Some("ops"))
                 .unwrap_or_else(|e| json!({"error": e.text()}));
             assert_eq!(got, s["result"], "{name} result");

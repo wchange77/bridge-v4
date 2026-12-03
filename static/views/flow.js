@@ -1,11 +1,11 @@
 // 「流程」页（新结构，总计划 M8；老的是 app.js 的 viewFlow / loadFlow / flowLocal……）：做项目怎么做（agent-kit docs/WORKFLOW.md）；本机项目一键开工 / 收工 / 取到本机 / 新建 / 清理 / 移走；谁在做什么。
-// "这台电脑"那一块要从本机舰桥（各台的 kit-agentd，http://127.0.0.1:8791）打开才有：页面和本机代理同源，直接调它的 /api/local/*。
+// 「这台电脑」使用页面同源的 kit-agentd 接口 /api/local/*。
 // 数据：GET /api/workflow、/api/work、/api/agentd（各台和正本对的结果、能移走的）、/api/local/flow（只有本机舰桥有）；/api/status 的 projects_live、git（外壳给 render 的第二个参数）。
 import { html, raw } from "../core/dom.js";
 import { get } from "../core/api.js";
 import { ago } from "../core/text.js";
 import { part, pill, empty, tabsHtml } from "../core/ui.js";
-import { HOSTS, bytes, md } from "../core/fmt.js";
+import { bytes, md } from "../core/fmt.js";
 import { repoNames } from "../core/projects.js";
 
 const OK = /^(一致|已拉取|已推送|已合并并推送)/;
@@ -50,7 +50,7 @@ function result(a, r) {   // 动作的结果写成一行（放在那份工作副
     return { ok: r.ok, html: html`${r.commit ? html`提交 <span class="mono">${r.commit}</span>。` : "没有要提交的改动。"}${sy}${rel}${warn}` };   // warn：日志这次没新行之类的提醒（kit-agentd act_finish）
   }
   if (a === "snapshot") return { ok: r.ok, html: html`<pre class="doc">${(r.out || "").trim()}</pre>` };
-  if (a === "connect") return { ok: r.ok, html: r.already ? html`已经连着正本 ${r.already}` : html`连上 ubuntu 正本 <b>${r.project}</b>（远程名 ${r.remote}）。${sy}` };
+  if (a === "connect") return { ok: r.ok, html: r.already ? html`已经连着正本 ${r.already}` : html`连上中枢正本 <b>${r.project}</b>（远程名 ${r.remote}）。${sy}` };
   if (a === "init") return { ok: r.ok, html: html`${r.added?.length ? `补齐了：${r.added.join("、")}（已提交）` : "标准文件都在"}` };
   return { ok: r.ok !== false, html: html`${r.error || "好了"}` };
 }
@@ -68,7 +68,7 @@ function form(fm) {   // 收工 / 清理 / 移走：在那份工作副本下面�
       <label class="small"><input type="checkbox" data-fw-ff="noHandoff"${fm.noHandoff ? " checked" : ""}> 这次不写交接（来不及的时候用）</label>
       ${fm.err ? html`<div class="crit small">${fm.err}</div>` : ""}
       ${probs.length ? html`<div class="crit small">要提交的东西里有不该进 git 的：<ul class="md">${probs}</ul></div>` : ""}
-      <div class="filters"><button type="submit" class="btn primary"${fm.busy || fm.loading ? " disabled" : ""}>${fm.busy ? "正在收工…" : probs.length ? "把它们加进 .gitignore，再收工" : "收工：提交并推到 ubuntu"}</button>
+      <div class="filters"><button type="submit" class="btn primary"${fm.busy || fm.loading ? " disabled" : ""}>${fm.busy ? "正在收工…" : probs.length ? "把它们加进 .gitignore，再收工" : "收工：提交并推到中枢"}</button>
         ${cancel}</div></form>`);
   }
   if (fm.kind === "clean") {
@@ -83,9 +83,9 @@ function form(fm) {   // 收工 / 清理 / 移走：在那份工作副本下面�
         ${cancel}</div></div>`);
   }
   const k = fm.check || {};
-  const body = fm.loading ? html`<div class="muted small">正在核对：每个分支、tag、stash 是不是都在 ubuntu 正本里，git 不管的文件有哪些…</div>`
+  const body = fm.loading ? html`<div class="muted small">正在核对：每个分支、tag、stash 是不是都在中枢正本里，git 不管的文件有哪些…</div>`
     : !k.ok ? html`<div class="crit small">现在还不能移走：${(k.reasons || [k.error]).join("；")}</div>`
-    : html`<div class="small">所有提交都在 ubuntu 正本 <b>${k.hub}</b> 里。git 不管、又重建不了的 ${k.keep_files || 0} 个文件（${bytes(k.keep_bytes || 0)}）先存到 ubuntu${(k.keep || []).length ? html`：${mono(k.keep.slice(0, 8).map((x) => x.path))}` : ""}；
+    : html`<div class="small">所有提交都在中枢正本 <b>${k.hub}</b> 里。git 不管、又重建不了的 ${k.keep_files || 0} 个文件（${bytes(k.keep_bytes || 0)}）先存到中枢${(k.keep || []).length ? html`：${mono(k.keep.slice(0, 8).map((x) => x.path))}` : ""}；
         能重建的 ${bytes(k.rebuild_bytes || 0)} 不带走${(k.rebuild || []).length ? html`：${mono(k.rebuild.slice(0, 8))}` : ""}。</div>
       <div class="small">移走 = 从这台删掉这份工作副本。要用时点「取到本机」，附带的文件一起回来。</div>`;
   return wrap(html`<div class="taskform">${body}<div class="filters">${k.ok && !fm.loading ? html`<button type="button" class="btn danger" data-fw-act="offload-do"${fm.busy ? " disabled" : ""}>${fm.busy ? "正在移走…" : "确认移走（删掉这台上的这份）"}</button>` : ""}
@@ -120,7 +120,7 @@ function localPart(L, d) {
   const bar = html`<div class="filters">
       <input id="fw-new" type="text" maxlength="80" placeholder="新项目的名字（字母、数字、汉字、- _ .）" value="${S.newName}" aria-label="新项目的名字">
       <button type="button" class="btn primary" data-fw-act="new"${dis}>新建项目</button></div>
-    <div class="filters"><select id="fw-get" aria-label="ubuntu 上有、这台没有的项目"><option value="">ubuntu 上有、这台没有的 ${missing.length} 个…</option>${missing.map((n) => html`<option${S.getName === n ? " selected" : ""}>${n}</option>`)}</select>
+    <div class="filters"><select id="fw-get" aria-label="中枢上有、这台没有的项目"><option value="">中枢上有、这台没有的 ${missing.length} 个…</option>${missing.map((n) => html`<option${S.getName === n ? " selected" : ""}>${n}</option>`)}</select>
       <button type="button" class="btn" data-fw-act="get"${dis}>取到本机</button>
       <button type="button" class="btn quiet" data-fw-act="sync"${dis}>现在和正本对一次</button>
       <button type="button" class="btn quiet" data-fw-act="offload-scan"${dis}>现在找能移走的</button></div>
@@ -130,7 +130,7 @@ function localPart(L, d) {
     <p>和正本对：${L.sync_at ? ago(L.sync_at) : "还没跑"}（每 30 分钟）。夜里的快照：${L.nightly?.at ? ago(L.nightly.at) : "还没跑"}。</p>
     <p>能移走的：${L.offload_at ? ago(L.offload_at) + "查的" : "还没查"}（${L.offload_idle_days ?? "?"} 天没动的${L.offload_auto ? "，自动移走已打开" : ""}）。</p>` };
   return part(`这台电脑 · ${L.host}`, note, html`${bar}${rows.length ? tbl("<th>项目</th><th>分支</th><th>状态</th><th>操作</th>", rows)
-    : html`<div class="empty"><b class="empty-t">这台还没有项目</b><p>从上面「取到本机」拿一个 ubuntu 上的，或者新建一个。</p><label class="btn" for="fw-new">新建项目</label></div>`}${L.tcc_blocked ? html`<p class="muted small">mac：本机服务没有"完全磁盘访问"，桌面、文稿、下载里的项目这里看不到（中枢那边照常有）。</p>` : ""}`);
+    : html`<div class="empty"><b class="empty-t">这台还没有项目</b><p>从上面「取到本机」拿一个中枢上的，或者新建一个。</p><label class="btn" for="fw-new">新建项目</label></div>`}${L.tcc_blocked ? html`<p class="muted small">macOS：本机服务没有"完全磁盘访问"，桌面、文稿、下载里的项目这里看不到（中枢那边照常有）。</p>` : ""}`);
 }
 
 function workPart() {
@@ -145,23 +145,23 @@ function workPart() {
   return part("谁在做什么", note, rows.length ? tbl("<th>项目</th><th>机器</th><th>谁</th><th>分支</th><th>开工</th>", rows) : empty("现在没有人登记在做。"));
 }
 
-function adoptionPart(d) {   // 旧项目接进流程了没有：连没连 ubuntu 正本、有没有交接记录（新项目建出来就都有）
+function adoptionPart(d) {   // 旧项目接进流程了没有：连没连中枢正本、有没有交接记录（新项目建出来就都有）
   const P = d.projects_live || {};
   const list = (xs) => (xs.length ? html`<details class="small"><summary>${xs.length} 份</summary><div class="mono brk">${xs.map((r, i) => html`${i ? raw("<br>") : ""}${r.path}`)}</div></details>` : html`<span class="ok small">都有</span>`);
-  const rows = HOSTS.filter((h) => P[h]).map((h) => {
-    const rs = (P[h].repos || []).filter((r) => !r.broken);
+  const rows = Object.entries(P).map(([h, p]) => {
+    const rs = (p.repos || []).filter((r) => !r.broken);
     return html`<tr><td><span class="host">${h}</span></td><td class="r num">${rs.length}</td><td>${list(rs.filter((r) => "hub" in r && !r.hub))}</td><td>${list(rs.filter((r) => !r.handoff))}</td></tr>`;
   });
   return part("旧项目接进流程了没有", { note: "还没连上正本、缺标准文件的旧项目。", more: html`<p>新项目建出来就接好了。</p>
       <p>旧项目到那台的本机舰桥点「连上正本」「补齐标准文件」就好。</p>` },
-    rows.length ? tbl("<th>机器</th><th class='r'>工作副本</th><th>还没连 ubuntu 正本</th><th>缺交接记录（标准文件）</th>", rows) : empty("正在读取各台的项目…"));
+    rows.length ? tbl("<th>机器</th><th class='r'>工作副本</th><th>还没连中枢正本</th><th>缺交接记录（标准文件）</th>", rows) : empty("正在读取各台的项目…"));
 }
 
 function syncPart() {
   const title = "和正本对不上的";
   if (!S.agentd) return part(title, "", empty("正在读取各台和正本对的结果…"));
-  const bad = [], info = {};
-  for (const h of HOSTS) for (const [p, v] of Object.entries(S.agentd[h]?.sync?.repos || {})) {
+  const bad = [], info = Object.create(null);
+  for (const [h, a] of Object.entries(S.agentd)) for (const [p, v] of Object.entries(a?.sync?.repos || {})) {
     if (INFO.test(v.state)) (info[h] ||= []).push(p);
     else if (!OK.test(v.state)) bad.push([h, p, v]);
   }
@@ -172,10 +172,13 @@ function syncPart() {
     rows.length ? tbl("<th>机器</th><th>工作副本</th><th>状态</th><th>怎么办</th>", rows) : empty("都对得上。"));
 }
 
-function offloadPart() {
+function offloadPart(d) {
   const AG = S.agentd || {};
+  const machines = d.machines || [];
+  const hub = machines.find((m) => m.self)?.name;
+  const hosts = new Set([...machines.map((m) => m.name), ...Object.keys(AG)]);
   let idle = 30;
-  const cards = HOSTS.filter((h) => h !== "ubuntu").map((h) => {
+  const cards = [...hosts].filter((h) => h !== hub).map((h) => {
     const o = AG[h]?.offload;
     const head = html`<span><i class="hdot" data-h="${h}"></i> ${h}</span>`;
     if (!o?.at) return html`<article class="card"><h3>${head}</h3><div class="muted small">${S.agentd ? "还没查过：每天夜里查一次；在那台的本机舰桥点「现在找能移走的」马上查。" : "正在读取…"}</div></article>`;
@@ -189,9 +192,9 @@ function offloadPart() {
       ${rows.length ? tbl("<th>工作副本</th><th>没动</th><th class='r'>大小</th><th>附带文件</th>", rows) : ""}
       ${why.length ? html`<details class="small"><summary>${no.length} 份很久没动、但还不能移走</summary><ul class="md">${why}</ul></details>` : ""}</article>`;
   });
-  return part("可以移走的工作副本", { note: `${idle} 天没动、可以从那台删掉的副本。`, more: html`<p>正本都在 ubuntu，要用时「取到本机」就回来了。</p>
-      <p>.env、输出这类会先存到 ubuntu，取回时放回。</p>` },
-    html`<div class="grid2">${cards}</div>`);
+  return part("可以移走的工作副本", { note: `${idle} 天没动、可以从那台删掉的副本。`, more: html`<p>正本都在中枢，要用时「取到本机」就回来了。</p>
+      <p>.env、输出这类会先存到中枢，取回时放回。</p>` },
+    cards.length ? html`<div class="grid2">${cards}</div>` : empty("暂无可查看的主机。"));
 }
 
 function docParts() {   // agent-kit docs/WORKFLOW.md：一个 ## 一块
@@ -212,13 +215,13 @@ function render(c, d) {
   d = d || {};
   const L = S.local;
   const here = L === undefined ? part("这台电脑", "", empty("正在看这一页是不是从本机舰桥打开的…"))
-    : !L ? part("这台电脑", { note: "要开工、收工，在那台打开「本机舰桥」。", more: html`<p>地址 <span class="mono">http://127.0.0.1:8791/#flow</span>，打开后这里出现那台的项目和按钮。</p>
+    : !L ? part("这台电脑", { note: "请通过已配置的本机代理打开「流程」。", more: html`<p>从本机舰桥进入后，这里会显示这台的项目和按钮。</p>
         <p>也可以在那台的终端里用 <span class="mono">kit start</span>、<span class="mono">kit finish "说明"</span>、<span class="mono">kit get 项目</span>、<span class="mono">kit new 名字</span>。</p>` }, "")
     : localPart(L, d);
   return html`${here}${raw(tabsHtml([   // v10.1：下面几块进标签页；流程说明单独一个标签
     ["work", "谁在做", "", false, String(workPart())],
     ["sync", "和正本对不上", "", false, String(syncPart())],
-    ["off", "可以移走", "", false, String(offloadPart())],
+    ["off", "可以移走", "", false, String(offloadPart(d))],
     ["adopt", "旧项目", "", false, String(adoptionPart(d))],
     ["doc", "怎么做", "", false, docParts().map(String).join("")],
   ], S.tab, "fw", "流程"))}`;
@@ -271,13 +274,13 @@ async function act(c, a, p) {
     const fm = S.form; fm.busy = true; c.rerender();
     const r = await localAct({ action: "offload", path: fm.path });
     S.form = null;
-    done(r.ok ? "" : fm.path, r.ok ? { ok: true, html: html`移走了 <span class="mono">${r.path}</span>，腾出 ${bytes(r.freed)}；附带文件 ${r.extras?.files || 0} 个存在 ubuntu <span class="mono">${r.dest}</span>。要用时选它「取到本机」。` } : { ok: false, html: html`${r.error}` });
+    done(r.ok ? "" : fm.path, r.ok ? { ok: true, html: html`移走了 <span class="mono">${r.path}</span>，腾出 ${bytes(r.freed)}；附带文件 ${r.extras?.files || 0} 个存在中枢 <span class="mono">${r.dest}</span>。要用时选它「取到本机」。` } : { ok: false, html: html`${r.error}` });
     return;
   }
   if (a === "new" || a === "get") {
     const name = a === "new" ? (S.newName || "").trim() : S.getName;
     if (!name) { window.toast?.(a === "new" ? "先填新项目的名字" : "先选一个项目"); return; }
-    S.busy = "*"; S.msg[""] = { ok: true, html: html`${a === "new" ? `正在新建 ${name}…` : `正在从 ubuntu 取 ${name}…`}` }; c.rerender();
+    S.busy = "*"; S.msg[""] = { ok: true, html: html`${a === "new" ? `正在新建 ${name}…` : `正在从中枢取 ${name}…`}` }; c.rerender();
     const r = await localAct({ action: a, name });
     if (r.ok && a === "new") S.newName = "";
     if (r.ok && a === "get") S.getName = "";

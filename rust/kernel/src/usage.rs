@@ -120,6 +120,7 @@ pub fn starts(now: f64) -> [(&'static str, f64); 3] {
 pub struct Usage {
     pub cache: PathBuf,
     keys: Map<String, Value>,
+    gateway: String,
     /// (算的时刻, 结果)：30 秒内再要就回这一份（导出总览要的额度也读这里，不另算）
     pub memo: Mutex<(f64, Option<Value>)>,
 }
@@ -138,11 +139,12 @@ fn stem(p: &Path) -> String {
 impl Usage {
     pub fn new(cfg: &Config) -> Usage {
         let cache = PathBuf::from(crate::config::expanduser(cfg.str("kit_cache").unwrap_or("~/.cache/kit-status")));
-        let keys = match cfg.get("usage_codex_keys") {
-            Some(v) if crate::config::truthy(Some(v)) => v.as_object().cloned().unwrap_or_default(),
-            _ => [("ubuntu", "OPENAI_API_KEY"), ("win-desktop", "OPENAI_API_KEY_2")].iter().map(|(k, v)| (k.to_string(), json!(v))).collect(),
-        };
-        Usage { cache, keys, memo: Mutex::new((0.0, None)) }
+        let keys = cfg.get("usage_codex_keys").and_then(Value::as_object).cloned().unwrap_or_default();
+        let hub = cfg.hub();
+        let machine = cfg.str("machine").filter(|name| !name.is_empty());
+        let name = hub.get("name").and_then(Value::as_str).filter(|name| !name.is_empty());
+        let gateway = if crate::config::truthy(hub.get("local")) { machine.or(name) } else { name };
+        Usage { cache, keys, gateway: gateway.unwrap_or("gateway").into(), memo: Mutex::new((0.0, None)) }
     }
 
     pub fn rows(&self) -> Res<Vec<Row>> {
@@ -158,7 +160,11 @@ impl Usage {
             let mach = host.unwrap_or_else(|| get(&j, "label").filter(|v| crate::config::truthy(Some(v))).map(|v| py_str(&v)).unwrap_or_else(|| stem(&f)));
             let agents = get(&j, "agents").filter(|v| crate::config::truthy(Some(v))).unwrap_or(json!({}));
             for (agent, ms) in py::as_dict(&agents, "items")? {
-                let key = if agent == "codex-api" { self.keys.get(&mach).map_or(String::new(), py_str) } else { String::new() };
+                let key = if agent == "codex-api" {
+                    self.keys.get(&mach).and_then(Value::as_str).unwrap_or("")
+                } else {
+                    ""
+                };
                 let ms = if crate::config::truthy(Some(ms)) { ms.clone() } else { json!({}) };
                 for (model, x) in py::as_dict(&ms, "items")? {
                     let hours = py::as_dict(x, "get")?.get("hours").filter(|v| crate::config::truthy(Some(v))).cloned().unwrap_or(json!({}));
@@ -175,7 +181,7 @@ impl Usage {
                             return Err(Fail::value(format!("not enough values to unpack (expected 11, got {})", 5 + v.len())));
                         }
                         let v: [Value; 6] = std::array::from_fn(|i| v[i].clone());
-                        out.push(Row { mach: mach.clone(), agent: agent.clone(), model: model.clone(), key: key.clone(), t: json!(t), v });
+                        out.push(Row { mach: mach.clone(), agent: agent.clone(), model: model.clone(), key: key.into(), t: json!(t), v });
                     }
                 }
             }
@@ -190,7 +196,7 @@ impl Usage {
                 }
                 let s = |k: &str| m.get(k).filter(|v| crate::config::truthy(Some(v))).map(py_str);
                 let or0 = |k: &str| m.get(k).filter(|v| crate::config::truthy(Some(v))).cloned().unwrap_or(json!(0));
-                out.push(Row { mach: "ubuntu".into(), agent: "litellm".into(), model: s("group").or_else(|| s("model")).unwrap_or_else(|| "?".into()), key: s("key").unwrap_or_default(),
+                out.push(Row { mach: self.gateway.clone(), agent: "litellm".into(), model: s("group").or_else(|| s("model")).unwrap_or_else(|| "?".into()), key: s("key").unwrap_or_default(),
                                t: or0("t"), v: [json!(1), or0("in"), or0("out"), or0("secs"), or0("ttft"),
                                                 json!(if m.get("ttft").is_some_and(|v| crate::config::truthy(Some(v))) { 1 } else { 0 })] });
             }
@@ -323,6 +329,9 @@ mod tests {
             raw.insert("kit_cache".into(), json!(tmp.to_string_lossy()));
             if let Some(k) = c.get("keys") {
                 raw.insert("usage_codex_keys".into(), k.clone());
+            }
+            if let Some(hub) = c.get("hub") {
+                raw.insert("hub".into(), hub.clone());
             }
             let u = Usage::new(&Config { raw, app: tmp.clone() });
             let st: Vec<(&str, f64)> = ["today", "week", "month"].iter().map(|p| (*p, c["starts"][p].as_f64().unwrap())).collect();

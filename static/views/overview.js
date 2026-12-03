@@ -1,5 +1,5 @@
 // 「今天」页（总览；总计划 M8 最后一页，从老 app.js 的 viewOverview 和二十来个函数搬过来）。阶段 2 起是拼装页：各块按所属插件开没开出（on(插件)）。
-// 甲板、待你决定、问舰桥、告警、四台机器和 dsh-superagent。
+// 待你决定、问舰桥、告警、机器和 dsh-superagent。
 // 拼字符串、esc 转义的写法照旧；id 用 ov- 前缀，data- 属性用 data-ov-*；去别的页用全站的 data-go。页眉那行（「最近动态」）由 head() 给。
 // 和别的页共用的经外壳拿：告警「知道了」的记录（BridgeShell.acks / setAcks，页眉和侧栏的严重告警数也用）、审批卡（cards / setCards：侧栏「待你决定」也用，
 // app.js 照旧每 30–60 秒取一次）、分组导航开没开（nav）、页名（tabName）、修完重取 /api/status（refresh）。一键修复、值班、待办、本机代理、空间汇总、项目决策这页自己取。
@@ -7,9 +7,14 @@ import { esc, raw, $ } from "../core/dom.js";
 import { get, post } from "../core/api.js";
 import { ago } from "../core/text.js";
 import { pill, moreHtml, cardOptions, recLine, recPlan, tabsHtml, flashOpts } from "../core/ui.js";
-import { HOSTS, bytes, th, diskCls, md as mdHtml } from "../core/fmt.js";
-import { projectGroups } from "../core/projects.js";
-import { memText, loadText } from "../core/fmt.js";
+import { bytes, th, diskCls, memText, loadText } from "../core/fmt.js";
+
+// 颜色跟着主机名，重排机器时保持稳定。
+function hostColor(name) {
+  let hash = 0;
+  for (const c of name) hash = (Math.imul(hash, 31) + c.codePointAt(0)) >>> 0;
+  return "hsl(" + Math.round(hash * 137.507764 % 360) + " 58% 52%)";
+}
 
 let C = { active: () => false, rerender() {} };   // 外壳给的 ctx（load / render / mount 时记下）
 let D = {};   // 这次画的 /api/status 数据（告警阈值 th 用）
@@ -27,7 +32,7 @@ const tableCards = (head, rows) => table(head, rows).replace('class="tbl-wrap"',
 const mdInline = (s) => esc(s).replace(/`([^`]+)`/g, '<span class="mono">$1</span>').replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 
 const S = {
-  ask: { q: "", local: false, busy: false, res: null, err: "" }, pair: null, deckOpen: false, batchArm: "", recArm: false, groupOpen: {}, openKinds: new Set(), showAcked: false,
+  ask: { q: "", local: false, busy: false, res: null, err: "" }, pair: null, batchArm: "", recArm: false, groupOpen: {}, openKinds: new Set(), showAcked: false,
   alertIndex: new Map(), agentd: null, summary: null, decisions: null, timer: 0,
   tab: "alerts", ackAllArm: false };
 // ---------- 告警：同类合并、"知道了"、忽略 7 天 ----------
@@ -105,11 +110,11 @@ function agentdText(h) {
 // ---------- 版面（11-12 照苹果规范：第一眼看状态 → 要处理的清单 → 点开才看细节；v10.1 下面几块换成 shadcn 的标签页；docs/decisions/2026-11-12-界面按苹果规范重做.md） ----------
 const ico = (id, cls = "") => `<svg class="ic${cls ? " " + cls : ""}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const sysPct = (e) => { const k = (e.disks || []).find((x) => ["/", "/System/Volumes/Data"].includes(x.mount) || /^C:/i.test(x.mount)); return k ? k.used / k.total * 100 : null; };
-function tiles(d, crit) {   // 第一层：四个状态块，点了跳到那一块（收着的会打开）
-  const on = (d.machines || []).filter((m) => m.reachable !== false).length, n = CARDS()?.count || 0;
+function tiles(total, online, crit) {   // 点状态块跳到那一块
+  const n = CARDS()?.count || 0;
   const t = (jump, icon, tone, num, label) => `<button type="button" class="ov-tile ${tone}" data-ov-jump="${jump}"><span class="ov-tile-ic">${ico(icon)}</span><b>${num}</b><span>${label}</span></button>`;
   return `<div class="ov-tiles">${t("alerts", crit ? "alert" : "check", crit ? "red" : "green", crit, "严重告警")}${t("decide", "decide", n ? "blue" : "gray", n, "待你决定")}`
-    + `${t("machines", "server", on < HOSTS.length ? "red" : "green", `${on}<small>/${HOSTS.length}</small>`, "台在线")}</div>`;
+    + `${t("machines", "server", online < total ? "red" : total ? "green" : "gray", `${online}<small>/${total}</small>`, "台在线")}</div>`;
 }
 function bar() {
   return on("ask") ? `<div class="ov-bar">${askPart()}</div>` : "";
@@ -120,10 +125,10 @@ function card(id, icon, tone, title, count, body, act = "") {   // 第二层：�
 }
 const tabs = (list) => tabsHtml(list, S.tab, "ov", "今天");   // 第三层（v10.1 照 shadcn 的 Tabs）：一次只看一块（core/ui.js）
 const paneHead = (sum, act = "") => `<div class="ov-pane-head"><span class="muted small">${sum}</span>${act ? `<div class="ov-act">${act}</div>` : ""}</div>`;
-function machinesSummary(d) {   // 四台一行：圆点 + 名字 + 内存 + 系统盘（连不上的标红）
-  return HOSTS.map((h) => {
-    const m = (d.machines || []).find((x) => x.name === h) || {}, e = d.env?.[h] || {}, sp = sysPct(e);
-    return `<span class="ov-m${m.reachable === false ? " down" : ""}"><i class="hdot" data-h="${esc(h)}"></i>${esc(h)}${m.reachable === false ? " 连不上"
+function machinesSummary(d, machines) {
+  return machines.map((m) => {
+    const h = m.name, e = d.env?.[h] || {}, sp = sysPct(e);
+    return `<span class="ov-m${m.reachable === false ? " down" : ""}"><i class="hdot" style="--hc:${hostColor(h)}"></i>${esc(h)}${m.reachable === false ? " 连不上"
       : `<small>${e.mem ? `内存 ${Math.round(e.mem.pct)}%` : ""}${e.mem && sp != null ? " · " : ""}${sp != null ? `系统盘 ${Math.round(sp)}%` : ""}</small>`}</span>`;
   }).join("");
 }
@@ -132,16 +137,17 @@ function view(d) {
   const alerts = d.alerts || [];
   const block = alertBlock(alerts);
   const crit = block.vis.filter((a) => a.level === "crit").length, warn = block.vis.filter((a) => a.level === "warn").length;
+  const machines = d.machines || [];
   const env = d.env || {};
-  const cards = HOSTS.map((h) => {
-    const m = (d.machines || []).find((x) => x.name === h) || {};
+  const cards = machines.map((m) => {
+    const h = m.name;
     const e = env[h] || {};
     const repos = (d.projects_live?.[h]?.repos || []);
     const disks = (e.disks || []).slice(0, 6).map((k) => {
       const pct = k.used / k.total * 100; const cls = diskCls(pct, D);
       return `<div class="mini"><span class="mono">${esc(k.mount.length > 14 ? "…" + k.mount.slice(-13) : k.mount)}</span><div class="meter ${cls}"><i style="width:${pct.toFixed(1)}%"></i></div><span class="num muted">${bytes(k.free)}</span></div>`;
     }).join("");
-    return `<article class="card" data-node="${m.reachable === false ? "" : "run"}" data-node-id="m:${esc(h)}" data-pulse="${Math.round((e.collected_at || e.ts || 0) * 1000) || ""}"><h3><span><i class="hdot" data-h="${esc(h)}"></i> ${esc(h)}</span> ${m.reachable === false ? pill("crit", "连不上") : pill("ok", m.self ? "中枢" : m.via === "ts" ? "在线 · Tailscale" : "在线")}</h3>
+    return `<article class="card" data-node="${m.reachable === false ? "" : "run"}" data-node-id="m:${esc(h)}" data-pulse="${Math.round((e.collected_at || e.ts || 0) * 1000) || ""}"><h3><span><i class="hdot" style="--hc:${hostColor(h)}"></i> ${esc(h)}</span> ${m.reachable === false ? pill("crit", "连不上") : pill("ok", m.self ? "中枢" : m.via === "ts" ? "在线 · Tailscale" : "在线")}</h3>
       <div class="muted small">${esc(e.os?.pretty || "")}</div>
       <dl class="kv"><dt>项目</dt><dd>${repos.length} 个仓库 · ${repos.filter((r) => r.dirty).length} 个有未提交</dd>
       <dt>本机代理</dt><dd>${agentdText(h)}</dd>
@@ -155,11 +161,13 @@ function view(d) {
     (NAV() ? decideGrouped() : cardsPart()) + (asks.length ? `<div class="asks">${asks.map((a) => `<div class="ask"><div>${pill(a.level, a.tag)}</div><p>${esc(a.text)}</p></div>`).join("")}</div>` : ""), recAll) : "";
   const vis = block.vis.length, ackAll = vis ? `<button type="button" class="btn sm" data-ov-ack-all>${S.ackAllArm ? `确认：${vis} 条都标为知道了` : `全部知道了（${vis}）`}</button>` : "";
   const sa = superagentPart(d);
-  const down = (d.machines || []).filter((m) => m.reachable === false).length;
-  return tiles(d, crit) + bar() + emberPart(block.vis.filter((a) => a.level === "crit")) + decide + (on("activity") ? winsPart() : "") + tabs([
+  const down = machines.filter((m) => m.reachable === false).length;
+  const online = machines.length - down;
+  return tiles(machines.length, online, crit) + bar() + emberPart(block.vis.filter((a) => a.level === "crit")) + decide + (on("activity") ? winsPart() : "") + tabs([
     ["alerts", "告警", vis || "", crit > 0, paneHead(vis ? `${vis} 条${crit ? ` · 严重 ${crit}` : ""}${warn ? ` · 注意 ${warn}` : ""}` : "没有告警", ackAll) + block.html],
-    ["machines", "机器", `${HOSTS.length - down}/${HOSTS.length}`, down > 0, paneHead(machinesSummary(d))
-      + `<div class="grid4">${cards}</div>`],
+    ["machines", "机器", `${online}/${machines.length}`, down > 0, machines.length
+      ? paneHead(machinesSummary(d, machines)) + machineMap(machines) + `<div class="grid4">${cards}</div>`
+      : '<div class="empty">暂无主机，请先配置主机。</div>'],
     ...(sa ? [["sa", "自动 agent", "", false, sa]] : []),
     ["phone", "手机", "", false, pairPart()],
   ]);
@@ -191,36 +199,23 @@ function superagentPart(d) {
       + "<p>一个实例只盯一个仓库。</p>" }, `<div class="grid4">${cards}</div>`);
 }
 
-// 总览顶上的甲板（设计见 docs/decisions/2026-11-02-前端重做.md）：左边大数字，右边星位图——ubuntu 是中枢，另三台连过来；
-// 连线按那台数据的新鲜度（本机代理每 5 分钟推、kit-env 每 30 分钟采，取新的那个）：15 分钟内快流、45 分钟内慢流、更旧变暗、连不上砖红虚线
-const DECK_POS = { ubuntu: [50, 48], mac: [16, 14], "win-desktop": [84, 14], "win-laptop": [50, 87] };
-function deckPart(d, vis, stats, crit, warn) {
-  const env = d.env || {}, now = Date.now() / 1000, hub = HOSTS.find((h) => (d.machines || []).find((m) => m.name === h)?.self) || "ubuntu";
-  const sysPct = (e) => { const k = (e.disks || []).find((x) => ["/", "/System/Volumes/Data"].includes(x.mount) || /^C:/i.test(x.mount)); return k ? k.used / k.total * 100 : null; };
-  const st = HOSTS.map((h, i) => {
-    const m = (d.machines || []).find((x) => x.name === h) || {}, e = env[h] || {}, a = S.agentd?.agentd?.[h];
-    const at = Math.max(e.collected_at || e.ts || 0, a?.at ? a.at + now - (S.agentd.now || now) : 0), age = at ? (now - at) / 60 : Infinity;
-    const down = m.reachable === false, fresh = !down && age < 15, lnk = down ? "down" : age < 45 ? "live" : "stale";
-    const repos = d.projects_live?.[h]?.repos || [], mine = vis.filter((x) => String(x.key || "").split("|")[1] === h);
-    const nc = mine.filter((x) => x.level === "crit").length, sp = sysPct(e), [x, y] = DECK_POS[h] || [50, 50];
-    const card = `<div class="st-card${down ? " down" : ""}" data-node="${down ? "" : "run"}" data-node-id="deck:${esc(h)}" data-pulse="${Math.round(at * 1000) || ""}">
-      <div class="nm"><i></i>${esc(h)}${h === hub ? ` <span class="muted">· 中枢</span>` : ""}</div>
-      <div class="sub${down ? " hot" : ""}">${down ? "连不上" : at ? `数据 ${esc(ago(at))}` : "还没采集"}</div>
-      ${e.mem || sp != null ? `<div class="sub">${e.mem ? `内存 ${Math.round(e.mem.pct)}%` : ""}${e.mem && sp != null ? " · " : ""}${sp != null ? `系统盘 ${Math.round(sp)}%` : ""}</div>` : ""}
-      <div class="sub${nc ? " hot" : ""}">${repos.length} 仓库 · ${repos.filter((r) => r.dirty).length} 未提交${nc ? ` · ${nc} 严重` : ""}</div></div>`;
-    return { h, x, y, down, fresh, age, lnk, html: `<div class="stn${fresh ? " run" : down ? " down" : ""}" data-h="${esc(h)}" style="left:clamp(64px, ${x}%, calc(100% - 64px)); top:${y}%; --d:${(i * 0.7).toFixed(1)}s">${card}</div>` };
+function machineMap(machines) {
+  const hub = machines.find((m) => m.self);
+  const ring = machines.filter((m) => m !== hub);
+  const cx = 140, cy = 88, rx = 118, ry = 68;
+  const points = ring.map((m, i) => {
+    const angle = i * 2 * Math.PI / ring.length - Math.PI / 2;
+    return { m, x: (cx + rx * Math.cos(angle)).toFixed(3), y: (cy + ry * Math.sin(angle)).toFixed(3) };
   });
-  const [hx, hy] = DECK_POS[hub] || [50, 46];
-  const lines = st.filter((s) => s.h !== hub).map((s) => `<line class="lnk ${s.lnk}" data-h="${esc(s.h)}" x1="${hx}" y1="${hy}" x2="${s.x}" y2="${s.y}" style="--flow:${s.age < 15 ? 6 : 12}s"/>`).join("");
-  const online = st.filter((s) => !s.down).length, downs = st.filter((s) => s.down).map((s) => s.h), stale = st.filter((s) => s.lnk === "stale").map((s) => s.h);
-  const line = (downs.length ? `${esc(downs.join("、"))} 连不上，其余<em>照常运转</em>。` : crit ? `四台都在线，有 ${crit} 条严重告警<em>等你处理</em>。` : `四台都在线，<em>一切如常</em>。`)
-    + (stale.length ? ` ${esc(stale.join("、"))} 的数据超过 45 分钟没更新。` : "");
-  return `<section class="deck" aria-label="四台机器概况"><div class="ghost" aria-hidden="true">BRIDGE</div>
-    <div class="deck-l"><div class="deck-k">Bridge · 甲板 · ${esc(new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }))}</div>
-      <div class="deck-big"><div><b>${online}<small>/${HOSTS.length}</small></b><span>台在线</span></div><div><b class="${crit ? "hot" : ""}">${crit}</b><span>条严重告警</span></div><div><b>${warn}</b><span>条注意</span></div></div>
-      <p class="deck-line">${line}</p></div>
-    <div class="deck-map"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><ellipse class="orbit" cx="${hx}" cy="${hy}" rx="38" ry="40"/>${lines}</svg>${st.map((s) => s.html).join("")}</div>
-    <div class="stats deck-stats">${stats}</div></section>`;
+  if (hub) points.unshift({ m: hub, x: cx, y: cy });
+  if (points.length === 1) Object.assign(points[0], { x: cx, y: cy });
+  const lines = hub ? points.slice(1).map(({ m, x, y }) =>
+    `<line class="lnk${m.reachable === false ? " down" : ""}" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`).join("") : "";
+  const radius = Math.min(7, 160 / Math.max(1, ring.length));
+  const nodes = points.map(({ m, x, y }) => `<circle cx="${x}" cy="${y}" r="${m === hub ? 10 : radius}" fill="${hostColor(m.name)}" opacity="${m.reachable === false ? 0.45 : 1}">
+    <title>${esc(m.name)}${m === hub ? " · 中枢" : ""}${m.reachable === false ? " · 连不上" : ""}</title></circle>`).join("");
+  return `<div class="deck-map"><svg viewBox="0 0 280 176" role="img" aria-label="主机分布图" style="height:auto;max-height:220px">
+    ${points.length > 1 ? `<ellipse class="orbit" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"/>` : ""}${lines}${nodes}</svg></div>`;
 }
 
 // ---------- 问舰桥（/api/ask，见 ask.py） ----------
@@ -229,7 +224,7 @@ function askPart() {
   return `<form class="filters" id="ov-ask-form"><input type="text" id="ov-ask-q" aria-label="向舰桥提问" value="${esc(a.q)}" placeholder="问舰桥：比如为什么磁盘快满了" maxlength="1000" ${a.busy ? "disabled" : ""}>
     <label class="small"><input type="checkbox" id="ov-ask-local" ${a.local ? "checked" : ""} ${a.busy ? "disabled" : ""}> 用本地模型</label>
     <button type="submit" class="btn primary" ${a.busy ? "disabled" : ""}>${a.busy ? "在想…" : "问"}</button></form>`
-    + (a.local ? `<div class="small warn">会先启动 ubuntu 上的本地模型，要等 1–2 分钟。</div>` : "")
+    + (a.local ? `<div class="small warn">本地模型可能需要 1–2 分钟启动。</div>` : "")
     + (a.busy ? `<div class="small" data-node="run" data-pulse="${Date.now()}">${pill("run", a.local ? "本地模型启动 / 回答中" : "回答中")}</div>` : "")
     + (a.err ? `<div class="small crit">${esc(a.err)}</div>` : "")
     + (r ? `<div class="report"><p class="md ov-ask-a">${mdInline(r.answer || "（没有回答）")}</p>
@@ -323,15 +318,6 @@ async function batchDecide(key, choice) {   // 点两下：第一下变「确认
   } catch (e) { toast("没处理成：" + e.message); }
   C.rerender();
 }
-function deckLine(d, crit, warn) {   // 「今天」页有事等你时，甲板缩成一行：在线几台、告警，四台各一个点 + 内存 + 未提交
-  const ms = d.machines || [], on = ms.filter((m) => m.reachable !== false).length;
-  const hosts = HOSTS.map((h) => {
-    const m = ms.find((x) => x.name === h) || {}, e = d.env?.[h] || {}, dirty = (d.projects_live?.[h]?.repos || []).filter((r) => r.dirty).length;
-    return `<span class="dl-h"><i class="hdot" data-h="${esc(h)}"></i><b>${esc(h)}</b> ${m.reachable === false ? pill("crit", "连不上") : `<span class="muted">内存 ${e.mem ? Math.round(e.mem.pct) + "%" : "—"} · ${dirty} 个未提交</span>`}</span>`;
-  }).join("");
-  return `<section class="deck-line" aria-label="四台机器概况"><span><b>在线 ${on} / ${HOSTS.length} 台</b>${crit ? ` · <span class="crit">严重告警 ${crit} 条</span>` : ""}${warn ? ` · 注意 ${warn} 条` : ""}</span>${hosts}<button type="button" class="btn quiet" data-ov-deck-open>展开甲板</button></section>`;
-}
-
 // 手机扫码登录（用户 11-04）：电脑上发一个 5 分钟内有效、用一次就作废的码，手机扫了拿 30 天的登录 cookie（POST /api/pair、GET /pair）
 function pairPart() {
   const p = S.pair;
@@ -364,7 +350,7 @@ async function cardDecide(el, choice) {   // 选了：迸一点金粉、翻到�
 }
 
 // ---------- 取数、定时刷新、事件 ----------
-async function loadAgentd() {   // 各台本机代理多久前推过（甲板连线的新鲜度、四台机器卡片）
+async function loadAgentd() {   // 机器卡片显示各台本机代理最近一次推送
   try { const j = await get("/api/agentd"); if (j?.ok) S.agentd = j; } catch (e) { /* 取不到就用上一次的 */ }
 }
 async function load(c, force) {
@@ -406,8 +392,6 @@ function onClick(e) {
   if ((b = t("[data-ov-wins-ok]"))) return winsOk(b);
   if ((b = t("[data-ov-batch]"))) return batchDecide(b.dataset.ovBatch, b.dataset.ovBatchChoice);
   if ((b = t("[data-ov-more]"))) { S.groupOpen = { ...(S.groupOpen || {}), [b.dataset.ovMore]: true }; return C.rerender(); }
-  if (t("[data-ov-deck-open]")) { S.deckOpen = true; return C.rerender(); }
-  if (t("[data-ov-deck-fold]")) { S.deckOpen = false; return C.rerender(); }
   if (t("#ov-pair-new")) return pairNew();
   if (t("#ov-pair-close")) { S.pair = null; return C.rerender(); }
   if ((b = t("[data-ov-pair]"))) { S.pair.sel = +b.dataset.ovPair; return C.rerender(); }
@@ -426,4 +410,4 @@ function mount(root, c) {
 
 export { alertKey, alertKind };
 export default { id: "overview", load, render: (c, d) => { C = c; D = d || {}; return raw(view(D)); }, mount,
-  head: () => [`<button type="button" class="link" data-go="activity">最近动态 ↗</button>`] };   // 在线 / 严重 / 注意甲板上就有，页眉不再重复
+  head: () => [`<button type="button" class="link" data-go="activity">最近动态 ↗</button>`] };

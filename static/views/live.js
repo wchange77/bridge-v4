@@ -1,6 +1,6 @@
 // 「实时」页（总计划 M8 从老 static/live.js 搬过来）：调度观测台（01 机器扫描卡 + 事件流、02 运行星图、刚发生、频谱、03 负载流、04 告警观察），下面是长任务、GPU、机器明细。
 // 数据来自 live.py：/api/live/stream（SSE：先一份快照，之后是增量）、/api/jobs（GPU 进程和 kit-job 任务）、POST /api/jobs 启动 / 停止。
-// 另有"在 ubuntu 跑…"对话框（runDialog，项目页和这里共用）：POST /api/jobs/prepare 克隆工作目录、/api/jobs/submit 按 GPU 数排队；
+// 排队提交对话框由项目页和实时页共用，通过 /api/jobs/prepare 准备工作目录，/api/jobs/submit 提交任务。
 // "完成提醒"：长任务完成 / 失败时弹浏览器通知（https 或本机地址才有），否则页内提示；开着时每 30 秒问一次 /api/jobs/events。
 // 只在这个页签可见时连着 SSE；切走、页面藏起来 30 秒后断开（服务端在最后一个人离开 2 分钟后停掉各机器的 kit-pulse）。
 // 整页是一个常驻的 DOM 节点：每次 render() 回一个占位，下一个微任务把常驻的那块挂回去（动画、输入框内容、焦点都不丢）。
@@ -11,11 +11,11 @@ import { esc, raw } from "../core/dom.js";
 import { get, post } from "../core/api.js";
 import { ago } from "../core/text.js";
 import { pill, headNum, moreHtml } from "../core/ui.js";
-import { HOSTS, copyBtn } from "../core/fmt.js";
+import { copyBtn } from "../core/fmt.js";
 
 let C = { active: () => false, rerender() {} };   // 外壳给的 ctx
 const toast = (m) => window.toast?.(m);
-const SD = () => window.BridgeShell?.status?.() || null;   // /api/status 的数据（app.js 每分钟取一次）
+const SD = () => globalThis.window?.BridgeShell?.status?.() || null;   // /api/status 的数据（app.js 每分钟取一次）
 const alertHidden = (a) => !!window.BridgeShell?.alertHidden?.(a);   // 「知道了」「忽略 7 天」的告警不显示
 const LEVEL = { crit: 0, warn: 1, info: 2 };
 const part = (title, note, body, act = "", more = "") => (note && note.constructor === Object && ({ note, more = "" } = note),   // 拼字符串版（同老 app.js 的 part / table）
@@ -24,7 +24,7 @@ const table = (head, rows) => `<div class="tbl-wrap"><table class="t"><thead><tr
 
 const S = {
   root: null, active: false, hidden: null,
-  hosts: [], hub: "ubuntu", interval: 5, nodes: {}, offset: 0, events: [], seq: 0, streaming: false, error: null,
+  hosts: null, hub: "", interval: 5, nodes: Object.create(null), offset: 0, events: [], seq: 0, streaming: false, error: null,
   es: null, sse: "idle", jobs: null, jobsSeq: null, jobsBusy: false,
   raf: 0, last: 0, timer: 0, ro: null,
   alertsSeen: null, alertEvents: [], log: null, logTimer: 0, arm: null, busy: false, form: null,
@@ -32,6 +32,10 @@ const S = {
 };
 const REDUCED = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
 const HISTORY = 600;
+const machines = () => SD()?.machines || [];
+// SSE 未送到快照时，先用外壳已有的状态数据。
+const liveHosts = () => S.hosts ?? machines().map((m) => m.name);
+const hubHost = () => (S.hosts?.includes(S.hub) ? S.hub : machines().find((m) => m.self)?.name || "");
 
 // ---------- 格式 ----------
 const pad = (n) => String(n).padStart(2, "0");
@@ -59,7 +63,8 @@ function span(s) {   // 口语的时长：45 秒 / 3 分钟 / 1 小时 20 分
 const clock = (ts) => { const d = new Date(ts * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
 const now = () => Date.now() / 1000 + S.offset;   // 舰桥服务端的时钟（各机器的时钟可能差几十秒，一律不用）
 const sev = (v) => (v == null ? "" : v >= 95 ? "crit" : v >= 85 ? "warn" : "");
-const isWin = (h) => /^win/i.test(h);
+const hostOs = (h) => SD()?.env?.[h]?.os?.pretty || "";
+const isWin = (h) => /\bWindows\b/i.test(hostOs(h));
 
 // ---------- 数据：快照与增量 ----------
 function compact(row) {
@@ -69,10 +74,10 @@ function compact(row) {
 }
 function applySnap(d) {
   S.offset = d.now - Date.now() / 1000;
-  const relayout = (d.hosts || []).join() !== S.hosts.join();
+  const relayout = (d.hosts || []).join() !== liveHosts().join();
   S.hosts = d.hosts || []; S.hub = d.hub; S.interval = d.interval || 5; S.seq = d.seq; S.streaming = d.streaming; S.error = d.error;
-  S.nodes = {};
-  for (const h of S.hosts) S.nodes[h] = { ...d.nodes[h], hist: d.nodes[h]?.hist || [] };
+  S.nodes = Object.create(null);
+  for (const h of S.hosts) S.nodes[h] = { ...d.nodes?.[h], hist: d.nodes?.[h]?.hist || [] };
   S.events = d.events || [];
   if (relayout && S.root?.isConnected) resize();
   if (d.jobs_seq !== S.jobsSeq) loadJobs();
@@ -171,8 +176,8 @@ function build() {
           <ol id="lv-events" class="lv-events" role="log" aria-label="事件流"></ol>
         </section>
         <section class="obs-cell c-star" aria-labelledby="lv-star-h">
-          ${cap("02", "lv-star-h", "运行星图", "", `<span class="grow"></span><span class="obs-hint">四条臂是四台机器，点一个点看是什么</span>`)}
-          <div class="star" id="lv-starbox"><canvas id="lv-star" role="img" aria-label="运行星图：四台机器的仓库、GPU 进程和长任务"></canvas>
+          ${cap("02", "lv-star-h", "运行星图", "", `<span class="grow"></span><span class="obs-hint">每条臂对应一台机器，点一个点看详情</span>`)}
+          <div class="star" id="lv-starbox"><canvas id="lv-star" role="img" aria-label="运行星图：各机器的仓库、GPU 进程和长任务"></canvas>
             <div class="star-calls" id="lv-calls"></div><div class="star-tip" id="lv-tip" role="status" hidden></div></div>
         </section>
         <section class="obs-cell c-legs" aria-labelledby="lv-legs-h">
@@ -257,11 +262,14 @@ function paintStatus() {
   el.textContent = S.error ? `${txt}（${S.error}）` : txt;
 }
 function stat() {   // 页眉数字行（app.js 的 headStat）
-  const hs = S.hosts.length ? S.hosts : armHosts();
+  const hs = liveHosts();
   let running = 0, queued = 0, gpus = 0, busy = 0;
   for (const d of Object.values(S.jobs?.hosts || {})) for (const j of d.jobs || []) { if (j.state === "running") running++; else if (j.state === "queued") queued++; }
   for (const h of hs) for (const g of S.nodes[h]?.last?.gpus || []) { gpus++; if ((g.util || 0) >= 20) busy++; }
-  return { hosts: hs.length, online: hs.filter((h) => S.nodes[h]?.state === "online").length, running, queued, gpus, gpuBusy: busy };
+  const online = S.hosts
+    ? hs.filter((h) => S.nodes[h]?.state === "online").length
+    : machines().filter((m) => m.reachable !== false).length;
+  return { hosts: hs.length, online, running, queued, gpus, gpuBusy: busy };
 }
 
 // ---------- 动画：星图转、负载流往左走、频谱跳、告警光晕呼吸；"暂停动效"或系统减少动态效果时只在数据变化时画一帧 ----------
@@ -283,6 +291,7 @@ function drawAll(t = performance.now()) {
 
 // 画布：按设备像素比放大，尺寸由 resize() 量好（ResizeObserver 触发），画的时候不读布局
 const CV = {};
+const specColumns = (w) => Math.max(1, Math.floor(w / 120));
 function fit(id, w, h) {
   const cv = S.root.querySelector("#" + id);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -302,8 +311,8 @@ function resize() {
   q("#lv-starbox").classList.toggle("narrow", ST.narrow);   // 窄的时候不放标注卡
   fit("lv-star", sw, ST.H);
   const inner = (el) => { const cs = getComputedStyle(el); return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); };
-  fit("lv-spectrum", inner(q(".c-spec")), 150);
-  const n = Math.max(1, (S.hosts.length || 4));
+  const n = Math.max(1, liveHosts().length), specW = inner(q(".c-spec"));
+  fit("lv-spectrum", specW, 150 * Math.ceil(n / specColumns(specW)));
   fit("lv-flow", inner(q(".c-flow")), 34 + n * 46);
   fit("lv-glow", q(".watch-r").clientWidth, 210);
 }
@@ -321,11 +330,9 @@ function pal() {   // 画布用的颜色取自 app.css 的 token（深浅色切�
   const cs = getComputedStyle(document.documentElement), v = (n, d) => cs.getPropertyValue(n).trim() || d;
   Object.assign(PAL, { at: t, ink: v("--ink", "#000000"), ink2: v("--ink-2", "#000000"), muted: v("--muted", "#474747"), faint: v("--faint", "#474747"),
     rule: v("--rule", "#00000014"), soft: v("--rule-soft", "#00000014"), panel: v("--panel", "#ffffff"), hot: v("--hot", "#c0262c"),
-    sys: v("--sys", "#0067ce"), ok: v("--ok", "#2f7d33"), warn: v("--warn", "#836700"), mono: v("--font-mono", "monospace"), body: v("--font-body", "sans-serif"),
-    host: { ubuntu: v("--h-ubuntu", "#006a6b"), mac: v("--h-mac", "#784484"), "win-desktop": v("--h-desktop", "#44559e"), "win-laptop": v("--h-laptop", "#9c3d6b") } });
+    sys: v("--sys", "#0067ce"), ok: v("--ok", "#2f7d33"), warn: v("--warn", "#836700"), mono: v("--font-mono", "monospace"), body: v("--font-body", "sans-serif") });
   return PAL;
 }
-const hostColor = (h) => pal().host[h] || pal().muted;
 const levelColor = (lv) => ({ crit: pal().hot, warn: pal().warn, ok: pal().ok }[lv] || null);
 const busyOf = (row) => (row.g && row.g.length ? Math.max(...row.g.map((x) => x || 0)) : row.cpu || 0);   // 有 GPU 看最忙的那块卡，没有看 CPU
 function trackPulses() {   // 长任务"刚动了一下"：进度、状态、最后一行变了就记个时间，蜘蛛和星图据此去看它
@@ -337,22 +344,31 @@ function trackPulses() {   // 长任务"刚动了一下"：进度、状态、最
 
 // ---------- 01 机器：一张扫描卡，轮流看每台 ----------
 function renderScan() {
-  const box = S.root.querySelector("#lv-scan"), hs = S.hosts;
-  if (!hs.length) { box.innerHTML = `<div class="muted small">${S.error ? esc(S.error) : "正在连接各机器…"}</div>`; return; }
+  const box = S.root.querySelector("#lv-scan"), hs = liveHosts(), count = S.root.querySelector("#lv-scan-n");
+  if (!hs.length) {
+    box.removeAttribute("data-h");
+    box.removeAttribute("data-node");
+    box.removeAttribute("data-node-id");
+    box.removeAttribute("data-pulse");
+    count.textContent = "0 / 0 在线";
+    box.innerHTML = `<div class="muted small">${S.error ? esc(S.error) : S.hosts ? "暂无主机，请先配置主机。" : "正在连接各机器…"}</div>`;
+    return;
+  }
   const i = ((S.scanIdx % hs.length) + hs.length) % hs.length, h = hs[i];
   const { n, l, gp, gpuMax } = nodeText(h), online = n.state === "online";
   const jobs = (S.jobs?.hosts?.[h]?.jobs || []).filter((j) => j.state === "running" || j.state === "queued");
   box.dataset.h = h; box.dataset.node = online ? "run" : ""; box.dataset.pulse = n.at ? Math.round(n.at * 1000) : ""; box.dataset.nodeId = "scan:" + h;
   const num = (k, v, cls) => `<div><dt>${k}</dt><dd class="${cls || ""}">${v}</dd></div>`;
-  const kind = h === S.hub ? "中枢" : isWin(h) ? "Windows" : /mac/i.test(h) ? "macOS" : "Linux";
-  box.innerHTML = `<div class="scan-top"><span class="scan-tag">${kind}</span><span class="scan-name">${esc(h)}</span><span class="grow"></span><time class="mono">${n.at ? clock(n.at) : "—"}</time></div>
+  const kind = h === hubHost() ? "中枢" : hostOs(h) || "机器";
+  box.style.setProperty("--hc", hostColor(h));
+  box.innerHTML = `<div class="scan-top"><span class="scan-tag">${esc(kind)}</span><span class="scan-name">${esc(h)}</span><span class="grow"></span><time class="mono">${n.at ? clock(n.at) : "—"}</time></div>
     <h4 class="scan-title${S.scanChanged ? " sweep" : ""}">${esc(stateWord(n))}${online ? `<span class="muted"> · 最忙 ${pct(gp.length ? gpuMax : l.cpu_pct)}</span>` : ""}</h4>
     <dl class="scan-nums">${num("CPU", online ? pct(l.cpu_pct) : "—", sev(l.cpu_pct))}${num("内存", online ? pct(l.mem_pct) : "—", sev(l.mem_pct))}${num("GPU", online && gp.length ? gp.map((x) => pct(x.util)).join(" / ") : "—", sev(gpuMax))}</dl>
     ${online ? `<div class="scan-io small muted">网络 ↓ ${rate(l.net_rx)} ↑ ${rate(l.net_tx)} · 磁盘 读 ${rate(l.disk_read)} 写 ${rate(l.disk_write)}</div>` : n.error ? `<div class="small crit">${esc(n.error)}</div>` : ""}
     <ul class="scan-jobs">${jobs.length ? jobs.slice(0, 3).map((j) => `<li data-node="run" data-pulse="${S.jobPulse[h + "|" + j.id] || ""}"><b>${esc(j.name || j.id)}</b> <span class="muted small">${j.state === "queued" ? `排队 #${j.position}` : j.progress?.pct != null ? j.progress.pct.toFixed(0) + "%" : "在跑"}</span></li>`).join("") : `<li class="muted small">这台没有在跑的长任务</li>`}</ul>
     <footer class="scan-foot"><span class="mono">${i + 1} / ${hs.length}</span><button type="button" class="link" data-lv-goto="lv-jobs">长任务 →</button></footer>`;
   S.scanChanged = false;
-  S.root.querySelector("#lv-scan-n").textContent = `${hs.filter((x) => S.nodes[x]?.state === "online").length} / ${hs.length} 在线`;
+  count.textContent = `${stat().online} / ${hs.length} 在线`;
 }
 
 // ---------- 八条腿 · 八个任务（app.js 轮询 /api/live/tasks，分好腿后广播 bridge:tasks；这里只画清单） ----------
@@ -376,16 +392,17 @@ function renderLegs() {
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
 
-// ---------- 02 运行星图：四条旋臂 = 四台机器；臂上的点 = 仓库（暗，越新越高）、GPU 进程、长任务（亮，在跑的带红圈） ----------
+// ---------- 02 运行星图：每台一条旋臂，臂上的点是仓库、GPU 进程和长任务 ----------
 const ST = { rot: 0.4, tilt: 0.4, pts: [], drawn: [], hover: null, pick: null, drag: null, W: 0, H: 0, narrow: false };
 const ARM_TURN = 2.6;   // 每条旋臂从中心到外圈转过的弧度
 function seed(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; }
-function armHosts() { return S.hosts.length ? S.hosts : ["ubuntu", "mac", "win-desktop", "win-laptop"]; }
+const hostColor = (h) => `hsl(${Math.round(seed(h) * 4294967296) % 360} 58% 52%)`;
+const armAngle = (index, count) => index * 2 * Math.PI / count + 0.3;
 function starPoints() {
   const d = SD();
-  const hs = armHosts(), out = [], t = now();
+  const hs = liveHosts(), out = [], t = now();
   hs.forEach((h, k) => {
-    const base = k * 2 * Math.PI / hs.length + 0.3;
+    const base = armAngle(k, hs.length);
     const n = S.nodes[h] || {}, online = n.state === "online", l = n.last || {}, gp = l.gpus || [];
     const busy = gp.length ? Math.max(...gp.map((x) => x.util || 0)) : (l.cpu_pct || 0);
     out.push({ id: "m:" + h, kind: "machine", host: h, base, t: 0, dr: 0, dth: 0, h: online ? 0.05 + busy / 100 * 0.32 : 0.02, size: 6, run: online,
@@ -426,7 +443,7 @@ function starGeom() {
   const callW = ST.narrow || !calls ? 0 : Math.min(230, W * 0.3);   // 没有标注卡时星图居中
   ST.callW = callW;
   ST.cx = callW + (W - callW) / 2; ST.cy = H * 0.56;
-  ST.R = Math.min(((W - callW) / 2 - 24) / 1.16, (H * 0.40) / ST.tilt, H * 0.95);   // 外圈刻度和旋臂名字也要放得下
+  ST.R = Math.max(0, Math.min(((W - callW) / 2 - 24) / 1.16, (H * 0.40) / ST.tilt, H * 0.95));   // 外圈刻度和旋臂名字也要放得下
 }
 function drawStar(t) {
   const c = begin("lv-star");
@@ -454,9 +471,9 @@ function drawStar(t) {
   ctx.globalAlpha = 0.16 + (motionOn() ? 0.05 * Math.sin(t / 900) : 0); ctx.fillStyle = g;
   ctx.beginPath(); ctx.ellipse(cx, cy, R * 0.22, R * 0.22 * tilt * 1.6, 0, 0, Math.PI * 2); ctx.fill();
   // 旋臂：每台一条从中心转出去的曲线
-  const hs = armHosts();
+  const hs = liveHosts();
   hs.forEach((h, k) => {
-    const base = k * 2 * Math.PI / hs.length + 0.3;
+    const base = armAngle(k, hs.length);
     ctx.strokeStyle = hostColor(h); ctx.lineWidth = 1.2; ctx.globalAlpha = 0.32;
     ctx.beginPath();
     for (let i = 0; i <= 50; i++) { const q = project({ base, t: i / 50, dr: 0, dth: 0, h: 0 }); i ? ctx.lineTo(q.sx, q.sy0) : ctx.moveTo(q.sx, q.sy0); }
@@ -490,13 +507,13 @@ function drawStar(t) {
   // 旋臂的名字：写在臂的末端外侧（沿着从中心出来的方向再推一点）
   ctx.globalAlpha = 1; ctx.font = `700 ${ST.narrow ? 12 : 13.5}px ${P.body}`; ctx.textBaseline = "middle";
   hs.forEach((h, k) => {
-    const tip = project({ base: k * 2 * Math.PI / hs.length + 0.3, t: 1, dr: 0, dth: 0, h: 0 });
+    const tip = project({ base: armAngle(k, hs.length), t: 1, dr: 0, dth: 0, h: 0 });
     const dx = tip.sx - cx, dy = (tip.sy0 - cy) / tilt, len = Math.hypot(dx, dy) || 1;
     const tw = ctx.measureText(h).width;
     let x = tip.sx + dx / len * 12;
     const left = dx < -8 ? x - tw : dx > 8 ? x : x - tw / 2;   // 不压到左边的标注卡、不出右边界
     x += Math.max(0, ST.callW + 6 - left) - Math.max(0, left + tw - (ST.W - 4));
-    ctx.fillStyle = hostColor(h); ctx.textAlign = dx < -8 ? "right" : dx > 8 ? "left" : "center";
+    ctx.fillStyle = P.ink; ctx.textAlign = dx < -8 ? "right" : dx > 8 ? "left" : "center";
     ctx.fillText(h, x, tip.sy0 + dy / len * 12 * tilt + (Math.abs(dx) <= 8 ? (dy < 0 ? -8 : 8) : 0));
   });
   // 标注卡到点的连线
@@ -573,12 +590,15 @@ function starUp(ev) {
 function drawSpec(t) {
   const c = begin("lv-spectrum");
   if (!c) return;
-  const ctx = c.ctx, P = pal(), hs = armHosts(), N = 24, gap = 14, base = c.h - 20;
-  const gw = (c.w - gap * (hs.length - 1)) / hs.length, colW = gw / N, cell = 3, step = 4;
-  const cells = Math.floor((base - 4) / step);
+  const ctx = c.ctx, P = pal(), hs = liveHosts(), N = 24, gap = 14;
+  if (!hs.length) return;
+  const columns = Math.min(hs.length, specColumns(c.w));
+  const gw = (c.w - gap * (columns - 1)) / columns, colW = gw / N, cell = 3, step = 4;
+  const cells = Math.floor((150 - 24) / step);
   ctx.font = `11px ${P.body}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   hs.forEach((h, k) => {
-    const x0 = k * (gw + gap), hist = (S.nodes[h]?.hist || []).slice(-N), col = hostColor(h);
+    const x0 = k % columns * (gw + gap), base = Math.floor(k / columns) * 150 + 130;
+    const hist = (S.nodes[h]?.hist || []).slice(-N), col = hostColor(h);
     ctx.globalAlpha = 1; ctx.strokeStyle = P.rule; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x0, base + 0.5); ctx.lineTo(x0 + gw, base + 0.5); ctx.stroke();
     hist.forEach((row, j) => {
@@ -593,7 +613,7 @@ function drawSpec(t) {
       }
     });
     ctx.globalAlpha = 1; ctx.fillStyle = P.muted;
-    ctx.fillText(h, x0 + gw / 2, c.h - 4);
+    ctx.fillText(h, x0 + gw / 2, base + 16, gw);
   });
 }
 
@@ -601,7 +621,8 @@ function drawSpec(t) {
 function drawFlow(t) {
   const c = begin("lv-flow");
   if (!c) return;
-  const ctx = c.ctx, P = pal(), hs = armHosts(), labelW = ST.narrow ? 92 : 150, right = 10, top = 6, axis = 22;
+  const ctx = c.ctx, P = pal(), hs = liveHosts(), labelW = ST.narrow ? 92 : 150, right = 10, top = 6, axis = 22;
+  if (!hs.length) return;
   const laneH = (c.h - top - axis) / hs.length, t1 = now(), t0 = t1 - HISTORY;
   const X = (ts) => labelW + (ts - t0) / HISTORY * (c.w - labelW - right);
   // 时间刻度：每 2 分钟一条
@@ -618,7 +639,7 @@ function drawFlow(t) {
     // 名字和当前值
     ctx.globalAlpha = 1; ctx.textAlign = "left"; ctx.textBaseline = "middle";
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(5, y, 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = P.ink2; ctx.font = `13px ${P.body}`; ctx.fillText(ST.narrow && h.length > 7 ? h.replace("win-", "") : h, 14, y);
+    ctx.fillStyle = P.ink2; ctx.font = `13px ${P.body}`; ctx.fillText(h, 14, y, labelW - 59);
     const cur = hist.length ? busyOf(hist[hist.length - 1]) : null;
     ctx.textAlign = "right"; ctx.font = `12px ${P.mono}`; ctx.fillStyle = cur == null ? P.faint : P.muted;
     ctx.fillText(n.state === "online" && cur != null ? Math.round(cur) + "%" : "—", labelW - 10, y);
@@ -698,9 +719,9 @@ function stateWord(n) {
 
 // ---------- 机器明细（星图和负载流的文字版，读屏和复制数字用） ----------
 function renderTable() {
-  const box = S.root.querySelector("#lv-table");
-  if (!S.hosts.length) { box.innerHTML = S.error ? `<div class="empty">${esc(S.error)}</div>` : ""; return; }
-  const rows = S.hosts.map((h) => {
+  const box = S.root.querySelector("#lv-table"), hosts = liveHosts();
+  if (!hosts.length) { box.innerHTML = S.error ? `<div class="empty">${esc(S.error)}</div>` : ""; return; }
+  const rows = hosts.map((h) => {
     const { n, l, gp } = nodeText(h), online = n.state === "online";
     const cls = n.state === "offline" ? "crit" : online ? "ok" : n.state === "connecting" ? "run" : "idle";
     const g = gp.map((x) => pct(x.util)).join(" / ") || "—";
@@ -775,7 +796,7 @@ function sparkline(hist, i, key) {
 function renderGpus() {
   const box = S.root.querySelector("#lv-gpus");
   const cards = [];
-  for (const h of S.hosts) {
+  for (const h of liveHosts()) {
     const n = S.nodes[h] || {}, l = n.last || {}, online = n.state === "online";
     const known = (l.gpus && l.gpus.length ? l.gpus : (S.jobs?.hosts?.[h]?.gpus || []));
     for (const gpu of known) {
@@ -790,7 +811,7 @@ function renderGpus() {
       } else if (pr && pr.other) who = `<span class="muted">没有计算进程（另有 ${pr.other} 个桌面程序在用显卡）</span>`;
       const inUse = !!(pr && (pr.procs.length || pr.pinned.length));
       cards.push(`<article class="card lv-gpu ${online ? "" : "dim"}" data-host="${esc(h)}" data-gpu="${i}" data-node="${online && inUse ? "run" : ""}" data-node-id="gpu:${esc(h)}:${i}" data-pulse="${online && n.at ? Math.round(n.at * 1000) : ""}">
-        <h3><span><i class="hdot" data-h="${esc(h)}"></i> ${esc(h)} · GPU${i}</span>${online ? "" : pill(n.state === "offline" ? "crit" : "idle", stateWord(n))}</h3>
+        <h3><span><i class="hdot" style="--hc:${hostColor(h)}"></i> ${esc(h)} · GPU${i}</span>${online ? "" : pill(n.state === "offline" ? "crit" : "idle", stateWord(n))}</h3>
         <div class="muted small">${esc(gpu.name || "")}</div>
         <div class="lv-gnum"><b>${online ? pct(gpu.util) : "—"}</b><span class="muted small">占用 · 最近 10 分钟</span></div>
         <div class="lv-sparkbox" data-host="${esc(h)}" data-gpu="${i}">${sparkline(n.hist || [], gpu.index, "g")}<span class="lv-readout small"></span></div>
@@ -1017,8 +1038,8 @@ function readForm() {
   saveForm();
 }
 function hostOptions() {
-  const routes = S.jobs?.routes || Object.fromEntries(S.hosts.map((h) => [h, S.nodes[h]?.route]));
-  return (S.jobs?.order || S.hosts).filter((h) => routes[h] && routes[h] !== "off");
+  const hosts = liveHosts(), routes = S.jobs?.routes || Object.fromEntries(hosts.map((h) => [h, S.nodes[h]?.route]));
+  return (S.jobs?.order || hosts).filter((h) => routes[h] && routes[h] !== "off");
 }
 function fillHostOptions() {
   const sel = S.root?.querySelector("#lv-host");
@@ -1059,6 +1080,7 @@ async function startJob() {
   readForm();
   const q = (id) => S.root.querySelector("#" + id);
   const body = { host: q("lv-host").value, gpu: q("lv-gpu").value, cwd: q("lv-cwd").value.trim(), cmd: q("lv-cmd").value.trim(), name: q("lv-name").value.trim() };
+  if (!body.host) { toast("请先配置可运行任务的主机。"); return; }
   if (!body.cmd) { q("lv-cmd").focus(); toast("要填命令"); return; }
   S.busy = true;
   const btn = q("lv-start"); btn.disabled = true; btn.textContent = "启动中…";
@@ -1134,11 +1156,10 @@ function renderNotify() {
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
 
-// ---------- "在 ubuntu 跑…"：项目页每个项目和这里的"排队提交"共用的对话框 ----------
-// 工作目录：ubuntu 上已有的副本；没有就从正本 /srv/git/<仓库>.git 克隆到 ~/work/runs/<仓库>（提交时 POST /api/jobs/prepare）。
-// conda 环境取 ubuntu 的 kit-env（总览数据里的 env.<机器>.conda_envs）。每个项目上次填的记在本浏览器（localStorage bridge.run）。
+// ---------- 项目页和实时页共用的排队提交对话框 ----------
+// 从中枢的采集数据读取副本和 conda 环境。每个项目上次填写的参数保存在浏览器。
 const RUN_KEY = "bridge.run";
-const R = { p: null, host: "ubuntu", clone: "", busy: false };
+const R = { p: null, host: "", clone: "", busy: false };
 function runPrefs() { try { return JSON.parse(localStorage.getItem(RUN_KEY) || "{}") || {}; } catch { return {}; } }
 function saveRunPrefs(key, v) { try { const all = runPrefs(); all[key] = v; localStorage.setItem(RUN_KEY, JSON.stringify(all)); } catch {} }
 function envOptions(envs) {   // kit-env 的列表：名字，或"base（路径）"（conda 本身、或用 -p 建在别处的环境）
@@ -1152,10 +1173,12 @@ function envOptions(envs) {   // kit-env 的列表：名字，或"base（路径�
   }
   return out;
 }
-const syncHosts = () => (S.hosts.length ? S.hosts : typeof HOSTS !== "undefined" ? HOSTS : ["ubuntu", "mac", "win-desktop", "win-laptop"]);
 const pathHint = (h) => (isWin(h) ? "D:\\data\\garden" : "~/datasets/garden");
-function runDialog(p = {}) {
-  const host = S.hub || "ubuntu";   // 算力在中枢（2 × RTX 4090）
+async function runDialog(p = {}) {
+  const snap = !hubHost() && !S.hosts ? await get("/api/live?peek=1").catch(() => null) : null;
+  const host = hubHost() || (snap?.hosts?.includes(snap.hub) ? snap.hub : "");
+  if (!host) { toast("没有可用的中枢，请先配置主机。"); return; }
+  if (!S.jobs) await loadJobs();
   let dlg = document.getElementById("lv-run-v");
   if (!dlg) {
     dlg = document.createElement("dialog");
@@ -1179,9 +1202,9 @@ function runDialog(p = {}) {
   const pref = runPrefs()[p.key || "_"] || {};
   const cwd = pref.cwd || copies[0]?.path || R.clone || "";
   const envs = envOptions(d.env?.[host]?.conda_envs);
-  const ngpu = (S.jobs?.hosts?.[host]?.gpus || d.env?.[host]?.gpu || [1, 2]).length;
+  const ngpu = (S.jobs?.hosts?.[host]?.gpus || d.env?.[host]?.gpu || []).length;
   const gpus = Math.min(pref.gpus ?? 1, ngpu);
-  const hosts = syncHosts();
+  const hosts = S.jobs ? hostOptions() : S.hosts ?? snap?.hosts ?? liveHosts();
   const hostSel = (id, cur, none) => `<select id="${id}" aria-label="${none}"><option value="">${none}</option>${hosts.map((h) => `<option value="${esc(h)}" ${cur === h ? "selected" : ""}>${esc(h)}</option>`).join("")}</select>`;
   const opts = [...copies.map((c) => `<button type="button" class="chipbtn" data-cwd="${esc(c.path)}" title="${esc(host)} 上已有的副本">${esc(c.path)}</button>`),
     R.clone ? `<button type="button" class="chipbtn" data-cwd="${esc(R.clone)}" title="提交时从 /srv/git/${esc(p.server)}.git 克隆（已有就 git pull）">${esc(R.clone)}（从正本克隆）</button>` : ""].join("");
@@ -1201,14 +1224,13 @@ function runDialog(p = {}) {
         ${hostSel("rd-in-host", pref.inHost || "", "不同步")}<input id="rd-in-path" spellcheck="false" autocomplete="off" aria-label="输入数据的路径" value="${esc(pref.inPath || "")}"></fieldset>
       <fieldset class="full lv-sync"><legend>结果回传（可选）：成功后把 $KIT_JOB_OUT 送到</legend>
         ${hostSel("rd-out-host", pref.outHost || "", "不回传")}<input id="rd-out-path" spellcheck="false" autocomplete="off" aria-label="结果送到哪个目录" value="${esc(pref.outPath || "")}"></fieldset>
-      <p class="full small muted lv-dlg-hint">~/work/data 里的路径不复制（Syncthing 已经同步到各台）。mac / Linux 用 rsync，Windows 用 sftp，都只传变了的文件。</p>
+      <p class="full small muted lv-dlg-hint">同步只传有变化的文件。已用 Syncthing 同步的目录无需重复复制。</p>
       <label><span>名称</span><input id="rd-name" maxlength="80" autocomplete="off" value="${esc(pref.name || "")}" placeholder="默认取脚本名"></label>
     </div>
     <footer class="lv-dlg-foot"><div id="rd-status" class="small" role="status" aria-live="polite"></div>
       <span class="grow"></span><button type="button" class="btn" data-dlg-close>取消</button><button type="submit" class="btn primary" id="rd-go">提交</button></footer>
   </form>`;
   cwdNote(); syncState(); gpuHint();
-  if (!S.jobs) loadJobs().then(gpuHint);
   dlg.showModal();
   (pref.cmd ? dlg.querySelector("#rd-go") : dlg.querySelector("#rd-cmd")).focus();
 }

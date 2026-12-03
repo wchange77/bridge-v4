@@ -233,10 +233,11 @@ ${ed.slice(0, 3000)}`);
     "/api/plan": { ok: true, md: "# 计划\n## 1. 舰桥\n| 编号 | 事 | 等 |\n|---|---|---|\n| A1 | 做 `x` | — |\n| A2 | 做 **y** <z> | A1 |\n\n- 一条\n", progress: { A1: { state: "done" } }, mtime: now - 3600 },
     "/api/feedback": { ok: true, counts: { new: 1, done: 1 }, commit: { state: "pending" }, items: [{ id: "FB-7", kind: "bug", severity: "crit", status: "new", title: "页面 <坏了>", component: "舰桥",
       host: "mac", agent: "claude", created: now - 60, seen: 2, comments: [{ at: now - 30, by: "codex", text: "在看" }] }, { id: "FB-6", kind: "want", status: "done", title: "已解决的", created: now - 600 }] },
-    "/api/dups": { ok: true, total: 5e10, groups: 120, cross: 30, n_pairs: 2, generated: now - 86400, by_drive: [{ drive: "win-desktop:F", dup_bytes: 4e10, dup_files: 900 }],
-      pairs: [{ id: "p1", kind: "快照", host: "win-desktop", dir: "F:\\snap<1>", keep_host: "ubuntu", keep_dir: "/data/snap", files: 300, bytes: 3e10, n_roots: 2, drive: "win-desktop:F", keep_drive: "ubuntu" },
-        { id: "p2", kind: "备份", host: "mac", dir: "/Users/x/bk", keep_host: "ubuntu", keep_dir: "/data/bk", files: 10, bytes: 1e9, drive: "mac", keep_drive: "ubuntu" }] },
-    "/api/cleanup": { ok: true, cleanup: { items: { p2: { host: "mac", dir: "/Users/x/bk", keep_host: "ubuntu", keep_dir: "/data/bk", bytes: 1e9 } }, confirmed: { at: now - 60, n: 1, bytes: 1e9 } } },
+    "/api/dups": { ok: true, total: 5e10, groups: 120, cross: 30, n_pairs: 2, generated: now - 86400,
+      by_drive: [{ drive: "box-c:F", dup_bytes: 4e10, dup_files: 900 }, { drive: "box-b", dup_bytes: 1e9, dup_files: 10 }],
+      pairs: [{ id: "p1", kind: "快照", host: "box-c", dir: "/archive/snap<1>", keep_host: "box-a", keep_dir: "/data/snap", files: 300, bytes: 3e10, n_roots: 2, drive: "box-c:F", keep_drive: "box-a" },
+        { id: "p2", kind: "备份", host: "box-b", dir: "/archive/bk", keep_host: "box-a", keep_dir: "/data/bk", files: 10, bytes: 1e9, drive: "box-b", keep_drive: "box-a" }] },
+    "/api/cleanup": { ok: true, cleanup: { items: { p2: { host: "box-b", dir: "/archive/bk", keep_host: "box-a", keep_dir: "/data/bk", bytes: 1e9 } }, confirmed: { at: now - 60, n: 1, bytes: 1e9 } } },
     "/api/tasks": { ok: true, commit: { state: "pushed", commit: "c0ffee", at: now - 30 }, cards: [{ host: "mac", no: "07", name: "07-clean", title: "清理 <tmp>", path: "tasks/mac/07-clean.md",
       state: "waiting", created: now - 600, body: "## 目标" }, { host: "ubuntu", no: "03", name: "03-x", title: "已回报的", path: "tasks/ubuntu/03-x.md", state: "reported", created: now - 9000, reported_at: now - 100, report: "做完了" }] },
     "/api/curate/datasets": { ok: true, scans: { ubuntu: now - 60 }, choices: ["留着", "删除", "归档到 ubuntu"], removes: ["删除"], hidden: 4, commit: { state: "pending" },
@@ -255,7 +256,7 @@ ${ed.slice(0, 3000)}`);
     tools: ["0.8", "node_modules", "多余 27.9 GB", "快照", "代理没装", "/a&lt;b&gt;", "1 个目录".replace("1", "3")],
     settings: ["磁盘快满", "（默认 92）", "已推送到 agent-kit 正本 abc123", "没有改动", '<span class="chip miss">/proc</span>', 'data-st="disk_crit_pct"'],
     feedback: ["页面 &lt;坏了&gt;", "遇到 2 次", "1 条留言", "没解决 1", "已处理 1", "改动待提交", 'data-fe-status="FB-7"', "严重"],
-    clean: ["F:\\snap&lt;1&gt;", "2 个目录", "定时快照", "已确认", "撤销确认", 'data-cl-pick="p1"', 'data-cl-drive="win-desktop:F"', "清理单（1 对）", "46.6 GB"],
+    clean: ["/archive/snap&lt;1&gt;", "2 个目录", "定时快照", "已确认", "撤销确认", 'data-cl-pick="p1"', 'data-cl-drive="box-c:F"', "清理单（1 对）", "46.6 GB"],
     tasks: ["清理 &lt;tmp&gt;", "等待执行 1", "已回报 1", "复制给 agent 的话", "kit-task show 07", 'data-node="run"', "已推送到 agent-kit 正本 c0ffee", "看报告", "还没有任务卡"],
     curate: ["数据集去留", "/Users/x/data&lt;1&gt;", "已勾 1 处", "删除 1 处（2.0 GB）", "已确认", "同一份共 2 处", "ubuntu", "&lt; 1 MB", "D:\\raw", 'title="ubuntu /data/ds">ubuntu</span>',
       "已保存的选择（1 处）都还在", "4 个没列出，点开列出", 'data-cz-key="k3"', "秒前算的", "（推荐）", "全部按推荐（2）", 'class="small muted cu-why"'],
@@ -269,6 +270,14 @@ ${ed.slice(0, 3000)}`);
     for (const w of words) assert.ok(out.includes(w), `${id} 页没有「${w}」：\n${out.slice(0, 3000)}`);
     assert.ok(!/undefined|\[object Object\]|NaN|aria-(pressed|expanded)=""/.test(out), `${id} 页漏出了 undefined / [object Object] / NaN`);
     shortNotes(id, out);
+  }
+  {
+    const cleanPage = (await imp("views/clean.js")).default;
+    const out = String(cleanPage.render({}, { env: {
+      "box-b": { disks: [{ mount: "/", free: 8 * 2 ** 30, used: 60, total: 100 }] },
+      "box-c": { disks: [{ mount: "F:", free: 4 * 2 ** 30, used: 80, total: 100 }, { mount: "D:", free: 1, used: 99, total: 100 }] },
+    } }));
+    assert.ok(out.includes("剩 4.0 GB（已用 80%）") && out.includes("剩 8.0 GB（已用 60%）"));
   }
   // 吃 /api/status 的页（外壳把状态数据当第二个参数给 render）
   const STATUS = {
@@ -342,37 +351,44 @@ ${ed.slice(0, 3000)}`);
     globalThis.document ||= { getElementById: () => null };
     globalThis.window ||= globalThis;   // 页面里的 window.toast?.()
     DATA["/api/workflow"] = { ok: true, md: "# 流程\n## 1. 开工\n- 先 `kit start`\n## 2. 收工\n写 <交接>\n" };
-    DATA["/api/work"] = { ok: true, claims: [{ project: "bridge", path: "/w/bridge", host: "mac", agent: "bridge", branch: "main", since: now - 600, stale: true }] };
-    DATA["/api/local/flow"] = { ok: true, host: "mac", root: "/Users/x/work", sync_at: now - 60, offload_idle_days: 30, repos: [
-      { name: "bridge", hub: "bridge", path: "/Users/x/work/bridge", branch: "main", dirty: 2, sync: { state: "一致（有未提交）" }, handoff: { updated: now - 3600, next: ["做 <M8>"] }, cleanable: 2e9 },
-      { name: "old<1>", path: "/Users/x/work/old", hub: "", sync: { state: "没连正本" } }] };
-    DATA["/api/agentd"] = { ok: true, agentd: { mac: { sync: { repos: { "/Users/x/work/bad": { state: "分叉", hint: "到那台点开工" }, "/Users/x/work/old": { state: "没连正本" } } },
-      offload: { at: now - 600, idle_days: 30, candidates: [{ path: "/Users/x/work/idle", ok: true, idle_days: 40, size: 3e9, keep_files: 2, keep_bytes: 1e6 }, { path: "/Users/x/work/no", ok: false, reasons: ["有没推的 <分支>"] }] } } } };
+    DATA["/api/work"] = { ok: true, claims: [{ project: "bridge", path: "/w/bridge", host: "box-b", agent: "bridge", branch: "main", since: now - 600, stale: true }] };
+    DATA["/api/local/flow"] = { ok: true, host: "box-b", root: "/workspace", sync_at: now - 60, offload_idle_days: 30, repos: [
+      { name: "bridge", hub: "bridge", path: "/workspace/bridge", branch: "main", dirty: 2, sync: { state: "一致（有未提交）" }, handoff: { updated: now - 3600, next: ["做 <M8>"] }, cleanable: 2e9 },
+      { name: "old<1>", path: "/workspace/old", hub: "", sync: { state: "没连正本" } }] };
+    DATA["/api/agentd"] = { ok: true, agentd: { "box-a": {}, "box-b": { sync: { repos: { "/workspace/bad": { state: "分叉", hint: "到那台点开工" }, "/workspace/old": { state: "没连正本" } } },
+      offload: { at: now - 600, idle_days: 30, candidates: [{ path: "/workspace/idle", ok: true, idle_days: 40, size: 3e9, keep_files: 2, keep_bytes: 1e6 }, { path: "/workspace/no", ok: false, reasons: ["有没推的 <分支>"] }] } } } };
+    const status = { git: [...STATUS.git, { name: "sample-side", size: 8192 }], machines: [{ name: "box-a", self: true }, { name: "box-b" }, { name: "box-c" }],
+      projects_live: { "box-c": { repos: [{ path: "/workspace/side" }] } } };
     const flow = (await imp("views/flow.js")).default;
     const rootH = {}, root = { addEventListener: (t, f) => { rootH[t] = f; } }, c = { active: () => true, rerender() {} };
     flow.mount(root, c);
     await flow.load(c, true);
-    let out = String(flow.render(c, STATUS));
-    for (const w of ["这台电脑 · mac", "做 &lt;M8&gt;", "old&lt;1&gt;", 'data-fw-act="connect"', 'data-fw-act="init"', "能清 1.9 GB", "2 处未提交", "你（舰桥）", "12 小时没动静",
-      "分叉", "到那台点开工", "mac 1 份", "1 份 · 2.8 GB", "有没推的 &lt;分支&gt;", "写 &lt;交接&gt;", '<span class="mono">kit start</span>', "ubuntu 上有、这台没有的 0 个", "缺交接记录"])
+    let out = String(flow.render(c, status));
+    for (const w of ["这台电脑 · box-b", "做 &lt;M8&gt;", "old&lt;1&gt;", 'data-fw-act="connect"', 'data-fw-act="init"', "能清 1.9 GB", "2 处未提交", "你（舰桥）", "12 小时没动静",
+      "分叉", "到那台点开工", "box-b 1 份", "1 份 · 2.8 GB", "有没推的 &lt;分支&gt;", "写 &lt;交接&gt;", '<span class="mono">kit start</span>', "中枢上有、这台没有的 1 个", "/workspace/side"])
       assert.ok(out.includes(w), `流程页没有「${w}」：\n${out.slice(0, 3000)}`);
+    assert.ok(out.includes('data-h="box-c"') && !out.includes('data-h="box-a"'), "移走面板排除实际中枢");
     assert.ok(!/undefined|\[object Object\]|NaN|aria-(pressed|expanded)=""/.test(out), out.slice(0, 2000));
     const click = (a, p) => rootH.click({ target: { closest: (s) => (s === "[data-fw-act]" ? { dataset: { fwAct: a, fwPath: p } } : null) } });
     DATA["/api/local/action"] = { ok: true, sections: { state: "做到 <一半>" } };
-    await click("finish", "/Users/x/work/bridge");
-    out = String(flow.render(c, STATUS));
-    assert.ok(out.includes('id="fw-form"') && out.includes("做到 &lt;一半&gt;") && out.includes("收工：提交并推到 ubuntu") && flow.hold(), out.slice(0, 3000));
+    await click("finish", "/workspace/bridge");
+    out = String(flow.render(c, status));
+    assert.ok(out.includes('id="fw-form"') && out.includes("做到 &lt;一半&gt;") && out.includes("收工：提交并推到中枢") && flow.hold(), out.slice(0, 3000));
     DATA["/api/local/action"] = { ok: false, need: "clean", problems: [{ hint: "大文件", files: [{ file: "a<.bin", bytes: 2e8 }], ignore: ["*.bin"] }] };
     await rootH.submit({ target: { id: "fw-form" }, preventDefault() {} });
-    out = String(flow.render(c, STATUS));
+    out = String(flow.render(c, status));
     assert.ok(out.includes("把它们加进 .gitignore，再收工") && out.includes("a&lt;.bin"), out.slice(0, 3000));
     DATA["/api/local/action"] = { ok: true, commit: "abc1234", sync: { state: "已推送" } };
     acted = [];
     await rootH.submit({ target: { id: "fw-form" }, preventDefault() {} });
     await new Promise((r) => setImmediate(r));
-    out = String(flow.render(c, STATUS));
-    assert.deepEqual(acted[0], { agent: "bridge", action: "finish", path: "/Users/x/work/bridge", message: "", no_handoff: false, ignore: ["*.bin"] });
+    out = String(flow.render(c, status));
+    assert.deepEqual(acted[0], { agent: "bridge", action: "finish", path: "/workspace/bridge", message: "", no_handoff: false, ignore: ["*.bin"] });
     assert.ok(!flow.hold() && out.includes('提交 <span class="mono">abc1234</span>') && out.includes("已推送"), out.slice(0, 3000));
+    delete DATA["/api/local/flow"];
+    await flow.load(c, true);
+    out = String(flow.render(c, status));
+    assert.ok(out.includes("已配置的本机代理") && !out.includes("8791"));
     globalThis.fetch = fetch0; globalThis.setTimeout = timer0;
   }
   // 项目页：副本归组、状态 / 优先级 / 备注、建议、VS Code 链接；点「按建议标注」两下、再点当前状态 = 去掉（POST /api/decisions，改完发 bridge:decisions）
@@ -478,16 +494,19 @@ ${ed.slice(0, 3000)}`);
     assert.ok(U.usagePick({ closest: () => ({ dataset: { ugTab: "by_machine" } }) }) && !U.usagePick({ closest: () => null }));
     assert.ok(String(U.usageHtml()).includes("这段时间没有用量") && String(U.usageHtml()).includes('class="btn primary" data-ug-tab="by_machine"'));
   }
-  // 实时页（常驻 DOM + SSE + 画布，node 里画不了，靠真浏览器检查）：页眉数字（app.js 的 headStat）和「在 ubuntu 跑…」（项目页用）要在
+  // 实时页的页眉在 SSE 到达前使用状态数据，空状态下没有预设机器。
   {
     const live = (await imp("views/live.js")).default;
-    assert.deepEqual(live.stat(), { hosts: 4, online: 0, running: 0, queued: 0, gpus: 0, gpuBusy: 0 });
+    assert.deepEqual(live.stat(), { hosts: 0, online: 0, running: 0, queued: 0, gpus: 0, gpuBusy: 0 });
     assert.equal(typeof live.runDialog, "function");
-    assert.equal(live.head().join("|"), '在线<b class="">0</b>/ 4 台|在跑<b class="">0</b>个长任务|排队<b class="">0</b>个|GPU 在用<b class="">0</b>/ 0 块', "实时页的页眉数字");
+    const shell = window.BridgeShell;
+    window.BridgeShell = { status: () => ({ machines: [{ name: "box-a", self: true }, { name: "box-b", reachable: false }, { name: "box-c" }] }) };
+    assert.equal(live.head().join("|"), '在线<b class="">2</b>/ 3 台|在跑<b class="">0</b>个长任务|排队<b class="">0</b>个|GPU 在用<b class="">0</b>/ 0 块', "实时页的页眉数字");
+    window.BridgeShell = shell;
     const src = readFileSync(path.join(root, "views/live.js"), "utf8");
     assert.ok(!/\bstate\.|getJSON\(|renderHead\(|"lv-run"|"live-mount"/.test(src), "实时页还用着 app.js 的全局，或者和老 live.js 同一个对话框 / 占位 id");
   }
-  // 今天页：甲板（有事等你时缩成一行）、待你决定（平铺 / 按组归并、批量点两下）、待办、问舰桥、一键修复、值班、告警（同类合并、知道了）、四台机器、superagent。
+  // 今天页：待你决定、问舰桥、告警、机器分布图和自动 agent。
   // 和别的页共用的（告警的知道了、审批卡、分组导航）经假的 BridgeShell 给
   {
     const fetch0 = globalThis.fetch, timer0 = globalThis.setTimeout, doc0 = globalThis.document, posted = [], went = [];
@@ -538,6 +557,19 @@ ${ed.slice(0, 3000)}`);
       "有提交没推送", "2 条 ▾ 展开", 'data-ov-ack-kind="unpushed"', "Ubuntu &lt;24&gt;", "1 个仓库 · 1 个有未提交", "部分失败", "env 失败", "经 Tailscale", "kit-agentd install", "修 &lt;bug&gt;", "1 在跑 · 0 排队 / 上限 2", 'id="ov-pair-new"'])
       assert.ok(out.includes(w), `今天页（平铺）没有「${w}」：\n${out.slice(0, 3000)}`);
     assert.ok(!out.includes("不显示的") && !out.includes("展开甲板")); clean(out); shortNotes("今天", out);
+    for (const n of [0, 1, 3, 13]) {
+      const machines = Array.from({ length: n }, (_, i) => ({ name: `box-${String.fromCharCode(97 + i)}`, self: i === 0 && n === 3 }));
+      const html = String(ov.render(c, { machines }));
+      assert.ok(html.includes(`<b>${n}<small>/${n}</small></b>`));
+      const dots = [...html.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="[^"]+" fill="([^"]+)"/g)];
+      assert.equal(dots.length, n);
+      assert.equal(new Set(dots.map(([, x, y]) => `${x},${y}`)).size, n);
+      assert.equal(new Set(dots.map(([, , , color]) => color)).size, n);
+      assert.equal((html.match(/<line class="lnk/g) || []).length, n === 3 ? 2 : 0);
+      if (n === 0) assert.ok(html.includes("暂无主机，请先配置主机"));
+      if (n === 3) assert.ok(html.includes("<title>box-a · 中枢</title>") && html.includes("<title>box-c</title>"));
+      clean(html);
+    }
     // 闪卡分级（11-13）：严重告警是赤金卡、排在待你决定前；待你决定是金卡；今天的成就是虹卡（转义过）
     for (const w of ['class="flash ember flash-card', '<span class="flash-badge">严重告警</span>', 'class="ask flash', 'class="flash holo flash-card', "今天做成了 2 件事", "1 个协作室达成 · 1 个长任务跑完", "首页 &lt;改版&gt;", "data-ov-wins-ok"])
       assert.ok(out.includes(w), `今天页没有闪卡「${w}」`);

@@ -122,7 +122,7 @@
    "args": [
     "/api/nodes/pair-code",
     {
-     "name": "实验室",
+     "name": "box-a",
      "note": "样本",
      "days": 90
     },
@@ -153,7 +153,7 @@
     "agents": [
      "codex"
     ],
-    "name": "实验室",
+    "name": "box-a",
     "online_node": null,
     "exe": {
      "name": "agentdock.exe",
@@ -193,7 +193,7 @@
     "agents": [
      "codex"
     ],
-    "name": "实验室",
+    "name": "box-a",
     "online_node": null,
     "exe": {
      "name": "agentdock.exe",
@@ -276,7 +276,7 @@
     {
      "code": "$code",
      "device_id": "test-device-01",
-     "name": "实验室"
+     "name": "box-a"
     },
     "100.101.22.2",
     "http://192.168.1.20:8790"
@@ -298,7 +298,7 @@
     {
      "code": "$code",
      "device_id": "test-device-01",
-     "name": "实验室"
+     "name": "box-a"
     },
     "100.101.22.2",
     "http://192.168.1.20:8790"
@@ -320,7 +320,7 @@
     {
      "code": "$code",
      "device_id": "test-device-02",
-     "name": "实验室"
+     "name": "box-a"
     },
     "100.101.22.2",
     ""
@@ -345,7 +345,7 @@
     "nodes": [
      {
       "id": "$node",
-      "name": "实验室",
+      "name": "box-a",
       "note": "样本",
       "enabled": true,
       "paired_at": 1800000000,
