@@ -3,8 +3,8 @@ use bridge_v4_desktop::{
     health::HealthSummary,
     vessel_client::{
         CallAuditReport, Catalog, DecisionKind, HandoverAnnotation, HandoverCreate,
-        HandoverDecision, HandoverOp, Help, PodEvidence, PodMerge, PodReviewer, PodTask,
-        VesselClient,
+        HandoverDecision, HandoverOp, Help, HelpProof, LinkError, PodEvidence, PodMerge,
+        PodReviewer, PodTask, ProofDiff, VesselClient,
     },
 };
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ use std::sync::{
 };
 
 const DEVICE: &str = "bvl_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const MEMBER: &str = "bm_fixture_only_0123456789abcdef";
+const MEMBER: &str = concat!("bm_", "fixture_only_0123456789abcdef0123456789a");
 
 #[tokio::test]
 async fn authenticated_kernel_and_intel_wire_contracts() {
@@ -241,7 +241,9 @@ fn help() -> Help {
 
 #[tokio::test]
 async fn launch_uses_device_scope_write_header_and_identical_key_for_replay() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
     let origin = format!("http://{}", listen_addr(&listener));
     let card = help();
     let reply = {
@@ -492,7 +494,9 @@ async fn recall_handover_and_call_audit_wire_contracts() {
         }
     });
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
     let origin = format!("http://{}", listen_addr(&listener));
     let server = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
 
@@ -656,6 +660,425 @@ async fn recall_handover_and_call_audit_wire_contracts() {
             .await
             .is_err()
     );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn mcp_and_help_409_confirm_contract_status_codes_and_token_bounds() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let route_hits = hits.clone();
+    let card = help();
+    let accepted_reply = {
+        let mut value = serde_json::to_value(&card).unwrap();
+        value["status"] = "accepted".into();
+        value["card_type"] = "vessel-help".into();
+        value
+    };
+    let returned_reply = {
+        let mut value = serde_json::to_value(&card).unwrap();
+        value["status"] = "returned".into();
+        value["card_type"] = "vessel-help".into();
+        value
+    };
+    let fake = Router::new().fallback(move |req: Request| {
+        let hits = route_hits.clone();
+        let accepted_reply = accepted_reply.clone();
+        let returned_reply = returned_reply.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            let (parts, body) = req.into_parts();
+            assert_eq!(parts.headers["x-bridge"], "1");
+            let auth = parts.headers["authorization"].to_str().unwrap().to_owned();
+            let confirm = parts
+                .headers
+                .get("x-bridge-confirm")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let confirm_token = parts
+                .headers
+                .get("x-bridge-confirm-token")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            match (parts.method.as_str(), parts.uri.path()) {
+                ("POST", "/mcp") => {
+                    assert_eq!(auth, format!("Bearer {DEVICE}"));
+                    let body = axum::body::to_bytes(body, 8192).await.unwrap();
+                    let value: Value = serde_json::from_slice(&body).unwrap();
+                    if confirm.as_deref() == Some("1") && confirm_token.as_deref() == Some(MEMBER) {
+                        Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": value["id"],
+                            "result": { "structuredContent": { "hits": [] } }
+                        }))
+                        .into_response()
+                    } else {
+                        (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": value["id"],
+                                "error": {
+                                    "code": -32009,
+                                    "message": "Conflict",
+                                    "data": {
+                                        "needs_confirm": true,
+                                        "verdict": "confirm",
+                                        "risk_flags": ["bulk_read_then_egress"],
+                                        "detail": "MCP 读取触发多步门卫确认"
+                                    }
+                                }
+                            })),
+                        )
+                            .into_response()
+                    }
+                }
+                ("POST", "/v1/projects/alpha/help/wk-20261201-2100-abcd/accept")
+                | ("POST", "/v1/projects/alpha/help/wk-20261201-2100-abcd/launch") => {
+                    assert_eq!(auth, format!("Bearer {DEVICE}"));
+                    if confirm.as_deref() == Some("1") && confirm_token.as_deref() == Some(MEMBER) {
+                        Json(accepted_reply).into_response()
+                    } else {
+                        (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "error": "Conflict",
+                                "needs_confirm": true,
+                                "verdict": "confirm",
+                                "risk_flags": ["bulk_read"],
+                                "detail": "帮忙金卡动作需要人工确认"
+                            })),
+                        )
+                            .into_response()
+                    }
+                }
+                ("POST", "/v1/projects/alpha/help/wk-20261201-2100-abcd/return") => {
+                    assert_eq!(auth, format!("Bearer {DEVICE}"));
+                    if confirm.as_deref() == Some("1") && confirm_token.as_deref() == Some(MEMBER) {
+                        Json(returned_reply).into_response()
+                    } else {
+                        (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "error": "Conflict",
+                                "needs_confirm": true,
+                                "verdict": "confirm",
+                                "risk_flags": ["bulk_read"],
+                                "detail": "交回动作需要人工确认"
+                            })),
+                        )
+                            .into_response()
+                    }
+                }
+                ("GET", "/v1/projects/alpha/recall/rc-0123456789abcdef") => {
+                    if confirm.as_deref() == Some("1") {
+                        assert_eq!(auth, format!("Bearer {MEMBER}"));
+                        assert!(confirm_token.is_none(), "recall must not send X-Bridge-Confirm-Token");
+                        Json(json!({"id": "rc-0123456789abcdef", "content": "confirmed"})).into_response()
+                    } else {
+                        assert_eq!(auth, format!("Bearer {DEVICE}"));
+                        (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "error": "Conflict",
+                                "needs_confirm": true,
+                                "verdict": "confirm",
+                                "risk_flags": ["bulk_read"],
+                                "detail": "召回触发门卫确认"
+                            })),
+                        )
+                            .into_response()
+                    }
+                }
+                ("GET", "/v1/projects/unauth/help")
+                | ("GET", "/v1/projects/unauth/link")
+                | ("GET", "/v1/projects/unauth/link/events") => StatusCode::UNAUTHORIZED.into_response(),
+                ("GET", "/v1/projects/forbid/help")
+                | ("GET", "/v1/projects/forbid/link")
+                | ("GET", "/v1/projects/forbid/link/events") => StatusCode::FORBIDDEN.into_response(),
+                _ => panic!("unexpected route {} {}", parts.method, parts.uri),
+            }
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let origin = format!("http://{}", listen_addr(&listener));
+    let server = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+
+    // Token body length bounds aligned to 32..=80 for both bvl_ and bm_.
+    assert!(VesselClient::new(&origin, format!("bvl_{}", "A".repeat(31))).is_err());
+    assert!(VesselClient::new(&origin, format!("bvl_{}", "A".repeat(32))).is_ok());
+    assert!(VesselClient::new(&origin, format!("bvl_{}", "A".repeat(80))).is_ok());
+    assert!(VesselClient::new(&origin, format!("bvl_{}", "A".repeat(81))).is_err());
+    assert!(VesselClient::with_intel(&origin, None, DEVICE.into(), Some(format!("bm_{}", "B".repeat(31)))).is_err());
+    assert!(VesselClient::with_intel(&origin, None, DEVICE.into(), Some(format!("bm_{}", "B".repeat(32)))).is_ok());
+    assert!(VesselClient::with_intel(&origin, None, DEVICE.into(), Some(format!("bm_{}", "B".repeat(80)))).is_ok());
+    assert!(VesselClient::with_intel(&origin, None, DEVICE.into(), Some(format!("bm_{}", "B".repeat(81)))).is_err());
+
+    let device_only = VesselClient::new(&origin, DEVICE.into()).unwrap();
+    let client =
+        VesselClient::with_intel(&origin, None, DEVICE.into(), Some(MEMBER.into())).unwrap();
+
+    // 1) /mcp 409 JSON-RPC error.data.* parsing + confirmed retry with bvl_ + X-Bridge-Confirm + raw bm_.
+    let mcp_err = client.catalog(Catalog::Kb, "alpha", "deploy").await.unwrap_err();
+    assert!(mcp_err.contains("HTTP 409"), "{mcp_err}");
+    assert!(mcp_err.contains("bulk_read_then_egress"), "{mcp_err}");
+    assert!(mcp_err.contains("MCP 读取触发多步门卫确认"), "{mcp_err}");
+    assert_eq!(
+        client
+            .catalog_confirmed(Catalog::Kb, "alpha", "deploy", true)
+            .await
+            .unwrap(),
+        json!({"hits": []})
+    );
+
+    // 2) help/{accept,launch,return} 409 + dual-header human confirm retry.
+    assert!(client.accept(&card).await.unwrap_err().contains("帮忙金卡动作需要人工确认"));
+    client.accept_confirmed(&card, true).await.unwrap();
+    let key = "ab".repeat(16);
+    assert!(client.launch(&card, &key).await.unwrap_err().contains("HTTP 409"));
+    client.launch_confirmed(&card, &key, true).await.unwrap();
+    let proof = HelpProof {
+        base_sha: "1".repeat(40),
+        head_sha: "2".repeat(40),
+        test_exit_code: 0,
+        diff_stat: vec![ProofDiff {
+            path: "README.md".into(),
+            insertions: 1,
+            deletions: 0,
+        }],
+        review: "pass".into(),
+        summary: "verified".into(),
+    };
+    assert!(client.submit_pow(&card, &proof).await.unwrap_err().contains("交回动作需要人工确认"));
+    client.submit_pow_confirmed(&card, &proof, true).await.unwrap();
+
+    // 3) recall 409 + bm_ Bearer + X-Bridge-Confirm: 1 (without X-Bridge-Confirm-Token).
+    assert!(
+        client
+            .recall("alpha", "rc-0123456789abcdef", 0, 1024)
+            .await
+            .unwrap_err()
+            .contains("召回触发门卫确认")
+    );
+    assert_eq!(
+        client
+            .recall_confirmed("alpha", "rc-0123456789abcdef", 0, 1024, true)
+            .await
+            .unwrap()["content"],
+        "confirmed"
+    );
+
+    // 4) Missing bm_ member token must fail locally without hitting the server.
+    let before = hits.load(Ordering::SeqCst);
+    assert!(device_only.accept_confirmed(&card, true).await.unwrap_err().contains("bm_"));
+    assert!(device_only.launch_confirmed(&card, &key, true).await.unwrap_err().contains("bm_"));
+    assert!(device_only.submit_pow_confirmed(&card, &proof, true).await.unwrap_err().contains("bm_"));
+    assert!(device_only.catalog_confirmed(Catalog::Kb, "alpha", "deploy", true).await.unwrap_err().contains("bm_"));
+    assert!(device_only.recall_confirmed("alpha", "rc-0123456789abcdef", 0, 1024, true).await.unwrap_err().contains("bm_"));
+    assert_eq!(hits.load(Ordering::SeqCst), before, "missing bm_ must not send retry requests");
+
+    // 5) help/stream/poll explicitly distinguish 401 vs 403 terminal states.
+    assert!(matches!(client.help_with_status("unauth").await, Err(LinkError::Unauthorized(_))));
+    assert!(matches!(client.poll_with_status("unauth", 0, 0).await, Err(LinkError::Unauthorized(_))));
+    assert!(matches!(client.stream_with_status("unauth", 0, |_| true).await, Err(LinkError::Unauthorized(_))));
+    assert!(matches!(client.help_with_status("forbid").await, Err(LinkError::Forbidden(_))));
+    assert!(matches!(client.poll_with_status("forbid", 0, 0).await, Err(LinkError::Forbidden(_))));
+    assert!(matches!(client.stream_with_status("forbid", 0, |_| true).await, Err(LinkError::Forbidden(_))));
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn handover_writes_support_409_dual_header_confirm_retry() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let route_hits = hits.clone();
+    let work_id = "wk-20261203-1100-a1b2";
+    let fake = Router::new().fallback(move |req: Request| {
+        let hits = route_hits.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            let (parts, _body) = req.into_parts();
+            assert_eq!(parts.headers["x-bridge"], "1");
+            let auth = parts.headers["authorization"].to_str().unwrap().to_owned();
+            let confirm = parts
+                .headers
+                .get("x-bridge-confirm")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let confirm_token = parts
+                .headers
+                .get("x-bridge-confirm-token")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let confirmed = confirm.as_deref() == Some("1")
+                && confirm_token.is_none()
+                && auth == format!("Bearer {MEMBER}");
+            match (parts.method.as_str(), parts.uri.path()) {
+                ("POST", "/v1/projects/alpha/handovers") => {
+                    assert_eq!(auth, format!("Bearer {MEMBER}"));
+                    assert!(confirm_token.is_none(), "bm_ Bearer must not duplicate X-Bridge-Confirm-Token");
+                    if confirmed {
+                        (
+                            StatusCode::CREATED,
+                            Json(json!({"work_id": work_id, "status": "draft"})),
+                        )
+                            .into_response()
+                    } else {
+                        (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "error": "Conflict",
+                                "needs_confirm": true,
+                                "verdict": "confirm",
+                                "risk_flags": ["bulk_read_then_egress"],
+                                "detail": "创建交接单需人工确认"
+                            })),
+                        )
+                            .into_response()
+                    }
+                }
+                ("POST", path)
+                    if path == format!("/v1/projects/alpha/handovers/{work_id}/annotate")
+                        || path == format!("/v1/projects/alpha/handovers/{work_id}/decide")
+                        || path == format!("/v1/projects/alpha/handovers/{work_id}/finalize") =>
+                {
+                    assert_eq!(auth, format!("Bearer {MEMBER}"));
+                    assert!(confirm_token.is_none(), "bm_ Bearer must not duplicate X-Bridge-Confirm-Token");
+                    if confirmed {
+                        Json(json!({"work_id": work_id, "status": "in_review"})).into_response()
+                    } else {
+                        (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "error": "Conflict",
+                                "needs_confirm": true,
+                                "verdict": "confirm",
+                                "risk_flags": ["bulk_read_then_egress"],
+                                "detail": "交接单写操作需人工确认"
+                            })),
+                        )
+                            .into_response()
+                    }
+                }
+                _ => panic!("unexpected route {} {}", parts.method, parts.uri),
+            }
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let origin = format!("http://{}", listen_addr(&listener));
+    let server = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+
+    let device_only = VesselClient::new(&origin, DEVICE.into()).unwrap();
+    let client =
+        VesselClient::with_intel(&origin, None, DEVICE.into(), Some(MEMBER.into())).unwrap();
+
+    let create = HandoverCreate {
+        work_id: work_id.into(),
+        title: "P2-R1 Confirm".into(),
+        source_markdown: "line 1\nline 2".into(),
+        recall_ids: None,
+    };
+    let ann = HandoverAnnotation {
+        op: HandoverOp::Comment,
+        line_start: 1,
+        line_end: 1,
+        text: Some("检查边界".into()),
+    };
+    let decisions = [HandoverDecision {
+        id: "ann-1".into(),
+        decision: DecisionKind::Accepted,
+    }];
+
+    assert!(client.handover_create("alpha", &create).await.unwrap_err().contains("HTTP 409"));
+    assert_eq!(
+        client
+            .handover_create_confirmed("alpha", &create, true)
+            .await
+            .unwrap()["work_id"],
+        work_id
+    );
+
+    assert!(
+        client
+            .handover_annotate("alpha", work_id, &ann)
+            .await
+            .unwrap_err()
+            .contains("HTTP 409")
+    );
+    assert_eq!(
+        client
+            .handover_annotate_confirmed("alpha", work_id, &ann, true)
+            .await
+            .unwrap()["work_id"],
+        work_id
+    );
+
+    assert!(
+        client
+            .handover_decide("alpha", work_id, &decisions)
+            .await
+            .unwrap_err()
+            .contains("HTTP 409")
+    );
+    assert_eq!(
+        client
+            .handover_decide_confirmed("alpha", work_id, &decisions, true)
+            .await
+            .unwrap()["work_id"],
+        work_id
+    );
+
+    assert!(
+        client
+            .handover_finalize("alpha", work_id)
+            .await
+            .unwrap_err()
+            .contains("HTTP 409")
+    );
+    assert_eq!(
+        client
+            .handover_finalize_confirmed("alpha", work_id, true)
+            .await
+            .unwrap()["work_id"],
+        work_id
+    );
+
+    let before = hits.load(Ordering::SeqCst);
+    assert!(
+        device_only
+            .handover_create_confirmed("alpha", &create, true)
+            .await
+            .unwrap_err()
+            .contains("bm_")
+    );
+    assert!(
+        device_only
+            .handover_annotate_confirmed("alpha", work_id, &ann, true)
+            .await
+            .unwrap_err()
+            .contains("bm_")
+    );
+    assert!(
+        device_only
+            .handover_decide_confirmed("alpha", work_id, &decisions, true)
+            .await
+            .unwrap_err()
+            .contains("bm_")
+    );
+    assert!(
+        device_only
+            .handover_finalize_confirmed("alpha", work_id, true)
+            .await
+            .unwrap_err()
+            .contains("bm_")
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), before);
 
     server.abort();
 }

@@ -175,7 +175,7 @@ if [ -n "$ME" ]; then
   home_me=$(getent passwd "$ME" | cut -d: -f6)
   [ -z "$home_me" ] || check_dir "$home_me"
 fi
-for p in /srv/git /srv/git-priv /srv/vault /srv/releases /var/backups; do
+for p in /srv/git /srv/private-repos /srv/vault /srv/releases /var/backups; do
   check_dir "$p"
 done
 check_dir "$(dirname -- "$CO")" traverse

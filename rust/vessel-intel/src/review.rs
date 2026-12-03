@@ -22,11 +22,11 @@ use crate::{
     write_intent,
 };
 
-const MAX_SOURCE_MARKDOWN: usize = 64 * 1024;
-const MAX_COMMENT_TEXT: usize = 2_048;
-const MAX_INSERT_TEXT: usize = 4_096;
+pub(crate) const MAX_SOURCE_MARKDOWN: usize = 64 * 1024;
+pub(crate) const MAX_COMMENT_TEXT: usize = 2_048;
+pub(crate) const MAX_INSERT_TEXT: usize = 4_096;
 const MAX_ANNOTATIONS: usize = 256;
-const MAX_RECALL_IDS: usize = 32;
+pub(crate) const MAX_RECALL_IDS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,7 +37,7 @@ pub enum ReviewOp {
 }
 
 impl ReviewOp {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Strike => "strike",
             Self::Comment => "comment",
@@ -361,6 +361,7 @@ fn load_handover(conn: &Connection, project: &str, work_id: &str) -> Result<Opti
 fn verify_doc_safe(app: &App, project: &str, doc: &HandoverDoc) -> Result<()> {
     app.safe(Some(project), &doc.work_id)?;
     app.safe(Some(project), &doc.title)?;
+    app.safe(Some(project), &doc.author)?;
     app.safe(Some(project), &doc.source_markdown)?;
     for id in &doc.recall_ids {
         app.safe(Some(project), id)?;
@@ -369,6 +370,7 @@ fn verify_doc_safe(app: &App, project: &str, doc: &HandoverDoc) -> Result<()> {
         app.safe(Some(project), final_md)?;
     }
     for ann in &doc.annotations {
+        app.safe(Some(project), &ann.author)?;
         if let Some(text) = ann.text.as_deref() {
             app.safe(Some(project), text)?;
         }
@@ -441,6 +443,33 @@ fn audit_handover_allowed(
     );
 }
 
+const MAX_INLINE_ANNOTATIONS: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct HandoverCreateReceipt {
+    pub project_id: String,
+    pub work_id: String,
+    pub title: String,
+    pub author: String,
+    pub status: HandoverStatus,
+    pub recall_ids: Vec<String>,
+    pub annotation_count: usize,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct HandoverAnnotateReceipt {
+    pub project_id: String,
+    pub work_id: String,
+    pub status: HandoverStatus,
+    pub annotation_id: String,
+    pub annotation: HandoverAnnotation,
+    pub annotation_count: usize,
+    pub pending_count: usize,
+    pub updated_at: i64,
+}
+
 impl App {
     pub(crate) fn read_handover_for_mcp(&self, project: &str, work_id: &str) -> Result<Value> {
         let doc = {
@@ -457,15 +486,21 @@ impl App {
             body,
             DEFAULT_SPILL_THRESHOLD,
         )?;
-        if spill.spilled {
-            Ok(json!({
+        let annotation_count = doc.annotations.len();
+        let pending_count = doc
+            .annotations
+            .iter()
+            .filter(|a| a.decision == Decision::Pending)
+            .count();
+        let anns_json = serde_json::to_string(&doc.annotations).map_err(|_| Error::Storage)?;
+        let mut val = if spill.spilled {
+            json!({
                 "project_id": doc.project_id,
                 "work_id": doc.work_id,
                 "title": doc.title,
                 "author": doc.author,
                 "status": doc.status,
                 "recall_ids": doc.recall_ids,
-                "annotations": doc.annotations,
                 "final_sha256": doc.final_sha256,
                 "created_at": doc.created_at,
                 "updated_at": doc.updated_at,
@@ -474,14 +509,254 @@ impl App {
                 "summary": spill.summary,
                 "total_bytes": spill.total_bytes,
                 "sha256": spill.sha256,
-            }))
+            })
         } else {
-            let mut val = serde_json::to_value(&doc).map_err(|_| Error::Storage)?;
-            if let Some(obj) = val.as_object_mut() {
+            let mut v = serde_json::to_value(&doc).map_err(|_| Error::Storage)?;
+            if let Some(obj) = v.as_object_mut() {
                 obj.insert("spilled".into(), Value::Bool(false));
             }
-            Ok(val)
+            v
+        };
+        let obj = val.as_object_mut().ok_or(Error::Storage)?;
+        obj.insert("annotation_count".into(), json!(annotation_count));
+        obj.insert("pending_count".into(), json!(pending_count));
+        if annotation_count > MAX_INLINE_ANNOTATIONS || anns_json.len() > DEFAULT_SPILL_THRESHOLD {
+            let (payload, truncated) = if anns_json.len() <= recall::MAX_RECALL_BODY {
+                (anns_json, false)
+            } else {
+                let mut bounded = Vec::new();
+                let mut size = 2usize;
+                for ann in &doc.annotations {
+                    let encoded = serde_json::to_string(ann).map_err(|_| Error::Storage)?;
+                    if size + encoded.len() + 1 > recall::MAX_RECALL_BODY {
+                        break;
+                    }
+                    size += encoded.len() + 1;
+                    bounded.push(ann);
+                }
+                (
+                    serde_json::to_string(&bounded).map_err(|_| Error::Storage)?,
+                    true,
+                )
+            };
+            let ann_spill = recall::spill_or_inline(
+                self,
+                project,
+                RecallKind::Handover,
+                Some(work_id),
+                &payload,
+                0,
+            )?;
+            obj.insert("annotations".into(), json!([]));
+            obj.insert("annotations_spilled".into(), Value::Bool(true));
+            obj.insert("annotations_recall_id".into(), json!(ann_spill.recall_id));
+            obj.insert("annotations_total_bytes".into(), json!(ann_spill.total_bytes));
+            obj.insert("annotations_sha256".into(), json!(ann_spill.sha256));
+            if truncated {
+                obj.insert("annotations_truncated".into(), Value::Bool(true));
+            }
+        } else {
+            obj.insert("annotations".into(), json!(doc.annotations));
+            obj.insert("annotations_spilled".into(), Value::Bool(false));
         }
+        Ok(val)
+    }
+
+    pub(crate) fn list_handover_summaries_for_mcp(
+        &self,
+        project: &str,
+        limit: usize,
+    ) -> Result<Vec<HandoverSummary>> {
+        let clamped = limit.clamp(1, 50);
+        let fetch = (clamped * 2).min(100) as i64;
+        let db = self.0.database.lock()?;
+        let mut stmt = db.prepare(
+            "SELECT d.project_id, d.work_id, d.title, d.author, d.status, d.final_sha256, d.created_at, d.updated_at,
+                    (SELECT count(*) FROM handover_annotations a WHERE a.project_id=d.project_id AND a.work_id=d.work_id),
+                    (SELECT count(*) FROM handover_annotations a WHERE a.project_id=d.project_id AND a.work_id=d.work_id AND a.decision='pending')
+             FROM handover_docs d
+             WHERE d.project_id=?1
+             ORDER BY d.updated_at DESC, d.work_id DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![project, fetch], |row| {
+                let status_str: String = row.get(4)?;
+                let status =
+                    HandoverStatus::parse(&status_str).ok_or(rusqlite::Error::InvalidQuery)?;
+                Ok(HandoverSummary {
+                    project_id: row.get(0)?,
+                    work_id: row.get(1)?,
+                    title: row.get(2)?,
+                    author: row.get(3)?,
+                    status,
+                    final_sha256: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
+                    annotation_count: usize::try_from(row.get::<_, i64>(8)?).unwrap_or(0),
+                    pending_count: usize::try_from(row.get::<_, i64>(9)?).unwrap_or(0),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter(|item| {
+                self.safe(
+                    Some(project),
+                    &format!("{}\n{}\n{}", item.work_id, item.title, item.author),
+                )
+                .is_ok()
+            })
+            .take(clamped)
+            .collect())
+    }
+
+    pub(crate) fn create_handover_for_mcp(
+        &self,
+        project: &str,
+        member: &str,
+        work_id: &str,
+        title: String,
+        source_markdown: String,
+        recall_ids: Vec<String>,
+    ) -> Result<HandoverCreateReceipt> {
+        let now = now_sql();
+        let recalls_json = serde_json::to_string(&recall_ids).map_err(|_| Error::Storage)?;
+        let mut db = self.0.database.lock()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(existing) = load_handover(&tx, project, work_id)? {
+            if existing.author == member
+                && existing.title == title
+                && existing.source_markdown == source_markdown
+                && existing.recall_ids == recall_ids
+                && existing.status == HandoverStatus::Draft
+            {
+                verify_doc_safe(self, project, &existing)?;
+                return Ok(HandoverCreateReceipt {
+                    project_id: existing.project_id,
+                    work_id: existing.work_id,
+                    title: existing.title,
+                    author: existing.author,
+                    status: existing.status,
+                    recall_ids: existing.recall_ids,
+                    annotation_count: existing.annotations.len(),
+                    created_at: existing.created_at,
+                    updated_at: existing.updated_at,
+                });
+            }
+            return Err(Error::Conflict);
+        }
+        tx.execute(
+            "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,'draft',?7,?7)",
+            params![
+                project,
+                work_id,
+                title,
+                member,
+                source_markdown,
+                recalls_json,
+                now,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(HandoverCreateReceipt {
+            project_id: project.to_owned(),
+            work_id: work_id.to_owned(),
+            title,
+            author: member.to_owned(),
+            status: HandoverStatus::Draft,
+            recall_ids,
+            annotation_count: 0,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn annotate_handover_for_mcp(
+        &self,
+        project: &str,
+        member: &str,
+        work_id: &str,
+        op: ReviewOp,
+        line_start: usize,
+        line_end: usize,
+        stored_text: Option<String>,
+    ) -> Result<HandoverAnnotateReceipt> {
+        let now = now_sql();
+        let mut db = self.0.database.lock()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = load_handover(&tx, project, work_id)?.ok_or(Error::NotFound)?;
+        verify_doc_safe(self, project, &existing)?;
+        if existing.status == HandoverStatus::Finalized {
+            return Err(Error::Conflict);
+        }
+        if existing.annotations.len() >= MAX_ANNOTATIONS {
+            return Err(Error::Invalid);
+        }
+        let total_lines = existing.source_markdown.lines().count();
+        match op {
+            ReviewOp::Strike | ReviewOp::Comment => {
+                if line_start == 0 || line_end < line_start || line_end > total_lines {
+                    return Err(Error::Invalid);
+                }
+            }
+            ReviewOp::Insert => {
+                if line_start > total_lines || line_end != line_start {
+                    return Err(Error::Invalid);
+                }
+            }
+        }
+        let next_num = existing.annotations.len() + 1;
+        let ann_id = format!("ann-{next_num:04}");
+        let new_ann = HandoverAnnotation {
+            id: ann_id.clone(),
+            op,
+            line_start,
+            line_end,
+            text: stored_text.clone(),
+            author: member.to_owned(),
+            decision: Decision::Pending,
+            created_at: now,
+        };
+        tx.execute(
+            "INSERT INTO handover_annotations(project_id,work_id,ann_id,op,line_start,line_end,text,author,decision,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9)",
+            params![
+                project,
+                work_id,
+                ann_id,
+                op.as_str(),
+                line_start as i64,
+                line_end as i64,
+                stored_text,
+                member,
+                now,
+            ],
+        )?;
+        tx.execute(
+            "UPDATE handover_docs SET status='in_review', updated_at=?1 WHERE project_id=?2 AND work_id=?3",
+            params![now, project, work_id],
+        )?;
+        let pending_count = existing
+            .annotations
+            .iter()
+            .filter(|a| a.decision == Decision::Pending)
+            .count()
+            + 1;
+        let annotation_count = existing.annotations.len() + 1;
+        tx.commit()?;
+        Ok(HandoverAnnotateReceipt {
+            project_id: project.to_owned(),
+            work_id: work_id.to_owned(),
+            status: HandoverStatus::InReview,
+            annotation_id: ann_id,
+            annotation: new_ann,
+            annotation_count,
+            pending_count,
+            updated_at: now,
+        })
     }
 }
 

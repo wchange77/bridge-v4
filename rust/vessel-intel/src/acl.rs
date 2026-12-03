@@ -222,7 +222,7 @@ impl AccessConfig {
     }
 }
 
-fn token_body(value: &str) -> bool {
+pub(crate) fn token_body(value: &str) -> bool {
     (32..=80).contains(&value.len())
         && value
             .bytes()

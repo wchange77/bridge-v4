@@ -5,7 +5,23 @@ import { setupPaneLayout } from './pane-layout.ts';
 import { setupPalette, type Command } from './command-palette.ts';
 import { TerminalPane } from './terminal.ts';
 import { invoke, isTauri, listen, stateNames, type TerminalChunk, type TerminalState } from './native.ts';
-import { phaseName, partnerName, providerName, proofChecks, type Partner, type Provider, type Slot, type Snapshot, type Suite, type TestView, type Worktree } from './desk.ts';
+import {
+  buildMcpClientConfig,
+  matchDiscoveredRepo,
+  phaseName,
+  partnerName,
+  providerName,
+  proofChecks,
+  type DiscoveredRepo,
+  type HostDiscovery,
+  type Partner,
+  type Provider,
+  type Slot,
+  type Snapshot,
+  type Suite,
+  type TestView,
+  type Worktree,
+} from './desk.ts';
 import {
   classifyDiffLine,
   egressPrefillValues,
@@ -14,23 +30,19 @@ import {
   isValidWorkId,
   resolveIntent,
   restoredFocusKey,
-  sources,
   skillMention,
   skillOptions,
-  sourceValue,
   statusLine,
   updateTerminal,
   type DiffLine,
   type DiffWindow,
   type Intent,
   type HandoverSummary,
-  type Source,
 } from './workbench.ts';
 import { readCurrentEgress, setupNetPanel } from './net-panel.ts';
 import { setupAgyPanel, setupCallsPanel, setupDiffAndToolSummary, setupHandoverPanel } from './inc-panels.ts';
 import { canUseNativeDiffModel } from './panel-logic.ts';
 import { setupVessel } from './vessel-panel.ts';
-import './style.css';
 
 const DIFF_PADDING_Y = 8;
 const DIFF_OVERSCAN = 16;
@@ -65,7 +77,7 @@ const diffNavigation = setupDiffNavigation((line) => {
 const native = isTauri();
 const sessions = new Map<number, TerminalState>();
 const pane = new TerminalPane(el('terminal'), report);
-const context: Record<Source, string> = { TXT: '', REF: '', SKILL: '', KB: '' };
+let selectedSkill = '';
 const prompt = el<HTMLTextAreaElement>('prompt');
 const skillMenu = el('skill-menu');
 const skillList = el('skill-options');
@@ -90,13 +102,16 @@ let legacyDiffRaw: string | undefined;
 let legacyDiffSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout>;
 let project = { repo: '', branch: 'main', partner: 'codex' as Partner, suite: 'cargo' as Suite, scopes: [] as string[] };
+let userPickedRepo = false;
+let discovery: HostDiscovery | undefined;
+let discoveryGeneration = 0;
 let snapshot: Snapshot | undefined;
 let rows = '';
 let pendingLocal = 0;
 let pendingVessel = 0;
 let localModelUrl: string | null = null;
 let localModelName: string | null = null;
-let vesselState: { connected: boolean; projects: string[] } = { connected: false, projects: [] };
+let vesselState: { connected: boolean; projects: string[]; hasMemberToken: boolean } = { connected: false, projects: [], hasMemberToken: false };
 let syncToolSummary: () => Promise<void> = async () => {};
 let syncToolSummaryExpanded: (isExpanded: boolean) => void = () => {};
 const results = new Map<number, TestView>();
@@ -149,13 +164,14 @@ function render() {
   button('stop').disabled = (!current || current.state === 'exited') && !remote.some((slot) => slot.id === activeRunner);
   button('stop-all').disabled = live.length === 0 && remote.length === 0 && !snapshot?.slots.some((slot) => slot.id === 'cage' && slot.phase === 'checking');
   button('verify').disabled = active === undefined || current?.state !== 'exited' || verifying.has(active);
+  syncVerifyPrimary();
   el('pending-count').textContent = String(pendingLocal + pendingVessel);
+  el('inbox-section').dataset.hasPending = String(pendingLocal + pendingVessel > 0);
   el('terminal-empty').hidden = active !== undefined || !expanded;
   pane.show(expanded && active !== undefined);
   el('terminal').hidden = !expanded || active === undefined;
   button('toggle-terminal').setAttribute('aria-expanded', String(expanded));
   syncToolSummaryExpanded(expanded);
-  el('task-state').textContent = el('state').textContent === '待机' ? '等待指令' : el('state').textContent;
   el('worktrees').querySelectorAll<HTMLButtonElement>('button[data-row-key^="session:"]').forEach((row) => {
     const id = Number(row.dataset.rowKey?.slice('session:'.length));
     const state = sessions.get(id)?.state;
@@ -185,22 +201,181 @@ function selectTerminal(id: number, pointer = false) {
   }
 }
 
+function repoDisplayName(repoPath: string): string {
+  const clean = repoPath.replace(/[\\/]+$/, '');
+  return clean.split(/[\\/]/).at(-1) || clean || '未选择';
+}
+
+function applyProjectSelection(repo: string, branch: string, suite: Suite, manual: boolean) {
+  const changed = project.repo !== repo || project.branch !== branch || project.suite !== suite;
+  project = {
+    ...project,
+    repo: repo.trim(),
+    branch: branch.trim() || 'main',
+    suite,
+  };
+  if (manual) userPickedRepo = true;
+  renderContext();
+  renderProjectList();
+  if (native && project.repo && (changed || !diffCache)) {
+    void refreshDiff(false).catch(() => {});
+    void syncToolSummary();
+  }
+}
+
 function renderContext() {
-  const count = Object.values(context).filter(Boolean).length;
-  el('context-count').textContent = `${count} 项来源`;
-  app.querySelectorAll<HTMLButtonElement>('.source').forEach((control) => {
-    const source = control.dataset.source as Source;
-    control.querySelector('span')!.textContent = context[source] || sources[source];
-    control.dataset.active = String(Boolean(context[source]));
-    control.title = context[source] || sources[source];
-    app.querySelector<HTMLElement>('[data-wire="' + source + '"]')!.dataset.active = control.dataset.active;
-  });
-  const chip = app.querySelector<HTMLButtonElement>('.skill-chip')!;
-  chip.textContent = context.SKILL || '@skill +';
-  chip.title = context.SKILL ? '编辑 Skill；按 Delete 移除' : '添加 Skill';
-  button('skill-remove').hidden = !context.SKILL;
-  el('task-label').textContent = context.TXT || '当前任务';
-  el('task-label').title = context.TXT;
+  const name = project.repo ? repoDisplayName(project.repo) : '未选择';
+  el('context-project-value').textContent = name;
+  el('context-project').title = project.repo || '点击切换项目或编辑本机设置';
+  el('context-branch').textContent = project.branch || 'main';
+  el('context-suite').textContent = project.suite;
+  const nameEl = el('project-name');
+  nameEl.textContent = project.repo || '选择本机项目后开始工作';
+  nameEl.title = project.repo || '';
+  const chip = button('skill-chip');
+  chip.textContent = selectedSkill || '@skill +';
+  chip.title = selectedSkill ? '编辑 Skill；按 Delete 移除' : '插入 @ 选择 Skill';
+  button('skill-remove').hidden = !selectedSkill;
+}
+
+function renderProjectList() {
+  const list = el('project-list');
+  const repos = discovery?.repos ?? [];
+  const items: HTMLElement[] = [];
+  const usedPaths = new Set<string>();
+
+  for (const projectId of vesselState.projects) {
+    const matched = matchDiscoveredRepo(projectId, undefined, repos);
+    if (matched) usedPaths.add(matched.path);
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'project-item';
+    row.dataset.rowKey = `vessel:${projectId}`;
+    const isSelected = Boolean(matched && project.repo === matched.path);
+    row.setAttribute('aria-pressed', String(isSelected));
+    const title = document.createElement('strong');
+    title.textContent = projectId;
+    const tag = document.createElement('span');
+    tag.className = 'project-tag';
+    tag.textContent = '舰艇';
+    const meta = document.createElement('small');
+    meta.textContent = matched ? `${matched.branch} / ${matched.suite}` : '点击在设置中绑定本地目录';
+    row.append(title, tag, meta);
+    row.title = matched ? matched.path : projectId;
+    row.onclick = () => {
+      if (matched) {
+        applyProjectSelection(matched.path, matched.branch, matched.suite, true);
+      } else {
+        void settings().catch(report);
+      }
+    };
+    items.push(row);
+  }
+
+  for (const repo of repos) {
+    if (usedPaths.has(repo.path)) continue;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'project-item';
+    row.dataset.rowKey = `repo:${repo.path}`;
+    row.setAttribute('aria-pressed', String(project.repo === repo.path));
+    const title = document.createElement('strong');
+    title.textContent = repo.name;
+    const tag = document.createElement('span');
+    tag.className = 'muted';
+    tag.textContent = repo.suite;
+    const meta = document.createElement('small');
+    meta.textContent = repo.branch;
+    row.append(title, tag, meta);
+    row.title = repo.path;
+    row.onclick = () => {
+      applyProjectSelection(repo.path, repo.branch, repo.suite, true);
+    };
+    items.push(row);
+  }
+
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted project-empty';
+    empty.textContent = native ? '未扫描到公开仓库，可在「本机设置」指定目录。' : '浏览器预览模式，无本机仓库。';
+    list.replaceChildren(empty);
+    return;
+  }
+  replaceRows(list, items);
+}
+
+function renderDiscovery() {
+  const orcaStatus = el('orca-status');
+  const orcaHint = el('orca-path-hint');
+  const orcaGuide = el('orca-install-guide');
+  const cageState = el('cage-probe-state');
+  if (!discovery) {
+    orcaStatus.textContent = native ? 'Orca 检测中' : '仅桌面端';
+    orcaStatus.dataset.state = 'idle';
+    orcaHint.textContent = native ? '自动探测' : '离线预览';
+    orcaGuide.hidden = true;
+    cageState.textContent = '可选';
+  } else {
+    orcaStatus.textContent = discovery.orca.installed ? 'Orca 就绪' : '未装 Orca';
+    orcaStatus.dataset.state = discovery.orca.installed ? 'ok' : 'waiting_approval';
+    if (discovery.orca.path) {
+      const cleanPath = discovery.orca.path.replace(/[\\/]+$/, '');
+      const base = repoDisplayName(cleanPath);
+      const parent = cleanPath.slice(0, Math.max(0, cleanPath.length - base.length)).replace(/[\\/]+$/, '');
+      orcaHint.textContent = /^orca(?:\.exe|\.cmd)?$/i.test(base) ? (parent || 'CLI 已就绪') : base;
+    } else {
+      orcaHint.textContent = '需安装';
+    }
+    orcaHint.title = discovery.orca.path ?? discovery.orca.install_url;
+    orcaGuide.hidden = discovery.orca.installed;
+    cageState.textContent = !discovery.cage.installed
+      ? '可选未装'
+      : discovery.cage.lock_present ? '已就绪' : '缺个人锁';
+  }
+  const repoDatalist = document.getElementById('discovered-repos');
+  if (repoDatalist) {
+    repoDatalist.replaceChildren(...(discovery?.repos ?? []).map((repo) => {
+      const option = document.createElement('option');
+      option.value = repo.path;
+      option.label = `${repo.name} (${repo.branch} / ${repo.suite})`;
+      return option;
+    }));
+  }
+  renderProjectList();
+}
+
+function autoMatchProjectFromDiscovery() {
+  const repos = discovery?.repos ?? [];
+  if (!repos.length || userPickedRepo) return;
+  for (const projectId of vesselState.projects) {
+    const matched = matchDiscoveredRepo(projectId, undefined, repos);
+    if (matched) {
+      applyProjectSelection(matched.path, matched.branch, matched.suite, false);
+      return;
+    }
+  }
+  if (!project.repo) {
+    const first = repos[0];
+    applyProjectSelection(first.path, first.branch, first.suite, false);
+  }
+}
+
+async function refreshDiscovery() {
+  if (!native) {
+    renderDiscovery();
+    return;
+  }
+  const ticket = ++discoveryGeneration;
+  try {
+    const extra_roots = project.repo ? [project.repo] : [];
+    const result = await invoke<HostDiscovery>('host_auto_discover', { extra_roots });
+    if (ticket !== discoveryGeneration) return;
+    discovery = result;
+    renderDiscovery();
+    autoMatchProjectFromDiscovery();
+  } catch {
+    if (ticket === discoveryGeneration) renderDiscovery();
+  }
 }
 
 function closeSkills() {
@@ -210,7 +385,7 @@ function closeSkills() {
 }
 
 function removeSkill() {
-  context.SKILL = '';
+  selectedSkill = '';
   cancelSuggestion();
   closeSkills();
   renderContext();
@@ -227,11 +402,10 @@ function selectSkill(index: number) {
 function acceptSkill(value: string) {
   const match = skillMention(prompt.value, prompt.selectionStart, prompt.selectionEnd);
   if (!match) return;
-  context.SKILL = value;
+  selectedSkill = value;
   const gap = prompt.value[match.start - 1] === ' ' && prompt.value[match.end] === ' ' ? 1 : 0;
   prompt.setRangeText('', match.start - gap, match.end, 'end');
   cancelSuggestion();
-  context.TXT = prompt.value.trim();
   closeSkills();
   renderContext();
 }
@@ -266,7 +440,7 @@ function suggestSkills() {
   if (!match) { closeSkills(); return; }
   const catalogProject = selectedCatalogProject();
   void prefetchSkills(catalogProject);
-  skillCandidates = skillOptions(match.query, [context.SKILL, ...(skillHandles.get(catalogProject) ?? [])]);
+  skillCandidates = skillOptions(match.query, [selectedSkill, ...(skillHandles.get(catalogProject) ?? [])]);
   skillList.replaceChildren(...skillCandidates.map((value, index) => {
     const option = document.createElement('li');
     option.id = 'skill-option-' + index;
@@ -358,27 +532,59 @@ async function settings() {
   el<HTMLSelectElement>('partner').value = project.partner;
   el<HTMLSelectElement>('suite').value = project.suite;
   input('scopes').value = project.scopes.join(', ');
+  const mcpEndpoint = el('mcp-endpoint');
+  const mcpCopy = button('mcp-copy-config');
+  const mcpStatus = el('mcp-copy-status');
+  mcpStatus.textContent = '';
+  mcpStatus.dataset.state = '';
+  mcpCopy.disabled = !native;
+  if (native) {
+    mcpEndpoint.textContent = '正在读取回环端点…';
+    void invoke<{ address: string }>('local_control')
+      .then((control) => {
+        if (dialog('preferences').open) mcpEndpoint.textContent = `http://${control.address}/mcp`;
+      })
+      .catch(() => {
+        if (dialog('preferences').open) mcpEndpoint.textContent = '本机回环端点暂不可用';
+      });
+  } else {
+    mcpEndpoint.textContent = '仅桌面端本机回环可用';
+  }
+  mcpCopy.onclick = () => {
+    void (async () => {
+      if (!native) return;
+      try {
+        const control = await invoke<{ address: string; token: string }>('local_control');
+        const payload = buildMcpClientConfig(control.address, control.token);
+        await navigator.clipboard.writeText(payload);
+        mcpStatus.dataset.state = 'ok';
+        mcpStatus.textContent = '已复制 MCP 配置 JSON 到剪贴板（含本机会话凭证，界面不回显）。';
+      } catch {
+        mcpStatus.dataset.state = 'error';
+        mcpStatus.textContent = '无法写入剪贴板，请检查本机剪贴板权限。';
+      }
+    })();
+  };
   if (!(await present('preferences'))) return false;
+  const nextRepo = input('repo').value.trim();
+  const nextBranch = input('branch').value.trim() || 'main';
+  const nextSuite = el<HTMLSelectElement>('suite').value as Suite;
   project = {
-    repo: input('repo').value.trim(), branch: input('branch').value.trim() || 'main',
-    partner: el<HTMLSelectElement>('partner').value as Partner, suite: el<HTMLSelectElement>('suite').value as Suite,
+    repo: nextRepo,
+    branch: nextBranch,
+    partner: el<HTMLSelectElement>('partner').value as Partner,
+    suite: nextSuite,
     scopes: input('scopes').value.split(',').map((scope) => scope.trim()).filter(Boolean),
   };
-  el('project-name').textContent = project.repo ? `${project.repo} · ${project.branch}` : '选择本机项目后开始工作';
-  context.REF = project.repo ? project.branch : '';
+  if (nextRepo) userPickedRepo = true;
   renderContext();
-  if (native && project.repo) void syncToolSummary();
+  renderProjectList();
+  if (native && project.repo) {
+    void refreshDiff(false).catch(() => {});
+    void syncToolSummary();
+    void refreshDiscovery();
+  }
   return Boolean(project.repo);
-}
-
-async function editSource(source: Source) {
-  const field = input('context-value');
-  field.value = context[source];
-  el('context-label').textContent = sources[source];
-  if (!(await present('context-dialog'))) return;
-  context[source] = sourceValue(source, field.value);
-  cancelSuggestion();
-  renderContext();
 }
 
 async function run(intent: Exclude<Intent, 'manual'>) {
@@ -395,7 +601,11 @@ async function run(intent: Exclude<Intent, 'manual'>) {
   if (intent === 'cage' && !cage) return;
   const accepted = await confirm(intents[intent], project.repo, `${project.branch} · 本机工作分支`);
   if (!accepted) return;
-  const draft = [prompt.value.trim(), ...(['REF', 'SKILL', 'KB'] as const).filter((key) => context[key]).map((key) => `${key} ${context[key]}`)].filter(Boolean).join('\n');
+  const draft = [
+    prompt.value.trim(),
+    project.branch ? `REF ${project.branch}` : '',
+    selectedSkill ? `SKILL ${selectedSkill}` : '',
+  ].filter(Boolean).join('\n');
   const common = { repo: project.repo, base: project.branch, prompt: draft, suite: project.suite };
   if (cage) {
     report('正在核验基准提交与固定出口');
@@ -446,7 +656,9 @@ async function fixedConfig(cage: boolean) {
         }
       }
     } catch (error) {
-      if (dialog('cage-config').open) hint.textContent = String(error);
+      if (dialog('cage-config').open) {
+        hint.textContent = forceOverwrite ? String(error) : '未自动读到出口，可点击读取或手动填写';
+      }
     } finally {
       if (forceOverwrite) {
         fillButton.disabled = false;
@@ -541,7 +753,7 @@ async function refreshSnapshot() {
   local.replaceChildren();
   const egressAlerts = snapshot.slots.filter((slot) => slot.phase === 'frozen' && slot.reason);
   for (const slot of egressAlerts) {
-    local.append(goldCard(`${slot.id} · 固定出口 / 会话暂停`, () => {
+    local.append(goldCard(`${slot.id}：固定出口 / 会话暂停`, () => {
       void confirm('确认 Claude 停机状态', slot.id, slot.reason ?? phaseName.frozen);
     }));
   }
@@ -561,9 +773,12 @@ async function refreshSnapshot() {
   pendingLocal = local.childElementCount;
   const slots = snapshot.slots.filter((slot) => ['checking', 'running', 'stopping'].includes(slot.phase));
   const commercial = slots.length > 0 && slots.every((slot) => slot.provider !== 'personal');
-  el('slot-count').textContent = commercial ? `${slots.length} · 商业` : `${slots.length} / 1`;
+  el('slot-count').textContent = commercial ? `${slots.length} 商业` : `${slots.length} / 1`;
   button('quota').hidden = !slots.some((slot) => slot.id === 'cage' && slot.phase === 'running');
   button('recover').hidden = !snapshot.recovery && !egressAlerts.some((slot) => slot.id === 'cage');
+  if (slots.length > 0 || egressAlerts.length > 0 || snapshot.recovery) {
+    el<HTMLDetailsElement>('cage-section').open = true;
+  }
   button('update').hidden = !snapshot.cage?.update;
   if (snapshot.cage?.update) button('update').textContent = `Cage ${snapshot.cage.update} 可更新`;
   if (snapshot.worktrees.length) {
@@ -586,7 +801,7 @@ async function refreshSnapshot() {
   }
   if (snapshot.slots.length) {
     replaceRows(el('prisoners'), snapshot.slots.map((slot) =>
-      agentRow(`slot:${slot.id}`, slot.id === 'cage' ? 'Cage' : slot.id, `${providerName[slot.provider]} · ${phaseName[slot.phase]}`,
+      agentRow(`slot:${slot.id}`, slot.id === 'cage' ? 'Cage' : slot.id, `${providerName[slot.provider]}，${phaseName[slot.phase]}`,
         (slot.terminal !== null && active === slot.terminal) || slot.id === activeRunner,
         slot.phase === 'frozen' ? 'waiting_approval' : slot.phase, true,
         () => { void selectRunner(slot).catch(report); }),
@@ -775,6 +990,34 @@ async function readDiffWindow(source: string, ticket: number, force: boolean) {
   paintLegacyDiff(source, diff);
 }
 
+function syncVerifyPrimary() {
+  const primary = button('verify-and-handback');
+  const id = active;
+  const current = id === undefined ? undefined : sessions.get(id);
+  const loading = id !== undefined && verifying.has(id);
+  const result = id === undefined ? undefined : results.get(id);
+  const checks = proofChecks(result);
+  const localPassed = checks.ancestry && checks.tests && checks.scope;
+  const canHandback = id !== undefined && shareable.has(id) && localPassed && !checks.review && !loading;
+  const canVerify = id !== undefined && current?.state === 'exited' && !loading;
+  if (loading) {
+    primary.disabled = true;
+    primary.textContent = '验收运行中…';
+  } else if (checks.review) {
+    primary.disabled = true;
+    primary.textContent = '已交回通过';
+  } else if (canHandback) {
+    primary.disabled = false;
+    primary.textContent = '登记并交回舰艇';
+  } else if (canVerify) {
+    primary.disabled = false;
+    primary.textContent = vesselState.connected ? '一键验收并交回' : '运行本机验收';
+  } else {
+    primary.disabled = true;
+    primary.textContent = '一键验收并交回';
+  }
+}
+
 function showProof(result?: TestView, loading = false) {
   const checks = proofChecks(result);
   for (const [name, passed] of Object.entries(checks)) {
@@ -786,9 +1029,11 @@ function showProof(result?: TestView, loading = false) {
   el('test-status').textContent = loading ? '运行中' : !result ? '未运行' : result.proof.exit_code === 0 ? '通过' : '未通过';
   el('test-status').dataset.state = loading ? 'running' : !result ? 'idle' : result.proof.exit_code === 0 ? 'passed' : 'failed';
   el('test-output').textContent = result?.output || (result ? `exit ${result.proof.exit_code ?? '—'}` : '等待验收证据');
+  if (result && result.proof.exit_code !== 0) el<HTMLDetailsElement>('verify-details').open = true;
   const ready = active !== undefined && shareable.has(active) && checks.ancestry && checks.tests && checks.scope && !loading;
   button('request-review').disabled = !ready || checks.review;
   button('hand-back').disabled = !ready || checks.review;
+  syncVerifyPrimary();
 }
 
 function switchView(view: 'workbench' | 'terminal') {
@@ -800,16 +1045,23 @@ function switchView(view: 'workbench' | 'terminal') {
   render();
 }
 
-app.querySelectorAll<HTMLButtonElement>('[data-source]').forEach((control) => {
-  const source = control.dataset.source as Source;
-  control.onclick = () => {
-    if (source === 'TXT') { prompt.focus(); return; }
-    void editSource(source).catch(report);
-  };
-});
-const skillChip = app.querySelector<HTMLButtonElement>('.skill-chip')!;
+button('context-project').onclick = () => {
+  const target = el('project-list').querySelector<HTMLButtonElement>('button.project-item[aria-pressed=true], button.project-item');
+  if (target) target.focus();
+  else void settings().catch(report);
+};
+const skillChip = button('skill-chip');
+skillChip.onclick = () => {
+  prompt.focus();
+  const pos = prompt.selectionStart ?? prompt.value.length;
+  if (!skillMention(prompt.value, pos, prompt.selectionEnd ?? pos)) {
+    const needSpace = pos > 0 && !/\s/.test(prompt.value[pos - 1]);
+    prompt.setRangeText(needSpace ? ' @' : '@', pos, prompt.selectionEnd ?? pos, 'end');
+  }
+  suggestSkills();
+};
 skillChip.onkeydown = (event) => {
-  if ((event.key === 'Delete' || event.key === 'Backspace') && context.SKILL) {
+  if ((event.key === 'Delete' || event.key === 'Backspace') && selectedSkill) {
     event.preventDefault();
     removeSkill();
   }
@@ -867,8 +1119,6 @@ button('stop').onclick = () => { void stopAgent(false).catch(report); };
 button('stop-all').onclick = () => { void stopAgent(true).catch(report); };
 prompt.oninput = (event) => {
   cancelSuggestion();
-  context.TXT = prompt.value.trim();
-  renderContext();
   if (!(event instanceof InputEvent && event.isComposing)) suggestSkills();
 };
 prompt.addEventListener('compositionend', suggestSkills);
@@ -884,7 +1134,7 @@ prompt.onkeydown = (event) => {
     event.preventDefault();
     closeSkills();
     el<HTMLFormElement>('compose').requestSubmit();
-  } else if (event.key === 'Backspace' && !prompt.value && context.SKILL) {
+  } else if (event.key === 'Backspace' && !prompt.value && selectedSkill) {
     event.preventDefault();
     if (!event.repeat) removeSkill();
   } else if (!skillMenu.hidden && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -908,9 +1158,10 @@ el<HTMLFormElement>('compose').onsubmit = async (event) => {
   const ticket = ++generation;
   pendingIntent = ticket;
   brain('正在准备建议 · 可直接点快捷动作', true);
-  const action = native && canUseNativeDiffModel(localModelUrl)
+  const validModelUrl = canUseNativeDiffModel(localModelUrl) ? localModelUrl : null;
+  const action = native
     ? await resolveIntent(prompt.value, (text) => invoke('classify_intent', {
-      text, ticket, local_llm_url: localModelUrl, local_llm_model: localModelName,
+      text, ticket, local_llm_url: validModelUrl, local_llm_model: validModelUrl ? localModelName : null,
     }))
     : 'manual';
   if (ticket !== pendingIntent) return;
@@ -984,6 +1235,7 @@ const handoverPanel = setupHandoverPanel({
   report,
   projects: () => vesselState.projects,
   connected: () => vesselState.connected,
+  hasMemberToken: () => vesselState.hasMemberToken,
 });
 
 const callsPanel = setupCallsPanel({
@@ -1023,15 +1275,20 @@ setupPalette(present, (query) => {
     }), tree.id + ' ' + tree.partner);
   }
   const catalogProject = selectedCatalogProject();
-  const handles = [context.SKILL, ...(skillHandles.get(catalogProject) ?? [])];
+  const handles = [selectedSkill, ...(skillHandles.get(catalogProject) ?? [])];
   if (query.startsWith('@')) handles.push(...skillOptions(query.slice(1), handles));
   for (const value of skillOptions('', handles, handles.length)) {
     add(value + ' · 选用 Skill', () => go(() => {
-      context.SKILL = value;
+      selectedSkill = value;
       cancelSuggestion();
       renderContext();
       prompt.focus();
     }));
+  }
+  for (const repo of discovery?.repos ?? []) {
+    add('项目 · ' + repo.name, () => go(() => {
+      applyProjectSelection(repo.path, repo.branch, repo.suite, true);
+    }), repo.branch + ' ' + repo.suite + ' ' + repo.path);
   }
   for (const [id, list] of handoverCommands) {
     if (!vesselState.connected || !vesselState.projects.includes(id)) continue;
@@ -1085,20 +1342,49 @@ if (native) {
       void invoke('cage_quota').then(refreshSnapshot).catch(report);
     }
   };
-  button('verify').onclick = async () => {
-    const id = active;
-    if (id === undefined || !(await confirm('运行锁定验收测试', '当前工作树', '本机执行已选项目的验收入口'))) return;
+  async function runLocalVerify(id: number): Promise<TestView | undefined> {
+    if (!(await confirm('运行锁定验收测试', '当前工作树', '本机执行已选项目的验收入口'))) return undefined;
     verifying.add(id);
     results.delete(id);
     shareable.delete(id);
     showProof(undefined, true);
     render();
-    try { results.set(id, await invoke<TestView>('verify_work', { id })); } catch (error) { report(error); }
-    finally {
+    let outcome: TestView | undefined;
+    try {
+      outcome = await invoke<TestView>('verify_work', { id });
+      results.set(id, outcome);
+    } catch (error) {
+      report(error);
+    } finally {
       verifying.delete(id);
       if (active === id) showProof(results.get(id));
       render();
     }
+    if (outcome) await vesselCatalog?.evidence().catch(() => {});
+    return outcome;
+  }
+
+  button('verify').onclick = () => {
+    const id = active;
+    if (id !== undefined) void runLocalVerify(id);
+  };
+  button('verify-and-handback').onclick = () => {
+    void (async () => {
+      const id = active;
+      if (id === undefined) return;
+      const checks = proofChecks(results.get(id));
+      const localPassed = checks.ancestry && checks.tests && checks.scope;
+      if (localPassed && shareable.has(id) && !checks.review) {
+        await vesselCatalog?.submitProof(false);
+        return;
+      }
+      const outcome = await runLocalVerify(id);
+      if (!outcome || active !== id) return;
+      const updated = proofChecks(results.get(id));
+      if (updated.ancestry && updated.tests && updated.scope && shareable.has(id) && !updated.review) {
+        await vesselCatalog?.submitProof(false);
+      }
+    })().catch(report);
   };
   let dirtyTimer: ReturnType<typeof setTimeout> | undefined;
   let dirtyPending = false;
@@ -1162,21 +1448,24 @@ if (native) {
     scheduleSync(true);
   });
   void refreshSnapshot().catch(report);
+  void refreshDiscovery();
   setInterval(() => {
     if (!document.hidden) syncNow();
   }, 15000);
   vesselCatalog = setupVessel({
     present, confirm, report, project: () => project, active: () => active,
+    discoveredRepos: (): readonly DiscoveredRepo[] => discovery?.repos ?? [],
     onModelChange: (url, model = null) => {
       if (url !== localModelUrl || model !== localModelName) cancelSuggestion();
       localModelUrl = url;
       localModelName = model ?? null;
       diffAndSummary.setModelUrl(url, localModelName);
-      brain(url ? (localModelName ? `${localModelName} · 局域网建议` : '局域网小模型 · 建议就绪') : '离线规则 · 手动选用动作');
+      brain(url ? (localModelName ? `${localModelName} · 局域网建议` : '局域网小模型 · 建议就绪') : '离线规则，手动选用动作');
     },
     onInbox: (count) => { pendingVessel = count; render(); },
     onVesselState: (next) => {
-      if (vesselState.connected !== next.connected || vesselState.projects.join() !== next.projects.join()) {
+      const changed = vesselState.connected !== next.connected || vesselState.projects.join() !== next.projects.join();
+      if (changed) {
         skillCatalogRevision += 1;
         skillHandles.clear();
         handoverCommands.clear();
@@ -1184,6 +1473,9 @@ if (native) {
       vesselState = next;
       handoverPanel.syncVesselState(next.connected, next.projects);
       callsPanel.syncVesselState();
+      renderProjectList();
+      if (changed && next.connected) void refreshDiscovery();
+      syncVerifyPrimary();
     },
     cageConfig: async () => {
       const config = await fixedConfig(true);
@@ -1205,7 +1497,8 @@ if (native) {
   });
 } else {
   button('pair').onclick = () => { void pair(); };
-  for (const id of ['vessel-control', 'cage-install', 'clean-control', 'clean-history', 'health-control', 'clean-settings-link', 'handover-open']) button(id).disabled = true;
+  for (const id of ['vessel-control', 'cage-install', 'clean-control', 'clean-history', 'health-control', 'clean-settings-link', 'clean-history-link', 'handover-open', 'mcp-copy-config']) button(id).disabled = true;
+  renderDiscovery();
 }
 renderContext();
 render();

@@ -230,6 +230,73 @@ pub(crate) fn confirmed_header(caller: &Identity, headers: &HeaderMap) -> bool {
             .is_some_and(|v| v == "1")
 }
 
+fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(Error::Forbidden);
+    }
+    first.to_str().map(Some).map_err(|_| Error::Forbidden)
+}
+
+/// Human confirmation for `Verdict::Confirm` (HTTP 409):
+/// - `Identity::Member` confirms with `X-Bridge-Confirm: 1`.
+/// - `Identity::Link` (`bvl_`) CANNOT self-confirm with `X-Bridge-Confirm: 1` alone;
+///   it must also present a valid, active, same-member `bm_` token in `X-Bridge-Confirm-Token`.
+pub(crate) fn confirmed_by_human(
+    app: &App,
+    caller: &Identity,
+    headers: &HeaderMap,
+) -> Result<bool> {
+    let confirm = single_header(headers, "x-bridge-confirm")?;
+    let confirm_token = single_header(headers, "x-bridge-confirm-token")?;
+    if confirm != Some("1") {
+        if confirm_token.is_some() {
+            return Err(Error::Forbidden);
+        }
+        return Ok(false);
+    }
+    match caller {
+        Identity::Member(_) => {
+            if confirm_token.is_some() {
+                return Err(Error::Forbidden);
+            }
+            Ok(true)
+        }
+        Identity::Link(caller_member) => {
+            let Some(raw) = confirm_token else {
+                return Ok(false);
+            };
+            let Some(body) = raw.strip_prefix("bm_") else {
+                return Err(Error::Forbidden);
+            };
+            if !crate::acl::token_body(body) {
+                return Err(Error::Forbidden);
+            }
+            let mut auth_headers = HeaderMap::new();
+            let header_val = format!("Bearer {raw}")
+                .parse()
+                .map_err(|_| Error::Forbidden)?;
+            auth_headers.insert("authorization", header_val);
+            match app.identity(&auth_headers) {
+                Ok(Identity::Member(confirm_member)) if confirm_member == *caller_member => {
+                    Ok(true)
+                }
+                Err(Error::Unavailable) => Err(Error::Unavailable),
+                Ok(_) | Err(_) => Err(Error::Forbidden),
+            }
+        }
+        Identity::RadarFeeder => {
+            if confirm_token.is_some() {
+                return Err(Error::Forbidden);
+            }
+            Ok(false)
+        }
+    }
+}
+
 pub(crate) fn work_id_from_headers(
     app: &App,
     project: Option<&str>,
@@ -242,10 +309,10 @@ pub(crate) fn work_id_from_headers(
     if text.is_empty() {
         return Ok(None);
     }
+    app.safe(project, text)?;
     if !slug(text) {
         return Err(Error::Invalid);
     }
-    app.safe(project, text)?;
     Ok(Some(text.to_owned()))
 }
 
@@ -268,7 +335,13 @@ fn is_read_enumeration(surface: Surface, action: &str) -> bool {
             "resources/read"
             | "resources/read:skills"
             | "resources/read:radar"
-            | "resources/read:handover"),
+            | "resources/read:handover"
+            | "tools/call:list_projects"
+            | "tools/call:list_help_cards"
+            | "tools/call:get_help_card"
+            | "tools/call:list_handovers"
+            | "tools/call:get_handover"
+            | "tools/call:list_audit_calls"),
         Surface::Handover => matches!(action, "handover_list" | "handover_get"),
         _ => false,
     }
@@ -850,6 +923,9 @@ fn safe_audit_text(app: &App, project: Option<&str>, raw: &str, max_len: usize) 
 }
 
 fn safe_project_label(app: &App, project: &str) -> String {
+    if project == "_global" {
+        return "_global".to_owned();
+    }
     if slug(project)
         && app.0.access.project(project).is_some()
         && app.safe(Some(project), project).is_ok()
@@ -927,7 +1003,7 @@ impl App {
         detail: &str,
     ) -> Result<AuditEvent> {
         let safe_proj = safe_project_label(self, project);
-        let scope = if safe_proj == project {
+        let scope = if safe_proj == project && !safe_proj.starts_with('_') {
             Some(project)
         } else {
             None
@@ -979,6 +1055,81 @@ impl App {
             decision.verdict,
             &detail,
         )
+    }
+
+    pub(crate) fn list_audit_events(
+        &self,
+        project: &str,
+        work_id: Option<&str>,
+        verdict: Option<Verdict>,
+        limit: usize,
+    ) -> Result<Vec<AuditEvent>> {
+        let clamped = limit.clamp(1, 50);
+        let fetch = (clamped * 2).min(100) as i64;
+        let db = self.0.database.lock()?;
+        let rows = match (work_id, verdict) {
+            (Some(work), Some(v)) => {
+                let mut stmt = db.prepare(
+                    "SELECT id,ts,work_id,project_id,actor,surface,action,target,risk_flags,verdict,detail
+                     FROM call_audit WHERE project_id=?1 AND work_id=?2 AND verdict=?3 ORDER BY id DESC LIMIT ?4",
+                )?;
+                let out = stmt
+                    .query_map(params![project, work, v.as_str(), fetch], read_audit_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                out
+            }
+            (Some(work), None) => {
+                let mut stmt = db.prepare(
+                    "SELECT id,ts,work_id,project_id,actor,surface,action,target,risk_flags,verdict,detail
+                     FROM call_audit WHERE project_id=?1 AND work_id=?2 ORDER BY id DESC LIMIT ?3",
+                )?;
+                let out = stmt
+                    .query_map(params![project, work, fetch], read_audit_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                out
+            }
+            (None, Some(v)) => {
+                let mut stmt = db.prepare(
+                    "SELECT id,ts,work_id,project_id,actor,surface,action,target,risk_flags,verdict,detail
+                     FROM call_audit WHERE project_id=?1 AND verdict=?2 ORDER BY id DESC LIMIT ?3",
+                )?;
+                let out = stmt
+                    .query_map(params![project, v.as_str(), fetch], read_audit_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                out
+            }
+            (None, None) => {
+                let mut stmt = db.prepare(
+                    "SELECT id,ts,work_id,project_id,actor,surface,action,target,risk_flags,verdict,detail
+                     FROM call_audit WHERE project_id=?1 ORDER BY id DESC LIMIT ?2",
+                )?;
+                let out = stmt
+                    .query_map(params![project, fetch], read_audit_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                out
+            }
+        };
+        let mut calls: Vec<AuditEvent> = rows
+            .into_iter()
+            .filter(|row| {
+                self.safe(
+                    Some(project),
+                    &format!("{}\n{}\n{}\n{}", row.actor, row.action, row.target, row.detail),
+                )
+                .is_ok()
+                    && row
+                        .work_id
+                        .as_deref()
+                        .is_none_or(|w| self.safe(Some(project), w).is_ok())
+                    && row
+                        .risk_flags
+                        .iter()
+                        .all(|f| self.safe(Some(project), f).is_ok())
+            })
+            .take(clamped)
+            .collect();
+        calls.reverse();
+        Ok(calls)
     }
 }
 
@@ -1135,6 +1286,7 @@ async fn post_call(
         }
         app.safe(Some(&project), flag)?;
     }
+    let confirmed = confirmed_by_human(&app, &caller, &headers)?;
     let now = now_sql();
     let mut db = app.0.database.lock()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1159,7 +1311,7 @@ async fn post_call(
             is_write_or_egress: true,
             is_read: false,
             is_authorized_project: true,
-            confirmed: confirmed_header(&caller, &headers),
+            confirmed,
         },
     )?;
     if decision.verdict == Verdict::Block {
@@ -1436,12 +1588,74 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_by_human_enforces_same_member_bm_token_for_link_callers() {
+        let alice_bm = concat!("bm_", "guard_fixture_alice_member_0123456789ab");
+        let alice_bvl = concat!("bvl_", "guard_fixture_alice_link_0123456789abcd");
+        let bob_bm = concat!("bm_", "guard_fixture_bob_member_0123456789abcd");
+        let expired_bm = concat!("bm_", "guard_fixture_alice_expired_0123456789a");
+        let cfg: crate::AccessConfig = serde_json::from_value(json!({
+            "projects": { "alpha": { "public_engineering": true } },
+            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" } },
+            "tokens": [
+                { "kind": "member", "member": "alice", "sha256": crate::digest(alice_bm) },
+                { "kind": "link", "member": "alice", "sha256": crate::digest(alice_bvl) },
+                { "kind": "member", "member": "bob", "sha256": crate::digest(bob_bm) },
+                { "kind": "member", "member": "alice", "sha256": crate::digest(expired_bm), "expires_at": 1 }
+            ]
+        }))
+        .unwrap();
+        let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default()).unwrap();
+        let alice_link = Identity::Link("alice".into());
+        let alice_member = Identity::Member("alice".into());
+
+        // Member with X-Bridge-Confirm: 1 succeeds without confirm token.
+        let mut h = HeaderMap::new();
+        h.insert("x-bridge-confirm", "1".parse().unwrap());
+        assert_eq!(confirmed_by_human(&app, &alice_member, &h), Ok(true));
+        // Link with X-Bridge-Confirm: 1 alone cannot self-confirm (returns Ok(false) -> stays 409).
+        assert_eq!(confirmed_by_human(&app, &alice_link, &h), Ok(false));
+
+        // Link + X-Bridge-Confirm: 1 + valid same-member bm_ succeeds.
+        h.insert("x-bridge-confirm-token", alice_bm.parse().unwrap());
+        assert_eq!(confirmed_by_human(&app, &alice_link, &h), Ok(true));
+        // Member with stray confirm token is rejected.
+        assert_eq!(confirmed_by_human(&app, &alice_member, &h), Err(Error::Forbidden));
+
+        // Confirm token without X-Bridge-Confirm: 1 is rejected.
+        let mut no_flag = HeaderMap::new();
+        no_flag.insert("x-bridge-confirm-token", alice_bm.parse().unwrap());
+        assert_eq!(confirmed_by_human(&app, &alice_link, &no_flag), Err(Error::Forbidden));
+
+        // Wrong member, bvl_ spoof, Bearer prefix, expired, unknown, or duplicate headers -> 403.
+        for bad in [
+            bob_bm.to_owned(),
+            alice_bvl.to_owned(),
+            format!("Bearer {alice_bm}"),
+            expired_bm.to_owned(),
+            concat!("bm_", "guard_fixture_unknown_token_0123456789a").to_owned(),
+            "bm_too_short".to_owned(),
+        ] {
+            let mut bad_h = HeaderMap::new();
+            bad_h.insert("x-bridge-confirm", "1".parse().unwrap());
+            bad_h.insert("x-bridge-confirm-token", bad.parse().unwrap());
+            assert_eq!(confirmed_by_human(&app, &alice_link, &bad_h), Err(Error::Forbidden), "{bad}");
+        }
+
+        let mut dup = HeaderMap::new();
+        dup.append("x-bridge-confirm", "1".parse().unwrap());
+        dup.append("x-bridge-confirm", "1".parse().unwrap());
+        assert_eq!(confirmed_by_human(&app, &alice_member, &dup), Err(Error::Forbidden));
+
+        let mut dup_tok = HeaderMap::new();
+        dup_tok.insert("x-bridge-confirm", "1".parse().unwrap());
+        dup_tok.append("x-bridge-confirm-token", alice_bm.parse().unwrap());
+        dup_tok.append("x-bridge-confirm-token", alice_bm.parse().unwrap());
+        assert_eq!(confirmed_by_human(&app, &alice_link, &dup_tok), Err(Error::Forbidden));
+    }
+
+    #[test]
     fn open_existing_db_rejects_symlinks_sidecars_and_survives_concurrent_reopen() {
-        let base = if Path::new("/nonexistent-bridge-tmp").is_dir() {
-            std::env::temp_dir()
-        } else {
-            std::env::temp_dir()
-        };
+        let base = std::env::temp_dir();
         let dir = base.join(format!("vessel-guard-r2-{}-{}", std::process::id(), now_sql()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("vessel.db");

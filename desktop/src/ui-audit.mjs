@@ -34,15 +34,13 @@ function layoutAudit() {
     const ground = lightness(getComputedStyle(divider.parentElement).backgroundColor);
     if ((Math.max(edge,ground)+.05)/(Math.min(edge,ground)+.05) < 3) bad.push('divider edge contrast');
   }
-  const sources = [...document.querySelectorAll('.source')];
-  const wires = [...document.querySelectorAll('.wires i')];
-  if (sources[0]?.offsetWidth) {
-    for (const [i,node] of sources.entries()) {
-      const a = node.getBoundingClientRect(), b = wires[i].getBoundingClientRect();
-      if (!near(a.y+a.height/2,b.y+b.height/2) || !near(a.right,b.left)) bad.push('disconnected wire');
+  const ctxBar = document.querySelector('#context-bar');
+  if (ctxBar?.offsetWidth) {
+    const bar = ctxBar.getBoundingClientRect();
+    if (bar.right > width + 1 || ctxBar.scrollWidth > ctxBar.clientWidth + 1) bad.push('context bar overflow');
+    for (const sel of ['#context-project', '#context-branch', '#context-suite', '#skill-chip']) {
+      if (!document.querySelector(sel)) bad.push('missing context node: ' + sel);
     }
-    const a = rect('.wires'), b = rect('.task-node'), network = rect('.network');
-    if (!near(a.y+a.height/2,b.y+b.height/2) || a.right > b.left + 1 || b.right > network.right) bad.push('task connector clipped');
   }
   return { checked:buttons.length, bad };
 }

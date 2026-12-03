@@ -468,7 +468,15 @@ fn join_info_authenticates_devices_and_sessions_and_scopes_projects() {
     registry["projects"]["example-second"] = json!({"repo":"example-repo"});
     registry["projects"]["example-private"] =
         json!({"repo":"example-private", "public_engineering":false});
+    registry["projects"]["example-private-flag"] =
+        json!({"repo":"example-private-flag", "private":true});
+    registry["projects"]["example-private-vis"] =
+        json!({"repo":"example-private-vis", "visibility":"private"});
     registry["projects"]["example-restricted"] = json!({"repo":"git-priv"});
+    for member in ["fixture-reader", "fixture-editor"] {
+        registry["grants"][member]["example-private-flag"] = json!("ro");
+        registry["grants"][member]["example-private-vis"] = json!("ro");
+    }
     fs::write(&path, registry.to_string()).unwrap();
     let device = fixture
         .bridge()
@@ -534,4 +542,319 @@ fn join_info_authenticates_devices_and_sessions_and_scopes_projects() {
         vessel.request("GET", path, &device, "").2["projects"],
         json!([])
     );
+
+    // Non-public projects (public_engineering:false / private:true / visibility:private)
+    // must be rejected on both /mcp and /v1/projects/{id}/* even for owner or granted members.
+    let (code, _, mcp_list) = vessel.request(
+        "POST",
+        "/mcp",
+        &owner,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list", "params": {}}).to_string(),
+    );
+    assert_eq!(code, 200);
+    let listed = mcp_list.to_string();
+    assert!(listed.contains("example-first"));
+    for hidden in ["example-private", "example-private-flag", "example-private-vis"] {
+        assert!(!listed.contains(hidden), "{hidden} must not appear in /mcp resources/list");
+        assert_eq!(
+            vessel
+                .request("GET", &format!("/v1/projects/{hidden}/threads"), &owner, "")
+                .0,
+            403,
+            "/v1 threads must reject {hidden}"
+        );
+        assert_eq!(
+            vessel
+                .request("GET", &format!("/v1/projects/{hidden}/help"), &editor, "")
+                .0,
+            403,
+            "/v1 help must reject {hidden}"
+        );
+        assert_eq!(
+            vessel
+                .request(
+                    "POST",
+                    "/mcp",
+                    &owner,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "resources/read",
+                        "params": {"uri": format!("vessel://kb/{hidden}")}
+                    })
+                    .to_string(),
+                )
+                .0,
+            403,
+            "/mcp resources/read must reject {hidden}"
+        );
+        assert_eq!(
+            vessel
+                .request(
+                    "POST",
+                    "/mcp",
+                    &owner,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {"name": "search_kb", "arguments": {"project_id": hidden, "query": "doc"}}
+                    })
+                    .to_string(),
+                )
+                .0,
+            403,
+            "/mcp search_kb must reject {hidden}"
+        );
+    }
+}
+
+#[test]
+fn embedded_help_bvl_routes_confirm_409_via_same_member_confirm_token() {
+    let fixture = Fixture::new();
+    json_output(
+        fixture
+            .init()
+            .args(["--project", "example-first"])
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture join info password")
+            .output()
+            .unwrap(),
+    );
+    let path = fixture.path("state/members/members.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    registry["members"]["fixture-worker"] = registry["members"]["fixture-owner"].clone();
+    registry["members"]["fixture-worker"]["role"] = json!("member");
+    registry["members"]["fixture-worker"]["name"] = json!("fixture-worker");
+    registry["grants"]["fixture-worker"] = json!({"example-first": "rw"});
+    fs::write(&path, registry.to_string()).unwrap();
+
+    let worker_bvl = {
+        let out = fixture
+            .bridge()
+            .args(["members", "--state"])
+            .arg(fixture.path("state"))
+            .args(["link-token", "fixture-worker", "worker-device"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+
+    let vessel = Vessel::start(&fixture);
+    let owner_session = vessel.session("fixture-owner");
+    let mint_bm = |member: &str, label: &str| -> String {
+        let (code, _, resp) = vessel.request(
+            "POST",
+            "/api/members/token",
+            &owner_session,
+            &json!({"member": member, "label": label}).to_string(),
+        );
+        assert_eq!(code, 200, "{resp}");
+        resp["token"].as_str().unwrap().to_owned()
+    };
+    let owner_bm = mint_bm("fixture-owner", "owner-cli");
+    let worker_bm = mint_bm("fixture-worker", "worker-cli");
+    let owner_hdr = format!("Authorization: Bearer {owner_bm}\r\n");
+    let worker_bvl_hdr = format!("Authorization: Bearer {worker_bvl}\r\n");
+
+    let (code, _, _) = vessel.request(
+        "POST",
+        "/v1/projects/example-first/threads",
+        &owner_hdr,
+        &json!({"title": "Help Flow", "request_id": "req-1"}).to_string(),
+    );
+    assert_eq!(code, 201);
+    let work_id = "wk-20261203-1015-a1b2";
+    let (code, _, _) = vessel.request(
+        "POST",
+        "/v1/projects/example-first/threads/1/help",
+        &owner_hdr,
+        &json!({
+            "work_id": work_id,
+            "repo": "example-first",
+            "branch": "fix/embedded",
+            "goal": "Check help confirm",
+            "prompt": "Verify dual header",
+            "criteria": ["test"],
+            "to_member": "fixture-worker"
+        })
+        .to_string(),
+    );
+    assert_eq!(code, 201);
+
+    // 5 MCP KB reads by worker via bvl_ trigger bulk_read_then_egress (409 Confirm).
+    for i in 0..5 {
+        let (code, _, _) = vessel.request(
+            "POST",
+            "/mcp",
+            &worker_bvl_hdr,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": i + 1,
+                "method": "tools/call",
+                "params": {"name": "search_kb", "arguments": {"project_id": "example-first", "query": "test", "work_id": work_id}}
+            })
+            .to_string(),
+        );
+        assert_eq!(code, 200);
+    }
+
+    let accept_path = format!("/v1/projects/example-first/help/{work_id}/accept");
+    // bm_ directly on bvl_-exclusive accept route -> 403 by token_domain middleware.
+    assert_eq!(
+        vessel
+            .request(
+                "POST",
+                &accept_path,
+                &format!("Authorization: Bearer {worker_bm}\r\nX-Bridge-Confirm: 1\r\n"),
+                "{}",
+            )
+            .0,
+        403
+    );
+    // bvl_ + X-Bridge-Confirm: 1 without confirm token -> 409 needs_confirm.
+    let (code, _, body) = vessel.request(
+        "POST",
+        &accept_path,
+        &format!("{worker_bvl_hdr}X-Bridge-Confirm: 1\r\n"),
+        "{}",
+    );
+    assert_eq!(code, 409);
+    assert_eq!(body["needs_confirm"], true);
+    // bvl_ + wrong member bm_ OR bvl_ spoof -> 403.
+    assert_eq!(
+        vessel
+            .request(
+                "POST",
+                &accept_path,
+                &format!("{worker_bvl_hdr}X-Bridge-Confirm: 1\r\nX-Bridge-Confirm-Token: {owner_bm}\r\n"),
+                "{}",
+            )
+            .0,
+        403
+    );
+    assert_eq!(
+        vessel
+            .request(
+                "POST",
+                &accept_path,
+                &format!("{worker_bvl_hdr}X-Bridge-Confirm: 1\r\nX-Bridge-Confirm-Token: {worker_bvl}\r\n"),
+                "{}",
+            )
+            .0,
+        403
+    );
+    // bvl_ + X-Bridge-Confirm: 1 + worker's valid bm_ -> 200 accepted.
+    let (code, _, card) = vessel.request(
+        "POST",
+        &accept_path,
+        &format!("{worker_bvl_hdr}X-Bridge-Confirm: 1\r\nX-Bridge-Confirm-Token: {worker_bm}\r\n"),
+        "{}",
+    );
+    assert_eq!(code, 200);
+    assert_eq!(card["status"], "accepted");
+
+    // Same dual-header confirm unlocks launch.
+    let launch_path = format!("/v1/projects/example-first/help/{work_id}/launch");
+    assert_eq!(
+        vessel
+            .request(
+                "POST",
+                &launch_path,
+                &format!("{worker_bvl_hdr}X-Bridge-Confirm: 1\r\n"),
+                &json!({"launch_key": "emb-k1"}).to_string(),
+            )
+            .0,
+        409
+    );
+    assert_eq!(
+        vessel
+            .request(
+                "POST",
+                &launch_path,
+                &format!("{worker_bvl_hdr}X-Bridge-Confirm: 1\r\nX-Bridge-Confirm-Token: {worker_bm}\r\n"),
+                &json!({"launch_key": "emb-k1"}).to_string(),
+            )
+            .0,
+        200
+    );
+}
+
+#[test]
+fn init_vessel_allows_lan_and_tailscale_http_and_rejects_public_or_link_local_http() {
+    for (bind, expected_url) in [
+        ("10.0.0.10:8791", "http://10.0.0.10:8791"),
+        ("100.64.0.10:8791", "http://100.64.0.10:8791"),
+    ] {
+        let f = Fixture::new();
+        let join = json_output(
+            f.init()
+                .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture lan tailscale pass")
+                .args(["--bind", bind, "--project", "example-project"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(join["vessel_url"], expected_url);
+        assert_eq!(join["intel_url"], expected_url);
+    }
+
+    // Public bind WITHOUT --vessel-url https://... must fail and emit no JSON.
+    {
+        let f = Fixture::new();
+        let out = f
+            .init()
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture public bind pass")
+            .args(["--bind", "198.51.100.10:8791"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(!f.path("state/config.json").exists());
+    }
+
+    // Public bind WITH explicit --vessel-url https://... succeeds and enables secure cookies.
+    {
+        let f = Fixture::new();
+        let join = json_output(
+            f.init()
+                .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture public https pass")
+                .args([
+                    "--bind",
+                    "198.51.100.10:8791",
+                    "--vessel-url",
+                    "https://vessel.example",
+                ])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(join["vessel_url"], "https://vessel.example");
+        let cfg: Value =
+            serde_json::from_slice(&fs::read(f.path("state/config.json")).unwrap()).unwrap();
+        assert_eq!(cfg["members_cookie_secure"], true);
+    }
+
+    // Reject public HTTP, bare/domain HTTP, and link-local/ULA bind or HTTPS URLs.
+    for args in [
+        vec!["--bind", "169.254.169.254:8791", "--vessel-url", "https://vessel.example"],
+        vec!["--bind", "[fe80::1]:8791", "--vessel-url", "https://vessel.example"],
+        vec!["--bind", "[fc00::1]:8791", "--vessel-url", "https://vessel.example"],
+        vec!["--bind", "198.51.100.10:8791", "--vessel-url", "http://10.0.0.10:8791"],
+        vec!["--vessel-url", "http://198.51.100.10:8791"],
+        vec!["--vessel-url", "http://vessel.lan:8791"],
+        vec!["--vessel-url", "http://localhost:8791"],
+        vec!["--vessel-url", "http://169.254.169.254:8791"],
+        vec!["--vessel-url", "https://169.254.169.254"],
+        vec!["--vessel-url", "https://[fe80::1]"],
+        vec!["--vessel-url", "https://[fc00::1]"],
+    ] {
+        let f = Fixture::new();
+        let out = f
+            .init()
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture bad origin pass")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "expected failure for {args:?}");
+        assert!(out.stdout.is_empty(), "expected empty stdout for {args:?}");
+    }
 }

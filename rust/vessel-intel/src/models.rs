@@ -38,10 +38,28 @@ pub struct LocalLlm {
     model: String,
 }
 
+fn forbidden_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_unspecified() || v4.is_link_local() || v4.is_broadcast() || v4.is_multicast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return forbidden_ip(std::net::IpAddr::V4(v4));
+            }
+            let head = v6.segments()[0];
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || (head & 0xffc0) == 0xfe80
+                || (head & 0xfe00) == 0xfc00
+        }
+    }
+}
+
 impl LocalLlm {
     pub fn new(endpoint: &str, model: &str) -> Result<Self> {
         if model.is_empty()
-            || model.len() > 256
+            || model.len() > 128
             || model
                 .chars()
                 .any(|ch| ch.is_whitespace() || ch.is_control())
@@ -49,6 +67,15 @@ impl LocalLlm {
             return Err(Error::Invalid);
         }
         let mut url = parse_http_url(endpoint)?;
+        match url.host() {
+            Some(Host::Ipv4(ip)) if forbidden_ip(std::net::IpAddr::V4(ip)) => {
+                return Err(Error::Invalid);
+            }
+            Some(Host::Ipv6(ip)) if forbidden_ip(std::net::IpAddr::V6(ip)) => {
+                return Err(Error::Invalid);
+            }
+            _ => {}
+        }
         if url.scheme() == "http" {
             match url.host() {
                 Some(Host::Ipv4(ip))
@@ -319,10 +346,33 @@ mod tests {
                 "{endpoint}"
             );
         }
-        for model in ["", " ", "model\nname", &"x".repeat(257)] {
+        for model in ["", " ", "model\nname", &"x".repeat(129)] {
             assert!(LocalLlm::new("https://model.example/reply", model).is_err());
         }
+        assert!(LocalLlm::new("https://model.example/reply", &"x".repeat(128)).is_ok());
+        for forbidden_https in [
+            "https://0.0.0.0/reply",
+            "https://169.254.169.254/latest/meta-data",
+            "https://169.254.0.1/reply",
+            "https://255.255.255.255/reply",
+            "https://224.0.0.1/reply",
+            "https://[::]/reply",
+            "https://[fe80::1]/reply",
+            "https://[febf::1]/reply",
+            "https://[fc00::1]/reply",
+            "https://[fd12:3456::1]/reply",
+            "https://[ff02::1]/reply",
+            "https://[::ffff:169.254.169.254]/reply",
+            "https://[::ffff:0.0.0.0]/reply",
+        ] {
+            assert!(
+                LocalLlm::new(forbidden_https, "example/model").is_err(),
+                "{forbidden_https}"
+            );
+        }
         assert!(LocalLlm::new("https://192.0.2.1:8443/reply", "example/model:v2").is_ok());
+        assert!(LocalLlm::new("https://10.0.0.10:8443/reply", "example/model:v2").is_ok());
+        assert!(LocalLlm::new("https://[::1]:8443/reply", "example/model:v2").is_ok());
         assert!(LocalLlm::new("https://model.example/reply?version=2", "example/model").is_ok());
     }
 

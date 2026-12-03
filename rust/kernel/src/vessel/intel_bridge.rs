@@ -96,6 +96,16 @@ fn token_domain_allowed(method: &Method, uri_path: &str, supplied: &str) -> bool
     }
 }
 
+fn confirm_token_domain_allowed(headers: &HeaderMap, supplied: &str) -> bool {
+    let mut confirm_tokens = headers.get_all("x-bridge-confirm-token").iter();
+    let Some(first) = confirm_tokens.next() else {
+        return true;
+    };
+    confirm_tokens.next().is_none()
+        && supplied == "bvl"
+        && first.to_str().ok().is_some_and(|t| t.starts_with("bm_"))
+}
+
 async fn token_domain(request: Request, next: Next) -> std::result::Result<Response, Error> {
     let supplied = match bearer(request.headers()) {
         Some(token) => token.split_once('_').map_or("", |(prefix, _)| prefix),
@@ -103,7 +113,11 @@ async fn token_domain(request: Request, next: Next) -> std::result::Result<Respo
         None if request.headers().contains_key("cookie") => "bm",
         None => return Err(Error::Auth),
     };
-    if !token_domain_allowed(request.method(), request.uri().path(), supplied) { return Err(Error::Forbidden); }
+    if !token_domain_allowed(request.method(), request.uri().path(), supplied)
+        || !confirm_token_domain_allowed(request.headers(), supplied)
+    {
+        return Err(Error::Forbidden);
+    }
     Ok(next.run(request).await)
 }
 
@@ -317,5 +331,25 @@ mod tests {
             assert_eq!(token_domain_allowed(&method, uri, "bvl"), bvl_ok, "bvl {method} {uri}");
             assert_eq!(token_domain_allowed(&method, uri, "brf"), brf_ok, "brf {method} {uri}");
         }
+    }
+
+    #[test]
+    fn token_domain_restricts_confirm_token_header_to_bvl_requests_with_bm_prefix() {
+        let headers_with = |tokens: &[&str]| {
+            let mut h = HeaderMap::new();
+            for tok in tokens {
+                h.append("x-bridge-confirm-token", tok.parse().unwrap());
+            }
+            h
+        };
+        let bvl = concat!("bvl_", "domain_fixture_0123456789abcdef01234567");
+        let bm = concat!("bm_", "domain_fixture_0123456789abcdef012345678");
+        assert!(confirm_token_domain_allowed(&headers_with(&[]), "bm"));
+        assert!(confirm_token_domain_allowed(&headers_with(&[]), "bvl"));
+        assert!(confirm_token_domain_allowed(&headers_with(&[bm]), "bvl"));
+        assert!(!confirm_token_domain_allowed(&headers_with(&[bvl]), "bvl"));
+        assert!(!confirm_token_domain_allowed(&headers_with(&[bm, bm]), "bvl"));
+        assert!(!confirm_token_domain_allowed(&headers_with(&[bm]), "bm"));
+        assert!(!confirm_token_domain_allowed(&headers_with(&[bm]), "brf"));
     }
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderBotReply, safePublicUrl, publicReceipt, topicMatches, createChatDrafts } from '../../static/views/pod_chat.js';
-import { missingAttachment } from '../../static/views/pod_shell.js';
+import { describeTaskPow, missingAttachment, usableOrigin } from '../../static/views/pod_shell.js';
 import { classifyDiffLine, recallTextParts, skillMention, skillOptions, auditSurfaceLabel } from './workbench.ts';
 import { createDiffIndex, displayDiffLine, indexDiffLine } from './diff-index.ts';
 import { exportCalls, handoverPreview, ReviewDraft } from './panel-logic.ts';
@@ -29,6 +29,9 @@ const outOfScope = [
   'https://docs.example.com/?access%5Ftoken=FIXTURE_ONLY', 'https://docs.example.com/#target?token=FIXTURE_ONLY',
   'https://docs.example.com/?options%5Bsecret%5D=FIXTURE_ONLY', 'https://192.168.254.71/',
   'https://[::1]/', 'https://example.lan/', 'https://device.tailnet.ts.net/', 'https://docs.example.com/\u202e',
+  ['https://', 'example.lan../'].join(''), ['https://', 'docs.corp/'].join(''),
+  ['https://', 'docs.corp.../'].join(''), ['https://', 'app.intranet/'].join(''),
+  ['https://', 'host.localdomain/'].join(''),
 ];
 const markers = [
   '<script type="text/plain">fixture</script>', '<svg data-marker="onload">text</svg>',
@@ -138,4 +141,68 @@ test('Pod classifiers treat missing optional metadata as unknown, not privileged
   assert(!missingAttachment({ id:13,name:'unrelated current file' }));
   for (const item of [{ kind:'missing' },{ status:'missing' },{ available:false }]) assert(missingAttachment(item));
   assert.equal(publicReceipt({text:unsafeFixture}).text,'验收通过');
+});
+
+test('pod_shell PoW readiness requires ready===true && 4/4 checks and flags expired records', () => {
+  const allTrue = { commit: true, test: true, diff_scope: true, blind_reviews: true };
+  const ready = describeTaskPow({ pow: { ready: true, checks: allTrue } });
+  assert.equal(ready.ready, true);
+  assert.equal(ready.expired, false);
+  assert.equal(ready.lamps.filter((l) => l.className === 'vs-pass').length, 4);
+
+  for (const stale of [
+    { pow: { ready: false, checks: allTrue } },
+    { pow: { checks: allTrue } },
+  ]) {
+    const expired = describeTaskPow(stale);
+    assert.equal(expired.ready, false);
+    assert.equal(expired.expired, true);
+    assert.equal(expired.summary, '四项记录已过期 · 待复验');
+    assert.equal(expired.lamps.filter((l) => l.className === 'vs-pass').length, 0);
+  }
+
+  const partial = describeTaskPow({ pow: { ready: true, checks: { commit: true, test: true, diff_scope: false, blind_reviews: false } } });
+  assert.equal(partial.ready, false);
+  assert.equal(partial.expired, false);
+  assert.equal(partial.summary, '2 / 4 项已通过');
+  assert.equal(partial.lamps.filter((l) => l.className === 'vs-pass').length, 0);
+});
+
+test('pod_shell usableOrigin matches Option A LAN/Tailscale/loopback HTTP and safe HTTPS rules', () => {
+  const ip = (...octets: number[]) => octets.join('.');
+  const v6 = (...groups: string[]) => '[' + groups.join(':') + ']';
+  const origin = (scheme: string, host: string) => scheme + '://' + host;
+  for (const ok of [
+    origin('https', 'vessel.example.test'),
+    origin('http', ip(127, 0, 0, 1) + ':8791'),
+    origin('http', v6('', '', '1') + ':8791'),
+    origin('http', ip(10, 20, 30, 40) + ':8791'),
+    origin('http', ip(172, 16, 0, 1) + ':8791'),
+    origin('http', ip(192, 168, 1, 5) + ':8791'),
+    origin('http', ip(100, 64, 0, 1) + ':8791'),
+    origin('http', ip(100, 127, 255, 254) + ':8791'),
+  ]) assert.equal(usableOrigin(ok), true, ok);
+  for (const bad of [
+    origin('http', 'vessel.example.test'),
+    origin('http', 'localhost:8791'),
+    origin('http', 'box.lan:8791'),
+    origin('http', 'box.local:8791'),
+    origin('http', ip(127, 0, 0, 2) + ':8791'),
+    origin('http', ip(8, 8, 8, 8) + ':8791'),
+    origin('http', v6('', '', 'ffff', ip(10, 0, 0, 1)) + ':8791'),
+    origin('https', 'vessel.example.test:0'),
+    origin('http', ip(10, 0, 0, 1) + ':0'),
+    origin('https', ip(169, 254, 169, 254)),
+    origin('https', v6('fe80', '', '1')),
+    origin('https', v6('fc00', '', '1')),
+    origin('https', v6('fd00', '', '1')),
+    origin('https', ip(0, 0, 0, 0)),
+    origin('https', v6('', '', '')),
+    origin('https', ip(224, 0, 0, 1)),
+    origin('https', ip(255, 255, 255, 255)),
+    origin('https', v6('ff02', '', '1')),
+    origin('https', v6('', '', 'ffff', ip(169, 254, 169, 254))),
+    origin('https', v6('', '', 'ffff', ip(0, 0, 0, 0))),
+    origin('https', 'vessel.example.test/pod'),
+  ]) assert.equal(usableOrigin(bad), false, bad);
 });

@@ -15,7 +15,8 @@ use crate::{
     process::capture,
     vessel_client::{
         self as wire, CallAuditReport, CardState, Catalog, HandoverAnnotation, HandoverCreate,
-        HandoverDecision, Help, HelpCard, HelpProof, LinkCursor, PodEvidence, VesselClient,
+        HandoverDecision, Help, HelpCard, HelpProof, LinkCursor, LinkError, PodEvidence,
+        VesselClient,
     },
 };
 use parking_lot::Mutex;
@@ -24,19 +25,29 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::{
+    sync::watch,
+    task::{JoinHandle, JoinSet},
+};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Connect {
     pub endpoint: String,
+    #[serde(default)]
     pub intel_endpoint: Option<String>,
     pub token: String,
+    #[serde(default)]
     pub member_token: Option<String>,
+    #[serde(default)]
     pub clean_signing_key: Option<String>,
+    #[serde(default)]
     pub projects: Vec<Project>,
     #[serde(default)]
     pub local_llm_url: Option<String>,
@@ -44,12 +55,13 @@ pub struct Connect {
     pub local_llm_model: Option<String>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub project_id: String,
     pub repo: String,
-    pub path: PathBuf,
+    #[serde(default)]
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -75,14 +87,27 @@ pub struct JoinProject {
     pub repo: String,
 }
 
+fn trim_optional(value: Option<String>) -> Option<String> {
+    value.and_then(|raw| {
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
+}
+
 pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
     if raw.len() > 65_536 {
         return Err("入舰配置包太大".into());
     }
-    let bundle: JoinBundle = serde_json::from_str(raw).map_err(|_| "入舰配置包字段无效或未知")?;
+    let mut bundle: JoinBundle =
+        serde_json::from_str(raw).map_err(|_| "入舰配置包字段无效或未知")?;
     if bundle.schema != "bridge-vessel-join-v1" {
         return Err("不支持的入舰配置包版本".into());
     }
+    bundle.vessel_url = bundle.vessel_url.trim().to_owned();
+    bundle.intel_url = trim_optional(bundle.intel_url);
+    bundle.local_llm_url = trim_optional(bundle.local_llm_url);
+    bundle.local_llm_model = trim_optional(bundle.local_llm_model);
+    bundle.clean_signing_key = trim_optional(bundle.clean_signing_key);
     if let Some(key) = &bundle.clean_signing_key
         && (key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {
@@ -105,9 +130,11 @@ pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
         return Err("最多登记 16 个公开项目".into());
     }
     let mut ids = BTreeSet::new();
-    for project in &bundle.projects {
+    for project in &mut bundle.projects {
+        project.project_id = project.project_id.trim().to_owned();
+        project.repo = project.repo.trim().to_owned();
         wire::project_id(&project.project_id)?;
-        if !wire::repo_id(&project.repo) || !ids.insert(&project.project_id) {
+        if !wire::repo_id(&project.repo) || !ids.insert(project.project_id.clone()) {
             return Err("舰艇项目授权无效或重复".into());
         }
     }
@@ -131,7 +158,13 @@ pub struct HelpLaunch {
 pub struct View {
     connected: bool,
     configured: bool,
+    endpoint: Option<String>,
     projects: Vec<String>,
+    revoked_projects: Vec<String>,
+    auth_expired: bool,
+    has_member_token: bool,
+    lan_http_direct: bool,
+    notice: Option<String>,
     help: Vec<Help>,
     cleanup: Vec<Offer>,
     pub local_llm_url: Option<String>,
@@ -141,6 +174,8 @@ pub struct View {
 #[derive(Default)]
 struct Inbox {
     online: BTreeSet<String>,
+    revoked_projects: BTreeSet<String>,
+    auth_expired: bool,
     help: BTreeMap<(String, String), Help>,
     cleanup: BTreeMap<String, CleanCard>,
 }
@@ -162,6 +197,7 @@ pub struct HealthView {
 }
 
 struct Session {
+    endpoint: String,
     client: VesselClient,
     member: String,
     launch_binding: String,
@@ -169,13 +205,15 @@ struct Session {
     clean_ops: tokio::sync::Mutex<()>,
     health: Mutex<HealthStatus>,
     health_request: tokio::sync::Mutex<()>,
-    projects: BTreeMap<String, (String, PathBuf)>,
+    projects: BTreeMap<String, (String, Option<PathBuf>)>,
     inbox: Mutex<Inbox>,
+    auth_expired_tx: watch::Sender<bool>,
 }
 
 #[derive(Default)]
 pub struct Vessel {
     runtime: Mutex<Option<(Arc<Session>, JoinHandle<()>)>>,
+    generation: AtomicU64,
     accepting: tokio::sync::Mutex<()>,
     launched: Mutex<BTreeMap<String, LocalApproval>>,
     config_dir: Option<PathBuf>,
@@ -183,6 +221,94 @@ pub struct Vessel {
 }
 
 const VESSEL_CONFIG: &str = "vessel-config.json";
+const VESSEL_SESSION: &str = "vessel-session.json";
+
+fn read_regular_nofollow(path: &Path, limit: u64, require_private: bool) -> Option<String> {
+    use std::io::Read;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    #[cfg(unix)]
+    if require_private {
+        use std::os::unix::fs::MetadataExt;
+        let uid = unsafe { libc::geteuid() };
+        if meta.uid() != uid || meta.mode() & 0o7777 != 0o600 {
+            return None;
+        }
+    }
+    let _ = require_private;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > limit {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn user_bridge_config_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|dir| PathBuf::from(dir).join("Bridge"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|home| PathBuf::from(home).join(".config").join("bridge"))
+    }
+}
+
+pub fn discover_local_join_bundle() -> Option<JoinBundle> {
+    let mut candidates = Vec::new();
+    if let Some(explicit) = std::env::var_os("BRIDGE_VESSEL_JOIN_FILE").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(explicit));
+    }
+    if let Some(dir) = user_bridge_config_dir() {
+        candidates.push(dir.join("join-bundle.json"));
+    }
+    if let Some(state) = std::env::var_os("BRIDGE_VESSEL_STATE").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(state).join("join-bundle.json"));
+    }
+    for path in candidates {
+        if let Some(raw) = read_regular_nofollow(&path, 65_536, false)
+            && let Ok(bundle) = parse_join_bundle(&raw)
+        {
+            return Some(bundle);
+        }
+    }
+    None
+}
+
+fn discover_local_device_token() -> Option<String> {
+    let mut candidates = Vec::new();
+    if let Some(explicit) = std::env::var_os("BRIDGE_VESSEL_TOKEN_FILE").filter(|v| !v.is_empty())
+    {
+        candidates.push(PathBuf::from(explicit));
+    }
+    if let Some(dir) = user_bridge_config_dir() {
+        candidates.push(dir.join("vessel-token"));
+    }
+    for path in candidates {
+        if let Some(raw) = read_regular_nofollow(&path, 512, true) {
+            let token = raw.trim();
+            if token.starts_with("bvl_") && (36..=84).contains(&token.len()) {
+                return Some(token.to_owned());
+            }
+        }
+    }
+    None
+}
 
 #[derive(Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -220,13 +346,20 @@ impl Vessel {
         &self,
         input: Connect,
         cleaner: Arc<Cleaner>,
-        notify: impl Fn() + Send + Sync + 'static,
+        notify: impl Fn(bool) + Send + Sync + 'static,
     ) -> Result<(), String> {
         let _serial = self.accepting.lock().await;
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if input.projects.len() > 16 {
             return Err("最多登记 16 个公开项目".into());
         }
-        let mut model = match input.local_llm_url.as_deref() {
+        let local_llm_url = trim_optional(input.local_llm_url);
+        let local_llm_model = trim_optional(input.local_llm_model);
+        let mut intel_endpoint = trim_optional(input.intel_endpoint);
+        let clean_signing_key = trim_optional(input.clean_signing_key);
+        let member_token = trim_optional(input.member_token);
+        let device_token = input.token.trim().to_owned();
+        let mut model = match local_llm_url.as_deref() {
             Some(raw) => {
                 let parsed = brain::parse_model_url(raw)?;
                 if !wire::portable_bundle_url(raw, &parsed) {
@@ -236,66 +369,82 @@ impl Vessel {
             }
             None => None,
         };
-        let mut model_name = input
-            .local_llm_model
+        let mut model_name = local_llm_model
             .as_deref()
             .map(brain::parse_model_name)
             .transpose()?;
-        let endpoint = wire::origin(&input.endpoint)?.to_string();
-        let client = VesselClient::with_intel(
-            &input.endpoint,
-            input.intel_endpoint.as_deref(),
-            input.token,
-            input.member_token,
+        let endpoint = wire::origin(input.endpoint.trim())?.to_string();
+        let mut client = VesselClient::with_intel(
+            input.endpoint.trim(),
+            intel_endpoint.as_deref(),
+            device_token.clone(),
+            member_token.clone(),
         )?;
         let who = client.whoami().await?;
-        let mut projects = BTreeMap::new();
+        let mut projects: BTreeMap<String, (String, Option<PathBuf>)> = BTreeMap::new();
         for project in input.projects {
-            wire::project_id(&project.project_id)?;
-            if !wire::repo_id(&project.repo) || projects.contains_key(&project.project_id) {
+            let project_id = project.project_id.trim().to_owned();
+            let repo = project.repo.trim().to_owned();
+            wire::project_id(&project_id)?;
+            if !wire::repo_id(&repo) || projects.contains_key(&project_id) {
                 return Err("舰艇项目授权无效或重复".into());
             }
-            let root = git::project_root(&project.path).await?;
-            projects.insert(project.project_id, (project.repo, root));
+            let root = match project
+                .path
+                .filter(|p| !p.as_os_str().to_string_lossy().trim().is_empty())
+            {
+                Some(path) => Some(git::project_root(&path).await?),
+                None => None,
+            };
+            projects.insert(project_id, (repo, root));
         }
-        let member = who.member.clone();
-        let launch_binding = client.help_binding(&who);
-        let clean = CleanLink::new(client.clone(), who, input.clean_signing_key.as_deref())?;
-        if model.is_none() {
-            let config = self.config.lock();
-            if config.endpoint.as_deref() == Some(endpoint.as_str()) {
-                model = config
-                    .local_llm_url
-                    .as_deref()
-                    .and_then(|url| brain::parse_model_url(url).ok());
-                if model_name.is_none() {
-                    model_name = config
-                        .local_llm_model
-                        .as_deref()
-                        .and_then(|name| brain::parse_model_name(name).ok());
-                }
-            }
-        }
-        if model.is_none()
+        let need_model = model.is_none()
             && self
                 .config_dir
                 .as_deref()
                 .and_then(desktop_model_url)
-                .is_none()
-        {
-            if let Ok((advertised_url, advertised_name)) = client.advertised_model().await {
-                model = advertised_url;
-                if model_name.is_none() {
-                    model_name = advertised_name;
+                .is_none();
+        if need_model || projects.is_empty() {
+            if let Ok(advertised) = client.advertised_join().await {
+                if need_model {
+                    model = advertised.local_llm_url;
+                    if model_name.is_none() {
+                        model_name = advertised.local_llm_model;
+                    }
+                }
+                if intel_endpoint.is_none()
+                    && let Some(intel) = advertised.intel_url
+                    && let Ok(rebuilt) = VesselClient::with_intel(
+                        &endpoint,
+                        Some(&intel),
+                        device_token.clone(),
+                        member_token.clone(),
+                    )
+                {
+                    intel_endpoint = Some(intel);
+                    client = rebuilt;
+                }
+                if projects.is_empty() {
+                    for (project_id, repo) in advertised.projects {
+                        projects.insert(project_id, (repo, None));
+                    }
                 }
             }
         }
-        self.save_config(VesselConfig {
-            endpoint: Some(endpoint),
-            local_llm_url: model.map(|url| url.to_string()),
-            local_llm_model: model_name,
-        })?;
+        let saved_projects: Vec<Project> = projects
+            .iter()
+            .map(|(project_id, (repo, path))| Project {
+                project_id: project_id.clone(),
+                repo: repo.clone(),
+                path: path.clone(),
+            })
+            .collect();
+        let member = who.member.clone();
+        let launch_binding = client.help_binding(&who);
+        let clean = CleanLink::new(client.clone(), who, clean_signing_key.as_deref())?;
+        let (auth_expired_tx, _) = watch::channel(false);
         let session = Arc::new(Session {
+            endpoint: endpoint.clone(),
             member,
             launch_binding,
             clean,
@@ -305,14 +454,107 @@ impl Vessel {
             health: Default::default(),
             health_request: Default::default(),
             inbox: Mutex::default(),
+            auth_expired_tx,
         });
         let worker = session.clone();
         let mut runtime = self.runtime.lock();
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return Err("舰艇连接已断开".into());
+        }
+        let model_url_str = model.map(|url| url.to_string());
+        self.save_config(VesselConfig {
+            endpoint: Some(endpoint.clone()),
+            local_llm_url: model_url_str.clone(),
+            local_llm_model: model_name.clone(),
+        })?;
+        self.save_session(&Connect {
+            endpoint,
+            intel_endpoint,
+            token: device_token,
+            member_token,
+            clean_signing_key,
+            projects: saved_projects,
+            local_llm_url: model_url_str,
+            local_llm_model: model_name,
+        })?;
         if let Some((_, previous)) = runtime.take() {
             previous.abort();
         }
         let task = tokio::spawn(async move { worker.run(cleaner, Arc::new(notify)).await });
         *runtime = Some((session, task));
+        Ok(())
+    }
+
+    pub fn load_auto_connect_request(&self) -> Option<Connect> {
+        if let Some(dir) = &self.config_dir
+            && let Some(raw) = read_regular_nofollow(&dir.join(VESSEL_SESSION), 65_536, true)
+            && let Ok(saved) = serde_json::from_str::<Connect>(&raw)
+        {
+            return Some(saved);
+        }
+        let bundle = discover_local_join_bundle()?;
+        let token = discover_local_device_token()?;
+        Some(Connect {
+            endpoint: bundle.vessel_url,
+            intel_endpoint: bundle.intel_url,
+            token,
+            member_token: None,
+            clean_signing_key: bundle.clean_signing_key,
+            projects: bundle
+                .projects
+                .into_iter()
+                .map(|p| Project {
+                    project_id: p.project_id,
+                    repo: p.repo,
+                    path: None,
+                })
+                .collect(),
+            local_llm_url: bundle.local_llm_url,
+            local_llm_model: bundle.local_llm_model,
+        })
+    }
+
+    pub async fn auto_connect(
+        &self,
+        cleaner: Arc<Cleaner>,
+        notify: impl Fn(bool) + Send + Sync + 'static,
+    ) -> bool {
+        if self.session().is_ok() {
+            return false;
+        }
+        let Some(request) = self.load_auto_connect_request() else {
+            return false;
+        };
+        let notify = Arc::new(notify);
+        let on_event = notify.clone();
+        if self
+            .connect(request, cleaner, move |gold| on_event(gold))
+            .await
+            .is_ok()
+        {
+            notify(false);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn save_session(&self, session: &Connect) -> Result<(), String> {
+        let Some(dir) = &self.config_dir else {
+            return Ok(());
+        };
+        let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| "舰艇会话无法创建")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            temp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|_| "舰艇会话权限设置失败")?;
+        }
+        serde_json::to_writer(&mut temp, session).map_err(|_| "舰艇会话无法编码")?;
+        temp.as_file().sync_all().map_err(|_| "舰艇会话无法写入")?;
+        temp.persist(dir.join(VESSEL_SESSION))
+            .map_err(|_| "舰艇会话无法保存")?;
         Ok(())
     }
 
@@ -332,11 +574,32 @@ impl Vessel {
         Ok(())
     }
 
-    pub fn disconnect(&self) {
-        if let Some((_, task)) = self.runtime.lock().take() {
+    fn stop_runtime(&self) {
+        let mut runtime = self.runtime.lock();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Some((_, task)) = runtime.take() {
             task.abort();
         }
+    }
+
+    pub fn disconnect(&self) {
+        self.stop_runtime();
         let _ = self.save_config(VesselConfig::default());
+        if let Some(dir) = &self.config_dir {
+            let _ = std::fs::remove_file(dir.join(VESSEL_SESSION));
+        }
+    }
+
+    pub fn project_paths(&self) -> Vec<PathBuf> {
+        let Ok(session) = self.session() else {
+            return Vec::new();
+        };
+        session
+            .projects
+            .values()
+            .filter_map(|(_, path)| path.clone())
+            .filter(|path| path.is_absolute() && !crate::discover::has_private_segment(path))
+            .collect()
     }
 
     pub fn view(&self) -> View {
@@ -351,10 +614,38 @@ impl Vessel {
         };
         let approved = self.launched.lock();
         let inbox = session.inbox.lock();
+        let auth_expired = inbox.auth_expired;
+        let revoked_projects: Vec<String> = inbox.revoked_projects.iter().cloned().collect();
+        let projects: Vec<String> = if auth_expired {
+            vec![]
+        } else {
+            session
+                .projects
+                .keys()
+                .filter(|id| !inbox.revoked_projects.contains(*id))
+                .cloned()
+                .collect()
+        };
+        let notice = if auth_expired {
+            Some("设备令牌已失效或撤销，已停止轮询，请重新签发 bvl_ 令牌后重连舰艇。".into())
+        } else if !revoked_projects.is_empty() {
+            Some(format!(
+                "项目授权已变更，已停止后台轮询：{}。",
+                revoked_projects.join("、")
+            ))
+        } else {
+            None
+        };
         View {
-            connected: session.projects.is_empty() || !inbox.online.is_empty(),
+            connected: !auth_expired && (session.projects.is_empty() || !inbox.online.is_empty()),
             configured: true,
-            projects: session.projects.keys().cloned().collect(),
+            endpoint: Some(session.endpoint.clone()),
+            projects,
+            revoked_projects,
+            auth_expired,
+            has_member_token: session.client.has_member_token(),
+            lan_http_direct: session.client.is_lan_http(),
+            notice,
             help: inbox
                 .help
                 .values()
@@ -395,14 +686,27 @@ impl Vessel {
         runner: HelpRunner,
         suite: Suite,
     ) -> Result<HelpLaunch, String> {
+        self.accept_confirmed(desk, help, runner, suite, false).await
+    }
+
+    pub async fn accept_confirmed(
+        &self,
+        desk: &Desk,
+        help: &Help,
+        runner: HelpRunner,
+        suite: Suite,
+        confirm_guard: bool,
+    ) -> Result<HelpLaunch, String> {
         let _serial = self
             .accepting
             .try_lock()
             .map_err(|_| "另一张金卡正在接单")?;
         let session = self.session()?;
         session.check_offer(help)?;
-        let repo =
-            git::project_root(session.authorized_project(help).ok_or("该项目未授权")?).await?;
+        let repo_path = session
+            .authorized_project(help)
+            .ok_or("请先在「舰艇已连接」设置中为该项目填写本机 Git 仓库目录后再接单")?;
+        let repo = git::project_root(repo_path).await?;
         if self.launched.lock().contains_key(&help.work_id) {
             return Err("该工作编号已有本机任务".into());
         }
@@ -436,11 +740,14 @@ impl Vessel {
         session.check_offer(help)?;
         let mut claim =
             launch::LaunchRecord::open(&desk.help_launch_dir(), help, &session.launch_binding)?;
-        session.client.accept(help).await?;
+        session.client.accept_confirmed(help, confirm_guard).await?;
         if !self.still(&session) {
             return Err("舰艇连接已撤回，工作树未启动".into());
         }
-        session.client.launch(help, claim.key()).await?;
+        session
+            .client
+            .launch_confirmed(help, claim.key(), confirm_guard)
+            .await?;
         if !self.still(&session) {
             return Err("舰艇连接已撤回，工作树未启动".into());
         }
@@ -592,6 +899,16 @@ impl Vessel {
     }
 
     pub async fn send_proof(&self, desk: &Desk, id: u32, prepare: bool) -> Result<(), String> {
+        self.send_proof_confirmed(desk, id, prepare, false).await
+    }
+
+    pub async fn send_proof_confirmed(
+        &self,
+        desk: &Desk,
+        id: u32,
+        prepare: bool,
+        confirm_guard: bool,
+    ) -> Result<(), String> {
         let session = self.session()?;
         let (path, mut view) = desk.evidence(id).ok_or("没有本机验收证据")?;
         let help = self
@@ -636,7 +953,7 @@ impl Vessel {
         }
         session
             .client
-            .submit_pow(
+            .submit_pow_confirmed(
                 &help,
                 &HelpProof {
                     base_sha: proof.base,
@@ -646,6 +963,7 @@ impl Vessel {
                     review: "pass".into(), // The server verifies independent evidence before posting the receipt.
                     summary: "本机预设测试通过".into(),
                 },
+                confirm_guard,
             )
             .await?;
         if let Some(saved) = self.launched.lock().get_mut(&help.work_id) {
@@ -660,8 +978,22 @@ impl Vessel {
         project: &str,
         query: &str,
     ) -> Result<Value, String> {
+        self.read_catalog_confirmed(kind, project, query, false)
+            .await
+    }
+
+    pub async fn read_catalog_confirmed(
+        &self,
+        kind: Catalog,
+        project: &str,
+        query: &str,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         let session = self.authorized_session(project)?;
-        session.client.catalog(kind, project, query).await
+        session
+            .client
+            .catalog_confirmed(kind, project, query, confirm_guard)
+            .await
     }
 
     pub async fn recall(
@@ -671,8 +1003,23 @@ impl Vessel {
         offset: usize,
         limit: usize,
     ) -> Result<Value, String> {
+        self.recall_confirmed(project, id, offset, limit, false)
+            .await
+    }
+
+    pub async fn recall_confirmed(
+        &self,
+        project: &str,
+        id: &str,
+        offset: usize,
+        limit: usize,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         let session = self.authorized_session(project)?;
-        session.client.recall(project, id, offset, limit).await
+        session
+            .client
+            .recall_confirmed(project, id, offset, limit, confirm_guard)
+            .await
     }
 
     pub async fn handover_list(&self, project: &str) -> Result<Value, String> {
@@ -690,8 +1037,21 @@ impl Vessel {
         project: &str,
         request: &HandoverCreate,
     ) -> Result<Value, String> {
+        self.handover_create_confirmed(project, request, false)
+            .await
+    }
+
+    pub async fn handover_create_confirmed(
+        &self,
+        project: &str,
+        request: &HandoverCreate,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         let session = self.authorized_session(project)?;
-        session.client.handover_create(project, request).await
+        session
+            .client
+            .handover_create_confirmed(project, request, confirm_guard)
+            .await
     }
 
     pub async fn handover_annotate(
@@ -700,10 +1060,21 @@ impl Vessel {
         work_id: &str,
         annotation: &HandoverAnnotation,
     ) -> Result<Value, String> {
+        self.handover_annotate_confirmed(project, work_id, annotation, false)
+            .await
+    }
+
+    pub async fn handover_annotate_confirmed(
+        &self,
+        project: &str,
+        work_id: &str,
+        annotation: &HandoverAnnotation,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         let session = self.authorized_session(project)?;
         session
             .client
-            .handover_annotate(project, work_id, annotation)
+            .handover_annotate_confirmed(project, work_id, annotation, confirm_guard)
             .await
     }
 
@@ -713,16 +1084,40 @@ impl Vessel {
         work_id: &str,
         decisions: &[HandoverDecision],
     ) -> Result<Value, String> {
+        self.handover_decide_confirmed(project, work_id, decisions, false)
+            .await
+    }
+
+    pub async fn handover_decide_confirmed(
+        &self,
+        project: &str,
+        work_id: &str,
+        decisions: &[HandoverDecision],
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         let session = self.authorized_session(project)?;
         session
             .client
-            .handover_decide(project, work_id, decisions)
+            .handover_decide_confirmed(project, work_id, decisions, confirm_guard)
             .await
     }
 
     pub async fn handover_finalize(&self, project: &str, work_id: &str) -> Result<Value, String> {
+        self.handover_finalize_confirmed(project, work_id, false)
+            .await
+    }
+
+    pub async fn handover_finalize_confirmed(
+        &self,
+        project: &str,
+        work_id: &str,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         let session = self.authorized_session(project)?;
-        session.client.handover_finalize(project, work_id).await
+        session
+            .client
+            .handover_finalize_confirmed(project, work_id, confirm_guard)
+            .await
     }
 
     pub async fn calls_timeline(
@@ -749,6 +1144,14 @@ impl Vessel {
         if !session.projects.contains_key(project) {
             return Err("该项目未登记在本机舰艇授权中".into());
         }
+        let inbox = session.inbox.lock();
+        if inbox.auth_expired {
+            return Err("设备令牌已失效或撤销，请重新签发令牌后重连舰艇".into());
+        }
+        if inbox.revoked_projects.contains(project) {
+            return Err("该项目授权已变更，请更新入舰配置".into());
+        }
+        drop(inbox);
         Ok(session)
     }
 
@@ -801,7 +1204,7 @@ impl Vessel {
 
 impl Drop for Vessel {
     fn drop(&mut self) {
-        self.disconnect();
+        self.stop_runtime();
     }
 }
 
@@ -811,13 +1214,23 @@ impl Session {
             && help.branch == format!("handback/{}/{}", help.to_member, help.work_id)
     }
 
+    fn has_authorized_project(&self, help: &Help) -> bool {
+        self.projects
+            .get(&help.project_id)
+            .is_some_and(|(repo, _)| {
+                help.repo == *repo && help.to_member == self.member && help.validate()
+            })
+    }
+
     fn authorized_project(&self, help: &Help) -> Option<&PathBuf> {
         let (repo, path) = self.projects.get(&help.project_id)?;
-        (help.repo == *repo && help.to_member == self.member && help.validate()).then_some(path)
+        (help.repo == *repo && help.to_member == self.member && help.validate())
+            .then_some(path.as_ref())
+            .flatten()
     }
 
     fn check_offer(&self, expected: &Help) -> Result<(), String> {
-        if self.authorized_project(expected).is_some()
+        if self.has_authorized_project(expected)
             && self
                 .inbox
                 .lock()
@@ -840,7 +1253,7 @@ impl Session {
             .filter(|card| card.status != CardState::Returned)
         {
             let help = card.help;
-            if help.project_id != project || self.authorized_project(&help).is_none() {
+            if help.project_id != project || !self.has_authorized_project(&help) {
                 continue;
             }
             let key = (help.project_id.clone(), help.work_id.clone());
@@ -853,7 +1266,28 @@ impl Session {
         changed
     }
 
-    async fn run(self: Arc<Self>, cleaner: Arc<Cleaner>, notify: Arc<dyn Fn() + Send + Sync>) {
+    fn mark_project_revoked(&self, project: &str) {
+        self.save_cards(project, vec![]);
+        let mut inbox = self.inbox.lock();
+        inbox.online.remove(project);
+        inbox.revoked_projects.insert(project.to_owned());
+    }
+
+    fn mark_auth_expired(&self) {
+        let _ = self.auth_expired_tx.send(true);
+        let mut inbox = self.inbox.lock();
+        inbox.online.clear();
+        inbox.help.clear();
+        inbox.cleanup.clear();
+        inbox.auth_expired = true;
+    }
+
+    async fn run(
+        self: Arc<Self>,
+        cleaner: Arc<Cleaner>,
+        notify: Arc<dyn Fn(bool) + Send + Sync>,
+    ) {
+        let mut stop = self.auth_expired_tx.subscribe();
         let mut workers = JoinSet::new();
         for project in self.projects.keys() {
             let project = project.to_owned();
@@ -865,53 +1299,128 @@ impl Session {
         workers.spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
+                if *reporter.auth_expired_tx.borrow() {
+                    return;
+                }
                 let _ = reporter.report_health(false).await;
             }
         });
         loop {
-            if let Ok(_guard) = self.clean_ops.try_lock() {
-                let _ = self.clean.flush(&cleaner).await;
-                let cards = self.clean.cards(&cleaner).await.unwrap_or_default();
-                self.inbox.lock().cleanup = cards
-                    .into_iter()
-                    .map(|card| (card.offer.id.clone(), card))
-                    .collect();
+            if *stop.borrow() {
+                workers.abort_all();
+                return;
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            let clean_tick = async {
+                if let Ok(_guard) = self.clean_ops.try_lock() {
+                    let _ = self.clean.flush(&cleaner).await;
+                    let cards = self.clean.cards(&cleaner).await.unwrap_or_default();
+                    if !*self.auth_expired_tx.borrow() {
+                        self.inbox.lock().cleanup = cards
+                            .into_iter()
+                            .map(|card| (card.offer.id.clone(), card))
+                            .collect();
+                    }
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|&expired| expired) => {
+                    workers.abort_all();
+                    return;
+                }
+                _ = clean_tick => {}
+            }
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|&expired| expired) => {
+                    workers.abort_all();
+                    return;
+                }
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
         }
     }
 
-    async fn project_loop(&self, project: &str, notify: &(dyn Fn() + Send + Sync)) {
+    async fn project_loop(&self, project: &str, notify: &(dyn Fn(bool) + Send + Sync)) {
         let mut cursor = LinkCursor::default();
         loop {
-            match self.client.help(project).await {
+            if *self.auth_expired_tx.borrow() {
+                return;
+            }
+            match self.client.help_with_status(project).await {
                 Ok(cards) => {
-                    self.inbox.lock().online.insert(project.into());
-                    if self.save_cards(project, cards) {
-                        notify();
+                    if *self.auth_expired_tx.borrow() {
+                        return;
+                    }
+                    let became_online = self.inbox.lock().online.insert(project.into());
+                    let new_cards = self.save_cards(project, cards);
+                    if new_cards || became_online {
+                        notify(new_cards);
                     }
                 }
-                Err(_) => {
-                    self.inbox.lock().online.remove(project);
-                    self.save_cards(project, vec![]);
+                Err(LinkError::Forbidden(_)) => {
+                    self.mark_project_revoked(project);
+                    notify(false);
+                    return;
+                }
+                Err(LinkError::Unauthorized(_)) => {
+                    self.mark_auth_expired();
+                    notify(false);
+                    return;
+                }
+                Err(LinkError::Other(_)) => {
+                    let was_online = self.inbox.lock().online.remove(project);
+                    let changed = self.save_cards(project, vec![]);
+                    if was_online || changed {
+                        notify(false);
+                    }
                 }
             }
             let stream = self
                 .client
-                .stream(project, cursor.after(), |batch| {
+                .stream_with_status(project, cursor.after(), |batch| {
                     !cursor
                         .consume(batch)
                         .iter()
                         .any(wire::LinkEvent::refreshes_help)
                 })
                 .await;
-            if stream.is_err() {
-                if let Ok(batch) = self.client.poll(project, cursor.after(), 25).await {
-                    cursor.consume(&batch);
-                } else {
-                    self.inbox.lock().online.remove(project);
-                    self.save_cards(project, vec![]);
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+            match stream {
+                Ok(()) => {}
+                Err(LinkError::Forbidden(_)) => {
+                    self.mark_project_revoked(project);
+                    notify(false);
+                    return;
+                }
+                Err(LinkError::Unauthorized(_)) => {
+                    self.mark_auth_expired();
+                    notify(false);
+                    return;
+                }
+                Err(LinkError::Other(_)) => {
+                    match self.client.poll_with_status(project, cursor.after(), 25).await {
+                        Ok(batch) => {
+                            cursor.consume(&batch);
+                        }
+                        Err(LinkError::Forbidden(_)) => {
+                            self.mark_project_revoked(project);
+                            notify(false);
+                            return;
+                        }
+                        Err(LinkError::Unauthorized(_)) => {
+                            self.mark_auth_expired();
+                            notify(false);
+                            return;
+                        }
+                        Err(LinkError::Other(_)) => {
+                            let was_online = self.inbox.lock().online.remove(project);
+                            let changed = self.save_cards(project, vec![]);
+                            if was_online || changed {
+                                notify(false);
+                            }
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
+                    }
                 }
             }
         }
@@ -989,7 +1498,9 @@ mod tests {
     #[tokio::test]
     async fn enforces_project_and_member_and_rejects_replaced_confirmation() {
         use axum::{Json, Router, routing::get};
-        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
         let client = VesselClient::new(
             &format!("http://{}", tcp.local_addr().unwrap()),
             "bvl_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
@@ -1002,18 +1513,20 @@ mod tests {
             axum::serve(tcp, app).await.unwrap()
         });
         let session = Session {
+            endpoint: String::new(),
             member: "owner".into(),
             launch_binding: "0".repeat(64),
             clean: CleanLink::new(client.clone(), client.whoami().await.unwrap(), None).unwrap(),
             client,
             projects: BTreeMap::from([(
                 "alpha".into(),
-                ("team/project".into(), PathBuf::from("fixture")),
+                ("team/project".into(), Some(PathBuf::from("fixture"))),
             )]),
             inbox: Default::default(),
             clean_ops: Default::default(),
             health: Default::default(),
             health_request: Default::default(),
+            auth_expired_tx: watch::channel(false).0,
         };
         let offered = |help| HelpCard {
             help,
@@ -1047,6 +1560,150 @@ mod tests {
         assert!(session.save_cards("alpha", vec![offered(revised.clone())]));
         assert!(session.check_offer(&valid).is_err());
         assert!(session.check_offer(&revised).is_ok());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn project_loop_stops_single_project_on_403_and_whole_session_on_401() {
+        use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::get};
+        use std::sync::atomic::AtomicUsize;
+
+        let alpha_hits = Arc::new(AtomicUsize::new(0));
+        let beta_hits = Arc::new(AtomicUsize::new(0));
+        let force_401 = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let a_hits = alpha_hits.clone();
+        let b_hits = beta_hits.clone();
+        let f401_help = force_401.clone();
+        let f401_sse = force_401.clone();
+
+        let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+        let app = Router::new()
+            .route(
+                "/api/vessel/link/whoami",
+                get(|| async {
+                    Json(serde_json::json!({"ok":true,"who":"node","member":"owner","device":"desk"}))
+                }),
+            )
+            .route(
+                "/v1/projects/alpha/help",
+                get(move || {
+                    let hits = a_hits.clone();
+                    let expired = f401_help.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        if expired.load(Ordering::SeqCst) {
+                            StatusCode::UNAUTHORIZED.into_response()
+                        } else {
+                            Json(serde_json::json!([])).into_response()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/projects/alpha/link/events",
+                get(move || {
+                    let expired = f401_sse.clone();
+                    async move {
+                        if expired.load(Ordering::SeqCst) {
+                            StatusCode::UNAUTHORIZED.into_response()
+                        } else {
+                            // Keep SSE open briefly then close so loop can observe 401 flip when triggered.
+                            tokio::time::sleep(Duration::from_millis(80)).await;
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/projects/alpha/link",
+                get(|| async { Json(serde_json::json!([])) }),
+            )
+            .route(
+                "/v1/projects/beta/help",
+                get(move || {
+                    let hits = b_hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::FORBIDDEN
+                    }
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+
+        let temp = tempfile::tempdir().unwrap();
+        let cleaner = Arc::new(Cleaner::open(temp.path().join("clean")).unwrap());
+        let client = VesselClient::new(&endpoint, format!("bvl_{}", "A".repeat(43))).unwrap();
+        let who = client.whoami().await.unwrap();
+        let (auth_expired_tx, _) = watch::channel(false);
+        let session = Arc::new(Session {
+            endpoint: endpoint.clone(),
+            member: who.member.clone(),
+            launch_binding: client.help_binding(&who),
+            clean: CleanLink::new(client.clone(), who, None).unwrap(),
+            client,
+            projects: BTreeMap::from([
+                (
+                    "alpha".into(),
+                    ("team/alpha".into(), Some(temp.path().to_owned())),
+                ),
+                (
+                    "beta".into(),
+                    ("team/beta".into(), Some(temp.path().to_owned())),
+                ),
+            ]),
+            clean_ops: Default::default(),
+            health: Default::default(),
+            health_request: Default::default(),
+            inbox: Default::default(),
+            auth_expired_tx,
+        });
+        let vessel = Vessel::default();
+        let runner = session.clone();
+        let task = tokio::spawn(async move { runner.run(cleaner, Arc::new(|_| {})).await });
+        *vessel.runtime.lock() = Some((session, task));
+
+        // 1) Wait until alpha is online and beta is marked revoked (403).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let v = vessel.view();
+            if v.connected && v.revoked_projects == vec!["beta".to_owned()] {
+                assert_eq!(v.projects, vec!["alpha".to_owned()]);
+                assert!(!v.auth_expired);
+                assert!(v.notice.as_deref().is_some_and(|n| n.contains("beta")));
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for 403 revocation state");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // beta must never be polled again after its single 403.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(beta_hits.load(Ordering::SeqCst), 1);
+        assert!(vessel.authorized_session("beta").is_err());
+        assert!(vessel.authorized_session("alpha").is_ok());
+
+        // 2) Trigger 401 on alpha -> entire session stops polling and marks auth_expired.
+        force_401.store(true, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let v = vessel.view();
+            if v.auth_expired {
+                assert!(!v.connected);
+                assert!(v.projects.is_empty());
+                assert!(v.notice.as_deref().is_some_and(|n| n.contains("令牌")));
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for 401 stop");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let stopped_alpha = alpha_hits.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(alpha_hits.load(Ordering::SeqCst), stopped_alpha);
+        assert_eq!(beta_hits.load(Ordering::SeqCst), 1);
+
+        vessel.disconnect();
         server.abort();
     }
 }

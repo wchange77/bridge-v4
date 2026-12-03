@@ -21,8 +21,10 @@ use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 
 pub(crate) const MAX_REQUEST_BYTES: usize = 8192;
+pub(crate) const MAX_MCP_REQUEST_BYTES: usize = 32 * 1024;
 const MAX_HEADERS_BYTES: usize = 8192;
 const MAX_IN_FLIGHT: usize = 16;
+pub(crate) const MAX_MCP_IN_FLIGHT: usize = 4;
 const REQUEST_BODY_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Serialize)]
@@ -66,7 +68,8 @@ impl Loopback {
     ) -> io::Result<()> {
         let listener = tokio::net::TcpListener::from_std(self.listener)?;
         let address: Arc<str> = Arc::from(self.info.address.as_str());
-        let permits = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+        let api_permits = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+        let mcp_permits = Arc::new(Semaphore::new(MAX_MCP_IN_FLIGHT));
         let app = router(Control {
             info: self.info,
             terminals,
@@ -74,7 +77,13 @@ impl Loopback {
         })
         .merge(extra)
         .layer(middleware::from_fn(move |request, next| {
-            request_limits(address.clone(), permits.clone(), request, next)
+            request_limits(
+                address.clone(),
+                api_permits.clone(),
+                mcp_permits.clone(),
+                request,
+                next,
+            )
         }));
         axum::serve(listener, app).await
     }
@@ -82,7 +91,8 @@ impl Loopback {
 
 async fn request_limits(
     address: Arc<str>,
-    permits: Arc<Semaphore>,
+    api_permits: Arc<Semaphore>,
+    mcp_permits: Arc<Semaphore>,
     request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
@@ -95,32 +105,39 @@ async fn request_limits(
     if bytes > MAX_HEADERS_BYTES {
         return Err(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
     }
+    let is_mcp = request.uri().path() == "/mcp";
+    let max_body = if is_mcp {
+        MAX_MCP_REQUEST_BYTES
+    } else {
+        MAX_REQUEST_BYTES
+    };
     if let Some(length) = headers.get(header::CONTENT_LENGTH) {
         let length = length
             .to_str()
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .ok_or(StatusCode::BAD_REQUEST)?;
-        if length > MAX_REQUEST_BYTES as u64 {
+        if length > max_body as u64 {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
     }
+    let permits = if is_mcp { mcp_permits } else { api_permits };
     let _permit = permits
         .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let (parts, body) = request.into_parts();
-    let body = tokio::time::timeout(REQUEST_BODY_TIMEOUT, limited_body(body))
+    let body = tokio::time::timeout(REQUEST_BODY_TIMEOUT, limited_body(body, max_body))
         .await
         .map_err(|_| StatusCode::REQUEST_TIMEOUT)??;
     Ok(next.run(Request::from_parts(parts, body)).await)
 }
 
-async fn limited_body(mut body: Body) -> Result<Body, StatusCode> {
+async fn limited_body(mut body: Body, max_bytes: usize) -> Result<Body, StatusCode> {
     let mut bytes = Vec::new();
     while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
         let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
         if let Ok(chunk) = frame.into_data() {
-            if chunk.len() > MAX_REQUEST_BYTES - bytes.len() {
+            if chunk.len() > max_bytes - bytes.len() {
                 return Err(StatusCode::PAYLOAD_TOO_LARGE);
             }
             bytes.extend_from_slice(&chunk);
@@ -149,7 +166,7 @@ pub(crate) fn check(headers: &HeaderMap, address: &str) -> Result<(), StatusCode
     Ok(())
 }
 
-fn authorize(headers: &HeaderMap, info: &ControlInfo) -> Result<(), StatusCode> {
+pub(crate) fn authorize(headers: &HeaderMap, info: &ControlInfo) -> Result<(), StatusCode> {
     check(headers, &info.address)?;
     let presented = bearer(headers)?;
     if bool::from(presented.as_bytes().ct_eq(info.token.as_bytes())) {

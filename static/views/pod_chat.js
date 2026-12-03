@@ -364,9 +364,9 @@ export function safePublicUrl(raw) {
       /[\s\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(raw)) return null;
   try {
     const value = new URL(raw);
-    const host = value.hostname.replace(/\.$/,"");
+    const host = value.hostname.replace(/\.+$/,"");
     if (value.protocol !== "https:" || value.username || value.password || !host.includes(".") ||
-        /^[\d.]+$/.test(host) || /(?:^|\.)(?:local|localhost|internal|lan|home|home\.arpa|test|ts\.net)$/.test(host) ||
+        /^[\d.]+$/.test(host) || /(?:^|\.)(?:local|localhost|internal|lan|home|home\.arpa|test|ts\.net|corp|intranet|localdomain)$/.test(host) ||
         [...value.searchParams.keys(), ...new URLSearchParams(value.hash.slice(1).replace(/[?#]/g,"&")).keys()]
           .some((key) => key.split(/[.\[\]]+/).some((part) => credential.test(part)))
     ) return null;

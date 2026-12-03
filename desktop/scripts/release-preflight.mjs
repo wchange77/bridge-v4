@@ -29,6 +29,7 @@ function checkedUrls(file, text) {
       '//127.0.0.1:49153/status', 'http://127.0.0.1:49152/', 'http://fixture@127.0.0.1:49152/status',
     ],
     'src-tauri/src/brain.rs': [],
+    'src-tauri/src/discover.rs': ['https://github.com/stablyai/orca/releases'],
     'src-tauri/src/egress.rs': ['https://api.ip.sb/geoip'],
   }[file] ?? [];
   const urls = [...new Set(literalUrls(text))].sort();

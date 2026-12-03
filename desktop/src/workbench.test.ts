@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { proofChecks, type TestView } from './desk.ts';
+import { buildMcpClientConfig, matchDiscoveredRepo, proofChecks, type TestView } from './desk.ts';
 import {
   agyConfirmText,
   auditSurfaceLabel,
@@ -113,8 +113,8 @@ test('sparse older IPC metadata is readable without inventing a next page or tes
 });
 
 test('status line gives actual partner and confirmation counts', () => {
-  assert.equal(statusLine(true, 2, 1), '已连接 · 2 位伙伴 · 1 件待确认');
-  assert.equal(statusLine(false, 0, 0), '本机未连接 · 0 位伙伴 · 0 件待确认');
+  assert.equal(statusLine(true, 2, 1), '已连接，2 位伙伴，1 件待确认');
+  assert.equal(statusLine(false, 0, 0), '本机未连接，0 位伙伴，0 件待确认');
 });
 
 test('terminal exit wins over stale running or approval events', () => {
@@ -472,4 +472,28 @@ test('Calls filters compose and preserve chronological input order', async () =>
   assert.deepEqual(filterAuditEvents(events, 'confirm', 'ALICE review'), [events[1]]);
   assert.deepEqual(filterAuditEvents(events, 'allow', 'A GUIDE'), [events[0]]);
   assert.deepEqual(filterAuditEvents(events, 'block', 'guide'), []);
+});
+
+test('host auto-discovery matcher and loopback MCP config builder produce safe structured outputs', () => {
+  const discovered = [
+    { name: 'bridge-oss', path: '/fixture/work/bridge-oss', branch: 'main', suite: 'cargo' as const },
+    { name: 'web-kit', path: '/fixture/work/web-kit', branch: 'dev', suite: 'npm' as const },
+  ];
+  assert.equal(matchDiscoveredRepo('bridge-oss', undefined, discovered)?.path, '/fixture/work/bridge-oss');
+  assert.equal(matchDiscoveredRepo('alpha', 'org/mirror-web-kit', discovered)?.path, '/fixture/work/web-kit');
+  assert.equal(matchDiscoveredRepo('unknown', 'org/missing', discovered), undefined);
+
+  const raw = buildMcpClientConfig('localhost:49199', 'ephemeral-token');
+  const parsed = JSON.parse(raw);
+  assert.deepEqual(parsed, {
+    mcpServers: {
+      'bridge-desktop': {
+        type: 'http',
+        url: 'http://localhost:49199/mcp',
+        headers: {
+          Authorization: 'Bearer ephemeral-token',
+        },
+      },
+    },
+  });
 });

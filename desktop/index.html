@@ -5,12 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#09090b">
-    <title>舰桥 · Bridge</title>
+    <meta name="description" content="舰桥本机智能体工作台，支持自动发现本地仓库、托管 Orca 工作树、审阅差异与人工确认审批。">
+    <title>舰桥 Bridge</title>
+    <link rel="stylesheet" href="./src/style.css">
   </head>
   <body>
     <div class="shell" id="app" data-view="workbench">
       <header class="topbar">
-        <a class="brand" href="#" aria-label="舰桥工作台"><img src="./src-tauri/icons/icon.png" alt="" width="27" height="27">舰桥 <span>BRIDGE</span></a>
+        <a class="brand" href="#" aria-label="舰桥工作台"><img src="./src-tauri/icons/icon.png" alt="" width="27" height="27">舰桥 <span>Bridge</span></a>
         <nav aria-label="双视图">
           <button class="tab" data-view="workbench" aria-pressed="true" type="button">指挥台</button>
           <button class="tab" data-view="terminal" aria-pressed="false" type="button">原生终端</button>
@@ -19,73 +21,99 @@
         </nav>
         <div class="top-status">
           <div class="status-pills" aria-label="工作台状态">
-            <p class="connection pill" id="connection" role="status"><i aria-hidden="true"></i><span>本机未连接 · 0 位伙伴 · 0 件待确认</span></p>
+            <p class="connection pill" id="connection" role="status"><i aria-hidden="true"></i><span>本机未连接，0 位伙伴，0 件待确认</span></p>
             <span class="pill" id="state" data-state="exited">待机</span>
           </div>
-          <button id="update" class="pill gold" type="button" hidden>Cage 有更新</button>
-          <button id="net-control" class="button quiet net-trigger" type="button" data-state="idle" title="本机网络（VPS · Tailscale）">本机网络</button>
-          <button id="settings" class="button quiet settings" type="button">本机设置</button>
+          <div class="top-actions">
+            <button id="update" class="pill gold" type="button" hidden>Cage 有更新</button>
+            <button id="net-control" class="button quiet net-trigger" type="button" data-state="idle" title="本机网络（VPS 与 Tailscale）">本机网络</button>
+            <button id="settings" class="button quiet settings" type="button">本机设置</button>
+          </div>
         </div>
       </header>
       <main class="workspace">
-        <aside id="workbench-rail" class="rail" aria-label="本机伙伴与舰艇待办">
+        <aside id="workbench-rail" class="rail" aria-label="项目、伙伴与待办">
           <div class="side-heading"><h2>工作区</h2><span>本机</span></div>
-          <section class="rail-group">
-            <div class="rail-label"><h3>Orca 工作树</h3><button class="text-button" type="button" data-quick="orca">新建<span aria-hidden="true"> +</span></button></div>
+          <section class="rail-group projects-group" aria-label="项目列表">
+            <div class="rail-label">
+              <h3>项目</h3>
+              <button id="vessel-control" class="button quiet compact-btn" type="button">连接舰艇</button>
+            </div>
+            <div id="vessel-mode-guide" class="vessel-guide">
+              <p id="vessel-mode-hint" class="muted">单机本地可用；拿到管理员的入舰配置和设备令牌后，点击上方连接舰艇。</p>
+            </div>
+            <div id="project-list" class="project-list" role="region" aria-label="团队与本地仓库">
+              <p class="muted project-empty">正在自动扫描本机公开仓库…</p>
+            </div>
+          </section>
+          <section class="rail-group partners-group" aria-label="本机伙伴">
+            <div class="rail-label">
+              <h3>本机伙伴</h3>
+              <button class="text-button" type="button" data-quick="orca">+ 工作树</button>
+            </div>
+            <div class="partner-status-row">
+              <span id="orca-status" class="pill" data-state="idle">Orca 检测中</span>
+              <span id="orca-path-hint" class="muted">自动探测</span>
+            </div>
+            <p id="orca-install-guide" class="muted rail-install" hidden>未检测到 Orca，可从 GitHub 的 stablyai/orca 发布页独立安装。</p>
             <div id="worktrees" class="agent-list">
-              <div class="agent"><span class="portrait pixel" aria-hidden="true"></span><strong>Orca</strong><span class="agent-presence" data-state="idle">待机</span><small>自由身 · Git Worktree</small></div>
+              <div class="agent"><span class="portrait pixel" aria-hidden="true"></span><strong>Orca</strong><span class="agent-presence" data-state="idle">待机</span><small>自由身，Git Worktree</small></div>
             </div>
-            <p class="muted rail-install">独立安装 Orca · GitHub 的 stablyai/orca 发布页</p>
+            <details id="cage-section" class="cage-optional">
+              <summary class="cage-summary">
+                <span class="cage-name">Claude Cage</span>
+                <span id="cage-probe-state" class="muted">可选</span>
+                <span class="mono gold-text" id="slot-count">0 / 1</span>
+              </summary>
+              <div class="cage-body">
+                <div id="prisoners" class="agent-list">
+                  <div class="agent"><span class="portrait pixel cage" aria-hidden="true"></span><strong>Cage</strong><span class="agent-presence" data-state="idle">待机</span><small>固定出口，个人单槽</small></div>
+                </div>
+                <div class="cage-actions">
+                  <button class="text-button" type="button" data-quick="cage">设置 Claude 工作</button>
+                  <button class="text-button" id="pair" type="button">接入隔离看守</button>
+                  <button class="text-button" id="cage-install" type="button">官方安装</button>
+                  <button class="text-button gold-text" id="recover" type="button" hidden>复核上次停机</button>
+                  <button class="text-button gold-text" id="quota" type="button" hidden>额度触限交接</button>
+                </div>
+              </div>
+            </details>
           </section>
-          <section class="rail-group">
-            <div class="rail-label"><h3>Claude 监区</h3><span class="mono gold-text" id="slot-count">0 / 1</span></div>
-            <div id="prisoners" class="agent-list">
-              <div class="agent"><span class="portrait pixel cage" aria-hidden="true"></span><strong>Cage</strong><span class="agent-presence" data-state="idle">待机</span><small>固定出口 · 个人单槽</small></div>
+          <section id="inbox-section" class="rail-group inbox" aria-label="待你决定">
+            <div class="rail-label">
+              <h3>待你决定</h3>
+              <span class="count" id="pending-count">0</span>
             </div>
-            <button class="text-button rail-action" type="button" data-quick="cage">设置 Claude 工作</button>
-            <button class="text-button rail-action" id="pair" type="button">接入隔离看守</button>
-            <button class="text-button rail-action" id="cage-install" type="button">Claude Cage 官方安装（独立应用）</button>
-            <button class="text-button rail-action gold-text" id="recover" type="button" hidden>复核上次停机</button>
-            <button class="text-button rail-action gold-text" id="quota" type="button" hidden>额度触限，交接</button>
-          </section>
-          <section class="rail-group inbox">
-            <div class="rail-label"><h3>帮忙金卡</h3><span class="count" id="pending-count">0</span></div>
-            <div id="cards" class="cards" tabindex="-1"><p class="muted">暂无待接金卡</p></div>
+            <div id="cards" class="cards" tabindex="-1"><p class="muted inbox-empty">暂无待办</p></div>
             <div id="local-cards" class="cards" aria-live="polite"></div>
-            <div class="quick-actions">
+            <div id="clean-actions" class="quick-actions" hidden>
               <button id="clean-control" class="text-button" type="button">清理授权</button>
               <button id="clean-history" class="text-button" type="button">恢复记录</button>
             </div>
           </section>
-          <section class="rail-group vessel-onboarding" aria-label="工作模式">
-            <div id="vessel-mode-guide">
-              <p><strong>单机 · 本地自由身</strong><span>直接开终端、建 Orca 工作树或使用已安装的 agy。</span></p>
-              <p><strong>团队 · 局域网舰艇</strong><span id="vessel-mode-hint">拿到管理员的入舰配置和设备令牌后，点击下方加入团队。</span></p>
-            </div>
-            <button id="vessel-control" class="button quiet" type="button">连接舰艇</button>
-          </section>
-          <div class="operator"><span class="portrait human" aria-hidden="true"></span><span><strong>本机机主</strong><small>人工确认</small></span></div>
         </aside>
         <div class="pane-divider" role="separator" aria-label="工作区宽度" aria-orientation="vertical" aria-controls="workbench-rail" tabindex="0"></div>
         <section class="center" aria-label="指挥台">
           <div class="compose-area">
             <div class="workspace-heading">
-              <div><h1>指挥台</h1><p id="project-name">选择本机项目后开始工作</p></div>
+              <div class="workspace-heading-main">
+                <h1>指挥台</h1>
+                <p id="project-name">正在扫描本机公开仓库…</p>
+              </div>
               <button type="button" class="button quiet" data-quick="git_diff">查看差异</button>
             </div>
-            <section class="context" aria-label="任务上下文">
-              <div class="section-head"><h2>上下文</h2><span class="mono" id="context-count">0 项来源</span></div>
-              <div class="network">
-                <div class="sources">
-                  <button type="button" class="source" data-source="TXT"><b>TXT</b><span>目标</span></button>
-                  <button type="button" class="source" data-source="REF"><b>REF</b><span>分支 / 文件</span></button>
-                  <button type="button" class="source" data-source="SKILL"><b>SKILL</b><span>@skill</span></button>
-                  <button type="button" class="source" data-source="KB"><b>KB</b><span>知识库</span></button>
-                </div>
-                <div class="wires" aria-hidden="true"><i data-wire="TXT"></i><i data-wire="REF"></i><i data-wire="SKILL"></i><i data-wire="KB"></i></div>
-                <div class="task-node"><span class="node-symbol" aria-hidden="true"></span><strong id="task-label">当前任务</strong><small id="task-state">等待指令</small></div>
+            <div id="context-bar" class="context-bar" role="region" aria-label="自动识别上下文">
+              <button id="context-project" class="ctx-project" type="button" title="点击切换项目或编辑本机设置">
+                <span class="ctx-k">项目</span>
+                <strong id="context-project-value">未选择</strong>
+              </button>
+              <span class="ctx-meta"><span class="ctx-k">分支</span><span id="context-branch" class="mono-val">main</span></span>
+              <span class="ctx-meta"><span class="ctx-k">套件</span><span id="context-suite" class="mono-val">cargo</span></span>
+              <div class="skill-controls">
+                <button type="button" class="skill-chip" id="skill-chip">@skill +</button>
+                <button type="button" id="skill-remove" class="text-button skill-remove" aria-label="移除 Skill" hidden>×</button>
               </div>
-            </section>
+            </div>
             <form id="compose" class="compose">
               <div class="compose-head">
                 <label for="prompt">给本机智能体的指令</label>
@@ -97,45 +125,59 @@
                 <ul id="skill-options" role="listbox" aria-label="Skill 建议"></ul>
               </div>
               <div class="compose-foot">
-                <div class="skill-controls">
-                  <button type="button" class="skill-chip" data-source="SKILL">@skill +</button>
-                  <button type="button" id="skill-remove" class="text-button skill-remove" aria-label="移除 Skill" hidden>×</button>
-                  <button type="button" class="button quiet compose-secondary" id="agy-delegate-open">agy 派活</button>
-                </div>
-                <span class="brain-state" id="brain-state" role="status">离线规则 · 手动选用动作</span>
-                <button type="submit" class="button send">拟定动作 <span aria-hidden="true">↗</span></button>
+                <button type="button" class="button quiet compose-secondary" id="agy-delegate-open">agy 派活</button>
+                <span class="brain-state" id="brain-state" role="status">离线规则，手动选用动作</span>
+                <button type="submit" class="button send">拟定动作</button>
               </div>
             </form>
           </div>
-          <section class="terminal-card" aria-label="原生终端">
-            <div class="terminal-bar">
-              <div class="terminal-title"><button id="toggle-terminal" type="button" class="text-button" aria-label="展开或收起原生终端" aria-expanded="true" aria-controls="terminal">原生终端</button><span class="mono terminal-subtitle">PTY</span></div>
-              <div class="stop-actions"><button id="stop" class="button stop" type="button" disabled>终止当前</button><button id="stop-all" class="button stop" type="button" disabled>全部终止</button></div>
+          <section class="terminal-pane" aria-label="原生终端">
+            <div class="pty-head">
+              <div class="terminal-title">
+                <button id="toggle-terminal" type="button" class="text-button" aria-label="展开或收起原生终端" aria-expanded="true" aria-controls="terminal">原生终端</button>
+                <span class="mono terminal-subtitle">PTY</span>
+              </div>
+              <div class="stop-actions">
+                <button id="stop" class="button stop" type="button" disabled>终止当前</button>
+                <button id="stop-all" class="button stop" type="button" disabled>全部终止</button>
+              </div>
             </div>
             <div id="tool-summary" class="tool-summary" role="region" aria-label="工具摘要卡">
               <div class="tool-summary-row">
-                <span class="mono tool-summary-stat" id="tool-summary-files">0 文件 · +0 / -0</span>
-                <span class="tool-summary-cmd" id="tool-summary-cmd">暂无最近构建/测试命令</span>
+                <span class="mono tool-summary-stat" id="tool-summary-files">0 文件，+0 / -0</span>
+                <span class="tool-summary-cmd" id="tool-summary-cmd">暂无最近构建或测试命令</span>
                 <span id="tool-summary-status" class="pill" data-state="idle">待机</span>
                 <button id="tool-summary-open" class="text-button" type="button">聚焦原始终端</button>
               </div>
               <ul id="tool-summary-highlights" class="tool-summary-highlights" hidden></ul>
             </div>
             <div id="terminal" role="region" tabindex="0" aria-label="终端输入" aria-describedby="terminal-keys"></div>
-            <p id="terminal-keys" class="terminal-keys muted">Enter 进入终端 · Shift+Esc 返回页面</p>
+            <p id="terminal-keys" class="terminal-keys muted">Enter 进入终端，Shift+Esc 返回页面</p>
             <p id="terminal-empty" class="terminal-empty">启动工作后，终端会显示在此处。</p>
           </section>
         </section>
         <div class="pane-divider" role="separator" aria-label="证据栏宽度" aria-orientation="vertical" aria-controls="workbench-inspector" tabindex="0"></div>
-        <aside id="workbench-inspector" class="inspector" aria-label="本机证据与权限">
-          <div class="side-heading"><h2>证据与权限</h2><span>仅本机</span></div>
+        <aside id="workbench-inspector" class="inspector" aria-label="本机证据与验收">
+          <div class="side-heading"><h2>证据与验收</h2><span>本机</span></div>
           <section class="inspector-section">
-            <div class="section-head"><h3>Git 差异</h3><div class="section-actions"><button id="explain-diff" class="text-button" type="button" aria-describedby="diff-analysis-hint">离线静态规则分析</button><button class="text-button" type="button" data-quick="git_diff">刷新</button></div></div>
+            <div class="section-head">
+              <h3>Git 差异</h3>
+              <div class="section-actions">
+                <button id="explain-diff" class="text-button" type="button" aria-describedby="diff-analysis-hint">离线静态规则分析</button>
+                <button class="text-button" type="button" data-quick="git_diff">刷新</button>
+              </div>
+            </div>
             <p id="diff-analysis-hint" class="muted">可在连接舰艇中配置局域网小模型增强。</p>
             <section id="diff-explain" class="diff-explain" aria-label="Diff 人话解释" hidden>
               <div class="diff-explain-head">
-                <div class="diff-explain-badges"><span id="diff-explain-source" class="pill" data-state="idle">离线静态规则分析</span><span id="diff-explain-risk" class="pill" data-state="idle">风险未知</span></div>
-                <div class="section-actions"><button id="diff-explain-toggle" class="text-button" type="button" aria-controls="diff-explain-body" aria-expanded="true">收起</button><button id="diff-explain-close" class="text-button" type="button">关闭</button></div>
+                <div class="diff-explain-badges">
+                  <span id="diff-explain-source" class="pill" data-state="idle">离线静态规则分析</span>
+                  <span id="diff-explain-risk" class="pill" data-state="idle">风险未知</span>
+                </div>
+                <div class="section-actions">
+                  <button id="diff-explain-toggle" class="text-button" type="button" aria-controls="diff-explain-body" aria-expanded="true">收起</button>
+                  <button id="diff-explain-close" class="text-button" type="button">关闭</button>
+                </div>
               </div>
               <p id="diff-explain-meta" class="muted" role="status"></p>
               <div id="diff-explain-body" class="diff-explain-body">
@@ -161,40 +203,62 @@
             <pre id="git-diff" class="log" tabindex="0" aria-label="Git 差异内容">等待选择项目</pre>
           </section>
           <section class="inspector-section">
-            <div class="section-head"><h3>本机测试</h3><button id="verify" class="text-button" type="button" disabled>运行验收</button><span id="test-status" class="pill" data-state="idle">未运行</span></div>
-            <pre id="test-output" class="log">等待验收证据</pre>
-          </section>
-          <section class="inspector-section">
-            <div class="section-head"><h3>Proof of Work</h3><span id="pow-count" class="mono">0 / 4</span></div>
+            <div class="section-head">
+              <h3>验收与交回</h3>
+              <div class="section-actions">
+                <span id="test-status" class="pill" data-state="idle">未运行</span>
+                <span id="pow-count" class="mono">0 / 4</span>
+              </div>
+            </div>
+            <div class="verify-primary-wrap">
+              <button id="verify-and-handback" class="button confirm verify-primary" type="button" disabled>一键验收并交回</button>
+            </div>
             <ul class="evidence" id="evidence">
               <li data-proof="ancestry">提交祖先链<span class="visually-hidden">，待验</span></li>
               <li data-proof="tests">锁定的验收测试<span class="visually-hidden">，待验</span></li>
               <li data-proof="scope">改动范围<span class="visually-hidden">，待验</span></li>
               <li data-proof="review">舰艇独立验收<span class="visually-hidden">，待验</span></li>
             </ul>
-            <div class="quick-actions"><button id="request-review" class="text-button" type="button" disabled>登记项目舱证据</button><button id="hand-back" class="text-button gold-text" type="button" disabled>交回舰艇</button></div>
+            <details id="verify-details" class="inspector-details">
+              <summary>分步操作与测试日志</summary>
+              <div class="quick-actions">
+                <button id="verify" class="text-button" type="button" disabled>运行验收</button>
+                <button id="request-review" class="text-button" type="button" disabled>登记项目舱证据</button>
+                <button id="hand-back" class="text-button gold-text" type="button" disabled>交回舰艇</button>
+              </div>
+              <pre id="test-output" class="log">等待验收证据</pre>
+            </details>
           </section>
-          <section class="inspector-section">
-            <div class="section-head"><h3>智力中枢</h3><button id="catalog" class="text-button" type="button" disabled>打开</button></div>
-            <div class="quick-actions"><button id="handover-open" class="text-button" type="button" disabled>交接审批</button><button id="calls-open" class="text-button" type="button">Calls 时间线</button></div>
-          </section>
-          <section class="inspector-section permissions">
-            <div class="section-head"><h3>权限边界</h3><span class="mono">项目边界</span></div>
-            <dl><div><dt>当前项目</dt><dd class="sage">只读</dd></div><div><dt>工作分支</dt><dd>机主授权写入</dd></div><div><dt>跨项目 / main 推送</dt><dd class="coral">禁止</dd></div></dl>
-          </section>
+          <div class="inspector-tools" role="toolbar" aria-label="项目工具">
+            <button id="catalog" class="button quiet compact-tool" type="button" disabled>智力中枢</button>
+            <button id="handover-open" class="button quiet compact-tool" type="button" disabled>交接审批</button>
+            <button id="calls-open" class="button quiet compact-tool" type="button">Calls 审计</button>
+          </div>
         </aside>
       </main>
       <p id="toast" class="toast" role="status" hidden></p>
       <dialog id="approval" aria-modal="true" aria-labelledby="approval-title" aria-describedby="approval-details" class="approval">
         <form method="dialog">
-          <span class="approval-mark" aria-hidden="true"></span><h2 id="approval-title" tabindex="-1">人工确认</h2>
-          <dl id="approval-details"><div><dt>操作</dt><dd id="approval-action"></dd></div><div><dt>目标</dt><dd id="approval-target"></dd></div><div><dt>影响范围</dt><dd id="approval-scope"></dd></div></dl>
-          <footer><button class="button quiet" value="cancel" autofocus>取消</button><button class="text-button" id="approval-calls" type="button" hidden>查看相关 Calls</button><button class="button confirm" value="confirm" id="approve-button">确认</button></footer>
+          <span class="approval-mark" aria-hidden="true"></span>
+          <h2 id="approval-title" tabindex="-1">人工确认</h2>
+          <dl id="approval-details">
+            <div><dt>操作</dt><dd id="approval-action"></dd></div>
+            <div><dt>目标</dt><dd id="approval-target"></dd></div>
+            <div><dt>影响范围</dt><dd id="approval-scope"></dd></div>
+          </dl>
+          <footer>
+            <button class="button quiet" value="cancel" autofocus>取消</button>
+            <button class="text-button" id="approval-calls" type="button" hidden>查看相关 Calls</button>
+            <button class="button confirm" value="confirm" id="approve-button">确认</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="palette" class="command-palette" aria-modal="true" aria-labelledby="palette-title" aria-describedby="palette-help">
-        <h2 id="palette-title">命令面板</h2>
-        <p id="palette-help" class="muted">↑ / ↓ 选择 · Enter 打开 · Esc 返回</p>
+        <div class="dialog-heading">
+          <h2 id="palette-title">命令面板</h2>
+          <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+        </div>
+        <p id="palette-help" class="muted">↑ / ↓ 选择，Enter 打开，Esc 返回</p>
         <label for="palette-query">查找工作树、Skill、差异或面板</label>
         <input id="palette-query" name="command" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="palette-results" maxlength="120" autocomplete="off" autofocus>
         <p id="palette-status" class="muted" role="status"></p>
@@ -203,16 +267,19 @@
       </dialog>
       <dialog id="shortcut-dialog" aria-modal="true" aria-labelledby="shortcut-title" class="shortcut-dialog">
         <form method="dialog">
-          <h2 id="shortcut-title">键盘快捷键</h2>
+          <div class="dialog-heading">
+            <h2 id="shortcut-title">键盘快捷键</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <dl>
             <div><dt>速查</dt><dd><kbd>?</kbd></dd></div>
             <div><dt>命令面板</dt><dd><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd></dd></div>
             <div><dt>切到指挥台 / 终端</dt><dd><kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>2</kbd></dd></div>
             <div><dt>拟定动作（指令框内）</dt><dd><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd></dd></div>
-            <div><dt>选择 / 添加 Skill</dt><dd><kbd>↑</kbd> <kbd>↓</kbd> · <kbd>Enter</kbd> / <kbd>Tab</kbd></dd></div>
+            <div><dt>选择 / 添加 Skill</dt><dd><kbd>↑</kbd> <kbd>↓</kbd>，<kbd>Enter</kbd> / <kbd>Tab</kbd></dd></div>
             <div><dt>移除选中的 Skill</dt><dd><kbd>Delete</kbd></dd></div>
             <div><dt>进入 / 离开原生终端</dt><dd><kbd>Enter</kbd> / <kbd>Shift</kbd> + <kbd>Esc</kbd></dd></div>
-            <div><dt>审核与 Calls 逐条跳转</dt><dd><kbd>↑</kbd> <kbd>↓</kbd> · <kbd>J</kbd> / <kbd>K</kbd></dd></div>
+            <div><dt>审核与 Calls 逐条跳转</dt><dd><kbd>↑</kbd> <kbd>↓</kbd>，<kbd>J</kbd> / <kbd>K</kbd></dd></div>
             <div><dt>取消当前浮窗</dt><dd><kbd>Esc</kbd></dd></div>
           </dl>
           <footer><button class="button quiet" value="cancel" autofocus>关闭</button></footer>
@@ -224,39 +291,61 @@
             <h2 id="preferences-title">本机设置</h2>
             <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
-          <label>公开项目目录<input id="repo" autocomplete="off" placeholder="本机绝对路径"></label>
+          <label>公开项目目录<input id="repo" list="discovered-repos" autocomplete="off" placeholder="本机绝对路径（已支持启动自动发现）"></label>
+          <datalist id="discovered-repos"></datalist>
           <label>参考分支<input id="branch" value="main" autocomplete="off"></label>
-          <label>自由身伙伴<select id="partner"><option value="codex">Codex</option><option value="gemini">Gemini</option><option value="agy">Antigravity (agy · 个人订阅)</option></select></label>
+          <label>自由身伙伴<select id="partner"><option value="codex">Codex</option><option value="gemini">Gemini</option><option value="agy">Antigravity (agy，个人订阅)</option></select></label>
           <label>锁定验收测试<select id="suite"><option value="cargo">cargo test --locked</option><option value="npm">npm test</option><option value="python">Python unittest</option></select></label>
           <label>工作范围<input id="scopes" autocomplete="off" placeholder="相对目录，用逗号隔开两个并行目录"></label>
-          <div class="quick-actions"><button id="health-control" class="text-button" type="button">设备健康上报</button><button id="clean-settings-link" class="text-button" type="button">清理目录白名单</button></div>
-          <footer><button class="button quiet" type="button" data-dialog-dismiss>取消</button><button class="button confirm" value="confirm">应用</button></footer>
+          <section class="mcp-setup" aria-labelledby="mcp-setup-heading">
+            <div class="section-head">
+              <h3 id="mcp-setup-heading">智能体 MCP 接入</h3>
+              <button id="mcp-copy-config" class="button quiet compact-btn" type="button">复制 MCP 配置</button>
+            </div>
+            <p id="mcp-endpoint" class="mono-val">仅桌面端本机回环可用</p>
+            <p id="mcp-copy-status" class="muted" role="status"></p>
+          </section>
+          <div class="quick-actions">
+            <button id="health-control" class="text-button" type="button">设备健康上报</button>
+            <button id="clean-settings-link" class="text-button" type="button">清理目录白名单</button>
+            <button id="clean-history-link" class="text-button" type="button">清理恢复记录</button>
+          </div>
+          <footer>
+            <button class="button quiet" type="button" data-dialog-dismiss>取消</button>
+            <button class="button confirm" value="confirm">应用</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="cage-config" aria-labelledby="cage-config-title">
         <form method="dialog">
-          <h2 id="cage-config-title">固定出口</h2>
+          <div class="dialog-heading">
+            <h2 id="cage-config-title">固定出口</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <label>公网 IP<input id="fixed-ip" autocomplete="off" required></label>
           <label>ASN<input id="fixed-asn" type="number" min="1" max="4294967295" required></label>
-          <div class="egress-fill-row"><button id="fixed-egress-fill" class="button quiet" type="button">读取当前出口</button><span id="fixed-egress-hint" class="muted" role="status"></span></div>
+          <div class="egress-fill-row">
+            <button id="fixed-egress-fill" class="button quiet" type="button">读取当前出口</button>
+            <span id="fixed-egress-hint" class="muted" role="status"></span>
+          </div>
           <label id="cage-exclusive-label" class="inline-check"><input id="cage-exclusive" type="checkbox">本次由舰桥独占 Cage，其他任务已停止</label>
           <label id="cell-provider-label">看守已绑定的提供方<select id="cell-provider"><option value="personal">个人订阅</option><option value="anthropic_api">Anthropic 商业 API</option><option value="bedrock">AWS Bedrock</option><option value="vertex">Google Vertex</option></select></label>
-          <footer><button class="button quiet" value="cancel" formnovalidate>取消</button><button class="button confirm" value="confirm">继续</button></footer>
+          <footer>
+            <button class="button quiet" type="button" data-dialog-dismiss formnovalidate>取消</button>
+            <button class="button confirm" value="confirm">继续</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="pairing" aria-labelledby="pairing-title">
         <form method="dialog">
-          <h2 id="pairing-title">看守入监码</h2>
-          <p id="pair-address" class="muted"></p><output id="pair-code" class="pair-code"></output>
+          <div class="dialog-heading">
+            <h2 id="pairing-title">看守入监码</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
+          <p id="pair-address" class="muted"></p>
+          <output id="pair-code" class="pair-code"></output>
           <p id="pair-expiry" class="muted" role="status">10 秒内有效</p>
-          <footer><button class="button quiet" value="cancel">关闭</button></footer>
-        </form>
-      </dialog>
-      <dialog id="context-dialog" aria-labelledby="context-title">
-        <form method="dialog">
-          <h2 id="context-title">上下文</h2>
-          <label id="context-label" for="context-value">内容</label><input id="context-value" maxlength="240" autocomplete="off">
-          <footer><button class="button quiet" value="cancel">取消</button><button class="button confirm" value="confirm">应用</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>关闭</button></footer>
         </form>
       </dialog>
       <dialog id="vessel-config" aria-labelledby="vessel-title">
@@ -267,47 +356,62 @@
           </div>
           <div class="vessel-join-import">
             <label>粘贴入舰配置 JSON（bridge-vessel-join-v1）<textarea id="vessel-join-json" rows="2" spellcheck="false" autocomplete="off" aria-describedby="vessel-join-hint vessel-join-status"></textarea></label>
-            <p id="vessel-join-hint" class="muted">从项目舱复制，导入后填设备令牌和本机仓库目录。也可手填。</p>
+            <p id="vessel-join-hint" class="muted">从项目舱复制，导入后填设备令牌即可自动匹配本机目录。也可手填。</p>
             <div><button id="vessel-join-apply" class="button quiet" type="button">导入并回填</button></div>
             <p id="vessel-join-status" class="muted vessel-form-status" role="status"></p>
           </div>
-          <label>舰艇地址（局域网 HTTP 或 HTTPS）<input id="vessel-origin" autocomplete="off" required placeholder="局域网 http:// 或 https:// 舰艇地址"></label>
+          <label>舰艇地址（局域网/Tailscale HTTP 或 HTTPS）<input id="vessel-origin" autocomplete="off" required placeholder="局域网/Tailscale http:// 或 https:// 舰艇地址"></label>
           <label>设备令牌<input id="vessel-token" type="password" autocomplete="off" required placeholder="bvl_"></label>
           <div id="vessel-projects" class="vessel-projects"></div>
           <div><button id="vessel-project-add" class="button quiet" type="button">添加项目</button></div>
           <details id="vessel-advanced" class="vessel-advanced">
-            <summary>高级与可选配置（成员令牌 · 清理公钥 · 局域网小模型）</summary>
+            <summary>高级与可选配置（成员令牌、清理公钥、局域网小模型）</summary>
             <div class="vessel-advanced-fields">
               <label>项目舱成员令牌（可选）<input id="vessel-member-token" type="password" autocomplete="off" placeholder="bm_"></label>
               <label>独立智力中枢地址（可选）<input id="vessel-intel-origin" autocomplete="off" placeholder="默认使用舰艇地址"></label>
               <label>清理 Ed25519 公钥（可选）<input id="vessel-clean-key" autocomplete="off" placeholder="从管理员处核对的 64 位十六进制公钥"></label>
-              <label>局域网或 HTTPS 小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="留空离线；支持局域网 HTTP 或无凭证 HTTPS 模型接口" aria-describedby="vessel-local-model-hint"></label>
+              <label>局域网或加密小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="留空离线；支持局域网 http:// 或无凭证 https:// 模型接口" aria-describedby="vessel-local-model-hint"></label>
               <label>本地模型名称（可选）<input id="vessel-local-model-name" autocomplete="off" placeholder="留空使用服务端或默认模型"></label>
               <p id="vessel-local-model-hint" class="muted">留空时，Diff 使用免费的离线静态规则，无需网络请求。支持局域网/回环 HTTP 或无凭证 HTTPS 模型地址。</p>
             </div>
           </details>
           <p id="vessel-config-error" class="vessel-form-status" role="alert"></p>
-          <footer><button id="unlink" class="button stop" type="button" hidden>断开</button><button id="vessel-cancel" class="button quiet" type="button" data-dialog-dismiss>取消</button><button class="button confirm" value="confirm">连接</button></footer>
+          <footer>
+            <button id="unlink" class="button stop" type="button" hidden>断开</button>
+            <button id="vessel-cancel" class="button quiet" type="button" data-dialog-dismiss>取消</button>
+            <button class="button confirm" value="confirm">连接</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="cleanup-config" aria-labelledby="cleanup-title">
         <form method="dialog">
-          <h2 id="cleanup-title">本机清理授权</h2>
+          <div class="dialog-heading">
+            <h2 id="cleanup-title">本机清理授权</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <label class="inline-check"><input id="cleanup-enabled" type="checkbox">允许接收清理金卡</label>
           <label>公开资料目录白名单<textarea id="cleanup-roots" rows="4" placeholder="绝对路径，每行一个"></textarea></label>
-          <footer><button id="clean-revoke" class="button stop" value="revoke">撤回授权</button><button class="button quiet" value="cancel">取消</button><button class="button confirm" value="confirm">保存</button></footer>
+          <footer>
+            <button id="clean-revoke" class="button stop" value="revoke">撤回授权</button>
+            <button class="button quiet" type="button" data-dialog-dismiss>取消</button>
+            <button class="button confirm" value="confirm">保存</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="cleanup-history" aria-labelledby="cleanup-history-title">
         <form method="dialog">
-          <h2 id="cleanup-history-title">本机待恢复批次</h2>
+          <div class="dialog-heading">
+            <h2 id="cleanup-history-title">本机待恢复批次</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <div id="cleanup-batches" class="cards"></div>
-          <footer><button class="button quiet" value="cancel">关闭</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>关闭</button></footer>
         </form>
       </dialog>
       <dialog id="help-dialog" class="approval" aria-labelledby="help-title">
         <form method="dialog">
-          <span class="approval-mark" aria-hidden="true"></span><h2 id="help-title">接单确认</h2>
+          <span class="approval-mark" aria-hidden="true"></span>
+          <h2 id="help-title">接单确认</h2>
           <dl>
             <div><dt>工作编号</dt><dd id="help-work-id"></dd></div>
             <div><dt>仓库</dt><dd id="help-repo"></dd></div>
@@ -317,23 +421,32 @@
             <div><dt>任务说明</dt><dd id="help-prompt"></dd></div>
           </dl>
           <label>本机隔离执行方式<select id="help-runner"><option value="orca">Orca 工作树</option><option value="cage">单槽 Cage</option></select></label>
-          <footer><button class="button quiet" value="cancel">取消</button><button class="button confirm" value="confirm">确认接单</button></footer>
+          <footer>
+            <button class="button quiet" type="button" data-dialog-dismiss>取消</button>
+            <button class="button confirm" value="confirm">确认接单</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="health-dialog" aria-labelledby="health-title">
         <form method="dialog">
-          <h2 id="health-title">设备健康上报</h2>
+          <div class="dialog-heading">
+            <h2 id="health-title">设备健康上报</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <label class="inline-check"><input type="checkbox" id="health-enabled">连接期间每分钟上报</label>
           <label for="health-json">上报 JSON</label>
           <pre id="health-json" class="log" tabindex="0"></pre>
           <p id="health-local" class="muted"></p>
           <p id="health-status" class="muted" role="status"></p>
-          <footer><button class="button quiet" value="cancel">关闭</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>关闭</button></footer>
         </form>
       </dialog>
       <dialog id="catalog-dialog" class="catalog-drawer" aria-labelledby="catalog-title">
         <form method="dialog">
-          <div class="section-head"><h2 id="catalog-title">智力中枢</h2><button class="text-button" value="cancel">关闭</button></div>
+          <div class="section-head dialog-heading">
+            <h2 id="catalog-title">智力中枢</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <label>项目<select id="catalog-project"></select></label>
           <label>只读来源<select id="catalog-kind"><option value="kb">知识库</option><option value="tree">文档目录</option><option value="skills">Skill 版本清单</option><option value="radar">风向简报</option></select></label>
           <label id="catalog-query-label">检索词<input id="catalog-query" autocomplete="off" maxlength="256"></label>
@@ -350,28 +463,37 @@
       <dialog id="net-dialog" class="net-drawer" aria-labelledby="net-title">
         <form method="dialog">
           <div class="section-head dialog-heading">
-            <div><h2 id="net-title">本机网络（VPS · Tailscale）</h2><p id="net-meta" class="muted" role="status"></p></div>
+            <div>
+              <h2 id="net-title">本机网络（VPS 与 Tailscale）</h2>
+              <p id="net-meta" class="muted" role="status"></p>
+            </div>
             <button id="net-refresh" class="button quiet" type="button">刷新</button>
             <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <div id="net-warnings" class="net-warnings" role="status" hidden></div>
           <section class="net-section" aria-labelledby="net-proxy-heading">
-            <div class="section-head"><h3 id="net-proxy-heading">本机代理 · VPS 出口</h3><span id="net-proxy-pill" class="pill" data-state="idle">未检测</span></div>
+            <div class="section-head">
+              <h3 id="net-proxy-heading">本机代理与 VPS 出口</h3>
+              <span id="net-proxy-pill" class="pill" data-state="idle">未检测</span>
+            </div>
             <dl class="net-dl">
-              <div><dt>监听端口</dt><dd id="net-proxy-listen" class="mono-val">—</dd></div>
-              <div><dt>运行模式</dt><dd id="net-proxy-mode">—</dd></div>
-              <div><dt>当前出口</dt><dd id="net-egress-info" class="mono-val">—</dd></div>
+              <div><dt>监听端口</dt><dd id="net-proxy-listen" class="mono-val">待检测</dd></div>
+              <div><dt>运行模式</dt><dd id="net-proxy-mode">待检测</dd></div>
+              <div><dt>当前出口</dt><dd id="net-egress-info" class="mono-val">待检测</dd></div>
             </dl>
             <p id="net-egress-health" class="egress-health" role="status" data-state="idle">出口等待检测</p>
             <div id="net-proxy-groups" class="net-cards"></div>
           </section>
           <section class="net-section" aria-labelledby="net-ts-heading">
-            <div class="section-head"><h3 id="net-ts-heading">Tailscale 组网</h3><span id="net-ts-pill" class="pill" data-state="idle">未检测</span></div>
+            <div class="section-head">
+              <h3 id="net-ts-heading">Tailscale 组网</h3>
+              <span id="net-ts-pill" class="pill" data-state="idle">未检测</span>
+            </div>
             <dl class="net-dl">
-              <div><dt>本机节点</dt><dd id="net-ts-self" class="mono-val">—</dd></div>
-              <div><dt>MagicDNS</dt><dd id="net-ts-dns" class="mono-val">—</dd></div>
-              <div><dt>Exit-Node</dt><dd id="net-ts-exit">—</dd></div>
-              <div><dt>Netcheck</dt><dd id="net-ts-netcheck" class="mono-val">—</dd></div>
+              <div><dt>本机节点</dt><dd id="net-ts-self" class="mono-val">待检测</dd></div>
+              <div><dt>MagicDNS</dt><dd id="net-ts-dns" class="mono-val">待检测</dd></div>
+              <div><dt>Exit-Node</dt><dd id="net-ts-exit">待检测</dd></div>
+              <div><dt>Netcheck</dt><dd id="net-ts-netcheck" class="mono-val">待检测</dd></div>
             </dl>
             <div class="net-actions">
               <button id="net-ts-probe-nc" class="button quiet" type="button">Netcheck</button>
@@ -385,43 +507,56 @@
       </dialog>
       <dialog id="agy-dialog" class="panel-drawer" aria-labelledby="agy-title">
         <form method="dialog">
-          <div class="section-head">
+          <div class="section-head dialog-heading">
             <h2 id="agy-title">Antigravity (agy) 派活</h2>
-            <div class="section-actions"><span id="agy-probe-pill" class="pill" data-state="idle">未检测</span><button id="agy-probe-refresh" class="text-button" type="button">刷新检测</button></div>
+            <div class="section-actions">
+              <span id="agy-probe-pill" class="pill" data-state="idle">未检测</span>
+              <button id="agy-probe-refresh" class="text-button" type="button">刷新检测</button>
+            </div>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <p id="agy-probe-detail" class="muted" role="status"></p>
           <label>运行模式<select id="agy-mode"><option value="acp">agy acp 轻外壳（Worktree）</option><option value="delegate">agy -p 整机子代理外包</option></select></label>
-          <label id="agy-work-id-wrap" hidden>关联工作编号 · 选填<input id="agy-work-id" autocomplete="off" placeholder="wk-YYYYMMDD-HHMM-abcd"></label>
+          <label id="agy-work-id-wrap" hidden>关联工作编号（选填）<input id="agy-work-id" autocomplete="off" placeholder="wk-YYYYMMDD-HHMM-abcd"></label>
           <label>任务指令<textarea id="agy-prompt" rows="3" maxlength="2048" placeholder="说明需要原版 agy 完成的公开工程任务"></textarea></label>
-          <section id="agy-result" class="inc-card" hidden>
+          <section id="agy-result" class="inc-panel" hidden>
             <p id="agy-result-meta" class="muted" role="status"></p>
             <pre id="agy-result-summary" class="log" tabindex="0"></pre>
             <div id="agy-result-recall-wrap"></div>
           </section>
-          <footer><button class="button quiet" value="cancel">关闭</button><button id="agy-run" class="button confirm" type="button">启动 agy acp 轻外壳</button></footer>
+          <footer>
+            <button class="button quiet" type="button" data-dialog-dismiss>关闭</button>
+            <button id="agy-run" class="button confirm" type="button">启动 agy acp 轻外壳</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="handover-dialog" class="panel-drawer" aria-labelledby="handover-title">
         <form method="dialog">
           <div class="section-head dialog-heading">
             <h2 id="handover-title">交接单 · 三动作审批</h2>
-            <div class="section-actions"><button id="handover-new-toggle" class="text-button" type="button">新建交接单</button><button id="handover-refresh" class="text-button" type="button">刷新</button></div>
+            <div class="section-actions">
+              <button id="handover-new-toggle" class="text-button" type="button">新建交接单</button>
+              <button id="handover-refresh" class="text-button" type="button">刷新</button>
+            </div>
             <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <div class="panel-grid">
             <label>项目<select id="handover-project"></select></label>
             <label>交接单<select id="handover-select"></select></label>
           </div>
-          <section id="handover-create-box" class="inc-card" hidden>
+          <section id="handover-create-box" class="inc-panel" hidden>
             <label>工作编号<input id="handover-new-work-id" autocomplete="off" placeholder="wk-YYYYMMDD-HHMM-abcd"></label>
             <label>标题<input id="handover-new-title" autocomplete="off" maxlength="200" placeholder="交接单标题"></label>
             <label>正文 Markdown<textarea id="handover-new-source" rows="4" placeholder="逐行填写交接说明"></textarea></label>
-            <label>关联召回 ID · 选填<input id="handover-new-recalls" autocomplete="off" placeholder="rc-0123456789abcdef，逗号隔开"></label>
+            <label>关联召回 ID（选填）<input id="handover-new-recalls" autocomplete="off" placeholder="rc-0123456789abcdef，逗号隔开"></label>
             <div><button id="handover-create-submit" class="button confirm" type="button">创建交接单</button></div>
           </section>
           <p id="handover-status" class="muted" role="status"></p>
           <section id="handover-doc" class="handover-doc" hidden>
-            <div class="section-head"><strong id="handover-doc-title"></strong><span id="handover-doc-status" class="pill" data-state="idle">草稿</span></div>
+            <div class="section-head">
+              <strong id="handover-doc-title"></strong>
+              <span id="handover-doc-status" class="pill" data-state="idle">草稿</span>
+            </div>
             <p id="handover-doc-meta" class="muted"></p>
             <div id="handover-recalls" class="recall-list" hidden></div>
             <div class="section-head">
@@ -430,7 +565,7 @@
             </div>
             <ol id="handover-lines" class="handover-lines" aria-label="交接单逐行正文"></ol>
             <pre id="handover-clean-preview" class="log" tabindex="0" aria-label="去标预览" hidden></pre>
-            <div id="handover-annotate-box" class="inc-card">
+            <div id="handover-annotate-box" class="inc-panel">
               <div class="panel-grid">
                 <label>受限审批动作<select id="handover-op"><option value="strike">划掉 (strike)</option><option value="comment">批注 (comment)</option><option value="insert">新增 (insert)</option></select></label>
                 <label>起始行<input id="handover-line-start" type="number" min="1" value="1"></label>
@@ -449,22 +584,31 @@
                 <button id="handover-redo" class="text-button" type="button">重做</button>
                 <button id="handover-apply" class="button quiet" type="button">写入审批</button>
               </div>
-              <p id="handover-review-keys" class="muted">聚焦审批项后：↑ / ↓ 跳转 · A 接受 · R 驳回</p>
+              <p id="handover-review-keys" class="muted">聚焦审批项后：↑ / ↓ 跳转，A 接受，R 驳回</p>
             </div>
             <div id="handover-annotations" class="handover-annotations" aria-label="逐条审核"></div>
-            <section id="handover-final" class="inc-card" hidden>
-              <div class="section-head"><p id="handover-final-sha" class="mono"></p><button id="handover-copy" class="text-button" type="button">复制定稿</button></div>
+            <section id="handover-final" class="inc-panel" hidden>
+              <div class="section-head">
+                <p id="handover-final-sha" class="mono"></p>
+                <button id="handover-copy" class="text-button" type="button">复制定稿</button>
+              </div>
               <pre id="handover-final-text" class="log" tabindex="0"></pre>
             </section>
           </section>
-          <footer><button class="button quiet" type="button" data-dialog-dismiss>取消</button><button id="handover-finalize" class="button confirm" type="button" hidden>一键去标定稿</button></footer>
+          <footer>
+            <button class="button quiet" type="button" data-dialog-dismiss>取消</button>
+            <button id="handover-finalize" class="button confirm" type="button" hidden>一键去标定稿</button>
+          </footer>
         </form>
       </dialog>
       <dialog id="calls-dialog" class="panel-drawer" aria-labelledby="calls-title">
         <form method="dialog">
           <div class="section-head dialog-heading">
             <h2 id="calls-title">Calls 审计时间线</h2>
-            <div class="section-actions"><button id="calls-export" class="text-button" type="button" disabled>复制脱敏摘要</button><button id="calls-refresh" class="text-button" type="button">刷新</button></div>
+            <div class="section-actions">
+              <button id="calls-export" class="text-button" type="button" disabled>复制脱敏摘要</button>
+              <button id="calls-refresh" class="text-button" type="button">刷新</button>
+            </div>
             <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <div class="panel-grid">

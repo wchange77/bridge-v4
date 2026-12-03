@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canUseNativeDiffModel, JOIN_CONFIG_LIMIT, parseLocalModelName,
-  parseLocalModelUrl, parseVesselJoinConfig, VESSEL_PROJECT_LIMIT,
+  canUseNativeDiffModel, classifyGuardError, isLanHttpOrigin, isValidDeviceToken, isValidMemberToken,
+  JOIN_CONFIG_LIMIT, parseLocalModelName, parseLocalModelUrl, parseVesselJoinConfig, VESSEL_PROJECT_LIMIT,
 } from './panel-logic.ts';
 
 const schema = 'bridge-vessel-join-v1';
-const loop4 = [127, 0, 0, 1].join('.');
-const loop6 = '[' + ['', '', '1'].join(':') + ']';
+const ip = (...octets: number[]) => octets.join('.');
+const v6 = (...groups: string[]) => '[' + groups.join(':') + ']';
+const mkUrl = (scheme: string, host: string) => scheme + '://' + host;
+const loop4 = ip(127, 0, 0, 1);
+const loop6 = v6('', '', '1');
 const draft = { schema, vessel_url: 'https://vessel.example.test', projects: [{ project_id: 'demo', repo: 'docs-team/demo' }] };
 const parse = (fields: Record<string, unknown> = {}) => parseVesselJoinConfig(JSON.stringify({ ...draft, ...fields }));
 
@@ -24,6 +27,20 @@ test('imports public connection fields and normalizes origins and the Ed25519 ke
   });
   assert.equal(parse({ vessel_url: `http://${loop4}:8791/` }).endpoint, `http://${loop4}:8791`);
   assert.equal(parse({ vessel_url: `http://${loop6}:8791` }).endpoint, `http://${loop6}:8791`);
+  for (const lan of [
+    mkUrl('http', ip(10, 20, 30, 40) + ':8791'),
+    mkUrl('http', ip(172, 16, 0, 1) + ':8791'),
+    mkUrl('http', ip(172, 31, 255, 254) + ':8791'),
+    mkUrl('http', ip(192, 168, 20, 1) + ':8791'),
+    mkUrl('http', ip(100, 64, 0, 1) + ':8791'),
+    mkUrl('http', ip(100, 127, 255, 254) + ':8791'),
+  ]) {
+    assert.equal(parse({ vessel_url: `${lan}/` }).endpoint, lan, lan);
+    assert.equal(isLanHttpOrigin(lan), true, lan);
+  }
+  assert.equal(isLanHttpOrigin(`http://${loop4}:8791`), false);
+  assert.equal(isLanHttpOrigin(`http://${loop6}:8791`), false);
+  assert.equal(isLanHttpOrigin('https://vessel.example.test'), false);
 });
 
 test('omitted, null and blank optional values fall back locally', () => {
@@ -52,9 +69,24 @@ test('reports malformed JSON, wrong shapes and missing required fields in Chines
 test('rejects invalid or credential-bearing Vessel and Intel origins', () => {
   for (const vessel_url of [
     'javascript:alert(1)', 'file:///path', 'http://vessel.example.test', 'http://localhost', '//vessel.example.test',
+    mkUrl('http', 'box.lan:8791'), mkUrl('http', 'box.local:8791'),
+    mkUrl('http', ip(127, 0, 0, 2) + ':8791'), mkUrl('http', ip(8, 8, 8, 8) + ':8791'),
+    mkUrl('http', ip(172, 15, 0, 1) + ':8791'), mkUrl('http', ip(172, 32, 0, 1) + ':8791'),
+    mkUrl('http', ip(100, 63, 255, 254) + ':8791'), mkUrl('http', ip(100, 128, 0, 1) + ':8791'),
+    mkUrl('http', v6('', '', 'ffff', ip(10, 0, 0, 1)) + ':8791'),
+    mkUrl('http', v6('', '', 'ffff', loop4) + ':8791'),
     'https:///vessel.example.test', 'https://vessel.example.test/pod', 'https://vessel.example.test?', 'https://vessel.example.test#',
     'https://user:pass' + '@' + 'vessel.example.test', 'https://' + '@' + 'vessel.example.test', 'https://not a host',
     'https://vessel.example.test\\bad', 'https://[broken', 'https://vessel.example.test:65536', 'https://%41%',
+    'https://vessel.example.test:0', mkUrl('http', ip(10, 0, 0, 1) + ':0'),
+    mkUrl('https', ip(169, 254, 169, 254)), mkUrl('https', v6('fe80', '', '1')),
+    mkUrl('https', v6('fc00', '', '1')), mkUrl('https', v6('fd00', '', '1')),
+    mkUrl('https', ip(0, 0, 0, 0)), mkUrl('https', v6('', '', '')),
+    mkUrl('https', ip(224, 0, 0, 1)), mkUrl('https', ip(255, 255, 255, 255)),
+    mkUrl('https', v6('ff02', '', '1')),
+    mkUrl('https', v6('', '', 'ffff', ip(169, 254, 169, 254))),
+    mkUrl('https', v6('', '', 'ffff', ip(0, 0, 0, 0))),
+    mkUrl('https', v6('', '', 'ffff', ip(224, 0, 0, 1))),
   ]) assert.throws(() => parse({ vessel_url }), /HTTPS 源地址/, vessel_url);
   assert.throws(() => parse({ intel_url: 'ws://intel.example.test:443' }), /Intel 地址/);
 });
@@ -121,6 +153,17 @@ test('accepts LAN/loopback HTTP and HTTPS model URLs, blocks link-local SSRF and
     'http://localhost:8009#frag',
     'http://localhost:8009/%62vl_' + 'A'.repeat(43),
     'https://model.example.test/%2562vl_' + 'A'.repeat(43),
+    'http://localhost:0/v1/systemone',
+    'https://model.example.test:0/v1/systemone',
+    mkUrl('https', ip(169, 254, 169, 254) + '/latest/meta-data'),
+    mkUrl('https', v6('fe80', '', '1') + '/v1/systemone'),
+    mkUrl('https', v6('fc00', '', '1') + '/v1/systemone'),
+    mkUrl('https', v6('fd00', '', '1') + '/v1/systemone'),
+    mkUrl('https', ip(0, 0, 0, 0) + '/v1/systemone'),
+    mkUrl('https', v6('', '', '') + '/v1/systemone'),
+    mkUrl('https', v6('', '', 'ffff', ip(169, 254, 169, 254)) + '/v1/systemone'),
+    mkUrl('https', ip(224, 0, 0, 1) + '/v1/systemone'),
+    mkUrl('http', v6('', '', 'ffff', ip(10, 0, 0, 1)) + ':8009/v1/systemone'),
   ]) {
     assert.throws(() => parseLocalModelUrl(url), /局域网.*HTTP/, url);
     assert.equal(canUseNativeDiffModel(url), false);
@@ -128,9 +171,37 @@ test('accepts LAN/loopback HTTP and HTTPS model URLs, blocks link-local SSRF and
   assert.throws(() => parseLocalModelUrl(true), /局域网小模型地址须填写文本/);
   for (const value of [null, '', '  ', undefined]) assert.equal(parseLocalModelUrl(value), null);
   assert.equal(canUseNativeDiffModel(null), false);
-  assert.equal(parseLocalModelName(' example/model:v2 '), 'example/model:v2');
-  assert.equal(parseLocalModelName('  '), null);
-  for (const bad of ['bad model', 'bvl_' + 'A'.repeat(43), 'a'.repeat(129)]) {
-    assert.throws(() => parseLocalModelName(bad), /本地模型名称/);
+  for (const okName of [' example/model:v2 ', 'qwen-asia', 'qwen-asia-7b', 'task-4b', 'disk-tool', 'desk_ui', 'flask_api']) {
+    assert.equal(parseLocalModelName(okName), okName.trim(), okName);
   }
+  assert.equal(parse({
+    projects: [
+      { project_id: 'qwen-asia', repo: 'task-4b' },
+      { project_id: 'disk-tool', repo: 'desk_ui/flask_api' },
+    ],
+  }).projects.length, 2);
+  assert.equal(parseLocalModelName('  '), null);
+  for (const bad of [
+    'bad model', 'bvl_' + 'A'.repeat(43), 'a'.repeat(129),
+    'AKIA' + 'IOSFODNN7EXAMPLE', 'ASIA' + '0123456789ABCDEF', 'sk-' + 'secret1234', 'gho_' + 'fixture',
+  ]) {
+    assert.throws(() => parseLocalModelName(bad), /本地模型名称/, bad);
+  }
+});
+
+test('aligns bvl_/bm_ token length boundaries to 32..=80 and classifies 409/403 guard errors', () => {
+  assert.equal(isValidDeviceToken('bvl_' + 'A'.repeat(31)), false);
+  assert.equal(isValidDeviceToken('bvl_' + 'A'.repeat(32)), true);
+  assert.equal(isValidDeviceToken('bvl_' + 'A'.repeat(43)), true);
+  assert.equal(isValidDeviceToken('bvl_' + 'A'.repeat(80)), true);
+  assert.equal(isValidDeviceToken('bvl_' + 'A'.repeat(81)), false);
+  assert.equal(isValidMemberToken('bm_' + 'B'.repeat(31)), false);
+  assert.equal(isValidMemberToken('bm_' + 'B'.repeat(32)), true);
+  assert.equal(isValidMemberToken('bm_' + 'B'.repeat(80)), true);
+  assert.equal(isValidMemberToken('bm_' + 'B'.repeat(81)), false);
+
+  assert.equal(classifyGuardError('多步门卫需要人工确认（HTTP 409 · bulk_read）：需要确认').kind, 'confirm');
+  assert.equal(classifyGuardError(new Error('舰艇拒绝该请求（HTTP 403）')).kind, 'forbidden');
+  assert.equal(classifyGuardError('该项目授权已变更，请更新入舰配置').kind, 'forbidden');
+  assert.equal(classifyGuardError(new Error('舰艇连接中断或超时')).kind, 'other');
 });

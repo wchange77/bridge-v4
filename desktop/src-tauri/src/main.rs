@@ -6,10 +6,12 @@ use bridge_v4_desktop::{
     bundle_handover::CHECKPOINT_INTERVAL,
     cell_link,
     desk::{CageRequest, Desk, Snapshot, TestView},
+    discover::{self, HostDiscovery},
     egress::{self, Egress},
     git::DiffWindow,
     guard::{CallAuditEvent, DEFAULT_RECALL_LIMIT, LocalGuard, LocalRecall, RecallSlice},
     local_clean::{Cleaner, Preview, Receipt, Settings as CleanSettings, UndoItem},
+    local_mcp::{self, LocalMcpState},
     loopback::{ControlInfo, Loopback},
     net::{
         self, CurrentEgress, LocalNetStatus, ProxyDelayResult, ProxySelectResult,
@@ -21,7 +23,7 @@ use bridge_v4_desktop::{
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
     vessel::{
         Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle, Vessel, View as VesselView,
-        parse_join_bundle,
+        discover_local_join_bundle, parse_join_bundle,
     },
     vessel_client::{
         Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
@@ -113,7 +115,7 @@ async fn classify_intent(
     local_llm_model: Option<String>,
 ) -> Result<Option<Intent>, String> {
     let url = model_url(&state, local_llm_url.as_deref())?;
-    let model = model_name(&state, local_llm_model.as_deref());
+    let model = model_name(&state, local_llm_model.as_deref())?;
     Ok(state
         .brain
         .classify_for_model(ticket, &text, url.as_ref(), model.as_deref())
@@ -121,20 +123,29 @@ async fn classify_intent(
 }
 
 fn model_url(state: &Desktop, explicit: Option<&str>) -> Result<Option<reqwest::Url>, String> {
-    match explicit {
-        Some(url) => Ok(Some(brain::parse_model_url(url)?)),
+    match explicit.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(raw) => {
+            let parsed = brain::parse_model_url(raw)?;
+            if !bridge_v4_desktop::vessel_client::portable_bundle_url(raw, &parsed) {
+                return Err("本地模型地址不得包含查询、片段或凭证".into());
+            }
+            Ok(Some(parsed))
+        }
         None => Ok(state
             .desk
-            .local_llm_url(state.vessel.local_llm_url().as_deref())),
+            .local_llm_url(state.vessel.local_llm_url().as_deref())
+            .filter(|url| {
+                bridge_v4_desktop::vessel_client::portable_bundle_url(url.as_str(), url)
+            })),
     }
 }
 
-fn model_name(state: &Desktop, explicit: Option<&str>) -> Option<String> {
-    match explicit {
-        Some(name) => Some(name.to_owned()),
-        None => state
+fn model_name(state: &Desktop, explicit: Option<&str>) -> Result<Option<String>, String> {
+    match explicit.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(name) => Ok(Some(brain::parse_model_name(name)?)),
+        None => Ok(state
             .desk
-            .local_llm_model(state.vessel.local_llm_model().as_deref()),
+            .local_llm_model(state.vessel.local_llm_model().as_deref())),
     }
 }
 
@@ -179,7 +190,7 @@ async fn explain_local_diff(
     local_llm_model: Option<String>,
 ) -> Result<DiffExplain, String> {
     let url = model_url(&state, local_llm_url.as_deref())?;
-    let model = model_name(&state, local_llm_model.as_deref());
+    let model = model_name(&state, local_llm_model.as_deref())?;
     let dir = id
         .and_then(|id| state.desk.work_path(id))
         .unwrap_or_else(|| PathBuf::from(repo));
@@ -218,6 +229,23 @@ async fn terminal_tool_summary(
         &diff_summary,
         test_view.as_ref(),
     ))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn host_auto_discover(
+    state: State<'_, Desktop>,
+    extra_roots: Option<Vec<String>>,
+) -> Result<HostDiscovery, String> {
+    let mut roots = state.vessel.project_paths();
+    if let Some(extra) = extra_roots {
+        for raw in extra.into_iter().take(16) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !trimmed.contains('\0') {
+                roots.push(PathBuf::from(trimmed));
+            }
+        }
+    }
+    Ok(discover::discover_host(Some(roots)).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -422,19 +450,26 @@ async fn vessel_connect(
     let dirty = state.dirty.clone();
     state
         .vessel
-        .connect(request, state.cleaner.clone(), move || {
-            let _ = app.emit("vessel-gold", ());
+        .connect(request, state.cleaner.clone(), move |gold| {
             dirty.emit();
-            let _ = app
-                .notification()
-                .builder()
-                .title("舰桥 · 帮忙金卡")
-                .body("舰艇有一件事等你查看")
-                .show();
+            if gold {
+                let _ = app.emit("vessel-gold", ());
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("舰桥 · 帮忙金卡")
+                    .body("舰艇有一件事等你查看")
+                    .show();
+            }
         })
         .await?;
     state.dirty.emit();
     Ok(())
+}
+
+#[tauri::command]
+fn vessel_local_join_bundle() -> Option<JoinBundle> {
+    discover_local_join_bundle()
 }
 
 #[tauri::command]
@@ -461,16 +496,23 @@ fn vessel_snapshot(state: State<Desktop>) -> VesselView {
     view
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn vessel_accept(
     state: State<'_, Desktop>,
     expected: Help,
     runner: HelpRunner,
     suite: bridge_v4_desktop::pow::Suite,
+    confirm_guard: Option<bool>,
 ) -> Result<HelpLaunch, String> {
     let launch = state
         .vessel
-        .accept(&state.desk, &expected, runner, suite)
+        .accept_confirmed(
+            &state.desk,
+            &expected,
+            runner,
+            suite,
+            confirm_guard.unwrap_or(false),
+        )
         .await?;
     state.dirty.emit();
     Ok(launch)
@@ -484,21 +526,33 @@ fn vessel_evidence(state: State<Desktop>, id: u32) -> Option<(TestView, bool)> {
         .map(|(_, view, authorized)| (view, authorized))
 }
 
-#[tauri::command]
-async fn vessel_proof(state: State<'_, Desktop>, id: u32, prepare: bool) -> Result<(), String> {
-    state.vessel.send_proof(&state.desk, id, prepare).await?;
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_proof(
+    state: State<'_, Desktop>,
+    id: u32,
+    prepare: bool,
+    confirm_guard: Option<bool>,
+) -> Result<(), String> {
+    state
+        .vessel
+        .send_proof_confirmed(&state.desk, id, prepare, confirm_guard.unwrap_or(false))
+        .await?;
     state.dirty.emit();
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn vessel_catalog(
     state: State<'_, Desktop>,
     kind: Catalog,
     project: String,
     query: String,
+    confirm_guard: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let result = state.vessel.read_catalog(kind, &project, &query).await;
+    let result = state
+        .vessel
+        .read_catalog_confirmed(kind, &project, &query, confirm_guard.unwrap_or(false))
+        .await;
     state.guard.record_event(
         "vessel_mcp",
         "vessel_mcp",
@@ -534,14 +588,16 @@ async fn vessel_recall(
     id: String,
     offset: Option<usize>,
     limit: Option<usize>,
+    confirm_guard: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     state
         .vessel
-        .recall(
+        .recall_confirmed(
             &project,
             &id,
             offset.unwrap_or(0),
             limit.unwrap_or(DEFAULT_RECALL_LIMIT),
+            confirm_guard.unwrap_or(false),
         )
         .await
 }
@@ -571,10 +627,11 @@ async fn vessel_handover_create(
     title: String,
     source_markdown: String,
     recall_ids: Option<Vec<String>>,
+    confirm_guard: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let res = state
         .vessel
-        .handover_create(
+        .handover_create_confirmed(
             &project,
             &HandoverCreate {
                 work_id: work_id.clone(),
@@ -582,6 +639,7 @@ async fn vessel_handover_create(
                 source_markdown,
                 recall_ids,
             },
+            confirm_guard.unwrap_or(false),
         )
         .await;
     state.guard.record_event(
@@ -606,10 +664,11 @@ async fn vessel_handover_annotate(
     line_start: usize,
     line_end: usize,
     text: Option<String>,
+    confirm_guard: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let res = state
         .vessel
-        .handover_annotate(
+        .handover_annotate_confirmed(
             &project,
             &work_id,
             &HandoverAnnotation {
@@ -618,6 +677,7 @@ async fn vessel_handover_annotate(
                 line_end,
                 text,
             },
+            confirm_guard.unwrap_or(false),
         )
         .await;
     state.guard.record_event(
@@ -639,10 +699,11 @@ async fn vessel_handover_decide(
     project: String,
     work_id: String,
     decisions: Vec<HandoverDecision>,
+    confirm_guard: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let res = state
         .vessel
-        .handover_decide(&project, &work_id, &decisions)
+        .handover_decide_confirmed(&project, &work_id, &decisions, confirm_guard.unwrap_or(false))
         .await;
     state.guard.record_event(
         "handover",
@@ -662,8 +723,12 @@ async fn vessel_handover_finalize(
     state: State<'_, Desktop>,
     project: String,
     work_id: String,
+    confirm_guard: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let res = state.vessel.handover_finalize(&project, &work_id).await;
+    let res = state
+        .vessel
+        .handover_finalize_confirmed(&project, &work_id, confirm_guard.unwrap_or(false))
+        .await;
     state.guard.record_event(
         "handover",
         "handover",
@@ -901,6 +966,7 @@ fn main() {
             local_git_diff_window,
             explain_local_diff,
             terminal_tool_summary,
+            host_auto_discover,
             agy_probe,
             agy_acp_start,
             agy_delegate,
@@ -918,6 +984,7 @@ fn main() {
             verify_work,
             cage_release,
             vessel_connect,
+            vessel_local_join_bundle,
             vessel_parse_join_bundle,
             vessel_disconnect,
             vessel_snapshot,
@@ -1010,11 +1077,40 @@ fn main() {
                 dirty: dirty.clone(),
             });
             background(desk.clone(), dirty.clone());
+            let auto_vessel = vessel.clone();
+            let auto_cleaner = cleaner.clone();
+            let auto_dirty = dirty.clone();
+            let auto_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = auto_vessel
+                    .auto_connect(auto_cleaner, move |gold| {
+                        auto_dirty.emit();
+                        if gold {
+                            let _ = auto_app.emit("vessel-gold", ());
+                            let _ = auto_app
+                                .notification()
+                                .builder()
+                                .title("舰桥 · 帮忙金卡")
+                                .body("舰艇有一件事等你查看")
+                                .show();
+                        }
+                    })
+                    .await;
+            });
+            let mcp_dirty = dirty.clone();
             let extra = cell_link::router(
                 loopback.info.address.clone(),
                 desk.prison.clone(),
                 desk.orca.clone(),
-            );
+            )
+            .merge(local_mcp::router(LocalMcpState {
+                info: loopback.info.clone(),
+                desk: desk.clone(),
+                vessel: vessel.clone(),
+                guard: guard.clone(),
+                extra_roots: Vec::new(),
+                on_dirty: Arc::new(move || mcp_dirty.emit()),
+            }));
             let handle = app.handle().clone();
             let stop_dirty = dirty.clone();
             tauri::async_runtime::spawn(async move {

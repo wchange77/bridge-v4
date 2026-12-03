@@ -4,9 +4,35 @@ export const JOIN_CONFIG_LIMIT = 24_576;
 export const VESSEL_PROJECT_LIMIT = 16;
 const JOIN_SCHEMA = 'bridge-vessel-join-v1';
 const JOIN_FIELDS = ['schema', 'vessel_url', 'intel_url', 'clean_signing_key', 'local_llm_url', 'local_llm_model', 'projects'];
-const CREDENTIAL = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|glpat-|sk[-_])[a-z0-9_-]{12,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[a-z0-9_-]{25,}\b|\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}\b|-----BEGIN .*PRIVATE KEY-----/i;
-const PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|glpat-|akia|asia|aiza|secret_key|access_token|refresh_token|client_secret|passwd/i;
+const CREDENTIAL = /(?<![a-z0-9])(?:(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|glpat-|sk[-_])[a-z0-9_-]{12,}|(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])|aiza[a-z0-9_-]{25,}|eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,})|-----begin .*private key-----/i;
+const URL_SECRET_REF = /oauth|bearer|-----begin|(?<![a-z0-9])(?:bvl_|bm_|brf_|sk[-_]|gh[pousr]_|github_pat_|glpat-)|(?<![a-z0-9])(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])|(?<![a-z0-9])aiza[a-z0-9_-]{25,}|(?<![a-z0-9])eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}/i;
+const PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bearer(?:\s|$)|secret_key|access_token|refresh_token|client_secret|passwd|-----begin|(?<![a-z0-9])(?:bvl_|bm_|brf_|sk[-_]|gh[pousr]_|github_pat_|glpat-)|(?<![a-z0-9])(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])|(?<![a-z0-9])aiza[a-z0-9_-]{25,}|(?<![a-z0-9])eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}/i;
 const IPV6_LOOPBACK = '[' + ['', '', '1'].join(':') + ']';
+const UTF8 = new TextEncoder();
+
+export const DEVICE_TOKEN_RE = /^bvl_[A-Za-z0-9_-]{32,80}$/;
+export const MEMBER_TOKEN_RE = /^bm_[A-Za-z0-9_-]{32,80}$/;
+
+export function isValidDeviceToken(value: string) {
+  return DEVICE_TOKEN_RE.test(value.trim());
+}
+
+export function isValidMemberToken(value: string) {
+  return MEMBER_TOKEN_RE.test(value.trim());
+}
+
+export type GuardErrorKind = 'confirm' | 'forbidden' | 'other';
+
+export function classifyGuardError(error: unknown): { kind: GuardErrorKind; message: string } {
+  const message = (error instanceof Error ? error.message : typeof error === 'string' ? error : '').trim();
+  if (message.includes('HTTP 409') || message.includes('多步门卫需要人工确认')) {
+    return { kind: 'confirm', message: message || '多步门卫需要人工确认（HTTP 409）。' };
+  }
+  if (message.includes('HTTP 403') || message.includes('授权已变更')) {
+    return { kind: 'forbidden', message: message || '舰艇拒绝该请求（HTTP 403）。' };
+  }
+  return { kind: 'other', message };
+}
 
 export interface VesselProjectRef { project_id: string; repo: string }
 
@@ -28,38 +54,102 @@ function optionalText(value: unknown, label: string): string | null {
   return value.trim() || null;
 }
 
-function isIpv4Loopback(host: string) {
+function parseIpv4(host: string): [number, number, number, number] | null {
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  return Boolean(m && Number(m[1]) === 127 && Number(m[2]) === 0 && Number(m[3]) === 0 && Number(m[4]) === 1);
+  if (!m) return null;
+  const octets: [number, number, number, number] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  return octets.every((n) => n >= 0 && n <= 255) ? octets : null;
+}
+
+function parseIpv6(host: string): number[] | null {
+  if (!host.startsWith('[') || !host.endsWith(']')) return null;
+  const halves = host.slice(1, -1).toLowerCase().split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part: string) => {
+    if (!part) return [];
+    const groups = part.split(':');
+    if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+    return groups.map((g) => parseInt(g, 16));
+  };
+  const left = parsePart(halves[0]);
+  const right = halves.length === 2 ? parsePart(halves[1]) : [];
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isForbiddenIpv4([a, b, c, d]: [number, number, number, number]) {
+  return a === 0 || (a === 169 && b === 254) || (a >= 224 && a <= 239) || (a === 255 && b === 255 && c === 255 && d === 255);
+}
+
+function isForbiddenIp(host: string) {
+  const v4 = parseIpv4(host);
+  if (v4) return isForbiddenIpv4(v4);
+  const v6 = parseIpv6(host);
+  if (!v6) return false;
+  if (v6.every((n) => n === 0)) return true; // ::
+  if ((v6[0] & 0xffc0) === 0xfe80 || (v6[0] & 0xfe00) === 0xfc00 || (v6[0] & 0xff00) === 0xff00) return true;
+  if (v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0xffff) {
+    return isForbiddenIpv4([v6[6] >> 8, v6[6] & 0xff, v6[7] >> 8, v6[7] & 0xff]);
+  }
+  return false;
+}
+
+function isIpv4Loopback(host: string) {
+  const v4 = parseIpv4(host);
+  return Boolean(v4 && v4[0] === 127 && v4[1] === 0 && v4[2] === 0 && v4[3] === 1);
+}
+
+function isPrivateOrTailscaleIpv4(host: string) {
+  const v4 = parseIpv4(host);
+  if (!v4) return false;
+  const [first, second] = v4;
+  return first === 10 || (first === 192 && second === 168)
+    || (first === 172 && second >= 16 && second <= 31)
+    || (first === 100 && second >= 64 && second <= 127);
 }
 
 function httpUrl(text: string, issue: string): URL {
   if (!/^https?:\/\/[^/]/i.test(text) || /[\s\x00-\x1f\x7f\\@?#%]/.test(text)) throw new Error(issue);
   try {
     const url = new URL(text);
-    if (!url.hostname || CREDENTIAL.test(text)) throw new Error(issue);
+    if (!url.hostname || url.port === '0' || isForbiddenIp(url.hostname) || CREDENTIAL.test(text) || URL_SECRET_REF.test(text)) {
+      throw new Error(issue);
+    }
     return url;
   } catch { throw new Error(issue); }
 }
 
 function vesselOrigin(value: unknown, label: string, required = false): string | null {
-  const issue = `${label}须为 HTTPS 源地址（无账号、路径、查询或片段）。本机联调支持回环 HTTP。`;
+  const issue = `${label}须为 HTTPS 源地址，或回环/局域网/Tailscale IP 的 HTTP 源地址（无账号、路径、查询或片段）。`;
   const text = optionalText(value, label);
   if (!text) {
     if (required) throw new Error(`缺少${label}。`);
     return null;
   }
   const url = httpUrl(text, issue);
-  const loopback = isIpv4Loopback(url.hostname) || url.hostname === IPV6_LOOPBACK;
-  if (url.pathname !== '/' || (url.protocol === 'http:' && !loopback)) throw new Error(issue);
+  const allowedHttp = isIpv4Loopback(url.hostname) || url.hostname === IPV6_LOOPBACK || isPrivateOrTailscaleIpv4(url.hostname);
+  if (url.pathname !== '/' || (url.protocol === 'http:' && !allowedHttp)) throw new Error(issue);
   return url.origin;
+}
+
+export function isLanHttpOrigin(value: string): boolean {
+  const text = value.trim();
+  if (!text) return false;
+  try {
+    const url = httpUrl(text, 'invalid');
+    return url.protocol === 'http:' && url.pathname === '/' && isPrivateOrTailscaleIpv4(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 function isLanHttpModelHost(host: string) {
   if (host === 'localhost' || host === IPV6_LOOPBACK) return true;
-  const ipv4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  if (!ipv4) return false;
-  const first = Number(ipv4[1]), second = Number(ipv4[2]);
+  const v4 = parseIpv4(host);
+  if (!v4) return false;
+  const [first, second] = v4;
   return first === 10 || first === 127 || (first === 192 && second === 168)
     || (first === 172 && second >= 16 && second <= 31)
     || (first === 100 && second >= 64 && second <= 127);
@@ -79,7 +169,7 @@ export function parseLocalModelName(value: unknown): string | null {
   const label = '本地模型名称';
   const text = optionalText(value, label);
   if (!text) return null;
-  if (text.length > 128 || /[\s\x00-\x1f\x7f]/.test(text) || CREDENTIAL.test(text) || PRIVATE_REF.test(text)) {
+  if (UTF8.encode(text).length > 128 || /[\s\x00-\x1f\x7f]/.test(text) || CREDENTIAL.test(text) || PRIVATE_REF.test(text)) {
     throw new Error(`${label}无效或含疑似敏感前缀。`);
   }
   return text;

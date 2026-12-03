@@ -33,33 +33,43 @@ static WORK_ID: LazyLock<Regex> = LazyLock::new(|| {
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Details {
-    work_id: String,
-    repo: String,
-    branch: String,
-    goal: String,
-    prompt: String,
-    criteria: Vec<String>,
-    to_member: String,
+pub(crate) struct Details {
+    pub(crate) work_id: String,
+    pub(crate) repo: String,
+    pub(crate) branch: String,
+    pub(crate) goal: String,
+    pub(crate) prompt: String,
+    pub(crate) criteria: Vec<String>,
+    pub(crate) to_member: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum CardStatus {
+pub(crate) enum CardStatus {
     Offered,
     Accepted,
     Returned,
 }
 
+impl CardStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Offered => "offered",
+            Self::Accepted => "accepted",
+            Self::Returned => "returned",
+        }
+    }
+}
+
 #[derive(Serialize)]
-struct Card {
-    card_type: &'static str,
-    thread_id: i64,
-    from_member: String,
+pub(crate) struct Card {
+    pub(crate) card_type: &'static str,
+    pub(crate) thread_id: i64,
+    pub(crate) from_member: String,
     #[serde(flatten)]
-    details: Details,
-    status: CardStatus,
-    proof: Option<Proof>,
+    pub(crate) details: Details,
+    pub(crate) status: CardStatus,
+    pub(crate) proof: Option<Proof>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -299,7 +309,7 @@ fn check_help_guard(
     work_id: &str,
     action: &str,
 ) -> std::result::Result<(GuardDecision, bool), ApiError> {
-    let confirmed = guard::confirmed_header(caller, headers);
+    let confirmed = guard::confirmed_by_human(app, caller, headers)?;
     let decision = app.evaluate_guard(&ActionContext {
         ts: now_sql(),
         actor: member,
@@ -669,8 +679,9 @@ async fn hand_back(
     }
     let app_clone = app.clone();
     let project_clone = project.clone();
+    let require_confirm = decision.verdict == Verdict::Confirm;
     let returned = tokio::task::spawn_blocking(move || {
-        commit_return(&app_clone, &headers, &project_clone, card, proof)
+        commit_return(&app_clone, &headers, &project_clone, card, proof, require_confirm)
     })
     .await
     .map_err(|_| Error::Unavailable)??;
@@ -678,7 +689,14 @@ async fn hand_back(
     Ok(Json(returned))
 }
 
-fn commit_return(app: &App, headers: &HeaderMap, project: &str, offered: Card, proof: Proof) -> Result<Card> {
+fn commit_return(
+    app: &App,
+    headers: &HeaderMap,
+    project: &str,
+    offered: Card,
+    proof: Proof,
+    require_confirm: bool,
+) -> Result<Card> {
     let draft = &offered.details;
     let id = draft.work_id.as_str();
     let verifier = app.0.proof.as_ref().ok_or(Error::Unavailable)?;
@@ -689,6 +707,9 @@ fn commit_return(app: &App, headers: &HeaderMap, project: &str, offered: Card, p
     let mut db = app.0.database.lock()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let who = app.project(headers, project, Permission::Write)?;
+    if require_confirm && !guard::confirmed_by_human(app, &who, headers)? {
+        return Err(Error::Forbidden);
+    }
     let mut card = assigned(&tx, app, project, id, who.member().ok_or(Error::Forbidden)?)?;
     if retry_return(&card, &proof)? {
         return Ok(card);
@@ -728,6 +749,154 @@ fn commit_return(app: &App, headers: &HeaderMap, project: &str, offered: Card, p
     Ok(card)
 }
 
+pub(crate) fn valid_work_id(value: &str) -> bool {
+    WORK_ID.is_match(value)
+}
+
+pub(crate) fn check_proof(app: &App, project: &str, proof: &Proof) -> Result<()> {
+    proof.check(app, project)
+}
+
+pub(crate) fn list_cards_for_mcp(
+    app: &App,
+    project: &str,
+    member: &str,
+    status: Option<CardStatus>,
+    limit: usize,
+) -> Result<Vec<Card>> {
+    let clamped = limit.clamp(1, 50);
+    let fetch = (clamped * 2).min(100) as i64;
+    let db = app.0.database.lock()?;
+    let rows = match status {
+        Some(st) => {
+            let mut stmt = db.prepare(
+                "SELECT thread_id,from_member,details,status,proof FROM help_cards
+                 WHERE project_id=?1 AND (from_member=?2 OR to_member=?2) AND status=?3
+                 ORDER BY created_at DESC, work_id DESC LIMIT ?4",
+            )?;
+            let out = stmt
+                .query_map(params![project, member, st.as_str(), fetch], card_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out
+        }
+        None => {
+            let mut stmt = db.prepare(
+                "SELECT thread_id,from_member,details,status,proof FROM help_cards
+                 WHERE project_id=?1 AND (from_member=?2 OR to_member=?2)
+                 ORDER BY (status='returned'), created_at DESC, work_id DESC LIMIT ?3",
+            )?;
+            let out = stmt
+                .query_map(params![project, member, fetch], card_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out
+        }
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|card| {
+            app.safe(Some(project), &card.from_member).is_ok()
+                && checked(app, project, &card.details).is_ok()
+                && card
+                    .proof
+                    .as_ref()
+                    .is_none_or(|p| p.check(app, project).is_ok())
+        })
+        .take(clamped)
+        .collect())
+}
+
+pub(crate) fn get_card_for_mcp(
+    app: &App,
+    project: &str,
+    work_id: &str,
+    member: &str,
+) -> Result<Card> {
+    let card = {
+        let db = app.0.database.lock()?;
+        lookup(&db, project, work_id)?
+            .filter(|card| card.from_member == member || card.details.to_member == member)
+            .ok_or(Error::NotFound)?
+    };
+    app.safe(Some(project), &card.from_member)?;
+    checked(app, project, &card.details)?;
+    if let Some(proof) = &card.proof {
+        proof.check(app, project)?;
+    }
+    Ok(card)
+}
+
+pub(crate) enum EvidenceSubmitError {
+    NotAssigned,
+    Privacy,
+    StateConflict,
+    ProofRejected,
+    Unavailable,
+    Core(Error),
+}
+
+pub(crate) async fn submit_evidence_for_mcp(
+    app: &App,
+    headers: HeaderMap,
+    project: &str,
+    work_id: &str,
+    member: &str,
+    proof: Proof,
+    require_confirm: bool,
+) -> std::result::Result<Card, EvidenceSubmitError> {
+    let card = {
+        let db = app.0.database.lock().map_err(EvidenceSubmitError::Core)?;
+        let Some(card) = lookup(&db, project, work_id)
+            .map_err(EvidenceSubmitError::Core)?
+            .filter(|card| card.details.to_member == member)
+        else {
+            return Err(EvidenceSubmitError::NotAssigned);
+        };
+        card
+    };
+    if let Err(err) = checked(app, project, &card.details)
+        .and_then(|()| app.safe(Some(project), &card.from_member))
+        .and_then(|()| {
+            if let Some(existing_proof) = &card.proof {
+                existing_proof.check(app, project)?;
+            }
+            Ok(())
+        })
+    {
+        return Err(if err == Error::Forbidden {
+            EvidenceSubmitError::Privacy
+        } else {
+            EvidenceSubmitError::Core(err)
+        });
+    }
+    match retry_return(&card, &proof) {
+        Ok(true) => return Ok(card),
+        Ok(false) => {}
+        Err(Error::Conflict) => return Err(EvidenceSubmitError::StateConflict),
+        Err(err) => return Err(EvidenceSubmitError::Core(err)),
+    }
+    let app_clone = app.clone();
+    let project_clone = project.to_owned();
+    let res = tokio::task::spawn_blocking(move || {
+        commit_return(
+            &app_clone,
+            &headers,
+            &project_clone,
+            card,
+            proof,
+            require_confirm,
+        )
+    })
+    .await
+    .map_err(|_| EvidenceSubmitError::Unavailable)?;
+    match res {
+        Ok(returned) => Ok(returned),
+        Err(Error::Forbidden) => Err(EvidenceSubmitError::ProofRejected),
+        Err(Error::Unavailable) => Err(EvidenceSubmitError::Unavailable),
+        Err(Error::Conflict) => Err(EvidenceSubmitError::StateConflict),
+        Err(err) => Err(EvidenceSubmitError::Core(err)),
+    }
+}
+
 pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/v1/projects/{project}/threads/{thread}/help", post(offer))
@@ -759,5 +928,232 @@ mod tests {
         ).unwrap();
         assert_eq!(key("legacy"), None);
         assert_eq!(key("keyed").as_deref(), Some("retry-id"));
+    }
+
+    #[tokio::test]
+    async fn link_help_actions_unlock_409_only_with_same_member_confirm_token() {
+        use axum::{body::Body, http::Request};
+        use http_body_util::BodyExt;
+        use serde_json::json;
+        use std::sync::Arc;
+        use tower::ServiceExt;
+
+        struct PassProof;
+        impl ProofVerifier for PassProof {
+            fn verify(&self, _: &ProofScope<'_>, _: &Proof) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let alice_bm = concat!("bm_", "help_fixture_alice_member_0123456789abc");
+        let bob_bm = concat!("bm_", "help_fixture_bob_member_0123456789abcde");
+        let bob_bvl = concat!("bvl_", "help_fixture_bob_link_0123456789abcdef");
+        let cfg: crate::AccessConfig = serde_json::from_value(json!({
+            "projects": { "alpha": { "public_engineering": true, "repos": ["demo/alpha"] } },
+            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" } },
+            "tokens": [
+                { "kind": "member", "member": "alice", "sha256": crate::digest(alice_bm) },
+                { "kind": "member", "member": "bob", "sha256": crate::digest(bob_bm) },
+                { "kind": "link", "member": "bob", "sha256": crate::digest(bob_bvl) }
+            ]
+        }))
+        .unwrap();
+        let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default())
+            .unwrap()
+            .with_proof_verifier(Arc::new(PassProof))
+            .unwrap();
+        app.index_markdown("alpha", "docs/guide.md", "# Guide\nAlpha body", &[])
+            .unwrap();
+        let ui = crate::router(app.clone());
+
+        let send = |method: &str, uri: &str, token: &str, payload: Option<Value>, extra: &[(&str, &str)]| {
+            let ui = ui.clone();
+            let method = method.to_owned();
+            let uri = uri.to_owned();
+            let token = token.to_owned();
+            let extra: Vec<(String, String)> = extra.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+            async move {
+                let mut req = Request::builder()
+                    .method(method.as_str())
+                    .uri(&uri)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("x-bridge", "1")
+                    .header("content-type", "application/json");
+                for (k, v) in &extra {
+                    req = req.header(k.as_str(), v.as_str());
+                }
+                let body = payload.map_or_else(Body::empty, |v| Body::from(v.to_string()));
+                let resp = ui.oneshot(req.body(body).unwrap()).await.unwrap();
+                let code = resp.status().as_u16();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                (code, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        // Alice creates a thread and offers a help card to Bob.
+        assert_eq!(
+            send("POST", "/v1/projects/alpha/threads", alice_bm, Some(json!({"title":"T","request_id":"t1"})), &[])
+                .await
+                .0,
+            201
+        );
+        let work_id = "wk-20261203-1000-beef";
+        assert_eq!(
+            send(
+                "POST",
+                "/v1/projects/alpha/threads/1/help",
+                alice_bm,
+                Some(json!({
+                    "work_id": work_id,
+                    "repo": "demo/alpha",
+                    "branch": "fix/demo",
+                    "goal": "Fix issue",
+                    "prompt": "Check guide",
+                    "criteria": ["cargo test"],
+                    "to_member": "bob"
+                })),
+                &[],
+            )
+            .await
+            .0,
+            201
+        );
+
+        // Bob performs 5 KB reads via bvl_ -> triggers bulk_read_then_egress (Verdict::Confirm).
+        for _ in 0..guard::BULK_READ_COUNT {
+            assert_eq!(
+                send(
+                    "POST",
+                    "/mcp",
+                    bob_bvl,
+                    Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "search_kb", "arguments": {"project_id": "alpha", "query": "Guide", "work_id": work_id}}
+                    })),
+                    &[],
+                )
+                .await
+                .0,
+                200
+            );
+        }
+
+        let accept_uri = format!("/v1/projects/alpha/help/{work_id}/accept");
+        // 1) bvl_ alone -> 409 needs_confirm
+        let (code, body) = send("POST", &accept_uri, bob_bvl, Some(json!({})), &[]).await;
+        assert_eq!(code, 409);
+        assert_eq!(body["needs_confirm"], true);
+        // 2) bvl_ + X-Bridge-Confirm: 1 alone MUST NOT self-confirm -> still 409
+        let (code, body) = send("POST", &accept_uri, bob_bvl, Some(json!({})), &[("x-bridge-confirm", "1")]).await;
+        assert_eq!(code, 409);
+        assert_eq!(body["needs_confirm"], true);
+        // 3) bvl_ + wrong member bm_ OR bvl_ spoof -> 403
+        assert_eq!(
+            send("POST", &accept_uri, bob_bvl, Some(json!({})), &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", alice_bm)])
+                .await
+                .0,
+            403
+        );
+        assert_eq!(
+            send("POST", &accept_uri, bob_bvl, Some(json!({})), &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bvl)])
+                .await
+                .0,
+            403
+        );
+        // 4) bvl_ + X-Bridge-Confirm: 1 + Bob's valid bm_ -> 200 accepted
+        let (code, card) = send(
+            "POST",
+            &accept_uri,
+            bob_bvl,
+            Some(json!({})),
+            &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bm)],
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert_eq!(card["status"], "accepted");
+
+        // Launch also requires bvl_, triggers 409 without confirm token, succeeds with Bob's bm_.
+        let launch_uri = format!("/v1/projects/alpha/help/{work_id}/launch");
+        assert_eq!(
+            send("POST", &launch_uri, bob_bvl, Some(json!({"launch_key": "k1"})), &[("x-bridge-confirm", "1")])
+                .await
+                .0,
+            409
+        );
+        assert_eq!(
+            send(
+                "POST",
+                &launch_uri,
+                bob_bvl,
+                Some(json!({"launch_key": "k1"})),
+                &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bm)],
+            )
+            .await
+            .0,
+            200
+        );
+
+        // Return also requires confirmation under bulk_read_then_egress and succeeds with Bob's bm_.
+        let return_uri = format!("/v1/projects/alpha/help/{work_id}/return");
+        let proof = json!({
+            "base_sha": "a".repeat(40),
+            "head_sha": "b".repeat(40),
+            "test_exit_code": 0,
+            "diff_stat": [{"path": "src/lib.rs", "insertions": 2, "deletions": 1}],
+            "review": "pass",
+            "summary": "All tests pass"
+        });
+        assert_eq!(
+            send("POST", &return_uri, bob_bvl, Some(proof.clone()), &[("x-bridge-confirm", "1")])
+                .await
+                .0,
+            409
+        );
+        let (code, returned) = send(
+            "POST",
+            &return_uri,
+            bob_bvl,
+            Some(proof.clone()),
+            &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bm)],
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert_eq!(returned["status"], "returned");
+
+        // Verify confirmed_by_human is recorded in call_audit.
+        let (code, audit) = send("GET", &format!("/v1/projects/alpha/audit/calls?work_id={work_id}"), bob_bm, None, &[]).await;
+        assert_eq!(code, 200);
+        assert!(audit.to_string().contains("confirmed_by_human"));
+
+        // Verdict::Block (after sensitive_probe) CANNOT be bypassed even with valid confirm token.
+        assert_eq!(
+            send(
+                "POST",
+                "/mcp",
+                bob_bvl,
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "search_kb", "arguments": {"project_id": "alpha", "query": "/home/secret/.env"}}
+                })),
+                &[],
+            )
+            .await
+            .0,
+            403
+        );
+        let (code, blk) = send(
+            "POST",
+            &return_uri,
+            bob_bvl,
+            Some(proof),
+            &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bm)],
+        )
+        .await;
+        assert_eq!(code, 403);
+        assert!(blk["risk_flags"].as_array().unwrap().iter().any(|f| f == "sensitive_probe_escalation"));
     }
 }

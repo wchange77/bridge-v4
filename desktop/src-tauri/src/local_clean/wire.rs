@@ -144,6 +144,21 @@ pub(super) struct ClaimFailure {
     pub(super) may_have_claimed: bool,
 }
 
+enum PublishMode<'a> {
+    Explicit,
+    MigrateLegacy {
+        expected_version: u64,
+        expected_generation: &'a str,
+        expected_legacy_roots: &'a [String],
+        expected_v1_roots: &'a [String],
+    },
+    ResumeIndexOnly {
+        expected_version: u64,
+        expected_generation: &'a str,
+        expected_v1_roots: &'a [String],
+    },
+}
+
 impl CleanLink {
     pub fn new(
         client: VesselClient,
@@ -242,24 +257,99 @@ impl CleanLink {
     }
 
     pub async fn publish(&self, cleaner: &Cleaner) -> Result<usize, String> {
+        self.publish_with(cleaner, PublishMode::Explicit).await
+    }
+
+    async fn publish_with(
+        &self,
+        cleaner: &Cleaner,
+        mode: PublishMode<'_>,
+    ) -> Result<usize, String> {
         if self.trusted_signer.is_none() {
             return Err("请从机主处核对并设置舰艇清理公钥".into());
         }
         let (policy, revision) = cleaner.policy()?;
-        let (signing, aliases) = self.key(cleaner, true)?;
+        let (signing, aliases) = self.key(cleaner, matches!(mode, PublishMode::Explicit))?;
         let roots: Vec<_> = policy
             .roots
             .iter()
             .map(|root| root_alias(&aliases, root))
             .collect();
+        match mode {
+            PublishMode::Explicit => {}
+            PublishMode::MigrateLegacy {
+                expected_v1_roots, ..
+            }
+            | PublishMode::ResumeIndexOnly {
+                expected_v1_roots, ..
+            } => {
+                if roots != expected_v1_roots {
+                    return Ok(0);
+                }
+            }
+        }
         let files = tokio::task::spawn_blocking(move || scan(&policy, &aliases))
             .await
             .map_err(|_| "文件索引未能完成")??;
         cleaner.require_version(revision)?;
         let state = self.grant().await?;
-        let generation = match (state.generation, state.roots) {
-            (Some(id), Some(old)) if state.enabled && old == roots => id,
-            _ => {
+        let generation = match mode {
+            PublishMode::Explicit => match (state.generation, state.roots) {
+                (Some(id), Some(old)) if state.enabled && old == roots => id,
+                _ => {
+                    let message = serde_json::to_string(&(
+                        &self.who.member,
+                        &self.who.device,
+                        state.version,
+                        &roots,
+                    ))
+                    .map_err(|_| "清理授权无法编码")?;
+                    let message = format!("vessel-clean-grant-v1\n{message}");
+                    let result = self
+                        .post(
+                            "grant",
+                            &json!({
+                                "roots": roots,
+                                "version": state.version,
+                                "public_key": hex::encode(signing.public_key()),
+                                "signature": hex::encode(signing.sign(message.as_bytes()))
+                            }),
+                        )
+                        .await?;
+                    result["generation"]
+                        .as_str()
+                        .filter(|id| hex_value(id, 32))
+                        .ok_or("清理授权代次无效")?
+                        .to_owned()
+                }
+            },
+            PublishMode::ResumeIndexOnly {
+                expected_version,
+                expected_generation,
+                ..
+            } => {
+                if !state.enabled
+                    || state.version != expected_version
+                    || state.generation.as_deref() != Some(expected_generation)
+                    || state.roots.as_deref() != Some(roots.as_slice())
+                {
+                    return Ok(0);
+                }
+                expected_generation.to_owned()
+            }
+            PublishMode::MigrateLegacy {
+                expected_version,
+                expected_generation,
+                expected_legacy_roots,
+                ..
+            } => {
+                if !state.enabled
+                    || state.version != expected_version
+                    || state.generation.as_deref() != Some(expected_generation)
+                    || state.roots.as_deref() != Some(expected_legacy_roots)
+                {
+                    return Ok(0);
+                }
                 let message = serde_json::to_string(&(
                     &self.who.member,
                     &self.who.device,
@@ -268,10 +358,17 @@ impl CleanLink {
                 ))
                 .map_err(|_| "清理授权无法编码")?;
                 let message = format!("vessel-clean-grant-v1\n{message}");
-                let result = self.post("grant", &json!({
-                    "roots":roots, "version":state.version, "public_key":hex::encode(signing.public_key()),
-                    "signature":hex::encode(signing.sign(message.as_bytes()))
-                })).await?;
+                let result = self
+                    .post(
+                        "grant",
+                        &json!({
+                            "roots": roots,
+                            "version": state.version,
+                            "public_key": hex::encode(signing.public_key()),
+                            "signature": hex::encode(signing.sign(message.as_bytes()))
+                        }),
+                    )
+                    .await?;
                 result["generation"]
                     .as_str()
                     .filter(|id| hex_value(id, 32))
@@ -354,22 +451,46 @@ impl CleanLink {
             || grant.roots.as_deref() != Some(&index.roots)
         {
             // Recover from a partial v0->v1 migration where POST /grant succeeded with v1
-            // roots on the server before the local v1 index was persisted.
-            if allow_migration && legacy_matches_settings && grant.roots.as_deref() == Some(&roots)
+            // roots on the server before the local v1 index was persisted. Never re-send
+            // POST /grant on this path; only resume /index if the exact v1 grant is still enabled.
+            if allow_migration
+                && legacy_matches_settings
+                && grant.roots.as_deref() == Some(&roots)
+                && let Some(generation) = grant.generation.as_deref()
             {
-                self.publish(cleaner).await?;
+                self.publish_with(
+                    cleaner,
+                    PublishMode::ResumeIndexOnly {
+                        expected_version: grant.version,
+                        expected_generation: generation,
+                        expected_v1_roots: &roots,
+                    },
+                )
+                .await?;
             }
             return Ok(vec![]);
         }
         if index.roots != roots {
             // Smooth migration from legacy raw-seed HMAC aliases (alias_version == 0):
-            // only republish when the server holds an active grant matching the legacy
-            // on-disk index AND that legacy index matches the current local settings.roots,
-            // so unpublished offline root edits or revoked grants are never silently granted.
+            // only republish when the server still holds the exact active legacy grant
+            // matching the legacy on-disk index AND current local settings.roots, so
+            // unpublished offline root edits or concurrent revocations never re-open a grant.
             // Already-quarantined files in `_dup_待删除/` store real local paths and
             // Ed25519 receipts signed by the unchanged device key, so undo/flush remain intact.
-            if allow_migration && legacy_matches_settings {
-                self.publish(cleaner).await?;
+            if allow_migration
+                && legacy_matches_settings
+                && let Some(generation) = grant.generation.as_deref()
+            {
+                self.publish_with(
+                    cleaner,
+                    PublishMode::MigrateLegacy {
+                        expected_version: grant.version,
+                        expected_generation: generation,
+                        expected_legacy_roots: &index.roots,
+                        expected_v1_roots: &roots,
+                    },
+                )
+                .await?;
             }
             return Ok(vec![]);
         }

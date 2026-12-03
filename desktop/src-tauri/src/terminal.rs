@@ -235,8 +235,11 @@ impl Terminals {
             let exit_code = wait();
             watched.stop();
             watched.writer.lock().take();
+            #[cfg(windows)]
             watched.master.lock().take();
             let _ = output.join();
+            #[cfg(not(windows))]
+            watched.master.lock().take();
             let state = {
                 let mut state = watched.state.lock();
                 state.state = AgentState::Exited;
@@ -252,6 +255,7 @@ impl Terminals {
         }
 
         let (start, started) = std::sync::mpsc::channel();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let receiver = session.clone();
         let notify = self.on_state.clone();
         let on_output = self.on_output.clone();
@@ -268,6 +272,7 @@ impl Terminals {
                 )
                 .ok()
             });
+            let _ = ready_tx.send(());
             let mut decoder = Decoder::default();
             let mut bytes = [0; 8192];
             loop {
@@ -315,18 +320,23 @@ impl Terminals {
                 return Err(error.to_string());
             }
         };
+        sessions.insert(id, session.clone());
+        drop(sessions);
+        (self.on_state)(initial);
+        let _ = start.send(());
+        // Wait until the output reader thread has unblocked and initialized its batcher
+        // before releasing the watcher thread to wait() and close the PTY handle.
+        let _ = ready_rx.recv();
         if let Err(error) = dispatch.send((wait, output)) {
-            drop(start);
+            self.sessions.lock().remove(&id);
             session.stop();
+            session.writer.lock().take();
+            session.master.lock().take();
             let (wait, output) = error.0;
             let _ = wait();
             let _ = output.join();
             return Err("终端看守未能启动".into());
         }
-        sessions.insert(id, session);
-        drop(sessions);
-        (self.on_state)(initial);
-        let _ = start.send(());
         Ok(id)
     }
 
@@ -937,5 +947,86 @@ mod tests {
                 });
             (exited && !live).then_some(())
         });
+    }
+
+    #[test]
+    fn output_thread_unblocks_before_watcher_waits_or_drops_master() {
+        use std::sync::atomic::AtomicBool;
+
+        let (state_tx, state_rx) = std::sync::mpsc::channel();
+        let initial_done = Arc::new(AtomicBool::new(false));
+        let initial_done_cb = initial_done.clone();
+        let terminals = Terminals::new(move |state| {
+            if state.state == AgentState::Running {
+                // Delay the initial Running callback to widen the old startup race window.
+                thread::sleep(Duration::from_millis(30));
+                initial_done_cb.store(true, Ordering::SeqCst);
+            }
+            let _ = state_tx.send(state);
+        });
+
+        let reader_entered = Arc::new(AtomicBool::new(false));
+        let wait_saw_initial = Arc::new(AtomicBool::new(false));
+        let wait_saw_reader = Arc::new(AtomicBool::new(false));
+
+        struct ProbeReader {
+            entered: Arc<AtomicBool>,
+            payload: Option<Vec<u8>>,
+        }
+        impl Read for ProbeReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.entered.store(true, Ordering::SeqCst);
+                let Some(data) = self.payload.take() else {
+                    return Ok(0);
+                };
+                let n = data.len().min(buf.len());
+                buf[..n].copy_from_slice(&data[..n]);
+                Ok(n)
+            }
+        }
+
+        let pair = native_pty_system().openpty(size(80, 24)).unwrap();
+        let writer = pair.master.take_writer().unwrap();
+        let mut child = pair
+            .slave
+            .spawn_command(CommandBuilder::new("/bin/true"))
+            .unwrap();
+        let tree = ProcessTree::new(child.as_ref()).unwrap();
+        let initial_check = initial_done.clone();
+        let reader_check = reader_entered.clone();
+        let saw_initial = wait_saw_initial.clone();
+        let saw_reader = wait_saw_reader.clone();
+
+        let id = terminals
+            .open_with(move || {
+                Ok(SpawnedPty {
+                    master: pair.master,
+                    reader: Box::new(ProbeReader {
+                        entered: reader_entered,
+                        payload: Some(b"SHORT-LIVED-OK".to_vec()),
+                    }),
+                    writer,
+                    tree,
+                    wait: Box::new(move || {
+                        saw_initial.store(initial_check.load(Ordering::SeqCst), Ordering::SeqCst);
+                        // Give the already-unblocked output thread a brief yield to enter read().
+                        let deadline = Instant::now() + Duration::from_secs(1);
+                        while !reader_check.load(Ordering::SeqCst) && Instant::now() < deadline {
+                            thread::yield_now();
+                        }
+                        saw_reader.store(reader_check.load(Ordering::SeqCst), Ordering::SeqCst);
+                        child.wait().ok().map(|s| s.exit_code())
+                    }),
+                })
+            })
+            .unwrap();
+
+        let first = state_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(first.state, AgentState::Running);
+        let second = state_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(second.state, AgentState::Exited);
+        assert!(wait_saw_initial.load(Ordering::SeqCst));
+        assert!(wait_saw_reader.load(Ordering::SeqCst));
+        assert_eq!(terminals.output(id, 0).unwrap().bytes, b"SHORT-LIVED-OK");
     }
 }

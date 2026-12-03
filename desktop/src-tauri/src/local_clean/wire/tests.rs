@@ -48,7 +48,9 @@ async fn forged_tampered_wrong_device_old_grant_and_expired_manifests_never_clai
         roots: vec![root],
     };
     cleaner.configure(policy.clone()).unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
     let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
     let forged = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
     let client = VesselClient::new(
@@ -294,7 +296,9 @@ async fn legacy_raw_seed_index_smoothly_migrates_and_preserves_trash_undo_and_re
     };
     cleaner.configure(policy.clone()).unwrap();
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
     let signer = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
     let client = VesselClient::new(
         &format!("http://{}", listener.local_addr().unwrap()),
@@ -552,4 +556,169 @@ async fn legacy_raw_seed_index_smoothly_migrates_and_preserves_trash_undo_and_re
     assert_eq!(recovered.alias_version, ALIAS_VERSION_V1);
 
     task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_revocation_during_auto_migration_and_recovery_never_regrants() {
+    const NEW_GENERATION: &str = "05050505050505050505050505050505";
+
+    #[derive(Clone)]
+    struct RaceServer {
+        grant_gets: Arc<AtomicUsize>,
+        grant_posts: Arc<AtomicUsize>,
+        index_posts: Arc<AtomicUsize>,
+        first_roots: Arc<parking_lot::Mutex<Vec<String>>>,
+        first_generation: Arc<parking_lot::Mutex<String>>,
+        second_enabled: Arc<parking_lot::Mutex<bool>>,
+        second_version: Arc<parking_lot::Mutex<u64>>,
+        second_roots: Arc<parking_lot::Mutex<Option<Vec<String>>>>,
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let root = base.join("public-data");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("dup.bin"), b"payload").unwrap();
+
+    let cleaner = Cleaner::open(base.join("clean")).unwrap();
+    let policy = Settings {
+        enabled: true,
+        roots: vec![root.clone()],
+    };
+    cleaner.configure(policy).unwrap();
+
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let signer = Ed25519KeyPair::from_seed_unchecked(&[11; 32]).unwrap();
+    let client = VesselClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        format!("bvl_{}", "C".repeat(43)),
+    )
+    .unwrap();
+    let who =
+        serde_json::from_value(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+            .unwrap();
+    let link = CleanLink::new(client, who, Some(&hex::encode(signer.public_key()))).unwrap();
+    let (_, derived_aliases) = link.key(&cleaner, true).unwrap();
+    let seed_hex: String = read_file(&link.key_path(&cleaner), 128).unwrap().unwrap();
+    let raw_seed = hex::decode(seed_hex).unwrap();
+    let legacy_aliases = hmac::Key::new(hmac::HMAC_SHA256, &raw_seed);
+    let legacy_root_alias = root_alias(&legacy_aliases, &root);
+    let v1_root_alias = root_alias(&derived_aliases, &root);
+
+    let state = RaceServer {
+        grant_gets: Arc::new(AtomicUsize::new(0)),
+        grant_posts: Arc::new(AtomicUsize::new(0)),
+        index_posts: Arc::new(AtomicUsize::new(0)),
+        first_roots: Arc::new(parking_lot::Mutex::new(vec![legacy_root_alias.clone()])),
+        first_generation: Arc::new(parking_lot::Mutex::new(GENERATION.into())),
+        second_enabled: Arc::new(parking_lot::Mutex::new(false)),
+        second_version: Arc::new(parking_lot::Mutex::new(2)),
+        second_roots: Arc::new(parking_lot::Mutex::new(None)),
+    };
+
+    let app = Router::new()
+        .route(
+            "/api/vessel/clean/grant",
+            get(|State(s): State<RaceServer>| async move {
+                let call = s.grant_gets.fetch_add(1, Ordering::SeqCst);
+                if call % 2 == 0 {
+                    Json(json!({
+                        "ok": true,
+                        "version": 1,
+                        "enabled": true,
+                        "generation": s.first_generation.lock().clone(),
+                        "roots": s.first_roots.lock().clone(),
+                    }))
+                } else {
+                    let enabled = *s.second_enabled.lock();
+                    let version = *s.second_version.lock();
+                    let roots = s.second_roots.lock().clone();
+                    Json(json!({
+                        "ok": true,
+                        "version": version,
+                        "enabled": enabled,
+                        "generation": if enabled { Value::String(NEW_GENERATION.into()) } else { Value::Null },
+                        "roots": roots,
+                    }))
+                }
+            })
+            .post(|State(s): State<RaceServer>, Json(_): Json<Value>| async move {
+                s.grant_posts.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"ok": true, "generation": NEW_GENERATION}))
+            }),
+        )
+        .route(
+            "/api/vessel/clean/index",
+            post(|State(s): State<RaceServer>, Json(body): Json<Value>| async move {
+                s.index_posts.fetch_add(1, Ordering::SeqCst);
+                let count = body["rows"].as_array().map_or(0, Vec::len);
+                Json(json!({"ok": true, "rows": count}))
+            }),
+        )
+        .with_state(state.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let write_v0_index = || {
+        save_file(
+            &link.index_path(&cleaner),
+            &Index {
+                alias_version: 0,
+                generation: GENERATION.into(),
+                roots: vec![legacy_root_alias.clone()],
+                files: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+    };
+
+    // Case 1: v0->v1 auto-migration revoked during scan (enabled=false, version=2) must NOT POST /grant.
+    write_v0_index();
+    assert!(link.cards(&cleaner).await.unwrap().is_empty());
+    assert_eq!(state.grant_gets.load(Ordering::SeqCst), 2);
+    assert_eq!(state.grant_posts.load(Ordering::SeqCst), 0);
+    assert_eq!(state.index_posts.load(Ordering::SeqCst), 0);
+    let still_v0: Index = read_file(&link.index_path(&cleaner), 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(still_v0.alias_version, 0);
+
+    // Case 2: v0->v1 auto-migration where server grant version changed during scan must NOT POST /grant.
+    *state.second_enabled.lock() = true;
+    *state.second_version.lock() = 2;
+    *state.second_roots.lock() = Some(vec![legacy_root_alias.clone()]);
+    assert!(link.cards(&cleaner).await.unwrap().is_empty());
+    assert_eq!(state.grant_posts.load(Ordering::SeqCst), 0);
+    assert_eq!(state.index_posts.load(Ordering::SeqCst), 0);
+
+    // Case 3: partial-migration recovery revoked during scan must NEVER POST /grant or /index.
+    *state.first_generation.lock() = NEW_GENERATION.into();
+    *state.first_roots.lock() = vec![v1_root_alias.clone()];
+    *state.second_enabled.lock() = false;
+    *state.second_version.lock() = 2;
+    *state.second_roots.lock() = None;
+    assert!(link.cards(&cleaner).await.unwrap().is_empty());
+    assert_eq!(state.grant_posts.load(Ordering::SeqCst), 0);
+    assert_eq!(state.index_posts.load(Ordering::SeqCst), 0);
+
+    // Case 4: partial-migration recovery where server roots changed during scan must NEVER POST /grant or /index.
+    *state.second_enabled.lock() = true;
+    *state.second_version.lock() = 1;
+    *state.second_roots.lock() = Some(vec!["/bridge-clean/other".into()]);
+    assert!(link.cards(&cleaner).await.unwrap().is_empty());
+    assert_eq!(state.grant_posts.load(Ordering::SeqCst), 0);
+    assert_eq!(state.index_posts.load(Ordering::SeqCst), 0);
+
+    // Case 5: explicit user publish() still succeeds and sends POST /grant + POST /index.
+    *state.first_roots.lock() = vec![legacy_root_alias];
+    state.grant_gets.store(1, Ordering::SeqCst);
+    *state.second_enabled.lock() = false;
+    *state.second_version.lock() = 3;
+    *state.second_roots.lock() = None;
+    assert_eq!(link.publish(&cleaner).await.unwrap(), 1);
+    assert_eq!(state.grant_posts.load(Ordering::SeqCst), 1);
+    assert_eq!(state.index_posts.load(Ordering::SeqCst), 1);
+
+    server.abort();
 }

@@ -401,7 +401,7 @@ mod tests {
             local_llm_model: None,
         };
         vessel
-            .connect(connect(), cleaner.clone(), || {})
+            .connect(connect(), cleaner.clone(), |_| {})
             .await
             .unwrap();
         vessel.periodic_health_tick().await;
@@ -434,7 +434,7 @@ mod tests {
         vessel.set_health(false).await.unwrap();
         vessel.periodic_health_tick().await;
         assert_eq!(packets.lock().len(), 1);
-        vessel.connect(connect(), cleaner, || {}).await.unwrap();
+        vessel.connect(connect(), cleaner, |_| {}).await.unwrap();
         vessel.periodic_health_tick().await;
         assert_eq!(packets.lock().len(), 1);
         assert_eq!(

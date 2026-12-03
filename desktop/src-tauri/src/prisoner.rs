@@ -4,6 +4,13 @@ pub use cage::{Cage, CageInfo, CageProbe, UPDATE_INTERVAL};
 use personal::Personal;
 pub use personal::Recovery;
 
+pub fn personal_lock_present() -> bool {
+    personal::machine_file()
+        .ok()
+        .and_then(|path| path.symlink_metadata().ok())
+        .is_some_and(|meta| meta.is_file())
+}
+
 use crate::{
     egress::{self, Egress, LEASE},
     random_token,

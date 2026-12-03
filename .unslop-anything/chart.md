@@ -15,11 +15,11 @@ Developers and small teams running Bridge across LAN machines at a desk all day,
 ## Brand
 - Color: Obsidian `#09090b` / `#000` canvas, elevated card `#111115`, violet/indigo `#8b5cf6` / `#6366f1` / lavender `#c2b4ff` brand accent, champagne gold `#d9cebe` for human-approval gold cards, sage `#a7c2ac` for running/verified states, coral `#f28a85` for stop/error states.
 - Type: System CJK + Geist UI stack (`"Geist", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif`) and platform monospace for logs, diffs, and tabular counters.
-- Keep: Violet/indigo topbar hairline, subtle workbench ambient wash, and context-wire dot grid are the product's intentional obsidian-violet brand identity (user confirmed 2026-12-03). Dark-only theme on Desktop and Vessel Pod is intentional.
+- Keep: Violet/indigo topbar hairline and subtle workbench ambient wash are the product's intentional obsidian-violet brand identity (user confirmed 2026-12-03). Decorative context-wire dot grids and static permission cards were removed in favor of an auto-discovered context bar and Hallmark App-Screen Floor 0 FAIL layout. Dark-only theme on Desktop and Vessel Pod is intentional.
 - Style: none
 
 ## Accepted
-- `slop-gradient`: Obsidian-violet brand hairlines (`desktop/src/style.css:64`, `static/pod.css:31`), workbench ambient wash (`desktop/src/style.css:198`), and context-wire dot grid (`desktop/src/style.css:221`) are Bridge's intentional brand color system; user confirmed 2026-12-03.
+- `slop-gradient`: Obsidian-violet brand hairlines (`desktop/src/style.css`, `static/pod.css`) and subtle workbench ambient wash are Bridge's intentional brand color system; user confirmed 2026-12-03.
 - `status-dot`: Kept only on live status indicators paired with visible Chinese status text and aria semantics (topbar connection/state pill, seat lights, vessel/net button states, live spinners); pure decorative dots (such as `.toast::before`) are removed.
 - `decorative-pulse`: Kept only on active `running` / `checking` live session states and disabled under `prefers-reduced-motion: reduce`.
 - Dark-only palette: Desktop (`color-scheme: dark`) and Vessel Pod (`data-theme="dark"`) ship dark-only by design; user confirmed 2026-12-03.

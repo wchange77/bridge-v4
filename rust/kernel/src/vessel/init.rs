@@ -115,6 +115,9 @@ impl Settings {
             Some(url) => join::origin(url)?,
             None => listen_url(bind)?,
         };
+        if !join::is_cleartext_allowed_ip(bind.ip()) && !vessel_url.starts_with("https://") {
+            return Err("公网或非私网监听地址须显式提供 https:// 开头的 vessel_url".into());
+        }
         let model = join::text(raw, "local_llm_model")?;
         Ok(Self {
             bind,
@@ -131,15 +134,19 @@ impl Settings {
     }
 
     fn apply(mut self, options: &Options<'_>) -> Result<Self> {
+        let explicit_url = options.value("--vessel-url", "BRIDGE_VESSEL_URL")?;
         if let Some(bind) = options.value("--bind", "BRIDGE_VESSEL_BIND")? {
-            let auto_url = self.vessel_url == listen_url(self.bind)?;
+            let auto_url = listen_url(self.bind).ok().as_deref() == Some(self.vessel_url.as_str());
             self.bind = checked_bind(bind.parse().map_err(|_| "--bind 须是 IP:PORT")?)?;
-            if auto_url {
+            if auto_url && explicit_url.is_none() {
                 self.vessel_url = listen_url(self.bind)?;
             }
         }
-        if let Some(url) = options.value("--vessel-url", "BRIDGE_VESSEL_URL")? {
+        if let Some(url) = explicit_url {
             self.vessel_url = join::origin(&url)?;
+        }
+        if !join::is_cleartext_allowed_ip(self.bind.ip()) && !self.vessel_url.starts_with("https://") {
+            return Err("公网或非私网监听地址须显式提供 --vessel-url https://... 地址".into());
         }
         if let Some(dir) = options.value("--git-root", "BRIDGE_VESSEL_GIT_ROOT")? {
             self.git_root = PathBuf::from(dir);
@@ -181,17 +188,21 @@ impl Settings {
 
 fn checked_bind(bind: SocketAddr) -> Result<SocketAddr> {
     if bind.port() == 0
-        || bind.ip().is_unspecified()
-        || bind.ip().is_multicast()
-        || matches!(bind, SocketAddr::V6(addr) if addr.scope_id() != 0)
-        || matches!(bind.ip(), IpAddr::V4(ip) if ip.is_broadcast())
+        || join::is_forbidden_ip(bind.ip())
+        || matches!(
+            bind,
+            SocketAddr::V6(addr) if addr.scope_id() != 0 || addr.ip().to_ipv4_mapped().is_some()
+        )
     {
-        return Err("--bind 须指定单个 IP 地址及非零端口".into());
+        return Err("--bind 须指定单个可用的 IP 地址及非零端口".into());
     }
     Ok(bind)
 }
 
 fn listen_url(bind: SocketAddr) -> Result<String> {
+    if !join::is_cleartext_allowed_ip(bind.ip()) {
+        return Err("公网或非私网监听地址须显式提供 --vessel-url https://... 地址".into());
+    }
     join::origin(&format!("http://{bind}"))
 }
 

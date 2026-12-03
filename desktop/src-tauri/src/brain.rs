@@ -1099,8 +1099,28 @@ pub(crate) fn endpoint_url(value: &str) -> Option<Url> {
     (url.host().is_some()
         && url.username().is_empty()
         && url.password().is_none()
-        && url.port() != Some(0))
+        && url.port() != Some(0)
+        && !host_ip(&url).is_some_and(is_forbidden_ip))
     .then_some(url)
+}
+
+fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            v4.is_unspecified()
+                || v4.octets()[0] == 0
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xffc0) == 0xfe80 // IPv6 link-local prefix
+                || (seg0 & 0xfe00) == 0xfc00 // IPv6 ULA prefix
+        }
+    }
 }
 
 fn model_scheme_allowed(url: &Url) -> bool {
@@ -1108,6 +1128,7 @@ fn model_scheme_allowed(url: &Url) -> bool {
         && url.username().is_empty()
         && url.password().is_none()
         && url.port() != Some(0)
+        && !host_ip(url).is_some_and(is_forbidden_ip)
         && !url.query_pairs().any(|(key, _)| {
             matches!(
                 key.to_ascii_lowercase().as_str(),
@@ -1128,15 +1149,18 @@ fn model_scheme_allowed(url: &Url) -> bool {
 
 pub(crate) fn loopback_host(url: &Url) -> bool {
     url.host_str() == Some("localhost")
-        || host_ip(url).is_some_and(|ip| ip.to_canonical().is_loopback())
+        || host_ip(url).is_some_and(|ip| match ip {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => v6.is_loopback(),
+        })
 }
 
 pub(crate) fn lan_host(url: &Url) -> bool {
     loopback_host(url)
-        || host_ip(url).is_some_and(|ip| match ip.to_canonical() {
-            IpAddr::V4(ip) => {
-                let [a, b, ..] = ip.octets();
-                ip.is_private() || a == 100 && (64..=127).contains(&b)
+        || host_ip(url).is_some_and(|ip| match ip {
+            IpAddr::V4(v4) => {
+                let [a, b, ..] = v4.octets();
+                v4.is_private() || a == 100 && (64..=127).contains(&b)
             }
             IpAddr::V6(_) => false,
         })
@@ -1146,28 +1170,13 @@ fn host_ip(url: &Url) -> Option<IpAddr> {
     url.host_str()?.trim_matches(['[', ']']).parse().ok()
 }
 
-pub(crate) fn parse_model_name(raw: &str) -> Result<String, String> {
+pub fn parse_model_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
-    let lower = name.to_ascii_lowercase();
     if name.is_empty()
         || name.len() > 128
         || name.chars().any(|c| c.is_control() || c.is_whitespace())
-        || [
-            "bvl_",
-            "bm_",
-            "brf_",
-            "sk-",
-            "sk_",
-            "ghp_",
-            "github_pat_",
-            "glpat-",
-            "akia",
-            "asia",
-            "aiza",
-            "eyj",
-        ]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+        || crate::vessel_client::private_marker(name)
+        || crate::vessel_client::has_credential_marker(name)
     {
         return Err("本地模型名称无效或包含敏感前缀".into());
     }
@@ -1412,7 +1421,7 @@ mod tests {
             let ip = Ipv4Addr::from(octets);
             assert!(parse_model_url(&format!("http://{ip}/decide")).is_err());
         }
-        let url = |scheme, host| format!("{scheme}://{host}");
+        let url = |scheme: &str, host: &str| format!("{scheme}://{host}");
         let manual = url("https", "model.example.invalid/api?model=small");
         let saved = url("http", "localhost/api");
         let loopback = Ipv6Addr::LOCALHOST;
@@ -1420,6 +1429,52 @@ mod tests {
         assert!(parse_model_url(&environment).is_ok());
         let ula = Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 1);
         assert!(parse_model_url(&format!("http://[{ula}]")).is_err());
+        assert!(parse_model_url(&format!("https://[{ula}]")).is_err());
+        let link_local_v6 = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let fd_ula = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+        let multicast_v6 = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
+        let mapped_meta = Ipv4Addr::new(169, 254, 169, 254).to_ipv6_mapped();
+        let mapped_unspec = Ipv4Addr::UNSPECIFIED.to_ipv6_mapped();
+        let mapped_lan = Ipv4Addr::new(10, 0, 0, 1).to_ipv6_mapped();
+        for forbidden_url in [
+            url("https", &format!("{}/latest", Ipv4Addr::new(169, 254, 169, 254))),
+            url("https", &format!("[{link_local_v6}]/v1")),
+            url("https", &format!("[{fd_ula}]/v1")),
+            url("https", &format!("{}/v1", Ipv4Addr::UNSPECIFIED)),
+            url("https", &format!("[{}]/v1", Ipv6Addr::UNSPECIFIED)),
+            url("https", &format!("{}/v1", Ipv4Addr::new(224, 0, 0, 1))),
+            url("https", &format!("{}/v1", Ipv4Addr::BROADCAST)),
+            url("https", &format!("[{multicast_v6}]/v1")),
+            url("https", &format!("[{mapped_meta}]/v1")),
+            url("https", &format!("[{mapped_unspec}]/v1")),
+            url("https", "model.example.invalid:0/v1"),
+            url("http", "localhost:0/v1"),
+            url("http", &format!("[{mapped_lan}]:8009/v1")),
+        ] {
+            assert!(
+                parse_model_url(&forbidden_url).is_err(),
+                "must reject {forbidden_url}"
+            );
+        }
+        for ok_name in [
+            "qwen-asia",
+            "qwen-asia-7b",
+            "task-4b",
+            "disk-tool",
+            "desk_ui",
+            "flask_api",
+        ] {
+            assert_eq!(parse_model_name(ok_name).unwrap(), ok_name);
+        }
+        for bad_name in [
+            format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE"),
+            format!("{}{}", "ASIA", "0123456789ABCDEF"),
+            format!("{}{}", "sk-", "secret1234"),
+            format!("{}{}", "gho_", "fixture"),
+            format!("{}{}", "bvl_", "fixture"),
+        ] {
+            assert!(parse_model_name(&bad_name).is_err(), "must reject {bad_name}");
+        }
         for authority in [
             "user:pass@localhost",
             "user@localhost",

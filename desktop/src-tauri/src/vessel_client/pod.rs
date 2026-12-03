@@ -152,6 +152,16 @@ impl VesselClient {
         project: &str,
         request: &HandoverCreate,
     ) -> Result<Value, String> {
+        self.handover_create_confirmed(project, request, false)
+            .await
+    }
+
+    pub async fn handover_create_confirmed(
+        &self,
+        project: &str,
+        request: &HandoverCreate,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         project_id(project)?;
         if !git::is_work_id(&request.work_id) {
             return Err("交接单工作编号无效".into());
@@ -178,14 +188,14 @@ impl VesselClient {
         {
             return Err("交接单召回引用列表无效".into());
         }
-        receive(
-            self.intel_member_or_device(
-                Method::POST,
+        let req = self
+            .handover_write_request(
                 &format!("/v1/projects/{project}/handovers"),
-            )
-            .json(request),
-        )
-        .await
+                false,
+                confirm_guard,
+            )?
+            .json(request);
+        receive(req).await
     }
 
     pub async fn handover_annotate(
@@ -193,6 +203,17 @@ impl VesselClient {
         project: &str,
         work_id: &str,
         annotation: &HandoverAnnotation,
+    ) -> Result<Value, String> {
+        self.handover_annotate_confirmed(project, work_id, annotation, false)
+            .await
+    }
+
+    pub async fn handover_annotate_confirmed(
+        &self,
+        project: &str,
+        work_id: &str,
+        annotation: &HandoverAnnotation,
+        confirm_guard: bool,
     ) -> Result<Value, String> {
         project_id(project)?;
         if !git::is_work_id(work_id) {
@@ -238,14 +259,14 @@ impl VesselClient {
                 }
             }
         }
-        receive(
-            self.intel_member(
-                Method::POST,
+        let req = self
+            .handover_write_request(
                 &format!("/v1/projects/{project}/handovers/{work_id}/annotate"),
+                true,
+                confirm_guard,
             )?
-            .json(annotation),
-        )
-        .await
+            .json(annotation);
+        receive(req).await
     }
 
     pub async fn handover_decide(
@@ -253,6 +274,17 @@ impl VesselClient {
         project: &str,
         work_id: &str,
         decisions: &[HandoverDecision],
+    ) -> Result<Value, String> {
+        self.handover_decide_confirmed(project, work_id, decisions, false)
+            .await
+    }
+
+    pub async fn handover_decide_confirmed(
+        &self,
+        project: &str,
+        work_id: &str,
+        decisions: &[HandoverDecision],
+        confirm_guard: bool,
     ) -> Result<Value, String> {
         project_id(project)?;
         if !git::is_work_id(work_id) {
@@ -266,29 +298,61 @@ impl VesselClient {
         {
             return Err("审批决定列表为空、超限或编号无效".into());
         }
-        receive(
-            self.intel_member(
-                Method::POST,
+        let req = self
+            .handover_write_request(
                 &format!("/v1/projects/{project}/handovers/{work_id}/decide"),
+                true,
+                confirm_guard,
             )?
-            .json(&json!({ "decisions": decisions })),
-        )
-        .await
+            .json(&json!({ "decisions": decisions }));
+        receive(req).await
     }
 
     pub async fn handover_finalize(&self, project: &str, work_id: &str) -> Result<Value, String> {
+        self.handover_finalize_confirmed(project, work_id, false)
+            .await
+    }
+
+    pub async fn handover_finalize_confirmed(
+        &self,
+        project: &str,
+        work_id: &str,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         project_id(project)?;
         if !git::is_work_id(work_id) {
             return Err("交接单工作编号无效".into());
         }
-        receive(
-            self.intel_member(
-                Method::POST,
+        let req = self
+            .handover_write_request(
                 &format!("/v1/projects/{project}/handovers/{work_id}/finalize"),
+                true,
+                confirm_guard,
             )?
-            .json(&json!({})),
-        )
-        .await
+            .json(&json!({}));
+        receive(req).await
+    }
+
+    fn handover_write_request(
+        &self,
+        route: &str,
+        member_only: bool,
+        confirm_guard: bool,
+    ) -> Result<reqwest::RequestBuilder, String> {
+        if confirm_guard {
+            return Ok(self
+                .intel_member(Method::POST, route)
+                .map_err(|_| {
+                    "多步门卫需要人工确认，请先在「连接舰艇 → 高级选项」补充 bm_ 成员令牌后再确认重试"
+                        .to_owned()
+                })?
+                .header("X-Bridge-Confirm", "1"));
+        }
+        if member_only {
+            self.intel_member(Method::POST, route)
+        } else {
+            Ok(self.intel_member_or_device(Method::POST, route))
+        }
     }
 
     async fn pod_write(

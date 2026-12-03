@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use tokio::process::Command;
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Suite {
     Cargo,

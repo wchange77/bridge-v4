@@ -239,7 +239,7 @@ mod tests {
             if let Some(names) = out.as_array() {
                 return Ok(json!(names.iter().filter(|h| *h != "sealed-box").collect::<Vec<_>>()));
             }
-            Ok(if out.get("echo").is_some() { json!({"echo": "zzz■■"}) } else { out.clone() })
+            Ok(if out.get("echo").is_some() { json!({"echo": "zzz[redacted]"}) } else { out.clone() })
         }
         fn now(&self) -> f64 { 1700000123.25 }
     }

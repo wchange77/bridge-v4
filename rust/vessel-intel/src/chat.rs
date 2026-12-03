@@ -109,10 +109,50 @@ pub(crate) fn tell_project(
 }
 
 pub(crate) fn checked_text(app: &App, project: &str, text: &str, max_len: usize) -> Result<()> {
+    app.safe(Some(project), text)?;
     if text.trim().is_empty() || text.len() > max_len {
         return Err(Error::Invalid);
     }
-    app.safe(Some(project), text)
+    Ok(())
+}
+
+pub(crate) fn post_member_message(
+    app: &App,
+    project: &str,
+    thread: i64,
+    author: &str,
+    text: &str,
+    request_id: Option<&str>,
+) -> Result<Message> {
+    let mut db = app.0.database.lock()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    thread_exists(&tx, project, thread)?;
+    let prior = if let Some(req_id) = request_id {
+        tx.query_row(
+            "SELECT id,text,author,kind,created_at FROM chat_messages
+             WHERE project_id=? AND thread_id=? AND author=? AND request_id=?",
+            params![project, thread, author, req_id],
+            message_row,
+        )
+        .optional()?
+    } else {
+        None
+    };
+    let (line, created) = if let Some(prior) = prior {
+        if prior.text != text {
+            return Err(Error::Conflict);
+        }
+        (prior, false)
+    } else {
+        let line = append(&tx, project, thread, "member", author, text, request_id)?;
+        tell_project(app, &tx, project, LinkKind::ChatUpdated, &thread.to_string())?;
+        (line, true)
+    };
+    tx.commit()?;
+    if created {
+        app.0.link_changed.send_replace(());
+    }
+    Ok(line)
 }
 
 pub(crate) fn safe_message(app: &App, project: &str, mut line: Message) -> Message {

@@ -17,7 +17,7 @@ export function updateTerminal(sessions: Map<number, TerminalState>, status: Ter
 }
 
 export function statusLine(connected: boolean, partners: number, waiting: number) {
-  return `${connected ? '已连接' : '本机未连接'} · ${partners} 位伙伴 · ${waiting} 件待确认`;
+  return `${connected ? '已连接' : '本机未连接'}，${partners} 位伙伴，${waiting} 件待确认`;
 }
 
 export async function resolveIntent(text: string, classify: (text: string) => Promise<unknown>): Promise<Intent> {

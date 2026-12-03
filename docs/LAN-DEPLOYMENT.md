@@ -28,9 +28,9 @@ export BRIDGE_LAN_IP='<server LAN IP>'
 ./bridge --app "$PWD" --profile vessel --state "$PWD/vessel-state"
 ```
 
-For desktop users, configure a trusted HTTPS proxy and pass its origin with `--vessel-url` at initialization. The startup address is the HTTP listen address. The join JSON advertises the HTTPS origin. To advertise a local model, pass `--local-llm-url` and `--local-llm-model` together. State, Git and shared data use sibling directories by default. Their parent must exist and support Unix file permissions. [HTTPS setup](#https-nftables-and-ssh--https防火墙与-ssh)
+Desktop clients can connect directly over HTTP when `--vessel-url` uses a loopback, RFC 1918 private LAN IPv4, or Tailscale CGNAT (RFC 6598) address (the desktop displays a LAN HTTP direct notice). For public or domain access, place a trusted HTTPS reverse proxy in front of `bridge` and pass its `https://` origin via `--vessel-url` at initialization. To advertise a local model, pass `--local-llm-url` and `--local-llm-model` together. State, Git and shared data use sibling directories by default. Their parent must exist and support Unix file permissions. [HTTPS setup](#https-nftables-and-ssh--https防火墙与-ssh)
 
-给同事的桌面端入舰时，先配置受信任的 HTTPS 代理，再通过 `--vessel-url` 指定其地址。服务仍用 HTTP 监听，入舰包通告 HTTPS 地址。可同时传入 `--local-llm-url` 和 `--local-llm-model`。状态、Git 和共享数据默认用同级目录，父目录须已存在并支持 Unix 权限。
+在可信局域网（RFC 1918）或 Tailscale CGNAT（RFC 6598）内，桌面端可直接通过 HTTP 连接舰艇（桌面端会显示内网/Tailscale HTTP 直连提示，无需强制自建 HTTPS 证书）。公网或域名入口必须配置受信任的 HTTPS 代理，并在初始化时通过 `--vessel-url` 指定其 `https://` 地址。可同时传入 `--local-llm-url` 和 `--local-llm-model`。状态、Git 和共享数据默认用同级目录，父目录须已存在并支持 Unix 权限。
 
 ### Windows / Windows
 
@@ -81,9 +81,9 @@ docker compose logs --no-log-prefix vessel
 docker compose up -d --force-recreate
 ```
 
-Open the host LAN IP and published port in your browser. Copy the join JSON from the first-start logs, then run `docker compose up -d --force-recreate` after unsetting `BRIDGE_VESSEL_OWNER_PASSWORD` (the entrypoint already unsets it before `exec ./bridge`; recreating removes it from Docker container metadata while keeping the `vessel-data` volume). For desktop clients, set `BRIDGE_VESSEL_URL` to your trusted HTTPS proxy origin before the first start. Set `VESSEL_LOCAL_LLM_URL` and `VESSEL_LOCAL_LLM_MODEL` together to advertise a model reachable from the clients. Compose passes `VESSEL_DEEPSEEK_API_KEY` as `DEEPSEEK_API_KEY` for an explicitly run standalone `vessel-intel` with its own access policy. The embedded Intel service runs offline by default.
+Open the host LAN IP and published port in your browser. Copy the join JSON from the first-start logs, then run `docker compose up -d --force-recreate` after unsetting `BRIDGE_VESSEL_OWNER_PASSWORD` (the entrypoint already unsets it before `exec ./bridge`; recreating removes it from Docker container metadata while keeping the `vessel-data` volume). On a trusted RFC 1918 LAN or Tailscale CGNAT (RFC 6598), desktop clients can connect directly to the published `http://<host-ip>:<port>` origin; for public or domain exposure, set `BRIDGE_VESSEL_URL` to your trusted HTTPS proxy origin before the first start. Set `VESSEL_LOCAL_LLM_URL` and `VESSEL_LOCAL_LLM_MODEL` together to advertise a model reachable from the clients. Compose passes `VESSEL_DEEPSEEK_API_KEY` as `DEEPSEEK_API_KEY` for an explicitly run standalone `vessel-intel` with its own access policy. The embedded Intel service runs offline by default and serves both `/v1/` and the 13-tool `/mcp` endpoint on the same origin.
 
-浏览器打开宿主机局域网地址和映射端口。先从首次启动日志复制入舰 JSON，清掉终端里的 `BRIDGE_VESSEL_OWNER_PASSWORD` 后再执行一次 `docker compose up -d --force-recreate`（入口脚本已在 `exec ./bridge` 前清理子进程环境变量，重建容器可连同 `docker inspect` 元数据中的首启口令一并移除，且保留 `vessel-data` 卷）。桌面端接入前，在首次启动时通过 `BRIDGE_VESSEL_URL` 填写受信任的 HTTPS 代理地址。可同时设置本地模型 URL 和模型名，模型地址须能从同事设备访问。Compose 将可选的 `VESSEL_DEEPSEEK_API_KEY` 注入为 `DEEPSEEK_API_KEY`，供另行配置访问策略后启动的独立 `vessel-intel` 使用。内嵌 Intel 默认离线。
+浏览器打开宿主机局域网地址和映射端口。先从首次启动日志复制入舰 JSON，清掉终端里的 `BRIDGE_VESSEL_OWNER_PASSWORD` 后再执行一次 `docker compose up -d --force-recreate`（入口脚本已在 `exec ./bridge` 前清理子进程环境变量，重建容器可连同 `docker inspect` 元数据中的首启口令一并移除，且保留 `vessel-data` 卷）。在可信局域网或 Tailscale CGNAT（RFC 6598）内，桌面端可直接连 `http://<宿主机IP>:<端口>`；如需公网或域名访问，在首次启动时通过 `BRIDGE_VESSEL_URL` 填写受信任的 HTTPS 代理地址。可同时设置本地模型 URL 和模型名，模型地址须能从同事设备访问。Compose 将可选的 `VESSEL_DEEPSEEK_API_KEY` 注入为 `DEEPSEEK_API_KEY`，供另行配置访问策略后启动的独立 `vessel-intel` 使用。内嵌 Intel 默认离线，并在同源提供 `/v1/` 与 13 工具 `/mcp` 接口。
 
 The named `vessel-data` volume persists state, Git and shared files under `/var/lib/bridge-vessel`. Keep it when recreating the container. The container runs as a non-root account and bootstraps only when the config is absent. For Git/SSH and PoW workflows, use the Linux B-tier deployment with host Git and SSH.
 

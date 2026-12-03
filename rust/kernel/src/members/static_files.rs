@@ -45,7 +45,7 @@ fn scrub(input: &str, stylesheet: &str) -> Option<String> {
     // Stylesheet selectors declare the host labels present in the bundled personal dashboard.
     let names: Names = HOST_LABEL.captures_iter(stylesheet)
         .map(|m| m.map(|c| c[1].to_ascii_lowercase())).collect::<Result<_, _>>().ok()?;
-    let text = PRIVATE_IP.try_replacen(input, 0, "■■").ok()?;
+    let text = PRIVATE_IP.try_replacen(input, 0, "[redacted]").ok()?;
     let text = HOST_COLOR.try_replacen(&text, 0, "--member-host-color").ok()?;
     let text = match host_regex(&names).ok()? {
         Some(rx) => rx.try_replacen(&text, 0, "host").ok()?.into_owned(),
@@ -127,7 +127,7 @@ fn static_host_labels_and_private_addresses_are_scrubbed() {
     let asset = format!("const labels = ['BOX-A', 'box-b', 'box-b2', '{lan}:3000', '192.0.2.3']; const up = data.upstream?.box_a ?? data.upstream?.box-a ?? data.upstream.box-b;");
     assert_eq!(
         scrub(&asset, css).unwrap(),
-        "const labels = ['host', 'host', 'box-b2', '■■', '192.0.2.3']; const up = data.upstream?.box_a ?? data.upstream?.box-a ?? data.upstream.box-b;"
+        "const labels = ['host', 'host', 'box-b2', '[redacted]', '192.0.2.3']; const up = data.upstream?.box_a ?? data.upstream?.box-a ?? data.upstream.box-b;"
     );
     let css = scrub(css, css).unwrap();
     assert!(css.contains(r#"[data-h="host"]"#) && !css.contains("--h-"));
@@ -141,6 +141,6 @@ async fn missing_app_css_degrades_safely_without_404() {
     let lan = std::net::Ipv4Addr::new(10, 20, 30, 40);
     std::fs::write(dir.join("vessel.html"), format!("<!-- {lan} --h-foo --><h1>Pod</h1>")).unwrap();
     let served = read_scrubbed(&dir, "vessel.html").await.expect("missing app.css must not fail closed to 404");
-    assert_eq!(served, "<!-- ■■ --member-host-color --><h1>Pod</h1>");
+    assert_eq!(served, "<!-- [redacted] --member-host-color --><h1>Pod</h1>");
     let _ = std::fs::remove_dir_all(&dir);
 }

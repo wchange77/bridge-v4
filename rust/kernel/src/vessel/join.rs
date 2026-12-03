@@ -1,4 +1,7 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+};
 
 use axum::{extract::Request, response::Response};
 use serde_json::{Map, Value, json};
@@ -55,7 +58,7 @@ impl Metadata {
                     .filter(|(id, _)| id.as_str() != member)
                     .map(|(id, _)| id.clone()),
             )
-            .filter(|label| !label.is_empty())
+            .filter(|label| label.len() >= 3 && label.bytes().any(|b| b.is_ascii_alphabetic()))
             .collect();
         let allowed = |text: &'_ str| self.privacy.check(text, &foreign).is_ok();
         let llm_url = self.local_llm_url.as_deref().filter(|url| allowed(url));
@@ -123,11 +126,66 @@ pub(super) fn text<'a>(raw: &'a Map<String, Value>, key: &str) -> Result<Option<
     }
 }
 
+pub(super) fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_unspecified() || v4.is_link_local() || v4.is_broadcast() || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_forbidden_ip(IpAddr::V4(v4));
+            }
+            let head = v6.segments()[0];
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || (head & 0xffc0) == 0xfe80
+                || (head & 0xfe00) == 0xfc00
+        }
+    }
+}
+
+pub(super) fn is_cleartext_allowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4 == Ipv4Addr::LOCALHOST
+                || v4.is_private()
+                || matches!(v4.octets(), [100, 64..=127, ..])
+        }
+        IpAddr::V6(v6) => v6 == Ipv6Addr::LOCALHOST,
+    }
+}
+
 pub(super) fn origin(input: &str) -> Result<String, String> {
-    let invalid = || "vessel_url 须是无账号、路径和查询参数的 HTTP(S) 地址".to_string();
+    let invalid = || {
+        "vessel_url 须是无凭证、路径、查询和编码的 HTTPS 地址，或回环/局域网私网/Tailscale HTTP 地址"
+            .to_string()
+    };
+    if input.contains('%') {
+        return Err(invalid());
+    }
     let url = parse_http_url(input).map_err(|_| invalid())?;
     if url.path() != "/" || url.query().is_some() || !safe_url(input, url.path()) {
         return Err(invalid());
+    }
+    let host = url.host_str().ok_or_else(invalid)?;
+    let parsed_ip: Option<IpAddr> = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host)
+        .parse()
+        .ok();
+    match url.scheme() {
+        "https" => {
+            if parsed_ip.is_some_and(is_forbidden_ip) {
+                return Err(invalid());
+            }
+        }
+        "http" => {
+            if !parsed_ip.is_some_and(is_cleartext_allowed_ip) {
+                return Err(invalid());
+            }
+        }
+        _ => return Err(invalid()),
     }
     Ok(url.origin().ascii_serialization())
 }
@@ -258,5 +316,110 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn numeric_projects_and_two_char_members_do_not_redact_vessel_or_llm_urls() {
+        let metadata = Metadata {
+            vessel_url: Some("http://10.0.0.10:8791".into()),
+            local_llm_url: Some("http://10.0.0.5:8009/v1/systemone".into()),
+            local_llm_model: Some("example/v1-ai".into()),
+            privacy: Privacy::default(),
+        };
+        let data = json!({
+            "members": {
+                "alice": {"role": "member", "status": "active"},
+                "v1": {"role": "member", "status": "active"},
+                "ai": {"role": "member", "status": "active"},
+                "co": {"role": "member", "status": "active"},
+                "other-member": {"role": "member", "status": "active"}
+            },
+            "projects": {
+                "shared-project": {"repo": "example"},
+                "10": {"repo": "10"},
+                "8791": {"repo": "8791"},
+                "8009": {"repo": "8009"}
+            },
+            "grants": {
+                "alice": {"shared-project": "ro"}
+            }
+        });
+        let view = metadata.for_member(&data, "alice", None);
+        assert_eq!(view["vessel_url"], "http://10.0.0.10:8791");
+        assert_eq!(view["intel_url"], "http://10.0.0.10:8791");
+        assert_eq!(view["local_llm_url"], "http://10.0.0.5:8009/v1/systemone");
+        assert_eq!(view["local_llm_model"], "example/v1-ai");
+
+        // A 3+ char alphabetic foreign member label still triggers redaction.
+        let leaky = Metadata {
+            vessel_url: Some("https://other-member.example".into()),
+            local_llm_url: Some("http://10.0.0.5:8009/v1/systemone".into()),
+            local_llm_model: Some("example/v1-ai".into()),
+            privacy: Privacy::default(),
+        };
+        let redacted = leaky.for_member(&data, "alice", None);
+        assert_eq!(redacted["vessel_url"], Value::Null);
+        assert_eq!(redacted["intel_url"], Value::Null);
+        assert_eq!(redacted["local_llm_url"], "http://10.0.0.5:8009/v1/systemone");
+    }
+
+    #[test]
+    fn origin_allows_lan_tailscale_loopback_http_and_safe_https_only() {
+        for ok in [
+            "http://127.0.0.1:8791",
+            "http://[::1]:8791",
+            "http://10.0.0.10:8791",
+            "http://172.16.0.1:8791",
+            "http://172.31.255.254:8791",
+            "http://192.168.1.20:8791",
+            "http://100.64.0.1:8791",
+            "http://100.127.255.254:8791",
+            "https://vessel.example",
+            "https://vessel.example:8443",
+            "https://198.51.100.10:8443",
+            "https://10.0.0.10:8443",
+            "https://127.0.0.1:8443",
+            "https://[::1]:8443",
+        ] {
+            assert!(origin(ok).is_ok(), "expected ok: {ok}");
+        }
+        for bad in [
+            "http://127.0.0.2:8791",
+            "http://localhost:8791",
+            "http://vessel.lan:8791",
+            "http://vessel.local:8791",
+            "http://vessel.example:8791",
+            "http://172.32.0.1:8791",
+            "http://100.63.255.255:8791",
+            "http://100.128.0.1:8791",
+            "http://198.51.100.10:8791",
+            "http://169.254.169.254:8791",
+            "http://[fe80::1]:8791",
+            "http://[fc00::1]:8791",
+            "http://[fd12::1]:8791",
+            "http://[::ffff:10.0.0.10]:8791",
+            "http://[::ffff:127.0.0.1]:8791",
+            "http://0.0.0.0:8791",
+            "http://[::]:8791",
+            "http://10.0.0.10:0",
+            "https://vessel.example:0",
+            "https://169.254.169.254",
+            "https://[fe80::1]",
+            "https://[fc00::1]",
+            "https://[fd00::1]",
+            "https://0.0.0.0",
+            "https://[::]",
+            "https://255.255.255.255",
+            "https://224.0.0.1",
+            "https://[ff02::1]",
+            "https://[::ffff:169.254.169.254]",
+            "https://[::ffff:0.0.0.0]",
+            "https://vessel.example/%2e",
+            "https://vessel.example/path",
+            "https://vessel.example/?q=1",
+            "https://user:pass@vessel.example",
+        ] {
+            assert!(origin(bad).is_err(), "expected err: {bad}");
+        }
     }
 }

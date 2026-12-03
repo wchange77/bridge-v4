@@ -114,9 +114,33 @@ impl Retry {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkError {
+    Unauthorized(String),
+    Forbidden(String),
+    Other(String),
+}
+
+impl LinkError {
+    fn from_status(status: Option<StatusCode>, message: String) -> Self {
+        match status {
+            Some(StatusCode::UNAUTHORIZED) => Self::Unauthorized(message),
+            Some(StatusCode::FORBIDDEN) => Self::Forbidden(message),
+            _ => Self::Other(message),
+        }
+    }
+
+    pub fn message(self) -> String {
+        match self {
+            Self::Unauthorized(msg) | Self::Forbidden(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
 struct LinkFailure {
     message: String,
     retry_after: Option<Duration>,
+    status: Option<StatusCode>,
 }
 
 impl From<&str> for LinkFailure {
@@ -130,6 +154,7 @@ impl From<String> for LinkFailure {
         Self {
             message,
             retry_after: None,
+            status: None,
         }
     }
 }
@@ -405,7 +430,18 @@ impl VesselClient {
         after: u64,
         wait: u16,
     ) -> Result<Vec<LinkEvent>, String> {
-        project_id(project)?;
+        self.poll_with_status(project, after, wait)
+            .await
+            .map_err(LinkError::message)
+    }
+
+    pub async fn poll_with_status(
+        &self,
+        project: &str,
+        after: u64,
+        wait: u16,
+    ) -> Result<Vec<LinkEvent>, LinkError> {
+        project_id(project).map_err(LinkError::Other)?;
         while let Some(next) = self
             .link
             .project(project, |p| p.poll.next.max(p.server_next))
@@ -426,9 +462,17 @@ impl VesselClient {
             let mut events: Vec<LinkEvent> =
                 receive_response(response)
                     .await
-                    .map_err(|error| LinkFailure {
-                        message: error.message(),
-                        retry_after,
+                    .map_err(|error| {
+                        let status = match &error {
+                            ReplyError::Status(code) => Some(*code),
+                            ReplyError::GuardConfirm { .. } => Some(StatusCode::CONFLICT),
+                            _ => None,
+                        };
+                        LinkFailure {
+                            message: error.message(),
+                            retry_after,
+                            status,
+                        }
                     })?;
             validate_batch(&events)?;
             let replayed = events.partition_point(|event| event.seq <= after);
@@ -449,7 +493,7 @@ impl VesselClient {
                 p.poll.failed(now, error.retry_after);
             }
         });
-        result.map_err(|error| error.message)
+        result.map_err(|error| LinkError::from_status(error.status, error.message))
     }
 
     pub async fn stream(
@@ -458,14 +502,25 @@ impl VesselClient {
         after: u64,
         receive_batch: impl FnMut(&[LinkEvent]) -> bool,
     ) -> Result<(), String> {
-        project_id(project)?;
+        self.stream_with_status(project, after, receive_batch)
+            .await
+            .map_err(LinkError::message)
+    }
+
+    pub async fn stream_with_status(
+        &self,
+        project: &str,
+        after: u64,
+        receive_batch: impl FnMut(&[LinkEvent]) -> bool,
+    ) -> Result<(), LinkError> {
+        project_id(project).map_err(LinkError::Other)?;
         if self
             .link
             .project(project, |p| p.stream.next.max(p.server_next))
             .is_some_and(|next| next > Instant::now())
         {
             // The caller can long-poll while the SSE endpoint is cooling down.
-            return Err("舰艇 SSE 正在等待重连".into());
+            return Err(LinkError::Other("舰艇 SSE 正在等待重连".into()));
         }
         let result = self.stream_once(project, after, receive_batch).await;
         self.link.project(project, |p| match &result {
@@ -476,7 +531,7 @@ impl VesselClient {
                 p.stream.failed(now, error.retry_after);
             }
         });
-        result.map_err(|error| error.message)
+        result.map_err(|error| LinkError::from_status(error.status, error.message))
     }
 
     async fn stream_once(
@@ -499,7 +554,8 @@ impl VesselClient {
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok());
-        if !response.status().is_success()
+        let status = response.status();
+        if !status.is_success()
             || !mime.is_some_and(|value| {
                 value
                     .split(';')
@@ -508,8 +564,9 @@ impl VesselClient {
             })
         {
             return Err(LinkFailure {
-                message: format!("舰艇 SSE 端点不可用（HTTP {}）", response.status().as_u16()),
+                message: format!("舰艇 SSE 端点不可用（HTTP {}）", status.as_u16()),
                 retry_after: server_delay(&response),
+                status: (!status.is_success()).then_some(status),
             });
         }
         let mut parser = Sse {
@@ -556,9 +613,24 @@ impl VesselClient {
     }
 
     pub async fn help(&self, project: &str) -> Result<Vec<HelpCard>, String> {
-        project_id(project)?;
+        self.help_with_status(project)
+            .await
+            .map_err(LinkError::message)
+    }
+
+    pub async fn help_with_status(&self, project: &str) -> Result<Vec<HelpCard>, LinkError> {
+        project_id(project).map_err(LinkError::Other)?;
         let cards: Vec<Card> =
-            receive(self.intel(Method::GET, &format!("/v1/projects/{project}/help"))).await?;
+            receive_once(self.intel(Method::GET, &format!("/v1/projects/{project}/help")))
+                .await
+                .map_err(|error| {
+                    let status = match &error {
+                        ReplyError::Status(code) => Some(*code),
+                        ReplyError::GuardConfirm { .. } => Some(StatusCode::CONFLICT),
+                        _ => None,
+                    };
+                    LinkError::from_status(status, error.message())
+                })?;
         Ok(cards
             .into_iter()
             .filter_map(|card| card.scoped(project).ok())
@@ -566,11 +638,24 @@ impl VesselClient {
     }
 
     pub async fn accept(&self, help: &Help) -> Result<(), String> {
-        self.help_action(help, "accept", &json!({}), CardState::Accepted)
+        self.accept_confirmed(help, false).await
+    }
+
+    pub async fn accept_confirmed(&self, help: &Help, confirm_guard: bool) -> Result<(), String> {
+        self.help_action(help, "accept", &json!({}), CardState::Accepted, confirm_guard)
             .await
     }
 
     pub async fn launch(&self, help: &Help, launch_key: &str) -> Result<(), String> {
+        self.launch_confirmed(help, launch_key, false).await
+    }
+
+    pub async fn launch_confirmed(
+        &self,
+        help: &Help,
+        launch_key: &str,
+        confirm_guard: bool,
+    ) -> Result<(), String> {
         if launch_key.len() != 32 || !launch_key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("启动请求标识无效".into());
         }
@@ -579,15 +664,25 @@ impl VesselClient {
             "launch",
             &json!({"launch_key":launch_key}),
             CardState::Accepted,
+            confirm_guard,
         )
         .await
     }
 
     pub async fn submit_pow(&self, help: &Help, proof: &HelpProof) -> Result<(), String> {
+        self.submit_pow_confirmed(help, proof, false).await
+    }
+
+    pub async fn submit_pow_confirmed(
+        &self,
+        help: &Help,
+        proof: &HelpProof,
+        confirm_guard: bool,
+    ) -> Result<(), String> {
         if !proof.valid() {
             return Err("验收证据格式或公开范围无效".into());
         }
-        self.help_action(help, "return", proof, CardState::Returned)
+        self.help_action(help, "return", proof, CardState::Returned, confirm_guard)
             .await
     }
 
@@ -598,6 +693,18 @@ impl VesselClient {
         offset: usize,
         limit: usize,
     ) -> Result<Value, String> {
+        self.recall_confirmed(project, id, offset, limit, false)
+            .await
+    }
+
+    pub async fn recall_confirmed(
+        &self,
+        project: &str,
+        id: &str,
+        offset: usize,
+        limit: usize,
+        confirm_guard: bool,
+    ) -> Result<Value, String> {
         project_id(project)?;
         if !git::safe_id(id, 80) || private_marker(id) {
             return Err("召回编号格式无效".into());
@@ -607,11 +714,18 @@ impl VesselClient {
         } else {
             limit.min(16 * 1024)
         };
-        receive(
-            self.intel(Method::GET, &format!("/v1/projects/{project}/recall/{id}"))
-                .query(&[("offset", offset), ("limit", clamped_limit)]),
-        )
-        .await
+        let route = format!("/v1/projects/{project}/recall/{id}");
+        let request = if confirm_guard {
+            self.intel_member(Method::GET, &route)
+                .map_err(|_| {
+                    "多步门卫需要人工确认，请先在「连接舰艇 → 高级选项」补充 bm_ 成员令牌后再确认重试"
+                        .to_owned()
+                })?
+                .header("X-Bridge-Confirm", "1")
+        } else {
+            self.intel(Method::GET, &route)
+        };
+        receive(request.query(&[("offset", offset), ("limit", clamped_limit)])).await
     }
 
     pub async fn calls_timeline(
@@ -656,6 +770,7 @@ impl VesselClient {
         action: &str,
         body: &impl Serialize,
         status: CardState,
+        confirm_guard: bool,
     ) -> Result<(), String> {
         if !help.validate() {
             return Err("帮忙金卡格式无效".into());
@@ -664,10 +779,17 @@ impl VesselClient {
             "/v1/projects/{}/help/{}/{action}",
             help.project_id, help.work_id
         );
-        let request = || self.intel(Method::POST, &route).json(body);
-        let response: Card = match receive_once(request()).await {
+        let build = || -> Result<RequestBuilder, String> {
+            let request = self.intel(Method::POST, &route).json(body);
+            if confirm_guard {
+                self.with_bvl_confirm(request)
+            } else {
+                Ok(request)
+            }
+        };
+        let response: Card = match receive_once(build()?).await {
             Err(ReplyError::Transport) if matches!(action, "launch" | "return") => {
-                receive(request()).await?
+                receive(build()?).await?
             }
             result => result.map_err(ReplyError::message)?,
         };

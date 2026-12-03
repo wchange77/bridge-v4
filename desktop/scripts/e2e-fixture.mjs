@@ -166,6 +166,18 @@ export function installDesktopFixture() {
             };
           case 'agy_probe':
             return { installed: true, version: '1.5.2-fixture', acp_supported: true };
+          case 'host_auto_discover':
+            return {
+              orca: { installed: true, path: '/usr/local/bin/orca', install_url: 'https://github.com/stablyai/orca/releases' },
+              cage: { installed: true, lock_present: true, path: '/usr/bin/claude-cage' },
+              agy: { installed: true, version: '1.5.2-fixture', acp_supported: true },
+              repos: [
+                { name: 'alpha', path: '/fixture/alpha', branch: 'main', suite: 'cargo' },
+                { name: 'beta', path: '/fixture/beta', branch: 'dev', suite: 'npm' },
+              ],
+            };
+          case 'local_control':
+            return { address: 'localhost:49199', token: 'fixture-loopback-session-secret-only' };
           case 'agy_acp_start':
             calls.push([command, args.repo, args.base, args.suite]);
             return [{ id: 'wk-20261202-2200-a910', session: 2, path: '/fixture/work-agy', scope: 'agy-acp', partner: 'agy', suite: args.suite }];

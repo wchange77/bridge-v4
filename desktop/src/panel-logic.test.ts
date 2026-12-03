@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ReviewDraft, handoverPreview, filterReview, groupCalls, callRisk, exportCalls, latencyRank, egressHealth } from './panel-logic.ts';
+import { createRecallExpander } from './inc-panels.ts';
 import type { AuditEvent, HandoverAnnotation } from './workbench.ts';
 
 const ann = (id: string, op: HandoverAnnotation['op'], start: number, end = start, text?: string): HandoverAnnotation =>
@@ -70,4 +71,115 @@ test('latency keeps unmeasured and offline entries last without mutating IPC res
   assert.equal(egressHealth(true).state,'waiting_approval');
   assert.equal(egressHealth(true,true).state,'passed');
   assert.equal(egressHealth(true,false).state,'failed');
+});
+
+test('createRecallExpander surfaces 409/403 reasons and never offers blind retry on guard errors', async (t) => {
+  class StubNode {
+    tag: string;
+    className = '';
+    id = '';
+    hidden = false;
+    disabled = false;
+    type = '';
+    min = '';
+    max = '';
+    value = '';
+    maxLength = 0;
+    autocomplete = '';
+    tabIndex = 0;
+    scrollTop = 0;
+    textContent = '';
+    dataset: Record<string, string> = {};
+    attrs = new Map<string, string>();
+    children: (StubNode | string)[] = [];
+    onclick: (() => void) | null = null;
+    oninput: (() => void) | null = null;
+    onkeydown: ((event: { key: string; shiftKey?: boolean; preventDefault(): void }) => void) | null = null;
+    constructor(tag: string) { this.tag = tag; }
+    setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+    removeAttribute(name: string) { this.attrs.delete(name); }
+    append(...nodes: (StubNode | string)[]) { this.children.push(...nodes); }
+    replaceChildren(...nodes: (StubNode | string)[]) { this.children = nodes; }
+    focus() {}
+    scrollIntoView() {}
+    findAll(pred: (n: StubNode) => boolean): StubNode[] {
+      const out: StubNode[] = [];
+      if (pred(this)) out.push(this);
+      for (const child of this.children) if (child instanceof StubNode) out.push(...child.findAll(pred));
+      return out;
+    }
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: null,
+      createElement: (tag: string) => new StubNode(tag),
+      createDocumentFragment: () => new StubNode('#fragment'),
+      createTextNode: (text: string) => text,
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'document', original);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // 1) 403 Forbidden: surfaces exact reason, disables toggle, never shows blind retry, refuses second click.
+  let calls403 = 0;
+  const box403 = createRecallExpander('rc-forbid', async () => {
+    calls403 += 1;
+    throw new Error('舰艇拒绝该请求（HTTP 403）');
+  }) as unknown as StubNode;
+  const toggle403 = box403.findAll((n) => n.tag === 'button')[0];
+  const meta403 = box403.findAll((n) => n.className.includes('recall-meta'))[0];
+  toggle403.onclick!();
+  await flush();
+  assert.equal(calls403, 1);
+  assert.match(meta403.textContent, /HTTP 403/);
+  assert.equal(toggle403.disabled, true);
+  assert.notEqual(toggle403.textContent, '重试召回全文');
+  toggle403.onclick!();
+  await flush();
+  assert.equal(calls403, 1);
+
+  // 2) 409 Confirm with explicit confirmFetcher: surfaces exact reason, disables blind retry, runs confirmFetcher once.
+  let calls409 = 0;
+  let confirmCalls = 0;
+  const box409 = createRecallExpander(
+    'rc-confirm',
+    async () => {
+      calls409 += 1;
+      throw new Error('多步门卫需要人工确认（HTTP 409 · bulk_read）：超出单窗阈值');
+    },
+    12,
+    '',
+    async (offset, limit, reason) => {
+      confirmCalls += 1;
+      assert.equal(offset, 0);
+      assert.ok(limit > 0);
+      assert.match(reason, /超出单窗阈值/);
+      return { id: 'rc-confirm', content: 'confirmed-body', offset: 0, limit, byte_len: 14, returned_bytes: 14, truncated: false, sha256: 'a'.repeat(64) };
+    },
+  ) as unknown as StubNode;
+  const buttons409 = box409.findAll((n) => n.tag === 'button');
+  const toggle409 = buttons409[0];
+  const confirmBtn = buttons409.find((n) => n.textContent === '人工确认后继续')!;
+  const meta409 = box409.findAll((n) => n.className.includes('recall-meta'))[0];
+  assert.equal(confirmBtn.hidden, true);
+  toggle409.onclick!();
+  await flush();
+  assert.equal(calls409, 1);
+  assert.match(meta409.textContent, /超出单窗阈值/);
+  assert.equal(toggle409.disabled, true);
+  assert.notEqual(toggle409.textContent, '重试召回全文');
+  assert.equal(confirmBtn.hidden, false);
+
+  confirmBtn.onclick!();
+  await flush();
+  assert.equal(confirmCalls, 1);
+  assert.equal(confirmBtn.hidden, true);
+  assert.equal(toggle409.disabled, false);
+  assert.equal(toggle409.textContent, '收起全文');
 });

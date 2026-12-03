@@ -1,7 +1,7 @@
 import { invoke } from './native.ts';
 import type { Partner, Suite, Worktree } from './desk.ts';
 import { explainOfflineDiff } from './diff-analysis.ts';
-import { ReviewDraft, canUseNativeDiffModel, handoverPreview, filterReview, groupCalls, callRisk, exportCalls } from './panel-logic.ts';
+import { ReviewDraft, canUseNativeDiffModel, classifyGuardError, handoverPreview, filterReview, groupCalls, callRisk, exportCalls } from './panel-logic.ts';
 import {
   agyConfirmText,
   auditSurfaceLabel,
@@ -71,6 +71,7 @@ export function createRecallExpander(
   fetcher: (offset: number, limit: number) => Promise<RawRecallSlice>,
   hintBytes?: number,
   initialQuery = '',
+  confirmFetcher?: (offset: number, limit: number, reason: string) => Promise<RawRecallSlice | null>,
 ) {
   const box = document.createElement('div');
   box.className = 'recall-box';
@@ -112,6 +113,8 @@ export function createRecallExpander(
   const meta = document.createElement('p');
   meta.className = 'muted recall-meta';
   meta.setAttribute('role', 'status');
+  const confirmRetry = textButton('人工确认后继续');
+  confirmRetry.hidden = true;
   const body = document.createElement('pre');
   body.className = 'log recall-body';
   body.tabIndex = 0;
@@ -120,6 +123,8 @@ export function createRecallExpander(
   const pages = new Map<number, NormalizedRecallSlice>();
   let page: NormalizedRecallSlice | undefined;
   let busy = false;
+  let blocked = false;
+  let confirmedOffset: number | null = null;
   let matches: HTMLElement[] = [];
   let focusedHit = 0;
 
@@ -154,25 +159,48 @@ export function createRecallExpander(
     toggle.textContent = show ? '收起全文' : page ? '展开全文' : '按需召回全文';
   }
 
-  async function load(offset: number) {
-    if (busy || !Number.isSafeInteger(offset) || offset < 0) return;
+  async function load(offset: number, useConfirm = false, confirmReason = '') {
+    if (busy || blocked || !Number.isSafeInteger(offset) || offset < 0) return;
     busy = true;
+    confirmRetry.hidden = true;
     open(true);
     body.setAttribute('aria-busy', 'true');
     meta.dataset.state = '';
-    meta.textContent = '正在按需召回…';
+    meta.textContent = useConfirm ? '正在人工确认后召回…' : '正在按需召回…';
     nav.hidden = !page;
     try {
-      const slice = pages.get(offset) ?? normalizeRecallSlice(await fetcher(offset, RECALL_PAGE_BYTES));
+      let raw: RawRecallSlice | null;
+      if (pages.has(offset)) {
+        raw = null;
+      } else if (useConfirm && confirmFetcher) {
+        raw = await confirmFetcher(offset, RECALL_PAGE_BYTES, confirmReason);
+        if (!raw) {
+          meta.dataset.state = 'error';
+          meta.textContent = confirmReason ? `${confirmReason}（已取消确认，未重试）` : '已取消人工确认，未重试。';
+          if (!page) {
+            toggle.textContent = '需人工确认';
+            toggle.disabled = true;
+            nav.hidden = true;
+          }
+          return;
+        }
+      } else {
+        raw = await fetcher(offset, RECALL_PAGE_BYTES);
+      }
+      const slice = pages.get(offset) ?? normalizeRecallSlice(raw!);
       if (slice.id !== recallId) throw new Error('召回编号与请求不符。');
       pages.set(offset,slice);
       pages.set(slice.offset,slice);
       if (slice.nextOffset !== null) previousOffsets.set(slice.nextOffset, offset);
       page = slice;
+      confirmedOffset = null;
+      toggle.disabled = false;
+      open(true);
       nav.hidden = false;
       previous.disabled = slice.offset === 0;
       if (slice.nextOffset === null && document.activeElement === more) body.focus();
       more.disabled = slice.nextOffset === null;
+      jump.disabled = false;
       jumpTo.value = String(slice.offset);
       jumpTo.max = String(Math.max(0, slice.totalBytes - 1));
       const end = slice.offset + slice.returnedBytes;
@@ -180,12 +208,42 @@ export function createRecallExpander(
         formatRecallMeta(end, slice.totalBytes, slice.sha256, slice.hasMore);
       paintBody();
       body.scrollTop = 0;
-    } catch {
+    } catch (error) {
+      const classified = classifyGuardError(error);
       meta.dataset.state = 'error';
-      meta.textContent = '未能读取这一段。请重试或检查连接。';
-      if (!page) {
-        toggle.textContent = '重试召回全文';
-        nav.hidden = true;
+      if (classified.kind === 'forbidden') {
+        blocked = true;
+        meta.textContent = classified.message;
+        previous.disabled = more.disabled = jump.disabled = true;
+        if (!page) {
+          toggle.textContent = '已拒绝 · 停止重试';
+          toggle.disabled = true;
+          nav.hidden = true;
+        }
+      } else if (classified.kind === 'confirm') {
+        meta.textContent = classified.message;
+        previous.disabled = more.disabled = jump.disabled = true;
+        if (!page) {
+          toggle.textContent = '需人工确认';
+          toggle.disabled = true;
+          nav.hidden = true;
+        }
+        if (!useConfirm && confirmFetcher && confirmedOffset !== offset) {
+          confirmedOffset = offset;
+          confirmRetry.hidden = false;
+          confirmRetry.onclick = () => {
+            confirmRetry.hidden = true;
+            void load(offset, true, classified.message);
+          };
+        } else {
+          blocked = true;
+        }
+      } else {
+        meta.textContent = classified.message || '未能读取这一段。请重试或检查连接。';
+        if (!page) {
+          toggle.textContent = '重试召回全文';
+          nav.hidden = true;
+        }
       }
     } finally {
       busy = false;
@@ -220,7 +278,7 @@ export function createRecallExpander(
   copy.onclick = () => { if (page) void copyText(page.content, meta, '已复制本页。'); };
 
   nav.append(previous, more, jumpLabel, jump, copy, keywordLabel, previousHit, nextHit, matchesStatus);
-  detail.append(nav, meta, body);
+  detail.append(nav, meta, confirmRetry, body);
   bar.append(tag, toggle);
   box.append(bar, detail);
   return box;
@@ -590,6 +648,7 @@ export interface HandoverPanelOptions {
   report(error: unknown): void;
   projects(): string[];
   connected(): boolean;
+  hasMemberToken?(): boolean;
 }
 
 export function setupHandoverPanel(opts: HandoverPanelOptions) {
@@ -646,6 +705,24 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
   let deciding = false;
   const draftKey = (doc: HandoverDoc) => doc.project_id + '/' + doc.work_id;
   const projectAnnotations = (doc: HandoverDoc) => draft.project(doc.annotations ?? []);
+
+  async function runHandoverWrite<T>(
+    action: string,
+    target: string,
+    call: (confirmGuard: boolean) => Promise<T>,
+  ): Promise<T | undefined> {
+    try {
+      return await call(false);
+    } catch (error) {
+      const classified = classifyGuardError(error);
+      if (classified.kind !== 'confirm') throw error;
+      if (opts.hasMemberToken && !opts.hasMemberToken()) {
+        throw new Error(`${classified.message} 请先在「连接舰艇 → 高级选项」补充 bm_ 成员令牌后再确认重试。`);
+      }
+      if (!await opts.confirm(action, target, classified.message)) return undefined;
+      return call(true);
+    }
+  }
 
   function selectReview(id: string, focus = false) {
     const ann = currentDoc?.annotations?.find((item) => item.id === id);
@@ -762,6 +839,16 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
         recallsBox.append(createRecallExpander(
           recallId,
           (offset, limit) => invoke<RawRecallSlice>('vessel_recall', { project, id: recallId, offset, limit }),
+          undefined,
+          '',
+          async (offset, limit, reason) => {
+            if (opts.hasMemberToken && !opts.hasMemberToken()) {
+              opts.report('多步门卫需要人工确认，请先在「连接舰艇 → 高级选项」补充 bm_ 成员令牌后再确认重试。');
+              return null;
+            }
+            if (!await opts.confirm('多步门卫人工确认 · 召回全文', recallId, reason)) return null;
+            return invoke<RawRecallSlice>('vessel_recall', { project, id: recallId, offset, limit, confirm_guard: true });
+          },
         ));
       }
     }
@@ -961,9 +1048,17 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
   async function applyDraft(selected: HandoverDoc) {
     const decisions = draft.decisions(selected.annotations ?? []);
     if (!decisions.length) return selected;
-    const doc = await invoke<HandoverDoc>('vessel_handover_decide', {
-      project:selected.project_id, work_id:selected.work_id, decisions,
-    });
+    const doc = await runHandoverWrite<HandoverDoc>(
+      '多步门卫人工确认 · 写入交接审批',
+      selected.work_id,
+      (confirmGuard) => invoke<HandoverDoc>(
+        'vessel_handover_decide',
+        confirmGuard
+          ? { project: selected.project_id, work_id: selected.work_id, decisions, confirm_guard: true }
+          : { project: selected.project_id, work_id: selected.work_id, decisions },
+      ),
+    );
+    if (!doc) return undefined;
     drafts.delete(draftKey(selected));
     return doc;
   }
@@ -979,6 +1074,13 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
     try {
       const doc = await applyDraft(selected);
       deciding = false;
+      if (!doc) {
+        if (selected === currentDoc && modal.open) {
+          renderDoc(selected);
+          setStatus('已取消人工确认。');
+        }
+        return;
+      }
       if (selected !== currentDoc || !modal.open) return;
       renderDoc(doc);
       setStatus('已写入审批，撤销栈已清空。', 'ok');
@@ -1015,13 +1117,22 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
       createSubmit.disabled = true;
       setStatus('正在创建交接单…');
       try {
-        const doc = await invoke<HandoverDoc>('vessel_handover_create', {
-          project: projectSelect.value,
-          work_id: workId,
-          title,
-          source_markdown: source,
-          recall_ids: recalls.ids.length ? recalls.ids : null,
-        });
+        const doc = await runHandoverWrite<HandoverDoc>(
+          '多步门卫人工确认 · 创建交接单',
+          workId,
+          (confirmGuard) => invoke<HandoverDoc>(
+            'vessel_handover_create',
+            {
+              project: projectSelect.value,
+              work_id: workId,
+              title,
+              source_markdown: source,
+              recall_ids: recalls.ids.length ? recalls.ids : null,
+              ...(confirmGuard ? { confirm_guard: true } : {}),
+            },
+          ),
+        );
+        if (!doc) { setStatus('已取消人工确认。'); return; }
         createWorkId.value = '';
         createTitle.value = '';
         createSource.value = '';
@@ -1052,14 +1163,23 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
       annSubmit.disabled = true;
       setStatus('正在提交结构化批注…');
       try {
-        const doc = await invoke<HandoverDoc>('vessel_handover_annotate', {
-          project: selected.project_id,
-          work_id: selected.work_id,
-          op: checked.payload.op,
-          line_start: checked.payload.line_start,
-          line_end: checked.payload.line_end,
-          text: checked.payload.text,
-        });
+        const doc = await runHandoverWrite<HandoverDoc>(
+          '多步门卫人工确认 · 提交结构化批注',
+          selected.work_id,
+          (confirmGuard) => invoke<HandoverDoc>(
+            'vessel_handover_annotate',
+            {
+              project: selected.project_id,
+              work_id: selected.work_id,
+              op: checked.payload.op,
+              line_start: checked.payload.line_start,
+              line_end: checked.payload.line_end,
+              text: checked.payload.text,
+              ...(confirmGuard ? { confirm_guard: true } : {}),
+            },
+          ),
+        );
+        if (!doc) { setStatus('已取消人工确认。'); return; }
         if (selected !== currentDoc || !modal.open) return;
         annTextInput.value = '';
         renderDoc(doc);
@@ -1093,12 +1213,20 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
       setStatus('正在去标定稿…');
       try {
         const approved = await applyDraft(selected);
+        if (!approved) { setStatus('已取消人工确认。'); return; }
         if (selected !== currentDoc || !modal.open) return;
         renderDoc(approved);
-        const doc = await invoke<HandoverDoc>('vessel_handover_finalize', {
-          project: selected.project_id,
-          work_id: selected.work_id,
-        });
+        const doc = await runHandoverWrite<HandoverDoc>(
+          '多步门卫人工确认 · 一键去标定稿',
+          selected.work_id,
+          (confirmGuard) => invoke<HandoverDoc>(
+            'vessel_handover_finalize',
+            confirmGuard
+              ? { project: selected.project_id, work_id: selected.work_id, confirm_guard: true }
+              : { project: selected.project_id, work_id: selected.work_id },
+          ),
+        );
+        if (!doc) { setStatus('已取消人工确认。'); return; }
         if (approved !== currentDoc || !modal.open) return;
         renderDoc(doc);
         setStatus('已定稿并生成 SHA-256 校验值', 'ok');

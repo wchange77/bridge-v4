@@ -6,11 +6,15 @@
 
    从 Releases 下载桌面安装包，用 `SHA256SUMS` 核对下载。
 
-2. Open **本机设置** (Local settings), select the absolute path to an existing Git checkout, then use the terminal or create a local Orca worktree. `Ctrl+K` or `⌘K` opens the command palette. Use the Git Diff panel to try offline risk analysis on an uncommitted change.
+2. On launch, Bridge runs **zero-config host auto-discovery** (`host_auto_discover`) to detect local public Git repositories, default branches, verification suites (`cargo` / `npm` / `python`), Orca, Claude Cage, and `agy acp`. Pick a discovered repo in the left rail (or override paths in **本机设置**), open a terminal or create an Orca worktree, press `Ctrl+K` / `⌘K` for the command palette, and try offline risk analysis in the Git Diff panel.
 
-   在 **本机设置** 填入现有 Git 工作副本的绝对路径。开终端或新建 Orca 工作树，用 `Ctrl+K` 或 `⌘K` 找动作。可在一个未提交改动上试用 Git 差异栏的 **离线静态规则分析**。
+   启动后会自动探测本机公开 Git 仓库、默认分支、验收套件（`cargo` / `npm` / `python`）以及 Orca / Cage / `agy` 状态。在左侧点选自动发现的仓库（或在 **本机设置** 手动指定目录），即可开终端、建 Orca 工作树，用 `Ctrl+K` / `⌘K` 调出命令面板，并在 Git 差异栏试用 **离线静态规则分析**。
 
-3. Use `agy` only if it is already installed locally. If you want the standalone Orca Desktop or Claude Cage apps, install them from their upstream releases. A personal Cage slot started through Bridge also needs the fixed egress setup and a machine-wide lock. [Orca releases](https://github.com/stablyai/orca/releases) · [Claude Cage releases](https://github.com/Lee-xeo/Claude-Cage/releases) · [Personal lock setup](LAN-DEPLOYMENT.md#personal-lock--机级个人订阅锁)
+3. **Connect local AI tools via loopback MCP (optional) / 接入本机回环 7 工具 MCP（可选）.** Open **本机设置** and copy the per-session MCP JSON (`http://localhost:<port>/mcp` + `Authorization: Bearer <session-secret>`). This exposes 7 loopback-only tools (`desktop_status`, `list_local_repos`, `get_local_diff`, `explain_local_diff`, `run_local_verify`, `list_pending_cards`, `start_orca_worktree`) to your local agent without exposing credentials in the DOM or logs.
+
+   在 **本机设置** 一键复制本机回环 MCP 配置（仅监听本机并附带单次会话随机 Bearer 密钥），即可让本机智能体调用 7 个本地工作台工具（状态、仓库列表、差异读取与分析、本机验收、待办金卡、启动 Orca 工作树）。
+
+4. Use `agy` only if it is already installed locally. If you want the standalone Orca Desktop or Claude Cage apps, install them from their upstream releases. A personal Cage slot started through Bridge also needs the fixed egress setup and a machine-wide lock. [Orca releases](https://github.com/stablyai/orca/releases) · [Claude Cage releases](https://github.com/Lee-xeo/Claude-Cage/releases) · [Personal lock setup](LAN-DEPLOYMENT.md#personal-lock--机级个人订阅锁)
 
    已安装 `agy` 的设备可以在本机使用它。独立的 Orca 桌面版和 Claude Cage 从各自上游安装。通过舰桥启动 Cage 个人槽位前，还要配置固定出口和机级锁。
 
@@ -22,9 +26,9 @@ Download and verify a prebuilt Vessel archive, then run its installer and start 
 
 ## 10-minute team setup / 10 分钟团队入舰
 
-Use a trusted HTTPS origin for desktop connections. The initialization output includes the `bridge-vessel-join-v1` JSON. Register and seed a Git repository before trying the first gold card. [HTTPS and Git setup](LAN-DEPLOYMENT.md#b-tier-linux-installation--linux-b-档专户)
+Both Vessel and Desktop enforce the same origin policy: direct HTTP works on loopback (`127.0.0.1` / `[::1]`), RFC 1918 private LAN IPv4 ranges and Tailscale CGNAT (RFC 6598) with a non-blocking LAN HTTP notice, while public or domain origins require trusted HTTPS. The initialization output includes the `bridge-vessel-join-v1` JSON. Register and seed a Git repository before trying the first gold card. [LAN HTTP and HTTPS setup](LAN-DEPLOYMENT.md#prebuilt-server--预编译包)
 
-桌面端需要受信任的 HTTPS 地址。初始化会打印 `bridge-vessel-join-v1` JSON。体验第一张金卡前，先登记 Git 仓库并推送初始提交。
+舰艇与桌面端采用对称地址策略：回环、RFC 1918 局域网与 Tailscale CGNAT（RFC 6598）支持 HTTP 直连（桌面端给出内网 HTTP 提示），公网或域名入口强制受信任 HTTPS。初始化会打印 `bridge-vessel-join-v1` JSON。体验第一张金卡前，先登记 Git 仓库并推送初始提交。
 
 1. **Invite a member / 添加成员.** In **成员管理**, create a member and grant the project. Grant `handback` to a worker through the grant API when they should write only their own handback branches. Issue a separate `bvl_` per device and share it privately. Issue the member's own `bm_` as well for desktop Pod evidence on the embedded server. [Member and device setup](LAN-DEPLOYMENT.md#projects-and-tokens--项目与令牌)
 
@@ -56,9 +60,15 @@ Use a trusted HTTPS origin for desktop connections. The initialization output in
 }
 ```
 
-The Vessel and Intel fields take HTTPS origins (loopback HTTP is allowed for local testing). The Intel field defaults to the Vessel origin. The optional Ed25519 key takes 64 hex characters; verify it through a trusted channel before enabling cleanup. `local_llm_url` accepts any loopback/RFC 1918/Tailscale CGNAT HTTP or non-credentialed HTTPS SystemOne endpoint, and `local_llm_model` sets the optional model ID; omit or leave `null` for 100% offline diff analysis. Only public fields belong in a join pack—enter personal `bvl_`/`bm_` tokens and local paths in the desktop dialog.
+The Vessel and Intel fields accept HTTPS origins, or direct HTTP on loopback, RFC 1918 LAN, and Tailscale CGNAT (RFC 6598); link-local and public HTTP are rejected. The Intel field defaults to the Vessel origin. The optional Ed25519 key takes 64 hex characters; verify it through a trusted channel before enabling cleanup. `local_llm_url` accepts any loopback/RFC 1918/Tailscale CGNAT HTTP or non-credentialed HTTPS SystemOne endpoint, and `local_llm_model` sets the optional model ID; omit or leave `null` for 100% offline diff analysis. Only public fields belong in a join pack—enter personal `bvl_`/`bm_` tokens and local paths in the desktop dialog (auto-discovered local repos are matched automatically when possible).
 
-舰艇及 Intel 字段填写 HTTPS 源地址（本机联调可用回环 HTTP），Intel 留空时复用舰艇地址。清理公钥可选（64 位十六进制），开启清理前应经可信渠道核对。`local_llm_url` 支持局域网/回环 HTTP 或无凭证 HTTPS 模型地址，`local_llm_model` 指定可选模型名，留空则完全离线分析。入舰包严禁夹带令牌和本机路径，两者只在桌面弹窗内填写。
+舰艇及 Intel 字段接受 HTTPS 源地址，以及回环、RFC 1918 局域网和 Tailscale CGNAT（RFC 6598）HTTP 直连（拒绝链路本地与公网明文 HTTP），Intel 留空时复用舰艇地址。清理公钥可选（64 位十六进制），开启清理前应经可信渠道核对。`local_llm_url` 支持局域网/回环 HTTP 或无凭证 HTTPS 模型地址，`local_llm_model` 指定可选模型名，留空则完全离线分析。入舰包严禁夹带令牌和本机路径，两者只在桌面弹窗内填写（本机已探测到的同名仓库会自动回填路径）。
+
+### Vessel 13-tool MCP / 舰艇 13 工具 MCP 接入
+
+Point an MCP-compatible client at `<vessel_origin>/mcp` with `Authorization: Bearer <bm_ or bvl_ token>` to access `vessel://` resources and 13 project-scoped tools (`search_kb`, `read_kb_tree`, `recall`, `list_projects`, `list_help_cards`, `get_help_card`, `submit_help_evidence`, `list_handovers`, `get_handover`, `create_handover`, `annotate_handover`, `post_pod_message`, `list_audit_calls`). Write and review actions (`annotate_handover`, `post_pod_message`, and human-confirmed guard escalations) require a member `bm_` token.
+
+支持 MCP 的客户端可直接连接 `<vessel_origin>/mcp`（附带 `Authorization: Bearer <bm_ 或 bvl_>`），按项目授权访问 `vessel://` 资源与 13 个工具（知识库检索/目录树/溢出分段 `recall`、项目与金卡读写、交接单创建与批注、项目舱发消息及 `Calls` 审计时间线）；涉及审阅批注、项目舱发言及 Guard 人工确认的写操作须使用成员 `bm_` 令牌。
 
 ## First gold card and merge / 第一张金卡与合并
 
