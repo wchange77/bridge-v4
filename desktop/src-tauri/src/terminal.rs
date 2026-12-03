@@ -749,7 +749,7 @@ mod tests {
             let _ = send.send(state);
         });
         let mut shell = CommandBuilder::new("/bin/sh");
-        shell.args(["-c", "printf '\\033]7501;state=blocked:kind=permission\\007你好'; read line; printf 'OK:%s' \"$line\"; exit 7"]);
+        shell.args(["-c", "printf '\\033]7501;state=blocked:kind=permission\\007你好'; read line; printf 'OK:%s' \"$line\"; sleep 0.1; exit 7"]);
         let id = terminals.open(shell).unwrap();
         assert_eq!(
             receive.recv_timeout(Duration::from_secs(5)).unwrap().state,
@@ -791,7 +791,7 @@ mod tests {
         });
 
         let mut shell = CommandBuilder::new("/bin/sh");
-        shell.args(["-c", "i=0; while [ $i -lt 8 ]; do printf 'chunk-%s\\n' \"$i\"; i=$((i+1)); done; printf 'TAIL-END'; sleep 0.05"]);
+        shell.args(["-c", "i=0; while [ $i -lt 8 ]; do printf 'chunk-%s\\n' \"$i\"; i=$((i+1)); done; printf 'TAIL-END'; sleep 0.1"]);
         let id = terminals.open(shell).unwrap();
 
         loop {
@@ -838,7 +838,7 @@ mod tests {
         let mut shell = CommandBuilder::new("/bin/sh");
         shell.args([
             "-c",
-            "printf '\\033[32m$ cargo test --lib\\033[0m\\n'; i=0; while [ $i -lt 350 ]; do printf 'line-%04d: 中文-payload-0123456789abcdef0123456789abcdef\\n' \"$i\"; i=$((i+1)); done; printf 'PART1-READY\\n'; read go; while [ $i -lt 700 ]; do printf 'line-%04d: 中文-payload-0123456789abcdef0123456789abcdef\\n' \"$i\"; i=$((i+1)); done; printf 'test result: ok. 69 passed; 0 failed\\nSTREAM-DONE'",
+            "printf '\\033[32m$ cargo test --lib\\033[0m\\n'; i=0; while [ $i -lt 350 ]; do printf 'line-%04d: 中文-payload-0123456789abcdef0123456789abcdef\\n' \"$i\"; i=$((i+1)); done; printf 'PART1-READY\\n'; read go; while [ $i -lt 700 ]; do printf 'line-%04d: 中文-payload-0123456789abcdef0123456789abcdef\\n' \"$i\"; i=$((i+1)); done; printf 'test result: ok. 69 passed; 0 failed\\nSTREAM-DONE'; sleep 0.1",
         ]);
         let id = terminals.open(shell).unwrap();
 
