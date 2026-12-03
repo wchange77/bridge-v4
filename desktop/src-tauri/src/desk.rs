@@ -114,6 +114,7 @@ pub struct Desk {
 #[serde(default, deny_unknown_fields)]
 struct DesktopConfig {
     local_llm_url: Option<String>,
+    agentd_url: Option<String>,
 }
 
 pub(crate) fn read_config<T: for<'de> Deserialize<'de>>(dir: &Path, name: &str) -> Option<T> {
@@ -199,6 +200,15 @@ impl Desk {
             desktop_model_url(&self.dir).as_deref(),
             std::env::var("BRIDGE_BRAIN_URL").ok().as_deref(),
         )
+    }
+
+    pub fn agentd_url(&self) -> Option<reqwest::Url> {
+        let config: DesktopConfig =
+            read_config(&self.dir, "desktop-config.json").unwrap_or_default();
+        let raw = config
+            .agentd_url
+            .or_else(|| std::env::var("BRIDGE_AGENTD_URL").ok())?;
+        crate::net::parse_agentd_url(&raw).ok()
     }
 
     pub async fn orca_resume(&self, id: &str) -> Result<Vec<Worktree>, String> {

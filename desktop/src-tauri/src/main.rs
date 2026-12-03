@@ -753,40 +753,57 @@ async fn clean_undo(state: State<'_, Desktop>, key: String) -> Result<Receipt, S
 }
 
 #[tauri::command]
-async fn local_net_status() -> LocalNetStatus {
-    net::local_net_status().await
+async fn local_net_status(state: State<'_, Desktop>) -> Result<LocalNetStatus, String> {
+    Ok(net::local_net_status(state.desk.agentd_url().as_ref()).await)
 }
 
 #[tauri::command]
-async fn local_net_egress(port: Option<u16>) -> Result<CurrentEgress, String> {
-    net::local_net_egress(port).await
+async fn local_net_egress(
+    state: State<'_, Desktop>,
+    port: Option<u16>,
+) -> Result<CurrentEgress, String> {
+    net::local_net_egress(port, state.desk.agentd_url().as_ref()).await
 }
 
 #[tauri::command]
-async fn local_proxy_delay(group: String) -> Result<ProxyDelayResult, String> {
-    net::local_proxy_delay(&group).await
+async fn local_proxy_delay(
+    state: State<'_, Desktop>,
+    group: String,
+) -> Result<ProxyDelayResult, String> {
+    net::local_proxy_delay(&group, state.desk.agentd_url().as_ref()).await
 }
 
 #[tauri::command]
 async fn local_proxy_select(
+    state: State<'_, Desktop>,
     group: String,
     name: String,
     confirm_egress: bool,
 ) -> Result<ProxySelectResult, String> {
-    net::local_proxy_select(&group, &name, confirm_egress).await
+    net::local_proxy_select(
+        &group,
+        &name,
+        confirm_egress,
+        state.desk.agentd_url().as_ref(),
+    )
+    .await
 }
 
 #[tauri::command]
 async fn local_tailscale_probe(
+    state: State<'_, Desktop>,
     kind: String,
     target: Option<String>,
 ) -> Result<TailscaleProbeResult, String> {
-    net::local_tailscale_probe(&kind, target.as_deref()).await
+    net::local_tailscale_probe(&kind, target.as_deref(), state.desk.agentd_url().as_ref()).await
 }
 
 #[tauri::command]
-async fn local_tailscale_heal(action: String) -> Result<TailscaleHealResult, String> {
-    net::local_tailscale_heal(&action).await
+async fn local_tailscale_heal(
+    state: State<'_, Desktop>,
+    action: String,
+) -> Result<TailscaleHealResult, String> {
+    net::local_tailscale_heal(&action, state.desk.agentd_url().as_ref()).await
 }
 
 fn background(desk: Arc<Desk>, dirty: Dirty) {
