@@ -3,12 +3,12 @@ use std::time::Duration;
 use hyper::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use url::Url;
+use url::{Host, Url};
 
 use crate::{
     Error, Result,
     acl::slug,
-    outbound::{Outbound, request_json},
+    outbound::{Outbound, request_json, transport_url},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -33,6 +33,59 @@ pub(crate) struct DeepSeek {
     bearer: String,
 }
 
+pub struct LocalLlm {
+    url: Url,
+    model: String,
+}
+
+impl LocalLlm {
+    pub fn new(endpoint: &str, model: &str) -> Result<Self> {
+        let (_, authority) = endpoint.split_once("://").ok_or(Error::Invalid)?;
+        let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+        if authority.is_empty()
+            || authority.contains('@')
+            || endpoint.contains('\\')
+            || endpoint
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+            || model.is_empty()
+            || model.len() > 256
+            || model
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(Error::Invalid);
+        }
+        let mut url = transport_url(endpoint)?;
+        if url.port() == Some(0) {
+            return Err(Error::Invalid);
+        }
+        if url.scheme() == "http" {
+            match url.host() {
+                Some(Host::Ipv4(ip))
+                    if ip.is_loopback()
+                        || ip.is_private()
+                        || matches!(ip.octets(), [100, 64..=127, ..]) => {}
+                Some(Host::Ipv6(ip)) if ip.is_loopback() => {}
+                // A DNS lookup must not turn a cleartext loopback URL into a remote request.
+                Some(Host::Domain("localhost")) => {
+                    url.set_host(Some("127.0.0.1"))
+                        .map_err(|_| Error::Invalid)?;
+                }
+                _ => return Err(Error::Invalid),
+            }
+        }
+        Ok(Self {
+            url,
+            model: model.to_owned(),
+        })
+    }
+
+    pub fn url(&self) -> &Url {
+        &self.url
+    }
+}
+
 impl Outbound {
     pub fn with_deepseek(mut self, model: String, bearer: String) -> Result<Self> {
         if !slug(&model)
@@ -49,15 +102,15 @@ impl Outbound {
         Ok(self)
     }
 
-    pub fn with_karpo(mut self) -> Self {
-        self.karpo = Some(Url::parse("http://127.0.0.1:8009/v1/systemone").unwrap());
-        self
+    pub fn with_local_llm(mut self, url: &str, model: &str) -> Result<Self> {
+        self.local_llm = Some(LocalLlm::new(url, model)?);
+        Ok(self)
     }
 
     pub(crate) fn configured(&self, provider: Provider) -> bool {
         match provider {
             Provider::Deepseek => self.deepseek.is_some(),
-            Provider::Karpo => self.karpo.is_some(),
+            Provider::Karpo => self.local_llm.is_some(),
         }
     }
 
@@ -70,7 +123,13 @@ impl Outbound {
                     .ask(context)
                     .await
             }
-            Provider::Karpo => karpo(self.karpo.as_ref().ok_or(Error::Unavailable)?, context).await,
+            Provider::Karpo => {
+                self.local_llm
+                    .as_ref()
+                    .ok_or(Error::Unavailable)?
+                    .ask(context)
+                    .await
+            }
         }
     }
 }
@@ -108,9 +167,7 @@ pub(crate) fn render_stable_user_prompt(context: &Value) -> String {
     let prefix = stable_prefix(context);
     let knowledge = canonicalize_json(&context["knowledge"]);
     let question = context["question"].as_str().unwrap_or("");
-    format!(
-        "{prefix}[DYNAMIC_TAIL]\nknowledge: {knowledge}\nquestion: {question}\n[/DYNAMIC_TAIL]"
-    )
+    format!("{prefix}[DYNAMIC_TAIL]\nknowledge: {knowledge}\nquestion: {question}\n[/DYNAMIC_TAIL]")
 }
 
 pub(crate) fn build_deepseek_payload(model: &str, context: &Value) -> Value {
@@ -169,44 +226,124 @@ const OPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-async fn karpo(url: &Url, context: Value) -> Result<String> {
-    let criteria = OPTIONS
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let payload = json!({"model":"karpo-decision-4B","state":context,"questions":{"recommendation":{
-        "type":"choice","instructions":"根据此项目的请求和证据，选一个下一步工程行动。证据不足时选 evidence。",
-        "criteria":criteria
-    }}});
-    let ask = || {
-        request_json(
-            url,
-            Method::POST,
-            None,
-            Some(payload.clone()),
-            Duration::from_secs(65),
-        )
-    };
-    let reply = match ask().await {
-        Err(Error::Unavailable) => ask().await?,
-        result => result?,
-    };
-    let choice = reply["answers"]["recommendation"]["choice"]
-        .as_str()
-        .ok_or(Error::Unavailable)?;
-    let recommendation = criteria.get(choice).ok_or(Error::Unavailable)?;
-    let citations = context["knowledge"]["hits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row["path"].as_str())
-        .take(3)
-        .collect::<Vec<_>>();
-    if citations.is_empty() {
-        return Ok(format!("Karpo 建议：{recommendation}"));
+impl LocalLlm {
+    async fn ask(&self, context: Value) -> Result<String> {
+        let criteria = OPTIONS
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let payload = json!({"model":self.model,"state":context,"questions":{"recommendation":{
+            "type":"choice","instructions":"根据此项目的请求和证据，选一个下一步工程行动。证据不足时选 evidence。",
+            "criteria":criteria
+        }}});
+        let ask = || {
+            request_json(
+                self.url(),
+                Method::POST,
+                None,
+                Some(payload.clone()),
+                Duration::from_secs(65),
+            )
+        };
+        let reply = match ask().await {
+            Err(Error::Unavailable) => ask().await?,
+            result => result?,
+        };
+        let choice = reply["answers"]["recommendation"]["choice"]
+            .as_str()
+            .ok_or(Error::Unavailable)?;
+        let recommendation = criteria.get(choice).ok_or(Error::Unavailable)?;
+        let citations = context["knowledge"]["hits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["path"].as_str())
+            .take(3)
+            .collect::<Vec<_>>();
+        if citations.is_empty() {
+            return Ok(format!("本地模型建议：{recommendation}"));
+        }
+        Ok(format!(
+            "本地模型建议：{recommendation}\n知识库：{}",
+            citations.join("、")
+        ))
     }
-    Ok(format!(
-        "Karpo 建议：{recommendation}\n知识库：{}",
-        citations.join("、")
-    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn cleartext_addresses_are_limited_to_loopback_lan_and_cgnat() {
+        for (octets, allowed) in [
+            ([127, 0, 0, 1], true),
+            ([10, 0, 0, 0], true),
+            ([172, 16, 0, 0], true),
+            ([172, 31, 255, 255], true),
+            ([172, 32, 0, 0], false),
+            ([192, 168, 0, 0], true),
+            ([100, 63, 255, 255], false),
+            ([100, 64, 0, 0], true),
+            ([100, 127, 255, 255], true),
+            ([100, 128, 0, 0], false),
+            ([169, 254, 0, 0], false),
+            ([192, 0, 2, 1], false),
+            ([0, 0, 0, 0], false),
+        ] {
+            let url = format!("http://{}/reply", Ipv4Addr::from(octets));
+            assert_eq!(
+                LocalLlm::new(&url, "example/model").is_ok(),
+                allowed,
+                "{url}"
+            );
+        }
+        assert!(LocalLlm::new("http://[::1]/reply", "example/model").is_ok());
+        assert!(LocalLlm::new("http://[::]/reply", "example/model").is_err());
+        assert_eq!(
+            LocalLlm::new("http://localhost:18080/reply", "example/model")
+                .unwrap()
+                .url()
+                .host_str(),
+            Some("127.0.0.1")
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_or_credentialed_urls_and_invalid_models() {
+        for endpoint in [
+            "http://model.example/reply",
+            "ftp://127.0.0.1/reply",
+            "https:/model.example/reply",
+            "https:///model.example/reply",
+            "https://example:model@model.example/reply",
+            "http://example@127.0.0.1/reply",
+            "http://@127.0.0.1/reply",
+            "https://model.example/reply#fragment",
+            "http://127.0.0.1:0/reply",
+            " http://127.0.0.1/reply",
+            "http://127.0.0.1/with space",
+        ] {
+            assert!(
+                LocalLlm::new(endpoint, "example/model").is_err(),
+                "{endpoint}"
+            );
+        }
+        for model in ["", " ", "model\nname", &"x".repeat(257)] {
+            assert!(LocalLlm::new("https://model.example/reply", model).is_err());
+        }
+        assert!(LocalLlm::new("https://192.0.2.1:8443/reply", "example/model:v2").is_ok());
+        assert!(LocalLlm::new("https://model.example/reply?version=2", "example/model").is_ok());
+    }
+
+    #[tokio::test]
+    async fn unconfigured_local_model_is_unavailable_without_a_network_request() {
+        let outbound = Outbound::default();
+        assert!(!outbound.configured(Provider::Karpo));
+        assert_eq!(
+            outbound.answer(Provider::Karpo, json!({})).await,
+            Err(Error::Unavailable)
+        );
+    }
 }

@@ -145,6 +145,18 @@ async fn import(app: &App, manifest: &Path) -> Result<()> {
     Ok(())
 }
 
+fn configure_local_llm(
+    outbound: Outbound,
+    url: std::result::Result<String, env::VarError>,
+    model: std::result::Result<String, env::VarError>,
+) -> Result<Outbound> {
+    match (url, model) {
+        (Ok(url), Ok(model)) => outbound.with_local_llm(&url, &model),
+        (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => Ok(outbound),
+        _ => Err(Error::Invalid),
+    }
+}
+
 async fn run() -> Result<()> {
     let args = env::args_os().skip(1)
         .map(|arg| arg.into_string().map_err(|_| Error::Invalid)).collect::<Result<Vec<_>>>()?;
@@ -163,9 +175,11 @@ async fn run() -> Result<()> {
         )?;
     }
     if command == "serve" {
-        if env::var("VESSEL_KARPO").as_deref() == Ok("1") {
-            outbound = outbound.with_karpo();
-        }
+        outbound = configure_local_llm(
+            outbound,
+            env::var("VESSEL_LOCAL_LLM_URL"),
+            env::var("VESSEL_LOCAL_LLM_MODEL"),
+        )?;
         if let Ok(model) = env::var("VESSEL_DEEPSEEK_MODEL") {
             let secret = match env::var_os("VESSEL_DEEPSEEK_ENV_FILE") {
                 Some(path) => read_deepseek_key(Path::new(&path))?,
@@ -199,6 +213,25 @@ async fn run() -> Result<()> {
     axum::serve(listener, router(app))
         .await
         .map_err(|_| Error::Unavailable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use env::VarError::NotPresent;
+
+    #[test]
+    fn local_llm_environment_is_optional_but_requires_a_valid_pair() {
+        let config = |url, model| configure_local_llm(Outbound::default(), url, model);
+        let url = || Ok("http://127.0.0.1:18080/reply".into());
+        let model = || Ok("example/model:v2".into());
+        assert!(config(Err(NotPresent), Err(NotPresent)).is_ok());
+        assert!(config(url(), model()).is_ok());
+        assert!(config(url(), Err(NotPresent)).is_err());
+        assert!(config(Err(NotPresent), model()).is_err());
+        assert!(config(Ok(String::new()), model()).is_err());
+        assert!(config(Err(env::VarError::NotUnicode("invalid".into())), Err(NotPresent)).is_err());
+    }
 }
 
 #[tokio::main]

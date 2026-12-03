@@ -48,7 +48,7 @@ fn init_https() -> Result<&'static HttpsClient> {
 pub struct Outbound {
     embeddings: Option<(Url, String)>,
     pub(crate) deepseek: Option<crate::models::DeepSeek>,
-    pub(crate) karpo: Option<Url>,
+    pub(crate) local_llm: Option<crate::models::LocalLlm>,
 }
 
 pub(crate) fn loopback(url: &Url) -> bool {
