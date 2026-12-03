@@ -1,7 +1,7 @@
-# 舰艇专用 SSH 入口。部署时填写 Tailscale 地址。
+# 舰艇专用 SSH 入口。开放给成员前填入实际监听的 LAN IP。
 Port 2222
-ListenAddress 100.x.y.z
-AddressFamily inet
+ListenAddress 127.0.0.1
+AddressFamily any
 HostKey /etc/bridge-co/ssh_host_ed25519_key
 PidFile /run/sshd-bridge-co.pid
 

@@ -1,27 +1,63 @@
 # 舰艇 B 档模板
 
-舰艇以 `bridge-vessel` 系统账号运行，网页和 SSH 只监听 Tailscale 地址。两个系统服务启动前均加载 `bridge-co.nft`。它拒绝该账号主动发起的网路连接，允许已经建立的入站连接回包。账号只属于自己的组，密码锁定，登录 shell 为 `/bin/sh`。SSH 的每把公钥通过 Rust Git 门卫限定用途。
+舰艇以 `bridge-vessel` 系统账号运行。网页和 SSH 模板默认只开放回环，部署时填写团队 VLAN、LAN 或 Tailscale 的监听地址和客户端网段。两个服务启动前均加载 `bridge-co.nft`，允许已建立的入站连接回包，拒绝舰艇专户发起新连接。
 
 | 路径 | 用途 |
 |---|---|
-| `/var/lib/bridge-vessel/bridge` | 只读挂载发布文件，含 `bin/bridge` 和 `config.json` |
-| `/var/lib/bridge-vessel/state` | 成员表、审计、`vessel.db` 及可选的舰队健康快照 |
+| `/var/lib/bridge-vessel/bridge` | 只读发布目录，含 `bin/bridge`。需要网页时放入发布版 `static/` |
+| `/var/lib/bridge-vessel/state` | 初始化生成的 `config.json`、清理签名密钥、成员表、审计和 `vessel.db` |
 | `/var/lib/bridge-vessel/git` | 舰艇项目的裸 Git 仓 |
 | `/var/lib/bridge-vessel/shared` | 非 Git 项目的共享文件，由舰艇网页进程访问 |
 | `/var/lib/bridge-vessel/.ssh` | 仅 SSH 门卫挂载，含生成的 `authorized_keys` |
 | `/etc/bridge-co` | 两服务复用的防火墙规则与专用 sshd 配置 |
 
-系统服务用 `ProtectHome=tmpfs`，逐个挂回表中的必要目录。舰艇不需要安装个人 agent-kit。使用独立的状态目录。发布时设置上述数据目录属主为 `bridge-vessel:bridge-vessel` 且权限为 `0700`，配置和 `authorized_keys` 为 `0600`。从样例填入网页及 SSH 的监听地址。若在 HTTPS 下使用网页，将 `members_cookie_secure` 打开。
+## 首次初始化
 
-首次建管理员使用 `bin/bridge members --state /var/lib/bridge-vessel/state add-owner`。登记项目、成员与公钥后，用 `bin/bridge git-gate keys --state /var/lib/bridge-vessel/state --git-root /var/lib/bridge-vessel/git --out /var/lib/bridge-vessel/.ssh/authorized_keys` 生成强制命令。运行 `bin/bridge git-gate --help` 可查看门卫命令。
+1. 创建系统账号 `bridge-vessel`，将主组设为同名组、锁定系统口令，保留 `/bin/sh` 供 SSH 强制命令使用。由该账号持有舰艇根目录及三个数据目录，权限设为 `0700`。发布程序和网页放在发布目录。
+2. 以舰艇专户运行向导。示例使用回环。开放给同事时，将 `--bind` 和 `--vessel-url` 改为实际地址。若通过 HTTPS 反向代理访问，`--vessel-url` 填代理对外的 HTTPS 地址。
 
-`GET /api/fleet` 读取状态目录的 `fleet.json`，输入兼容舰桥的 `machines`、`hosts`、`env` 健康快照结构。发布者应原子替换快照文件，并且只提供已授权上报的健康数据。无快照时返回 0 台，输出只包含设备名、健康状态和磁盘摘要。成员令牌用 `bm_`。舰桥连接令牌用 `bvl_`，绑定成员和设备。
+```sh
+BRIDGE=/var/lib/bridge-vessel/bridge/bin/bridge
+STATE=/var/lib/bridge-vessel/state
+sudo -u bridge-vessel "$BRIDGE" ops init-vessel \
+  --bind 127.0.0.1:8791 --vessel-url http://127.0.0.1:8791 \
+  --owner team-admin --project example-project
+```
 
-旧舰队快照在启动时清洗落盘，磁盘路径换成 `disk-N`，负占用标记为未知，保留字节数。设备上报如果返回 `durability: pending_directory_sync`，快照已经可读，硬盘上的目录记录仍待确认。可以重报，仍在发生的告警保留原卡号和起点。
+向导从终端读取并确认口令。自动化可加 `--non-interactive`，通过标准输入的一行或 `BRIDGE_VESSEL_OWNER_PASSWORD` 提供至少 10 个字符的口令。`--state`、`--git-root`、`--shared-root` 优先于 `BRIDGE_VESSEL_STATE`、`BRIDGE_VESSEL_GIT_ROOT`、`BRIDGE_VESSEL_SHARED_ROOT` 环境变量。三处使用彼此独立的绝对路径，由专户持有，禁止软链接和可被其他账号替换的上级目录。启用本地模型时同时填写 `--local-llm-url` 和 `--local-llm-model`，也可通过 `VESSEL_LOCAL_LLM_URL` 和 `VESSEL_LOCAL_LLM_MODEL` 提供。舰艇下发可公开的模型地址，B 档仍禁止舰艇主动访问模型和其他服务。
 
-隔离装机演练使用 `tools/company/vessel-deploy-dryrun.sh --bridge PATH [--source FROZEN_DB]`。需要 Linux、bubblewrap（含独立用户和网络命名空间）、systemd-analyze、nft 和 OpenSSH。它检查原模板，复制可选冻结库，用随机回环端口演练真实内核的冷启动、SIGKILL 后自动重启和接口恢复。
+重复运行可沿用原配置、管理员和密钥。`--force` 更新配置并轮换签名密钥，安排停机后再使用，之后重启并在各桌面重新核对公钥。`--project` 登记项目 ID，对应的裸仓和共享项目目录按需建立。
 
-正式专户首次启动并生成清理签名密钥后，运行 `sudo sh tools/company/perm-check.sh`，核对实际挂载、监听、防火墙和密钥元数据。独立核对密钥元数据可用 `sh tools/company/perm-check.sh --signing-key FILE OWNER`。用户服务模板已停用。
+`bridge-vessel-join-v1` JSON 包含两个服务地址、可选本地模型地址、签名公钥和项目 ID。`GET /api/vessel/join-info` 由成员会话或设备令牌读取，只列出当前账号有权访问的公开项目。管理员先登记成员，再给每位同事的每台设备单独签发令牌。令牌只通过可信渠道交付给对应成员。
+
+```sh
+sudo -u bridge-vessel "$BRIDGE" members --state "$STATE" link-token MEMBER DEVICE
+```
+
+## 上线配置与检查
+
+把 `bridge-co.nft` 和填好地址的 `sshd_config.bridge-co` 安装到 `/etc/bridge-co`，sshd 配置文件命名为 `sshd_config`。安装专用 SSH 主机密钥。登记成员公钥后，用 `bridge git-gate keys --state "$STATE" --git-root "$GIT_ROOT" --out "$SSH_DIR/authorized_keys"` 生成权限为 `0600` 的强制命令文件。标准路径下 `GIT_ROOT=/var/lib/bridge-vessel/git`，`SSH_DIR=/var/lib/bridge-vessel/.ssh`。SSH 门卫的路径使用无空格的绝对路径。
+
+将两个 `.service` 模板安装为系统服务。通过两个服务的 drop-in 清空再设置 `IPAddressAllow`，保留 `IPAddressDeny=any`。下面是文档网段，实际部署须填成员的网段。
+
+```ini
+[Service]
+IPAddressAllow=
+IPAddressAllow=192.0.2.0/24
+```
+
+同机 HTTPS 代理需要同时允许 `localhost`。自定义根目录时，通过 drop-in 同步调整 `TemporaryFileSystem`、`BindPaths` 与 `BindReadOnlyPaths`。替换列表前先用空行清除原值。网页服务的 `BRIDGE_VESSEL_STATE` 应指向向导生成配置的状态目录。发布目录改变时同步替换 `WorkingDirectory` 与 `ExecStart`，SSH 仍从专用 `sshd_config` 读取监听地址和 `AuthorizedKeysFile`。网页进程的挂载只包括发布、状态、Git 和共享目录。SSH 门卫挂载发布、状态、Git 和 SSH 目录。
+
+用 `sudo sh tools/company/perm-check.sh --lan-cidr "$LAN_CIDR"` 核对专户、挂载、监听、防火墙和密钥元数据。自定义安装可传 `--root`、`--state`、`--git-root`、`--shared-root`、`--app`、`--ssh-dir` 及端口。`--layout-only` 只校验初始化产物。`--signing-key FILE OWNER` 单独检查密钥权限。
+
+隔离演练需要 Linux、bubblewrap（支持独立用户和网络命名空间）、systemd-analyze、nft、OpenSSH、OpenSSL、Git 和 Python 3。它会在临时挂载和独立网络内执行向导，检查专户出站拒绝、冷启动、SIGKILL 后恢复及鉴权。可选的 `--source FROZEN_DB` 以只读方式复制冻结库。自定义路径映射到演练临时目录。
+
+```sh
+bash tools/company/vessel-deploy-dryrun.sh --bridge "$CARGO_TARGET_DIR/release/bridge" \
+  --lan-cidr 192.0.2.0/24 --root /var/lib/bridge-vessel
+```
+
+`GET /api/fleet` 读取状态目录的 `fleet.json`，支持 `machines`、`hosts`、`env` 健康快照。发布者应原子替换快照，只提供已授权上报的健康数据。无快照时返回 0 台。设备上报若返回 `durability: pending_directory_sync`，快照已可读但目录记录尚待同步。重报时仍在发生的告警保留原卡号和起点。
 
 ## Git 与共享文件
 
@@ -57,7 +93,7 @@
 
 桌面在首次移动前以 `POST /claim` 提交 `id`、`generation`、`blake2b` 和 Ed25519 `signature`。签名内容逐行排列 `vessel-clean-claim-v1`、成员、设备、卡号、generation、清单摘要，每行包含末尾换行。收到 200 和 `inflight` 后可执行一次本机移动。
 
-桌面用 `POST /receipt` 提交同一清单的 `id`、`blake2b`、`decision`（`applied` 或 `declined`）和签名，可附 `generation`。签名使用 `vessel-clean-receipt-v1` 作为首行，末尾增加 decision 一行。相同有效回执重送返回同一结果。舰艇用 Ubuntu 的 `/usr/bin/b2sum` 计算清单摘要。
+桌面用 `POST /receipt` 提交同一清单的 `id`、`blake2b`、`decision`（`applied` 或 `declined`）和签名，可附 `generation`。签名使用 `vessel-clean-receipt-v1` 作为首行，末尾增加 decision 一行。相同有效回执重送返回同一结果。舰艇在 Rust 内核内计算清单摘要。
 
 成员可用 `DELETE /grant?device=<id>` 撤权，桌面可用 `POST /revoke`。撤权立即清空索引、撤掉未领取的卡并关闭新领取。已有执行权的卡可交回有效签名回执。撤权返回 `revoking_after_inflight` 时，通过 `GET /grant` 查询状态，末笔在途回执入账后状态为 `revoked`。
 

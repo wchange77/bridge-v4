@@ -5,10 +5,13 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import configparser
 import hashlib
+from ipaddress import ip_network
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -18,10 +21,13 @@ import time
 TEMPLATES = Path(__file__).resolve().parent
 sys.path.insert(0, str(TEMPLATES.parents[1] / "rust/kernel/tests"))
 
-from vessel_migration import Case, CleanDevice, FEEDER, GIT_ENV, POD, PW, SIGNING_KEY, make_repo, manifest_verifies
+from vessel_migration import Case, CleanDevice, FEEDER, POD, PW, SIGNING_KEY, make_repo, manifest_verifies
 
 PROJECT = "recovery-fixture"
 ROOT = f"/v1/projects/{PROJECT}"
+JOIN = "/api/vessel/join-info"
+STANDARD_ROOT = Path("/var/lib/bridge-vessel")
+LOOPBACK = "127.0.0.1"
 
 
 def run(*command, expected=0, timeout=20):
@@ -30,7 +36,7 @@ def run(*command, expected=0, timeout=20):
     return result.stdout
 
 
-def check_templates(case):
+def check_templates(case, network):
     service, ssh_unit, disabled = [TEMPLATES / name for name in
                                   ("bridge-co.service", "sshd-bridge-co.service", "bridge-co.user.service")]
     run("systemd-analyze", "verify", "--man=no", service, ssh_unit, disabled)
@@ -39,10 +45,22 @@ def check_templates(case):
     settings.read(service)
     values = settings["Service"]
     case.check(values["User"] == values["Group"] == "bridge-vessel" and values["UMask"] == "0077"
-               and "--profile vessel" in values["ExecStart"], "systemd identity, mode and native vessel entry")
-    case.check(values["ProtectHome"] == "tmpfs" and values["ProtectSystem"] == "strict"
-               and values["IPAddressDeny"] == "any" and values["IPAddressAllow"] == "100.64.0.0/10",
+               and "--profile vessel" in values["ExecStart"] and "--state" not in values["ExecStart"]
+               and values["Environment"] == f"BRIDGE_VESSEL_STATE={STANDARD_ROOT}/state",
+               "systemd identity, mode and wizard-compatible state entry")
+    ssh_values = configparser.ConfigParser(strict=False, interpolation=None)
+    ssh_values.read(ssh_unit)
+    case.check(values["ProtectSystem"] == "strict" and all(
+        unit["ProtectHome"] == "tmpfs" and unit["TemporaryFileSystem"] == f"{STANDARD_ROOT}:ro"
+        and unit["IPAddressDeny"] == "any" and unit["IPAddressAllow"] == "localhost"
+        for unit in (values, ssh_values["Service"])),
                "systemd storage and network isolation")
+    rendered = case.root / "units"
+    rendered.mkdir()
+    for unit in (service, ssh_unit):
+        (rendered / unit.name).write_text(unit.read_text().replace("IPAddressAllow=localhost", f"IPAddressAllow={network}"))
+    run("systemd-analyze", "verify", "--man=no", rendered / service.name, rendered / ssh_unit.name)
+    case.check(True, "systemd parsed the requested LAN CIDR on both services")
     case.check(values["Restart"] == "on-failure" and values.getint("RestartSec") == 10,
                "systemd has a ten-second failure restart policy")
     nft_step = "ExecStartPre=+/usr/sbin/nft -f /etc/bridge-co/bridge-co.nft"
@@ -55,17 +73,33 @@ def check_templates(case):
     run("nft", "--check", "--file", nft)
     case.check(re.search(r'meta skuid "bridge-vessel" ct state new counter reject\b', nft.read_text()) is not None,
                "nft validates the scoped new outbound connection rule")
+    with socket.create_server((LOOPBACK, 0)) as listener:
+        with socket.create_connection(listener.getsockname(), timeout=2):
+            established, _ = listener.accept()
+        with established:
+            run("nft", "--file", nft)
+            try:
+                with socket.create_connection(listener.getsockname(), timeout=2):
+                    blocked = False
+            except OSError:
+                blocked = True
+            finally:
+                run("nft", "delete", "table", "inet", "bridge_co")
+            case.check(blocked, "the isolated nft rule rejects a new outbound connection")
 
     host_key = case.root / "ssh-fixture-key"
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", host_key)
     ssh_config = case.root / "sshd-fixture.conf"
     originals = (TEMPLATES / "sshd_config.bridge-co").read_text()
-    conf = originals.replace("ListenAddress 100.x.y.z", "ListenAddress 100.64.0.9")
+    address = next(iter(network.hosts()))
+    conf = originals.replace(f"ListenAddress {LOOPBACK}", f"ListenAddress {address}")
     conf = conf.replace("/etc/bridge-co/ssh_host_ed25519_key", str(host_key))
     ssh_config.write_text(conf)
     run("sshd", "-t", "-f", ssh_config)
-    effective = set(run("sshd", "-T", "-f", ssh_config, "-C", "user=bridge-vessel,host=fixture,addr=100.64.0.1").splitlines())
-    for setting in ("listenaddress 100.64.0.9:2222", "port 2222", "authenticationmethods publickey",
+    effective = set(run("sshd", "-T", "-f", ssh_config, "-C", f"user=bridge-vessel,host=fixture,addr={address}").splitlines())
+    listen = str(address) if address.version == 4 else f"[{address}]"
+    case.check(f"listenaddress {listen}:2222" in effective, "sshd accepted the requested LAN listen address")
+    for setting in ("port 2222", "authenticationmethods publickey",
                     "allowusers bridge-vessel", "passwordauthentication no", "kbdinteractiveauthentication no",
                     "permitrootlogin no", "disableforwarding yes", "allowtcpforwarding no", "permittty no",
                     "permittunnel no", "permituserenvironment no", "permituserrc no"):
@@ -91,6 +125,13 @@ def check_key_permissions(case):
     case.check("不行" in run(*check, alias, "root", expected=1), "permission auditor rejects a symlink")
 
 
+def check_layout(case, root, network):
+    layout = ("sh", TEMPLATES / "perm-check.sh", "--layout-only", "--owner", "root",
+              "--root", case.root / root, "--state", case.state, "--git-root", case.git_root,
+              "--shared-root", case.shared_root, "--lan-cidr", str(network))
+    case.check("config.json 是" in run(*layout), "permission auditor accepts the generated deployment layout")
+
+
 def freeze_database(path, frozen):
     with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as origin, sqlite3.connect(frozen) as archive:
         origin.backup(archive)
@@ -99,24 +140,51 @@ def freeze_database(path, frozen):
     return hashlib.sha256(frozen.read_bytes()).digest()
 
 
-def bootstrap(seed):
+def write_state_config(case, config):
+    config.update(members_git_root=str(case.git_root), vessel_shared_root=str(case.shared_root))
+    path = case.state / "config.json"
+    path.write_text(json.dumps(config))
+    path.chmod(0o600)
+
+
+def clean_start(case):
+    case.start()
+    lines = (case.root / "listener.log").read_text().splitlines()
+    case.check(len(lines) == 1 and lines[0].startswith("舰艇内核运行在 http://"), "clean native boot has no warnings")
+
+
+def bootstrap(seed, install_root, network):
+    wizard = [seed.binary, "ops", "init-vessel", "--state", seed.state, "--git-root", seed.git_root,
+              "--shared-root", seed.shared_root, "--owner", "owner", "--project", PROJECT, "--non-interactive"]
+    result = subprocess.run(wizard, input=PW + "\n", capture_output=True, text=True, check=True, timeout=15)
+    joined = json.loads(result.stdout)
+    seed.check(joined == json.loads(run(*wizard)) and "members --state DIR link-token" in result.stderr,
+               "released wizard bootstraps and repeats without a password or changes")
+    seed.check(set(joined) == {"schema", "vessel_url", "intel_url", "local_llm_url", "clean_signing_key", "projects"}
+               and joined["projects"] == [PROJECT] and joined["schema"] == "bridge-vessel-join-v1"
+               and str(seed.root) not in result.stdout and PW not in result.stdout and "bvl_" not in result.stdout,
+               "wizard emits only shareable metadata")
+    config = json.loads((seed.state / "config.json").read_text())
+    config["vessel_radar_token_sha256"] = hashlib.sha256(FEEDER.encode()).hexdigest()
+    write_state_config(seed, config)
+    check_layout(seed, install_root, network)
     make_repo(str(seed.git_root), str(seed.work_root), PROJECT, [("main", 1700000000)])
-    shared = seed.root / "shared" / PROJECT
+    shared = seed.shared_root / PROJECT
     shared.mkdir(parents=True)
     (shared / "sample.txt").write_bytes(b"fixture")
-    subprocess.run([seed.binary, "members", "--state", str(seed.state), "add-owner", "owner", "Fixture"],
-                   input=PW + "\n", env=GIT_ENV, capture_output=True, text=True, check=True, timeout=15)
-    seed.start()
+    clean_start(seed)
     owner = seed.login("owner")
 
     def admin(path, body):
         return seed.call("POST", "/api/members/" + path, body=body, session=owner)[1]
 
-    admin("project", {"name": PROJECT})
     admin("add", {"id": "outsider", "password": PW})
     outsider = seed.login("outsider")
     device = "recovery-desk"
-    link = admin("link-token", {"member": "owner", "device": device})["token"]
+    link = run(seed.binary, "members", "--state", seed.state, "link-token", "owner", device).strip()
+    seed.call("GET", JOIN, 401)
+    seed.check(seed.call("GET", JOIN, bearer=link)[1] == joined, "device receives the wizard metadata")
+    seed.check(seed.call("GET", JOIN, session=outsider)[1]["projects"] == [], "other account sees no ungranted projects")
     desktop = CleanDevice(seed, "owner", device, owner, link)
     desktop.grant_index()
     desktop.card()
@@ -131,23 +199,24 @@ def bootstrap(seed):
                        body={"title": "Recovery check", "request_id": "recovery-thread"})[1]["id"]
     check_key_permissions(seed)
     seed.group("template and signing-key validation")
-    return owner, outsider, desktop, public, signed, ack, f"{ROOT}/threads/{thread}/messages"
+    return owner, outsider, desktop, public, signed, ack, f"{ROOT}/threads/{thread}/messages", joined
 
 
-def recover(seed, root, snapshot, expected_hash, delay, actors):
-    owner, outsider, desktop, public, signed, ack, chat = actors
+def recover(seed, root, paths, snapshot, expected_hash, delay, actors):
+    owner, outsider, desktop, public, signed, ack, chat, joined = actors
     root.mkdir()
-    case = Case(seed.binary, root, snapshot)
+    case = Case(seed.binary, root, snapshot, paths=paths, legacy_config=False)
     shutil.copytree(seed.state / "members", case.state / "members")
     shutil.copytree(seed.git_root, case.git_root, dirs_exist_ok=True)
-    shutil.copytree(seed.root / "shared", case.root / "shared")
+    shutil.copytree(seed.shared_root, case.shared_root)
+    write_state_config(case, json.loads((seed.state / "config.json").read_text()))
     # The signing seed is kept with the backup independently of SQLite.
     shutil.copy2(seed.state / SIGNING_KEY, case.state / SIGNING_KEY)
     shutil.copy2(seed.state / "fleet.json", case.state / "fleet.json")
     desktop.case = case
     case.count = case.group_start = seed.count
     try:
-        case.start()
+        clean_start(case)
         case.call("GET", "/api/health")
         case.check(desktop.node("GET", "public-key")["public_key"] == public
                    and desktop.node("GET", "cards")["cards"] == [signed], "cold restore preserves pinned key and card")
@@ -163,7 +232,7 @@ def recover(seed, root, snapshot, expected_hash, delay, actors):
                 return False
             case.stop()
             time.sleep(delay)
-            case.start()
+            clean_start(case)
             return True
 
         start = time.monotonic()
@@ -180,6 +249,7 @@ def recover(seed, root, snapshot, expected_hash, delay, actors):
                      "/api/vessel/files?project=" + PROJECT, ROOT + "/threads", ROOT + "/help"):
             case.call("GET", path, session=owner)
         case.call("GET", ROOT + "/link?wait=0", bearer=desktop.link)
+        case.check(case.call("GET", JOIN, bearer=desktop.link)[1] == joined, "restore preserves the join document")
         case.call("GET", ROOT + "/threads", 403, session=outsider)
         for path in ("/api/rooms", "/api/seat", "/api/live/stream"):
             case.call("GET", path, 404, session=owner)
@@ -205,16 +275,32 @@ def recover(seed, root, snapshot, expected_hash, delay, actors):
         case.stop()
 
 
+def fixture_path(value):
+    path = Path(value)
+    if not path.is_absolute() or path == Path("/") or ".." in path.parts:
+        raise argparse.ArgumentTypeError("deployment paths must be absolute and cannot traverse their parents")
+    return path.relative_to("/")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge", required=True, type=Path)
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--lan-cidr", type=ip_network, default=f"{LOOPBACK}/32")
+    parser.add_argument("--root", type=fixture_path, default=str(STANDARD_ROOT))
+    parser.add_argument("--state", type=fixture_path)
+    parser.add_argument("--git-root", type=fixture_path)
+    parser.add_argument("--shared-root", type=fixture_path)
     args = parser.parse_args()
     outside = os.environ.get("VESSEL_DRYRUN_OUTER_NET")
     if outside is None:
         command = ["bash", str(TEMPLATES / "vessel-deploy-dryrun.sh"), "--bridge", str(args.bridge)]
         if args.source is not None:
             command.extend(("--source", str(args.source)))
+        command.extend(("--lan-cidr", str(args.lan_cidr), "--root", "/" + str(args.root)))
+        for flag, value in (("--state", args.state), ("--git-root", args.git_root), ("--shared-root", args.shared_root)):
+            if value is not None:
+                command.extend((flag, "/" + str(value)))
         os.execvp(command[0], command)
     assert os.readlink("/proc/self/ns/net") != outside, "dry run needs a separate network namespace"
     started = time.monotonic()
@@ -223,15 +309,21 @@ def main():
         seed_root = root / "seed"
         seed_root.mkdir()
         source_hash = hashlib.sha256(args.source.read_bytes()).digest() if args.source else None
-        seed = Case(args.bridge, seed_root, args.source)
-        delay = check_templates(seed)
+        paths = (args.state or args.root / "state", args.git_root or args.root / "git",
+                 args.shared_root or args.root / "shared")
+        if any(left.is_relative_to(right) or right.is_relative_to(left)
+               for index, left in enumerate(paths) for right in paths[:index]):
+            parser.error("state, git and shared paths cannot overlap")
+        seed = Case(args.bridge, seed_root, args.source, paths=paths, legacy_config=False)
+        (seed_root / args.root).mkdir(mode=0o700, parents=True, exist_ok=True)
+        delay = check_templates(seed, args.lan_cidr)
         try:
-            actors = bootstrap(seed)
+            actors = bootstrap(seed, args.root, args.lan_cidr)
         finally:
             seed.stop()
         frozen = root / "vessel-frozen.db"
         frozen_hash = freeze_database(seed.db, frozen)
-        total = recover(seed, root / "cold", frozen, frozen_hash, delay, actors)
+        total = recover(seed, root / "cold", paths, frozen, frozen_hash, delay, actors)
         if args.source:
             assert hashlib.sha256(args.source.read_bytes()).digest() == source_hash
             total += 1
