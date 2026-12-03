@@ -1,18 +1,24 @@
 use crate::{
-    brain::{JsonError, read_json_checked},
+    brain::{self, JsonError, read_json_checked},
     egress::{self, Egress},
     process::capture,
 };
-use reqwest::{Client, Proxy, redirect::Policy};
+use reqwest::{Client, Proxy, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, net::IpAddr, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    net::{IpAddr, Ipv4Addr, SocketAddrV4},
+    path::PathBuf,
+    time::Duration,
+};
 use tokio::{
     process::Command,
     time::{Instant, timeout_at},
 };
 
-const AGENTD_BASE: &str = "http://127.0.0.1:8791";
+const OPTIONAL_AGENTD: &str = "可选本机网络代理未配置（BRIDGE_AGENTD_URL）";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(950);
 const DELAY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -268,19 +274,45 @@ fn diagnostic_client(timeout: Duration) -> reqwest::ClientBuilder {
         .timeout(timeout)
 }
 
-pub async fn local_net_status() -> LocalNetStatus {
-    let deadline = Instant::now() + STATUS_TIMEOUT;
-    if let Ok(status) = fetch_agentd_net(AGENTD_BASE).await {
-        return status;
-    }
-    local_cli_status(deadline.saturating_duration_since(Instant::now())).await
+pub(crate) fn parse_agentd_url(value: &str) -> Result<Url, &'static str> {
+    brain::endpoint_url(value)
+        .filter(|url| {
+            brain::loopback_host(url)
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+        .ok_or("本机网络代理地址必须是无凭证的回环 HTTP(S) 源")
 }
 
-pub async fn local_net_egress(port: Option<u16>) -> Result<CurrentEgress, String> {
+pub async fn local_net_status(agentd: Option<&Url>) -> LocalNetStatus {
+    let deadline = Instant::now() + STATUS_TIMEOUT;
+    if let Some(url) = agentd
+        && let Ok(status) = fetch_agentd_net(url).await
+    {
+        return status;
+    }
+    let local = local_cli_status(deadline.saturating_duration_since(Instant::now())).await;
+    agentd_fallback(local, agentd)
+}
+
+fn agentd_fallback(mut status: LocalNetStatus, agentd: Option<&Url>) -> LocalNetStatus {
+    status.warnings.push(if agentd.is_none() {
+        OPTIONAL_AGENTD.into()
+    } else {
+        "本机网络代理未响应，已改用本机工具".into()
+    });
+    status
+}
+
+pub async fn local_net_egress(
+    port: Option<u16>,
+    agentd: Option<&Url>,
+) -> Result<CurrentEgress, String> {
     let proxy_port = match port {
         Some(0) => return Err("代理端口无效".into()),
         Some(port) => port,
-        None => configured_proxy_port(&local_net_status().await.proxy)?,
+        None => configured_proxy_port(&local_net_status(agentd).await.proxy)?,
     };
     probe_egress_url(egress::PROBE_URL, proxy_port).await
 }
@@ -302,11 +334,8 @@ async fn probe_egress_with_budget(
     port: u16,
     budget: Duration,
 ) -> Result<CurrentEgress, String> {
-    let mut proxy_url = reqwest::Url::parse(AGENTD_BASE).map_err(|_| "本机代理地址无效")?;
-    proxy_url
-        .set_port(Some(port))
-        .map_err(|_| "本机代理端口无效")?;
-    let proxy = Proxy::all(proxy_url).map_err(|_| "本机代理地址无效")?;
+    let proxy_address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let proxy = Proxy::all(format!("http://{proxy_address}")).map_err(|_| "本机代理地址无效")?;
     let client = diagnostic_client(budget)
         .proxy(proxy)
         .build()
@@ -367,11 +396,13 @@ async fn probe_egress_with_budget(
     })
 }
 
-async fn fetch_agentd_net(base: &str) -> Result<LocalNetStatus, String> {
+async fn fetch_agentd_net(base: &Url) -> Result<LocalNetStatus, String> {
     let client = diagnostic_client(STATUS_TIMEOUT / 2)
         .build()
         .map_err(|_| "本机 HTTP 客户端不可用")?;
-    let url = format!("{}/api/local/net", base.trim_end_matches('/'));
+    let url = base
+        .join("/api/local/net")
+        .map_err(|_| "本机网络代理地址无效")?;
     let response = client
         .get(url)
         .send()
@@ -383,11 +414,14 @@ async fn fetch_agentd_net(base: &str) -> Result<LocalNetStatus, String> {
     parse_agentd_net(&payload)
 }
 
-pub async fn local_proxy_delay(group: &str) -> Result<ProxyDelayResult, String> {
+pub async fn local_proxy_delay(
+    group: &str,
+    agentd: Option<&Url>,
+) -> Result<ProxyDelayResult, String> {
     validate_proxy_group(group)?;
     let group = group.trim();
     let (reply, remaining) = diagnostic_action(
-        AGENTD_BASE,
+        agentd,
         json!({ "action": "proxy_delay", "group": group }),
         DELAY_TIMEOUT,
     )
@@ -398,13 +432,13 @@ pub async fn local_proxy_delay(group: &str) -> Result<ProxyDelayResult, String> 
     let argv = json!(["delay", group]);
     let encoded = base64url_encode(argv.to_string().as_bytes());
     let out = match run_kit_proxy(&["--argv64", &encoded, "--json"], remaining).await {
-        Ok(out) => out,
-        Err(error) => {
+        Ok(Some(out)) => out,
+        other => {
             return Ok(ProxyDelayResult {
                 ok: false,
                 group: group.to_owned(),
                 delays: BTreeMap::new(),
-                error: Some(error),
+                error: Some(other.err().unwrap_or_else(|| OPTIONAL_AGENTD.into())),
             });
         }
     };
@@ -416,6 +450,7 @@ pub async fn local_proxy_select(
     group: &str,
     name: &str,
     confirm_egress: bool,
+    agentd: Option<&Url>,
 ) -> Result<ProxySelectResult, String> {
     validate_proxy_group(group)?;
     validate_proxy_node(name)?;
@@ -425,7 +460,7 @@ pub async fn local_proxy_select(
         return Err("切换固定出口节点前必须经机主二次确认".into());
     }
     if let Some(reply) = try_agentd_action(
-        AGENTD_BASE,
+        agentd,
         json!({
             "action": "proxy_select",
             "group": group,
@@ -452,7 +487,15 @@ pub async fn local_proxy_select(
             .map_err(|_| "参数编码失败")?
             .as_slice(),
     );
-    let out = run_kit_proxy(&["--argv64", &encoded, "--json"], SELECT_TIMEOUT).await?;
+    let Some(out) = run_kit_proxy(&["--argv64", &encoded, "--json"], SELECT_TIMEOUT).await? else {
+        return Ok(ProxySelectResult {
+            ok: false,
+            group: group.into(),
+            now: None,
+            fixed: String::new(),
+            error: Some(OPTIONAL_AGENTD.into()),
+        });
+    };
     let reply: Value = serde_json::from_slice(&out).map_err(|_| "kit-proxy 切换响应无效")?;
     parse_proxy_select(&reply, group)
 }
@@ -460,18 +503,16 @@ pub async fn local_proxy_select(
 pub async fn local_tailscale_probe(
     kind: &str,
     target: Option<&str>,
+    agentd: Option<&Url>,
 ) -> Result<TailscaleProbeResult, String> {
     match kind.trim() {
         "netcheck" => {
             if target.is_some_and(|value| !value.trim().is_empty()) {
                 return Err("netcheck 不接受目标节点参数".into());
             }
-            let (reply, remaining) = diagnostic_action(
-                AGENTD_BASE,
-                json!({ "action": "ts_netcheck" }),
-                NETCHECK_TIMEOUT,
-            )
-            .await?;
+            let (reply, remaining) =
+                diagnostic_action(agentd, json!({ "action": "ts_netcheck" }), NETCHECK_TIMEOUT)
+                    .await?;
             if let Some(reply) = reply {
                 let nc = parse_agentd_netcheck(&reply);
                 let ok = nc.error.is_none() && nc.udp.is_some();
@@ -517,7 +558,7 @@ pub async fn local_tailscale_probe(
             let target = target.map(str::trim).unwrap_or("");
             validate_ts_target(target)?;
             let (reply, remaining) = diagnostic_action(
-                AGENTD_BASE,
+                agentd,
                 json!({ "action": "ts_ping", "target": target }),
                 PING_TIMEOUT,
             )
@@ -549,18 +590,17 @@ pub async fn local_tailscale_probe(
     }
 }
 
-pub async fn local_tailscale_heal(action: &str) -> Result<TailscaleHealResult, String> {
+pub async fn local_tailscale_heal(
+    action: &str,
+    agentd: Option<&Url>,
+) -> Result<TailscaleHealResult, String> {
     let parsed = HealAction::parse(action)?;
     let (agentd_action, cli_args): (&str, &[&str]) = match parsed {
         HealAction::ClearExit => ("ts_clear_exit", &["set", "--exit-node="]),
         HealAction::Up => ("ts_up", &["up", "--timeout=15s"]),
     };
-    if let Some(reply) = try_agentd_action(
-        AGENTD_BASE,
-        json!({ "action": agentd_action }),
-        HEAL_TIMEOUT,
-    )
-    .await?
+    if let Some(reply) =
+        try_agentd_action(agentd, json!({ "action": agentd_action }), HEAL_TIMEOUT).await?
     {
         if reply.get("ok").and_then(Value::as_bool) == Some(false) {
             let err = reply
@@ -599,10 +639,13 @@ pub async fn local_tailscale_heal(action: &str) -> Result<TailscaleHealResult, S
 }
 
 async fn diagnostic_action(
-    base: &str,
+    base: Option<&Url>,
     body: Value,
     budget: Duration,
 ) -> Result<(Option<Value>, Duration), String> {
+    if base.is_none() {
+        return Ok((None, budget));
+    }
     let start = Instant::now();
     let response = timeout_at(
         start + budget * 2 / 3,
@@ -617,14 +660,19 @@ async fn diagnostic_action(
 }
 
 async fn try_agentd_action(
-    base: &str,
+    base: Option<&Url>,
     body: Value,
     timeout: Duration,
 ) -> Result<Option<Value>, String> {
+    let Some(base) = base else {
+        return Ok(None);
+    };
     let client = diagnostic_client(timeout)
         .build()
         .map_err(|_| "本机 HTTP 客户端不可用")?;
-    let url = format!("{}/api/local/action", base.trim_end_matches('/'));
+    let url = base
+        .join("/api/local/action")
+        .map_err(|_| "本机网络代理地址无效")?;
     let Ok(mut response) = client
         .post(url)
         .header("X-Bridge", "1")
@@ -698,16 +746,16 @@ async fn local_cli_status(timeout: Duration) -> LocalNetStatus {
 
 async fn probe_kit_proxy_cli(timeout: Duration) -> ProxyStatus {
     match run_kit_proxy(&["status", "--json"], timeout).await {
-        Ok(out) => match serde_json::from_slice::<Value>(&out) {
+        Ok(Some(out)) => match serde_json::from_slice::<Value>(&out) {
             Ok(value) => parse_proxy_value(&value),
             Err(_) => ProxyStatus {
                 error: Some("kit-proxy 输出不是有效 JSON".into()),
                 ..ProxyStatus::default()
             },
         },
-        Err(error) => ProxyStatus {
+        result => ProxyStatus {
             absent: true,
-            error: Some(error),
+            error: result.err(),
             ..ProxyStatus::default()
         },
     }
@@ -1517,52 +1565,29 @@ fn local_hostname() -> String {
     "local".into()
 }
 
-fn home_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let value = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    #[cfg(not(windows))]
-    let value = std::env::var_os("HOME");
-    value.map(PathBuf::from).filter(|path| path.is_absolute())
+fn local_program(path: &std::path::Path) -> bool {
+    path.is_absolute() && path.is_file() && !crate::git::private_path(path)
 }
 
-fn kit_proxy_command(args: &[&str]) -> Command {
-    if let Some(explicit) = std::env::var_os("BRIDGE_KIT_PROXY")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file() && !crate::git::private_path(path))
-    {
-        return python_or_direct(&explicit, args);
-    }
-    if let Some(home) = home_dir() {
-        let script = home
-            .join("work")
-            .join("agent-kit")
-            .join("bin")
-            .join("kit-proxy");
-        if script.is_file() {
-            return python_or_direct(&script, args);
-        }
-    }
-    #[cfg(not(windows))]
-    for candidate in ["/usr/local/bin/kit-proxy", "/opt/homebrew/bin/kit-proxy"] {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            let mut cmd = Command::new(path);
-            cmd.args(args);
-            return cmd;
-        }
-    }
+fn proxy_on_path(path: Option<&OsStr>) -> Option<PathBuf> {
     #[cfg(windows)]
-    if let Some(path) = std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .flat_map(|dir| [dir.join("kit-proxy.exe"), dir.join("kit-proxy.cmd")])
-        .find(|path| path.is_absolute() && path.is_file() && !crate::git::private_path(path))
-    {
-        return python_or_direct(&path, args);
-    }
-    let mut cmd = Command::new("kit-proxy");
-    cmd.args(args);
-    cmd
+    let names = ["kit-proxy.exe", "kit-proxy.cmd", "kit-proxy"];
+    #[cfg(not(windows))]
+    let names = ["kit-proxy"];
+    std::env::split_paths(path?)
+        .flat_map(|dir| names.map(|name| dir.join(name)))
+        .find(|path| local_program(path))
+}
+
+fn kit_proxy_command(args: &[&str]) -> Option<Command> {
+    let program = match std::env::var_os("BRIDGE_KIT_PROXY") {
+        Some(explicit) => {
+            let path = PathBuf::from(explicit);
+            local_program(&path).then_some(path)?
+        }
+        None => proxy_on_path(std::env::var_os("PATH").as_deref())?,
+    };
+    Some(python_or_direct(&program, args))
 }
 
 fn python_or_direct(path: &std::path::Path, args: &[&str]) -> Command {
@@ -1591,15 +1616,17 @@ fn python_or_direct(path: &std::path::Path, args: &[&str]) -> Command {
     }
 }
 
-async fn run_kit_proxy(args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut cmd = kit_proxy_command(args);
+async fn run_kit_proxy(args: &[&str], timeout: Duration) -> Result<Option<Vec<u8>>, String> {
+    let Some(mut cmd) = kit_proxy_command(args) else {
+        return Ok(None);
+    };
     let (status, out) = capture(&mut cmd, timeout, MAX_CMD_BYTES)
         .await
         .map_err(|error| format!("kit-proxy 不可用（{error}）"))?;
     if !status.success() && out.is_empty() {
         return Err("kit-proxy 无响应，请检查本机代理是否安装并启动".into());
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 fn tailscale_candidates() -> Vec<PathBuf> {
@@ -1622,10 +1649,14 @@ fn tailscale_candidates() -> Vec<PathBuf> {
     }
     #[cfg(windows)]
     {
-        out.push(PathBuf::from(r"C:\Program Files\Tailscale\tailscale.exe"));
-        out.push(PathBuf::from(
-            r"C:\Program Files (x86)\Tailscale\tailscale.exe",
-        ));
+        out.extend(
+            ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+                .iter()
+                .filter_map(std::env::var_os)
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("Tailscale").join("tailscale.exe")),
+        );
     }
     out
 }
@@ -1683,6 +1714,34 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    #[tokio::test]
+    async fn optional_agentd_requires_a_loopback_origin_and_skips_unconfigured_calls() {
+        let url = |scheme, authority| format!("{scheme}://{authority}");
+        assert!(parse_agentd_url(&url("http", "localhost:5100")).is_ok());
+        assert!(parse_agentd_url(&format!("http://[{}]:5101/", std::net::Ipv6Addr::LOCALHOST)).is_ok());
+        for authority in [
+            "user@localhost",
+            "localhost:5100/path",
+            "localhost?key=test",
+            "localhost#fragment",
+            "localhost.evil.invalid",
+            "example.invalid",
+        ] {
+            assert!(parse_agentd_url(&url("https", authority)).is_err());
+        }
+        let budget = Duration::from_secs(3);
+        let (result, remaining) = diagnostic_action(None, json!({"action": "proxy_delay"}), budget)
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert_eq!(remaining, budget);
+        assert_eq!(
+            agentd_fallback(LocalNetStatus::default(), None).warnings,
+            [OPTIONAL_AGENTD]
+        );
+        assert!(proxy_on_path(None).is_none());
+    }
+
     #[test]
     fn parameter_validation_rejects_injection_and_dangerous_tailscale_actions() {
         assert!(validate_proxy_group("OPENAI").is_ok());
@@ -1713,20 +1772,20 @@ mod tests {
 
     #[tokio::test]
     async fn egress_group_select_requires_explicit_confirm_and_heal_blocks_down() {
-        let err = local_proxy_select("OPENAI", "OPENAI-A", false)
+        let err = local_proxy_select("OPENAI", "OPENAI-A", false, None)
             .await
             .unwrap_err();
         assert!(err.contains("二次确认"));
 
-        let err = local_tailscale_heal("down").await.unwrap_err();
+        let err = local_tailscale_heal("down", None).await.unwrap_err();
         assert!(err.contains("禁止"));
 
-        let err = local_tailscale_probe("ping", Some("-bad"))
+        let err = local_tailscale_probe("ping", Some("-bad"), None)
             .await
             .unwrap_err();
         assert!(err.contains("无效"));
 
-        let err = local_tailscale_probe("down", None).await.unwrap_err();
+        let err = local_tailscale_probe("down", None, None).await.unwrap_err();
         assert!(err.contains("netcheck"));
     }
 
@@ -1963,12 +2022,13 @@ mod tests {
         });
 
         let base = format!("http://{addr}");
-        let status = fetch_agentd_net(&base).await.unwrap();
+        let agentd = parse_agentd_url(&base).unwrap();
+        let status = local_net_status(Some(&agentd)).await;
         assert_eq!(status.host, "fixture-host");
         assert!(status.proxy.listening);
 
         let reply = try_agentd_action(
-            &base,
+            Some(&agentd),
             json!({ "action": "proxy_select", "group": "OPENAI", "name": "OPENAI-B", "confirm_egress": true }),
             Duration::from_secs(2),
         )
@@ -2027,10 +2087,11 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let total = Duration::from_millis(900);
-        let base = format!("http://{addr}");
-        let (reply, remaining) = diagnostic_action(&base, json!({"action":"proxy_delay"}), total)
-            .await
-            .unwrap();
+        let agentd = parse_agentd_url(&format!("http://{addr}")).unwrap();
+        let (reply, remaining) =
+            diagnostic_action(Some(&agentd), json!({"action":"proxy_delay"}), total)
+                .await
+                .unwrap();
         assert_eq!(hits.load(Ordering::Relaxed), 1);
         assert!(reply.is_none());
         assert!(remaining > Duration::ZERO && remaining <= total / 3);

@@ -2,7 +2,7 @@
 
 use bridge_v4_desktop::{
     agy::{self, AgyAcpRequest, AgyDelegateResult, AgyProbe},
-    brain::{Brain, DiffExplain, Intent},
+    brain::{self, Brain, DiffExplain, Intent},
     bundle_handover::CHECKPOINT_INTERVAL,
     cell_link,
     desk::{CageRequest, Desk, Snapshot, TestView},
@@ -19,7 +19,10 @@ use bridge_v4_desktop::{
     pow::Suite,
     prisoner::{Provider, UPDATE_INTERVAL},
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
-    vessel::{Connect, HealthView, HelpLaunch, HelpRunner, Vessel, View as VesselView},
+    vessel::{
+        Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle, Vessel, View as VesselView,
+        parse_join_bundle,
+    },
     vessel_client::{
         Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
     },
@@ -101,13 +104,24 @@ fn local_control(state: State<Desktop>) -> ControlInfo {
     state.control.clone()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn classify_intent(
     state: State<'_, Desktop>,
     ticket: u64,
     text: String,
+    local_llm_url: Option<String>,
 ) -> Result<Option<Intent>, String> {
-    Ok(state.brain.classify(ticket, &text).await)
+    let url = model_url(&state, local_llm_url.as_deref())?;
+    Ok(state.brain.classify(ticket, &text, url.as_ref()).await)
+}
+
+fn model_url(state: &Desktop, explicit: Option<&str>) -> Result<Option<reqwest::Url>, String> {
+    match explicit {
+        Some(url) => Ok(Some(brain::parse_model_url(url)?)),
+        None => Ok(state
+            .desk
+            .local_llm_url(state.vessel.local_llm_url().as_deref())),
+    }
 }
 
 #[tauri::command]
@@ -147,12 +161,14 @@ async fn explain_local_diff(
     state: State<'_, Desktop>,
     repo: String,
     id: Option<u32>,
+    local_llm_url: Option<String>,
 ) -> Result<DiffExplain, String> {
+    let url = model_url(&state, local_llm_url.as_deref())?;
     let dir = id
         .and_then(|id| state.desk.work_path(id))
         .unwrap_or_else(|| PathBuf::from(repo));
     let (summary, samples) = bridge_v4_desktop::git::working_diff_with_summary(&dir).await?;
-    Ok(bridge_v4_desktop::brain::explain_diff(&summary, &samples).await)
+    Ok(brain::explain_diff(&summary, &samples, url.as_ref()).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -409,6 +425,11 @@ async fn vessel_connect(
 fn vessel_disconnect(state: State<Desktop>) {
     state.vessel.disconnect();
     state.dirty.emit();
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn vessel_parse_join_bundle(raw_json: String) -> Result<JoinBundle, String> {
+    parse_join_bundle(&raw_json)
 }
 
 #[tauri::command]
@@ -732,40 +753,57 @@ async fn clean_undo(state: State<'_, Desktop>, key: String) -> Result<Receipt, S
 }
 
 #[tauri::command]
-async fn local_net_status() -> LocalNetStatus {
-    net::local_net_status().await
+async fn local_net_status(state: State<'_, Desktop>) -> Result<LocalNetStatus, String> {
+    Ok(net::local_net_status(state.desk.agentd_url().as_ref()).await)
 }
 
 #[tauri::command]
-async fn local_net_egress(port: Option<u16>) -> Result<CurrentEgress, String> {
-    net::local_net_egress(port).await
+async fn local_net_egress(
+    state: State<'_, Desktop>,
+    port: Option<u16>,
+) -> Result<CurrentEgress, String> {
+    net::local_net_egress(port, state.desk.agentd_url().as_ref()).await
 }
 
 #[tauri::command]
-async fn local_proxy_delay(group: String) -> Result<ProxyDelayResult, String> {
-    net::local_proxy_delay(&group).await
+async fn local_proxy_delay(
+    state: State<'_, Desktop>,
+    group: String,
+) -> Result<ProxyDelayResult, String> {
+    net::local_proxy_delay(&group, state.desk.agentd_url().as_ref()).await
 }
 
 #[tauri::command]
 async fn local_proxy_select(
+    state: State<'_, Desktop>,
     group: String,
     name: String,
     confirm_egress: bool,
 ) -> Result<ProxySelectResult, String> {
-    net::local_proxy_select(&group, &name, confirm_egress).await
+    net::local_proxy_select(
+        &group,
+        &name,
+        confirm_egress,
+        state.desk.agentd_url().as_ref(),
+    )
+    .await
 }
 
 #[tauri::command]
 async fn local_tailscale_probe(
+    state: State<'_, Desktop>,
     kind: String,
     target: Option<String>,
 ) -> Result<TailscaleProbeResult, String> {
-    net::local_tailscale_probe(&kind, target.as_deref()).await
+    net::local_tailscale_probe(&kind, target.as_deref(), state.desk.agentd_url().as_ref()).await
 }
 
 #[tauri::command]
-async fn local_tailscale_heal(action: String) -> Result<TailscaleHealResult, String> {
-    net::local_tailscale_heal(&action).await
+async fn local_tailscale_heal(
+    state: State<'_, Desktop>,
+    action: String,
+) -> Result<TailscaleHealResult, String> {
+    net::local_tailscale_heal(&action, state.desk.agentd_url().as_ref()).await
 }
 
 fn background(desk: Arc<Desk>, dirty: Dirty) {
@@ -856,6 +894,7 @@ fn main() {
             verify_work,
             cage_release,
             vessel_connect,
+            vessel_parse_join_bundle,
             vessel_disconnect,
             vessel_snapshot,
             vessel_accept,
@@ -914,7 +953,7 @@ fn main() {
                 Cleaner::open_with_guard(state_dir.join("clean"), guard.clone())
                     .map_err(std::io::Error::other)?,
             );
-            let vessel = Arc::new(Vessel::default());
+            let vessel = Arc::new(Vessel::open(&state_dir));
             let notice = app.handle().clone();
             let notice_dirty = dirty.clone();
             let desk = Arc::new(

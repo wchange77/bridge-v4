@@ -4,6 +4,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { audit, releaseTargets } from './license-sbom.mjs';
 import { releaseError, releaseStep, reportFailure } from './release-diagnostics.mjs';
+import { addressRules, auditText, literalUrls } from './privacy-rules.mjs';
 
 export const desktop = fileURLToPath(new URL('../', import.meta.url));
 const json = (file) => JSON.parse(readFileSync(join(desktop, file), 'utf8'));
@@ -18,11 +19,6 @@ function filesAt(directory) {
   });
 }
 
-function literalUrls(text) {
-  return [...text.matchAll(/\b(?:https?|wss?):\/\/[\w\d][^\s"'`<>)\\;]*|["'`(=](\/\/[\w\d][^\s"'`<>)\\;]*)/g)]
-    .map(([value, relativeUrl]) => relativeUrl ?? value);
-}
-
 function checkedUrls(file, text) {
   const allowed = {
     // These exact loopback literals are used by the runner and the compiled test fixtures.
@@ -32,13 +28,34 @@ function checkedUrls(file, text) {
     'src-tauri/src/vessel_client.rs': [
       '//127.0.0.1:49153/status', 'http://127.0.0.1:49152/', 'http://fixture@127.0.0.1:49152/status',
     ],
-    'src-tauri/src/brain.rs': ['http://127.0.0.1:8009/v1/systemone'],
+    'src-tauri/src/brain.rs': [],
     'src-tauri/src/egress.rs': ['https://api.ip.sb/geoip'],
-    'src-tauri/src/net.rs': ['http://127.0.0.1:8791'],
   }[file] ?? [];
   const urls = [...new Set(literalUrls(text))].sort();
-  assert.deepEqual(urls, allowed, `Review URL literals in ${file}`);
+  assert(urls.length === allowed.length && urls.every((url, i) => url === allowed[i]),
+    'Review URL literals in ' + file);
   return urls;
+}
+
+export function auditDesktopSource(file, text) {
+  const [finding] = auditText('desktop/' + file, text, line => addressRules(line, true));
+  assert(!finding, finding && finding.rule + ' in ' + file + ':' + finding.line);
+  if (!/^(?:index\.html|src\/|src-tauri\/src\/)/.test(file) ||
+      !/\.(rs|ts|css|html)$/.test(file) || /(?:\/tests\.rs|\.test\.ts)$/.test(file)) return [];
+  const production = ['src-tauri/src/loopback.rs', 'src-tauri/src/net.rs'].includes(file) ?
+    text.split('#[cfg(test)]')[0] : text;
+  return checkedUrls(file, production);
+}
+
+export function desktopSources() {
+  const files = ['index.html', 'package.json', 'package-lock.json', 'cage-release.json',
+    'src-tauri/build.rs', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock',
+    ...readdirSync(join(desktop, 'src-tauri')).filter(file => /^tauri.*\.json5?$/.test(file))
+      .map(file => 'src-tauri/' + file)].map(file => join(desktop, file));
+  for (const directory of ['src', 'scripts', 'src-tauri/src', 'src-tauri/tests', 'src-tauri/capabilities']) {
+    files.push(...filesAt(join(desktop, directory)));
+  }
+  return files.filter(file => /\.(?:rs|ts|js|css|html|mjs|py|sh|ps1|json5?|toml|lock)$/.test(file));
 }
 
 function releaseSecurity() {
@@ -58,15 +75,11 @@ function releaseSecurity() {
     assert(name.startsWith(`Cage-${cage.version}-`) && Number.isSafeInteger(bytes) && bytes > 0 && /^[0-9a-f]{64}$/.test(sha256));
   }
   assert(!existsSync(join(desktop, 'src-tauri/resources')), 'Review resources before bundling');
-  const sources = [join(desktop, 'index.html'), ...filesAt(join(desktop, 'src')), ...filesAt(join(desktop, 'src-tauri/src'))];
   const endpoints = {};
-  for (const source of sources) {
-    if (!/\.(rs|ts|css|html)$/.test(source) || /(?:[\\/]tests\.rs|\.test\.ts)$/.test(source)) continue;
+  for (const source of desktopSources()) {
     const file = relative(desktop, source).split(sep).join('/');
-    const text = readFileSync(source, 'utf8');
-    const production = file === 'src-tauri/src/loopback.rs' || file === 'src-tauri/src/net.rs' ? text.split('#[cfg(test)]')[0] : text;
-    const urls = checkedUrls(file, production);
-    if (urls.length) endpoints[file] = urls;
+    const urls = auditDesktopSource(file, readFileSync(source, 'utf8'));
+    if (urls.length || file === 'src-tauri/src/brain.rs') endpoints[file] = urls;
   }
   return { csp, endpoints, cage_release: cage.release, capabilities: access };
 }

@@ -397,6 +397,7 @@ mod tests {
             member_token: None,
             clean_signing_key: None,
             projects: vec![],
+            local_llm_url: None,
         };
         vessel
             .connect(connect(), cleaner.clone(), || {})

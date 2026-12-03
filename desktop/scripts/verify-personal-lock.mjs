@@ -46,6 +46,8 @@ const windowsSnapshot = String.raw`
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+# The parent may run in PowerShell 7 with a different module search path.
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
 function Snapshot([string]$path) {
   $item = Get-Item -Force -LiteralPath $path
   if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {

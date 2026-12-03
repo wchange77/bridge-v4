@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { releaseError } from './release-diagnostics.mjs';
 import { checkUnixMode, checkWindowsAcl } from './verify-personal-lock.mjs';
 import { validateMsiTables, verifyArtifacts } from './release-artifacts.mjs';
+import { auditDesktopSource } from './release-preflight.mjs';
 import { license } from './license-sbom.mjs';
 
 const script = name => fileURLToPath(new URL(name, import.meta.url));
@@ -122,6 +123,27 @@ test('host diagnosis reports invalid proxy data without reflecting it', () => {
   assert.equal(report.proxy.status, 'invalid_port');
   assert.equal(report.loopback.status, 'reachable');
   assert.doesNotMatch(result.stdout, /credential-like-fixture|S-1-5-|personal\.lock/i);
+});
+
+test('host diagnosis describes missing optional model and network services without probing them', () => {
+  const env = { ...process.env };
+  for (const key of ['BRIDGE_BRAIN_URL', 'BRIDGE_AGENTD_URL', 'BRIDGE_DESKTOP_STATE_DIR', 'BRIDGE_DIAG_PROXY_PORT']) delete env[key];
+  const result = spawnSync(process.execPath, [script('diagnose-host.mjs')], {
+    encoding: 'utf8', windowsHide: true, timeout: 15_000, env,
+  });
+  const report = JSON.parse(result.stdout);
+  for (const item of [report.brain, report.agentd, report.proxy]) assert.equal(item.status, 'not_configured');
+  assert.match(report.brain.message, /offline/i);
+  assert.match(report.agentd.message, /optional/i);
+});
+
+test('desktop source audit rejects new LAN, loopback and model endpoint literals', () => {
+  const lan = [100, 65, 10, 20].join('.');
+  assert.throws(() => auditDesktopSource('src-tauri/tests/added.rs', 'const IP = "' + lan + '";'), /private-ip/);
+  assert.throws(() => auditDesktopSource('src/added.test.ts', '/* [' + 'fd00' + '::a] */'), /private-ip/);
+  assert.throws(() => auditDesktopSource('src/added.ts', 'const HOST = "' + [127, 0, 0, 1].join('.') + '";'), /loopback-ip/);
+  assert.throws(() => auditDesktopSource('src-tauri/src/brain.rs', '"https' + '://example.invalid/decide"'), /Review URL literals/);
+  assert.deepEqual(auditDesktopSource('src-tauri/src/brain.rs', 'let endpoint = config.local_llm_url;'), []);
 });
 
 test('host diagnosis tests a local proxy listener by TCP without a request body', async () => {

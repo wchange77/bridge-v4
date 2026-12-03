@@ -10,7 +10,7 @@ pub use pod::{
 };
 
 use crate::{
-    brain::{JsonError, local_client, read_json_checked, shareable_hint},
+    brain::{self, JsonError, local_client, read_json_checked, shareable_hint},
     git,
 };
 use blake2::{Blake2b512, Digest};
@@ -191,6 +191,32 @@ impl VesselClient {
             return Err("设备令牌身份无效".into());
         }
         Ok(who)
+    }
+
+    pub(crate) async fn advertised_model_url(&self) -> Result<Option<Url>, String> {
+        #[derive(Deserialize)]
+        struct JoinInfo {
+            local_llm_url: Option<String>,
+        }
+
+        let response = self
+            .device(Method::GET, "/api/vessel/join-info")
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .map_err(|_| "舰艇入舰通告不可用")?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let info: JoinInfo = read_json_checked(response, 16_384)
+            .await
+            .map_err(|_| "舰艇入舰通告无效")?;
+        let Some(raw) = info.local_llm_url else {
+            return Ok(None);
+        };
+        let url = brain::parse_model_url(&raw)?;
+        // An announcement may name a LAN address, not an arbitrary HTTPS recipient.
+        Ok((brain::lan_host(&url) && portable_bundle_url(&raw, &url)).then_some(url))
     }
 
     pub async fn catalog(
@@ -377,8 +403,8 @@ fn request_keeps_bearer_on_configured_origin() {
     assert!(request("http://[").is_err());
 }
 
-fn origin(endpoint: &str) -> Result<Url, String> {
-    let origin = Url::parse(endpoint).map_err(|_| "舰艇地址无效")?;
+pub(crate) fn origin(endpoint: &str) -> Result<Url, String> {
+    let origin = brain::endpoint_url(endpoint).ok_or("舰艇地址无效")?;
     let loopback = matches!(origin.host_str(), Some("127.0.0.1" | "[::1]"));
     if (origin.scheme() != "https" && !(origin.scheme() == "http" && loopback))
         || origin.host().is_none()
@@ -391,6 +417,27 @@ fn origin(endpoint: &str) -> Result<Url, String> {
         return Err("请输入舰艇 HTTPS 源地址。本机联调可用回环 HTTP".into());
     }
     Ok(origin)
+}
+
+pub(crate) fn portable_bundle_url(raw: &str, url: &Url) -> bool {
+    let raw = raw.to_ascii_lowercase();
+    url.query().is_none()
+        && url.fragment().is_none()
+        && !raw.contains('%')
+        && ![
+            "bvl_",
+            "bm_",
+            "brf_",
+            "sk-",
+            "sk_",
+            "ghp_",
+            "github_pat_",
+            "glpat-",
+            "oauth",
+            "bearer",
+        ]
+        .iter()
+        .any(|prefix| raw.contains(prefix))
 }
 
 fn fingerprint(parts: &[&str]) -> String {

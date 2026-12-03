@@ -1,4 +1,4 @@
-//! Opt-in live smoke tests for real local `agy` CLI and LAN Karpo 4B (`127.0.0.1:8009`).
+//! Opt-in live smoke tests for local `agy` CLI and the model configured via BRIDGE_BRAIN_URL.
 //! Run explicitly with:
 //! `cargo test --offline --locked --manifest-path desktop/src-tauri/Cargo.toml --test live_stage_a_smoke -- --ignored --nocapture`
 
@@ -7,7 +7,7 @@ use bridge_v4_desktop::{
     brain::{self, Brain},
     git::{DiffSummary, FileStat},
 };
-use std::{path::Path, process::Command, time::Instant};
+use std::{process::Command, time::Instant};
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -22,12 +22,7 @@ async fn live_agy_probe_and_delegate_smoke() {
     );
     assert!(probe.acp_supported, "expected `agy acp --help` supported");
 
-    let base = if std::env::temp_dir().as_path().is_dir() {
-        std::env::temp_dir().as_path()
-    } else {
-        Path::new(".")
-    };
-    let scratch = TempDir::new_in(base).expect("create scratch dir");
+    let scratch = TempDir::new().expect("create scratch dir");
     let repo = scratch.path().join("public-demo-repo");
     let state = scratch.path().join("state");
     std::fs::create_dir_all(&repo).unwrap();
@@ -64,8 +59,11 @@ async fn live_agy_probe_and_delegate_smoke() {
 }
 
 #[tokio::test]
-#[ignore = "requires LAN Karpo Decision 4B on-demand service at 127.0.0.1:8009"]
+#[ignore = "requires model service configured via BRIDGE_BRAIN_URL"]
 async fn live_karpo_4b_explain_diff_and_classify_smoke() {
+    let url =
+        brain::parse_model_url(&std::env::var("BRIDGE_BRAIN_URL").expect("set BRIDGE_BRAIN_URL"))
+            .unwrap();
     let summary = DiffSummary {
         files: 2,
         insertions: 48,
@@ -90,7 +88,7 @@ async fn live_karpo_4b_explain_diff_and_classify_smoke() {
     ];
 
     let started = Instant::now();
-    let explained = brain::explain_diff(&summary, &sample_lines).await;
+    let explained = brain::explain_diff(&summary, &sample_lines, Some(&url)).await;
     eprintln!(
         "LIVE_KARPO_EXPLAIN elapsed={:.2}s source={} risk_level={} change_kind={} review_focus={} summary={}",
         started.elapsed().as_secs_f64(),
@@ -113,13 +111,16 @@ async fn live_karpo_4b_explain_diff_and_classify_smoke() {
     let brain = Brain::default();
     let started_cls = Instant::now();
     let intent = brain
-        .classify(1, "帮我看看当前 Git 改动差异")
+        .classify(1, "帮我看看当前 Git 改动差异", Some(&url))
         .await;
     eprintln!(
         "LIVE_KARPO_CLASSIFY elapsed={:.2}s intent={intent:?}",
         started_cls.elapsed().as_secs_f64(),
     );
-    assert!(intent.is_some(), "expected live Karpo 4B intent classification");
+    assert!(
+        intent.is_some(),
+        "expected live Karpo 4B intent classification"
+    );
 }
 
 #[tokio::test]
@@ -129,12 +130,7 @@ async fn live_agy_acp_stdio_startup_and_clean_eof_smoke() {
     use tokio::io::AsyncWriteExt;
 
     let program = agy::agy_program();
-    let base = if std::env::temp_dir().as_path().is_dir() {
-        std::env::temp_dir().as_path()
-    } else {
-        Path::new(".")
-    };
-    let scratch = TempDir::new_in(base).expect("create scratch dir");
+    let scratch = TempDir::new().expect("create scratch dir");
     let repo = scratch.path().join("public-acp-repo");
     std::fs::create_dir_all(&repo).unwrap();
     assert!(
