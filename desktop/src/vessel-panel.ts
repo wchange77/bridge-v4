@@ -47,6 +47,7 @@ interface Api {
   onInbox(count: number): void;
   onWork(launch: { terminal: number; worktrees: Worktree[] }): void;
   onProof(id: number, result: TestView, allowed: boolean): void;
+  onModelChange(url: string | null): void;
   onVesselState?(state: { connected: boolean; projects: string[] }): void;
 }
 
@@ -393,6 +394,7 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
     try {
       if (disconnect) await invoke('vessel_disconnect');
       else if (args) await invoke('vessel_connect', args);
+      api.onModelChange(disconnect ? null : args?.local_llm_url ?? null);
       await refresh();
     } catch (error) { api.report(error); }
     finally {

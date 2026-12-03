@@ -1,6 +1,7 @@
 import { invoke } from './native.ts';
 import type { Partner, Suite, Worktree } from './desk.ts';
-import { ReviewDraft, handoverPreview, filterReview, groupCalls, callRisk, exportCalls } from './panel-logic.ts';
+import { explainOfflineDiff } from './diff-analysis.ts';
+import { ReviewDraft, canUseNativeDiffModel, handoverPreview, filterReview, groupCalls, callRisk, exportCalls } from './panel-logic.ts';
 import {
   agyConfirmText,
   auditSurfaceLabel,
@@ -25,6 +26,7 @@ import {
   type AgyProbe,
   type AuditEvent,
   type DiffExplain,
+  type DiffLine,
   type HandoverAnnotation,
   type HandoverDoc,
   type HandoverOp,
@@ -373,6 +375,8 @@ export interface DiffAndSummaryOptions {
   project(): { repo: string };
   active(): number | undefined;
   ensureRepo(): Promise<boolean>;
+  refreshDiff(): Promise<void>;
+  diffSnapshot(): { total: number; lines: readonly DiffLine[]; read?(): Promise<readonly DiffLine[] | undefined> } | undefined;
   openTerminal(): void;
 }
 
@@ -389,6 +393,7 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
   const explainBody = el('diff-explain-body');
   const explainToggle = button('diff-explain-toggle');
   const explainClose = button('diff-explain-close');
+  const analysisHint = el('diff-analysis-hint');
 
   const summaryFiles = el('tool-summary-files');
   const summaryCmd = el('tool-summary-cmd');
@@ -399,6 +404,7 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
   let explainCollapsed = false;
   let explainTicket = 0;
   let explainTarget = '';
+  let modelUrl: string | null = null;
   let summaryTarget = '';
   let summaryTicket = 0;
 
@@ -414,6 +420,47 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
     explainButton.disabled = false;
     explainButton.focus();
   };
+
+  function setModelUrl(url: string | null) {
+    if (url === modelUrl) return;
+    modelUrl = url;
+    const onlineAnalysis = canUseNativeDiffModel(url);
+    explainButton.textContent = onlineAnalysis ? '局域网小模型增强' : '离线静态规则分析';
+    analysisHint.textContent = onlineAnalysis ? '先显示离线报告，再补充团队模型结果。'
+      : url ? '当前桌面端通过本机回环使用团队模型。请在连接舰艇中配置回环转发地址。'
+        : '可在连接舰艇中配置局域网小模型增强。';
+    explainTicket += 1;
+    explainCard.hidden = true;
+    explainButton.disabled = false;
+  }
+
+  function paintExplanation(result: DiffExplain, detail = '') {
+    const formatted = formatDiffExplain(result);
+    explainSource.dataset.state = formatted.sourceState;
+    explainSource.textContent = result.source === 'karpo' ? '局域网小模型' : '离线静态规则分析';
+    explainRisk.dataset.state = formatted.riskState;
+    explainRisk.textContent = formatted.riskLabel;
+    explainMeta.textContent = [formatted.changeKind, formatted.statText, detail].filter(Boolean).join(' · ');
+    explainSummary.textContent = formatted.summary;
+    explainFocus.textContent = `复核重点：${formatted.reviewFocus}`;
+    explainRisks.replaceChildren(...formatted.risks.map((risk) => {
+      const item = document.createElement('li');
+      item.textContent = risk;
+      return item;
+    }));
+    explainRisks.hidden = formatted.risks.length === 0;
+    explainFiles.replaceChildren(...formatted.files.map((file) => {
+      const item = document.createElement('li');
+      const path = document.createElement('span');
+      path.textContent = file.path;
+      const stat = document.createElement('span');
+      stat.className = 'mono';
+      stat.textContent = `+${file.insertions} / -${file.deletions}`;
+      item.append(path, stat);
+      return item;
+    }));
+    explainFiles.hidden = formatted.files.length === 0;
+  }
 
   explainButton.onclick = () => {
     void (async () => {
@@ -432,52 +479,46 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
       explainBody.hidden = false;
       explainToggle.textContent = '收起';
       explainToggle.setAttribute('aria-expanded', 'true');
-      explainSource.dataset.state = 'running';
-      explainSource.textContent = '分析中';
+      explainSource.dataset.state = 'idle';
+      explainSource.textContent = '离线静态规则分析';
       explainRisk.dataset.state = 'idle';
-      explainRisk.textContent = '—';
-      explainMeta.textContent = '正在调用局域网 Karpo 4B（离线时自动降级本地摘要）…';
+      explainRisk.textContent = '风险未知';
+      explainMeta.textContent = '正在读取本机差异…';
       explainSummary.textContent = '';
       explainFocus.textContent = '';
-      explainRisks.replaceChildren();
-      explainFiles.replaceChildren();
+      explainRisks.hidden = true;
+      explainFiles.hidden = true;
+      let offline: DiffExplain | undefined;
+      const modelEnabled = canUseNativeDiffModel(modelUrl);
+      let detail = analysisHint.textContent ?? '';
       try {
-        const result = await invoke<DiffExplain>('explain_local_diff', {
-          repo, id,
-        });
-        if (ticket !== explainTicket) return;
-        const formatted = formatDiffExplain(result);
-        explainSource.dataset.state = formatted.sourceState;
-        explainSource.textContent = result.source === 'karpo' ? 'Karpo 4B 结论' :
-          result.source === 'local_fallback' ? '本地静态规则回退' : '摘要来源未知';
-        explainRisk.dataset.state = formatted.riskState;
-        explainRisk.textContent = formatted.riskLabel;
-        explainMeta.textContent = `${formatted.changeKind} · ${formatted.statText}`;
-        explainSummary.textContent = formatted.summary;
-        explainFocus.textContent = `复核重点：${formatted.reviewFocus}`;
-        explainRisks.replaceChildren(...formatted.risks.map((risk) => {
-          const item = document.createElement('li');
-          item.textContent = risk;
-          return item;
-        }));
-        explainRisks.hidden = formatted.risks.length === 0;
-        explainFiles.replaceChildren(...formatted.files.map((file) => {
-          const item = document.createElement('li');
-          const path = document.createElement('span');
-          path.textContent = file.path;
-          const stat = document.createElement('span');
-          stat.className = 'mono';
-          stat.textContent = `+${file.insertions} / -${file.deletions}`;
-          item.append(path, stat);
-          return item;
-        }));
-        explainFiles.hidden = formatted.files.length === 0;
-      } catch (error) {
-        if (ticket === explainTicket) {
-          explainSource.dataset.state = 'failed';
-          explainSource.textContent = '分析失败';
-          explainMeta.textContent = String(error);
+        let snapshot = opts.diffSnapshot();
+        if (!snapshot) {
+          await opts.refreshDiff();
+          if (ticket !== explainTicket) return;
+          snapshot = opts.diffSnapshot();
         }
+        if (!snapshot) throw new Error('差异不可用');
+        offline = explainOfflineDiff(snapshot.lines, snapshot.total);
+        paintExplanation(offline, detail);
+        if (snapshot.read && snapshot.lines.length < snapshot.total) {
+          const lines = await snapshot.read();
+          if (ticket !== explainTicket) return;
+          if (lines) {
+            offline = explainOfflineDiff(lines, snapshot.total);
+            paintExplanation(offline, detail);
+          }
+        }
+        if (modelEnabled && (offline.files || offline.insertions || offline.deletions)) {
+          paintExplanation(offline, '正在请求局域网小模型，已显示离线报告。');
+          detail = '局域网小模型暂不可用，已显示离线报告。';
+          const result = await invoke<DiffExplain>('explain_local_diff', { repo, id });
+          if (ticket === explainTicket) paintExplanation(result, result.source === 'karpo' ? '' : detail);
+        }
+      } catch {
+        if (ticket !== explainTicket) return;
+        if (offline) paintExplanation(offline, modelEnabled ? '已保留离线报告。' : detail);
+        else explainMeta.textContent = '暂时无法读取本机差异。请刷新后重试。';
       } finally {
         if (ticket === explainTicket) explainButton.disabled = false;
       }
@@ -536,7 +577,7 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
   }
 
   paintSummary(null);
-  return { refreshToolSummary, syncExpandedLabel };
+  return { refreshToolSummary, syncExpandedLabel, setModelUrl };
 }
 
 export interface HandoverPanelOptions {

@@ -1,4 +1,5 @@
 import { boundedDiffRange, DIFF_LINE_HEIGHT, displayDiffLine } from './diff-index.ts';
+import { OFFLINE_DIFF_LIMIT } from './diff-analysis.ts';
 import { setupDiffNavigation } from './diff-navigation.ts';
 import { setupPaneLayout } from './pane-layout.ts';
 import { setupPalette, type Command } from './command-palette.ts';
@@ -927,6 +928,25 @@ const diffAndSummary = setupDiffAndToolSummary({
   project: () => project,
   active: () => active,
   ensureRepo: settings,
+  refreshDiff,
+  diffSnapshot: () => {
+    const cache = diffCache;
+    if (!cache || cache.source !== diffTargetKey()) return;
+    const total = cache.totalLines;
+    if (cache.legacyLines) return {
+      total, lines: cache.legacyLines.slice(0, OFFLINE_DIFF_LIMIT).map((text) => ({ text, kind: classifyDiffLine(text) })),
+    };
+    const repo = project.repo;
+    const id = active ?? null;
+    return {
+      total, lines: cache.lines,
+      read: async () => {
+        const window = await invoke<DiffWindow>('local_git_diff_window', { repo, id, start: 0, limit: OFFLINE_DIFF_LIMIT });
+        if (window.start !== 0 || window.hash !== cache.hash || diffCache?.hash !== cache.hash || cache.source !== diffTargetKey()) return;
+        return window.lines;
+      },
+    };
+  },
   openTerminal: () => {
     expanded = true;
     render();
@@ -1138,6 +1158,7 @@ if (native) {
   }, 15000);
   vesselCatalog = setupVessel({
     present, confirm, report, project: () => project, active: () => active,
+    onModelChange: diffAndSummary.setModelUrl,
     onInbox: (count) => { pendingVessel = count; render(); },
     onVesselState: (next) => {
       if (vesselState.connected !== next.connected || vesselState.projects.join() !== next.projects.join()) {

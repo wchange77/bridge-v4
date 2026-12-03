@@ -3,6 +3,7 @@ import { isValidWorkId, auditSurfaceLabel, formatAuditTime, type AuditEvent, typ
 export const JOIN_CONFIG_LIMIT = 24_576;
 export const VESSEL_PROJECT_LIMIT = 16;
 const JOIN_FORMAT = 'bridge-vessel-join-v1';
+const NATIVE_DIFF_MODEL = 'http://127.0.0.1:8009';
 const JOIN_FIELDS = ['format', 'endpoint', 'intel_endpoint', 'clean_signing_key', 'local_llm_url', 'projects'];
 const CREDENTIAL = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|sk[-_])[a-z0-9_-]{12,}|-----BEGIN .*PRIVATE KEY-----/i;
 const PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|akia|secret_key|access_token|refresh_token|client_secret|passwd/i;
@@ -69,6 +70,10 @@ export function parseLocalModelUrl(value: unknown): string | null {
   const url = httpUrl(text, issue);
   if (!isLanModelHost(url.hostname)) throw new Error(issue);
   return url.pathname === '/' ? url.origin : url.href;
+}
+
+export function canUseNativeDiffModel(url: string | null) {
+  return url === NATIVE_DIFF_MODEL || url === `${NATIVE_DIFF_MODEL}/v1/systemone`;
 }
 
 function projectSlug(value: string) {

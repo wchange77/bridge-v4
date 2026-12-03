@@ -540,6 +540,7 @@ label.catalog-entry:has(:checked) { border-color: #8b5cf68c; background: #171427
   background: #13121a; max-height: 220px; overflow: auto; min-width: 0;
 }
 .diff-explain-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px }
+#diff-analysis-hint { font-size: 11.5px; margin: 4px 0 8px; overflow-wrap: anywhere }
 .diff-explain-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 #diff-explain-meta { overflow-wrap: anywhere }
 .diff-explain-body { display: grid; gap: 6px; min-width: 0 }
@@ -696,6 +697,7 @@ button.gold-text:disabled { color: var(--muted) !important }
 .egress-health { border-inline-start: 3px solid currentColor; padding: 6px 9px; background: var(--raised); color: var(--gold) }
 .egress-health[data-state=passed] { color: var(--green) }
 .egress-health[data-state=failed] { color: var(--red) }
+.egress-health[data-state=idle] { color: var(--muted) }
 .latency-chart { padding: 0; display: grid; list-style: none; gap: 8px; color: var(--light); font-size: 12px }
 .latency-chart li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px; overflow-wrap: anywhere }
 .latency-chart i { grid-column: 1 / -1; height: 3px; background: var(--raised); border-radius: 3px }

@@ -136,10 +136,11 @@
         <aside id="workbench-inspector" class="inspector" aria-label="本机证据与权限">
           <div class="side-heading"><h2>证据与权限</h2><span>LOCAL ONLY</span></div>
           <section class="inspector-section">
-            <div class="section-head"><h3>Git 差异</h3><div class="section-actions"><button id="explain-diff" class="text-button" type="button">人话解释 (Karpo)</button><button class="text-button" type="button" data-quick="git_diff">刷新</button></div></div>
+            <div class="section-head"><h3>Git 差异</h3><div class="section-actions"><button id="explain-diff" class="text-button" type="button" aria-describedby="diff-analysis-hint">离线静态规则分析</button><button class="text-button" type="button" data-quick="git_diff">刷新</button></div></div>
+            <p id="diff-analysis-hint" class="muted">可在连接舰艇中配置局域网小模型增强。</p>
             <section id="diff-explain" class="diff-explain" aria-label="Diff 人话解释" hidden>
               <div class="diff-explain-head">
-                <div class="diff-explain-badges"><span id="diff-explain-source" class="pill" data-state="idle">Karpo 4B</span><span id="diff-explain-risk" class="pill" data-state="idle">低风险</span></div>
+                <div class="diff-explain-badges"><span id="diff-explain-source" class="pill" data-state="idle">离线静态规则分析</span><span id="diff-explain-risk" class="pill" data-state="idle">风险未知</span></div>
                 <div class="section-actions"><button id="diff-explain-toggle" class="text-button" type="button" aria-controls="diff-explain-body" aria-expanded="true">收起</button><button id="diff-explain-close" class="text-button" type="button">关闭</button></div>
               </div>
               <p id="diff-explain-meta" class="muted" role="status"></p>
