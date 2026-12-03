@@ -556,7 +556,6 @@ async function refreshSnapshot() {
   el('slot-count').textContent = commercial ? `${slots.length} · 商业` : `${slots.length} / 1`;
   button('quota').hidden = !slots.some((slot) => slot.id === 'cage' && slot.phase === 'running');
   button('recover').hidden = !snapshot.recovery && !egressAlerts.some((slot) => slot.id === 'cage');
-  button('cage-install').hidden = snapshot.cage?.available !== false;
   button('update').hidden = !snapshot.cage?.update;
   if (snapshot.cage?.update) button('update').textContent = `Cage ${snapshot.cage.update} 可更新`;
   if (snapshot.worktrees.length) {
@@ -1044,7 +1043,7 @@ if (native) {
     }
   };
   button('cage-install').onclick = async () => {
-    if (await confirm('打开 Cage 官方发布页', 'Cage 0.2.3', '请在发布页选择本机安装包')) void invoke('cage_release').catch(report);
+    if (await confirm('打开 Claude Cage 官方发布页', 'Claude Cage', '请在发布页选择对应系统的独立安装包')) void invoke('cage_release').catch(report);
   };
   button('recover').onclick = async () => {
     const slot = snapshot?.recovery_slot ?? null;
@@ -1170,7 +1169,7 @@ if (native) {
   });
 } else {
   button('pair').onclick = () => { void pair(); };
-  for (const id of ['vessel-control', 'clean-control', 'clean-history', 'health-control', 'clean-settings-link', 'handover-open']) button(id).disabled = true;
+  for (const id of ['vessel-control', 'cage-install', 'clean-control', 'clean-history', 'health-control', 'clean-settings-link', 'handover-open']) button(id).disabled = true;
 }
 renderContext();
 render();

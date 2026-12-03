@@ -2,6 +2,7 @@ import { invoke, listen } from './native.ts';
 import type { Partner, Suite, TestView, Worktree } from './desk.ts';
 import { createRecallExpander } from './inc-panels.ts';
 import { formatCleanConfirm, type RawRecallSlice } from './workbench.ts';
+import { JOIN_CONFIG_LIMIT, VESSEL_PROJECT_LIMIT, parseVesselJoinConfig } from './panel-logic.ts';
 
 interface Help { project_id: string; work_id: string; repo: string; branch: string; goal: string; criteria: string[]; prompt: string; to_member: string }
 interface Target { path: string; blake2b: string }
@@ -101,6 +102,9 @@ export function setupVessel(api: Api) {
     cardKey = key;
     button('vessel-control').textContent = view.connected ? '舰艇已连接' : view.configured ? '舰艇等待连接' : '连接舰艇';
     button('vessel-control').dataset.state = view.connected ? 'connected' : view.configured ? 'waiting' : 'idle';
+    el('vessel-mode-guide').hidden = view.connected;
+    el('vessel-mode-hint').textContent = view.configured ? '正在等待团队项目上线。可继续在本机工作，或检查连接设置。'
+      : '拿到管理员的入舰配置和设备令牌后，点击下方加入团队。';
     button('catalog').disabled = !view.connected || !view.projects.length;
     api.onVesselState?.({ connected: view.connected, projects: [...view.projects] });
     const cards = el('cards');
@@ -144,30 +148,7 @@ export function setupVessel(api: Api) {
     if (result) api.onProof(id, result[0], result[1] && view.connected);
   }
 
-  button('vessel-control').onclick = invokeSafely(async () => {
-    const dialog = el<HTMLDialogElement>('vessel-config');
-    button('unlink').hidden = !view.configured;
-    if (!field('vessel-local').value) field('vessel-local').value = api.project().repo;
-    const confirmed = await api.present('vessel-config');
-    const token = field('vessel-token').value.trim();
-    const memberToken = field('vessel-member-token').value.trim();
-    field('vessel-token').value = '';
-    field('vessel-member-token').value = '';
-    if (dialog.returnValue === 'disconnect') {
-      await invoke('vessel_disconnect');
-    } else if (confirmed) {
-      const project_id = field('vessel-project-id').value.trim();
-      const repo = field('vessel-repo').value.trim();
-      const path = field('vessel-local').value.trim();
-      if (Boolean(project_id || repo) && !(project_id && repo && path)) throw new Error('请填写项目 ID、仓库标识和本机目录');
-      await invoke('vessel_connect', { request: { endpoint: field('vessel-origin').value.trim(), token,
-        member_token: memberToken || null, intel_endpoint: field('vessel-intel-origin').value.trim() || null,
-        clean_signing_key: field('vessel-clean-key').value.trim() || null,
-        projects: project_id ? [{ project_id, repo, path }] : [] } });
-    }
-    await refresh();
-    await evidence();
-  });
+  setupVesselJoin(api, () => view.configured, async () => { await refresh(); await evidence(); });
 
   button('clean-settings-link').onclick = () => button('clean-control').click();
   button('clean-control').onclick = invokeSafely(async () => {
@@ -256,6 +237,169 @@ export function setupVessel(api: Api) {
     if (el<HTMLDialogElement>('health-dialog').open && !field('health-enabled').disabled) void showHealth().catch(api.report);
   }, 2000);
   return catalog;
+}
+
+function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Promise<void>) {
+  const dialog = el<HTMLDialogElement>('vessel-config');
+  const form = dialog.querySelector('form')!;
+  const paste = el<HTMLTextAreaElement>('vessel-join-json');
+  const joinStatus = el('vessel-join-status');
+  const connectionError = el('vessel-config-error');
+  const rows = el('vessel-projects');
+  const add = button('vessel-project-add');
+  const token = field('vessel-token');
+  const memberToken = field('vessel-member-token');
+  const model = field('vessel-local-model');
+  const inputs = new Map<HTMLFieldSetElement, { id: HTMLInputElement; repo: HTMLInputElement; path: HTMLInputElement }>();
+
+  function indexProjects() {
+    let number = 0;
+    for (const [row, fields] of inputs) {
+      const suffix = ++number === 1 ? '' : `-${number}`;
+      row.querySelector('legend')!.textContent = `项目 ${number}`;
+      fields.id.id = `vessel-project-id${suffix}`;
+      fields.repo.id = `vessel-repo${suffix}`;
+      fields.path.id = `vessel-local${suffix}`;
+    }
+    add.disabled = inputs.size >= VESSEL_PROJECT_LIMIT;
+  }
+
+  function addProject(projectId = '', repository = '', localPath = '') {
+    const row = document.createElement('fieldset');
+    row.className = 'vessel-project';
+    row.append(document.createElement('legend'));
+    function input(label: string, value: string, placeholder: string) {
+      const wrap = document.createElement('label');
+      wrap.textContent = label;
+      const entry = document.createElement('input');
+      entry.autocomplete = 'off';
+      entry.spellcheck = false;
+      entry.value = value;
+      entry.placeholder = placeholder;
+      wrap.append(entry);
+      row.append(wrap);
+      return entry;
+    }
+    const id = input('项目 ID', projectId, '例如 alpha');
+    const repo = input('仓库标识', repository, '例如 bridge 或 owner/repo');
+    const path = input('对应的本机公开仓库', localPath, '本机绝对路径');
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'text-button';
+    remove.textContent = projectId ? `移除 ${projectId}` : '移除此项目';
+    remove.onclick = () => {
+      row.remove();
+      inputs.delete(row);
+      indexProjects();
+      add.focus();
+    };
+    row.append(remove);
+    rows.append(row);
+    inputs.set(row, { id, repo, path });
+    indexProjects();
+    return id;
+  }
+
+  const readProjects = () => Array.from(inputs.values(), ({ id, repo, path }) => ({
+    project_id: id.value.trim(), repo: repo.value.trim(), path: path.value.trim(),
+  })).filter(({ project_id, repo }) => project_id || repo);
+
+  paste.maxLength = JOIN_CONFIG_LIMIT + 1;
+  paste.oninput = () => {
+    paste.removeAttribute('aria-invalid');
+    joinStatus.textContent = '';
+  };
+  button('vessel-join-apply').onclick = () => {
+    try {
+      const config = parseVesselJoinConfig(paste.value);
+      const previous = new Map(readProjects().map((item) => [item.project_id, item]));
+      field('vessel-origin').value = config.endpoint;
+      field('vessel-intel-origin').value = config.intel_endpoint ?? '';
+      field('vessel-clean-key').value = config.clean_signing_key ?? '';
+      model.value = config.local_llm_url ?? '';
+      rows.replaceChildren();
+      inputs.clear();
+      for (const { project_id, repo } of config.projects) {
+        const old = previous.get(project_id);
+        addProject(project_id, repo, old?.repo === repo ? old.path : '');
+      }
+      indexProjects();
+      paste.value = '';
+      paste.removeAttribute('aria-invalid');
+      connectionError.textContent = '';
+      joinStatus.dataset.state = 'ok';
+      joinStatus.textContent = `已回填 ${config.projects.length} 个项目。请填入设备令牌和所选项目的本机目录。`;
+      token.focus();
+    } catch (error) {
+      paste.setAttribute('aria-invalid', 'true');
+      joinStatus.dataset.state = 'error';
+      joinStatus.textContent = error instanceof Error ? error.message : '无法读取入舰配置。';
+      paste.focus();
+    }
+  };
+  add.onclick = () => addProject().focus();
+  addProject();
+
+  function connectArgs() {
+    const projects = readProjects();
+    const config = parseVesselJoinConfig(JSON.stringify({
+      format: 'bridge-vessel-join-v1', endpoint: field('vessel-origin').value,
+      intel_endpoint: field('vessel-intel-origin').value, clean_signing_key: field('vessel-clean-key').value,
+      local_llm_url: model.value, projects: projects.map(({ project_id, repo }) => ({ project_id, repo })),
+    }));
+    const device = token.value.trim();
+    const member = memberToken.value.trim();
+    if (!/^bvl_[A-Za-z0-9_-]{43}$/.test(device)) throw new Error('请输入有效的 bvl_ 设备令牌。');
+    if (member && !/^bm_[A-Za-z0-9_-]{20,120}$/.test(member)) throw new Error('项目舱成员令牌须以 bm_ 开头，也可留空。');
+    if (projects.some(({ path }) => !path)) throw new Error('请填写每个项目的本机仓库目录，或移除无需接入的项目。');
+    return {
+      request: {
+        endpoint: config.endpoint, intel_endpoint: config.intel_endpoint, clean_signing_key: config.clean_signing_key,
+        token: device, member_token: member || null, projects: config.projects.map((entry, i) => ({ ...entry, path: projects[i].path })),
+      },
+      // The baseline deserializes the named Connect argument strictly. Keep the optional hint at IPC envelope level.
+      local_llm_url: config.local_llm_url,
+    };
+  }
+
+  const control = button('vessel-control');
+  control.onclick = async () => {
+    if (control.disabled || dialog.open) return;
+    button('unlink').hidden = !configured();
+    connectionError.textContent = '';
+    const first = inputs.values().next().value;
+    if (first && !first.path.value && !first.id.value && !first.repo.value) first.path.value = api.project().repo;
+    const close = new AbortController();
+    let args: ReturnType<typeof connectArgs> | undefined;
+    form.addEventListener('submit', (event) => {
+      if ((event.submitter as HTMLButtonElement | null)?.value !== 'confirm') return;
+      try { args = connectArgs(); }
+      catch (error) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        connectionError.textContent = error instanceof Error ? error.message : '请核对连接设置。';
+      }
+    }, { signal: close.signal });
+    const confirmed = await api.present('vessel-config');
+    close.abort();
+    token.value = '';
+    memberToken.value = '';
+    paste.value = '';
+    paste.removeAttribute('aria-invalid');
+    joinStatus.textContent = '';
+    const disconnect = dialog.returnValue === 'disconnect';
+    if (!disconnect && !(confirmed && args)) return;
+    control.disabled = true;
+    try {
+      if (disconnect) await invoke('vessel_disconnect');
+      else if (args) await invoke('vessel_connect', args);
+      await refresh();
+    } catch (error) { api.report(error); }
+    finally {
+      control.disabled = false;
+      if (document.activeElement === document.body) control.focus({ preventScroll: true });
+    }
+  };
 }
 
 function setupCatalog(api: Api, projects: () => string[]) {

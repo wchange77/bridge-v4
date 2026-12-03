@@ -169,6 +169,12 @@ button.agent[aria-pressed=true] { border-color: #8b5cf68c; background: #171427; 
 .portrait.human::before { content: ""; width: 10px; height: 10px; margin: 0 auto 2px; border-radius: 50%; background: var(--gold) }
 .portrait.human::after { content: ""; width: 20px; height: 9px; border-radius: 10px 10px 0 0; background: var(--gold) }
 .rail-action { margin: 10px 14px 0 0 }
+a.rail-action { display: inline-block }
+.vessel-onboarding { display: grid; gap: 12px }
+#vessel-mode-guide, #vessel-mode-guide p { display: grid; gap: 4px }
+#vessel-mode-guide { gap: 10px }
+#vessel-mode-guide span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
+.vessel-onboarding > button { justify-self: start }
 .operator { margin-top: auto; padding: 14px 16px; display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--stroke); min-width: 0 }
 .operator > span:last-child { min-width: 0 }
 .count { min-width: 22px; border-radius: var(--r-sm); padding: 3px 6px; color: var(--gold); background: #2b241e; font: 600 10px/1.4 var(--mono); text-align: center; font-variant-numeric: tabular-nums }
@@ -438,6 +444,16 @@ dialog :is(input, select, textarea):hover { border-color: var(--stroke-hover) }
 dialog :is(input, select, textarea):focus-visible { border-color: var(--lavender); outline-offset: 1px }
 dialog :is(input, textarea):user-invalid { border-color: var(--red) }
 dialog textarea { resize: vertical; line-height: 1.6 }
+#vessel-config { width: min(560px, calc(100% - 32px)) }
+.vessel-join-import, .vessel-projects, .vessel-project { display: grid; gap: 8px; min-width: 0 }
+.vessel-join-import, .vessel-project { margin: 0; padding: 12px; border: 1px solid var(--stroke-strong); border-radius: var(--r-md) }
+.vessel-join-import { background: var(--side) }
+.vessel-join-import textarea { font-family: var(--mono); overflow-wrap: anywhere }
+.vessel-project legend { padding: 0 4px; color: var(--muted); font-size: 12px }
+.vessel-project button { justify-self: start }
+.vessel-form-status { color: var(--red); overflow-wrap: anywhere }
+.vessel-form-status:empty { margin: -8px 0 0 }
+#vessel-join-status[data-state=ok] { color: var(--green) }
 dialog dl { min-width: 0 }
 dialog dl div { grid-template-columns: 64px minmax(0, 1fr); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px }
 .approval dd { max-height: 190px; overflow: auto }

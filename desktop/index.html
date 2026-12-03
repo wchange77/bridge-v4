@@ -35,6 +35,7 @@
             <div id="worktrees" class="agent-list">
               <div class="agent"><span class="portrait pixel" aria-hidden="true"></span><span><strong>Orca</strong><small>自由身 · Git Worktree</small></span><i class="seat-light" aria-label="待机"></i></div>
             </div>
+            <a class="text-button rail-action" href="https://github.com/stablyai/orca/releases" target="_blank" rel="noopener noreferrer">Orca 官方安装（独立应用）</a>
           </section>
           <section class="rail-group">
             <div class="rail-label"><h3>Claude 监区</h3><span class="mono gold-text" id="slot-count">0 / 1</span></div>
@@ -43,16 +44,22 @@
             </div>
             <button class="text-button rail-action" type="button" data-quick="cage">设置 Claude 工作</button>
             <button class="text-button rail-action" id="pair" type="button">接入隔离看守</button>
-            <button class="text-button rail-action gold-text" id="cage-install" type="button" hidden>安装 Cage</button>
+            <button class="text-button rail-action" id="cage-install" type="button">Claude Cage 官方安装（独立应用）</button>
             <button class="text-button rail-action gold-text" id="recover" type="button" hidden>复核上次停机</button>
             <button class="text-button rail-action gold-text" id="quota" type="button" hidden>额度触限，交接</button>
+          </section>
+          <section class="rail-group vessel-onboarding" aria-label="工作模式">
+            <div id="vessel-mode-guide">
+              <p><strong>单机 · 本地自由身</strong><span>直接开终端、建 Orca 工作树或使用已安装的 agy。</span></p>
+              <p><strong>团队 · 局域网舰艇</strong><span id="vessel-mode-hint">拿到管理员的入舰配置和设备令牌后，点击下方加入团队。</span></p>
+            </div>
+            <button id="vessel-control" class="button quiet" type="button">连接舰艇</button>
           </section>
           <section class="rail-group inbox">
             <div class="rail-label"><h3>帮忙金卡</h3><span class="count" id="pending-count">0</span></div>
             <div id="cards" class="cards" tabindex="-1"><p class="muted">暂无待接金卡</p></div>
             <div id="local-cards" class="cards" aria-live="polite"></div>
             <div class="quick-actions">
-              <button id="vessel-control" class="text-button" type="button">连接舰艇</button>
               <button id="clean-control" class="text-button" type="button">清理授权</button>
               <button id="clean-history" class="text-button" type="button">恢复记录</button>
             </div>
@@ -257,14 +264,22 @@
       <dialog id="vessel-config" aria-labelledby="vessel-title">
         <form method="dialog">
           <h2 id="vessel-title">连接舰艇</h2>
+          <div class="vessel-join-import">
+            <label>粘贴入舰配置 JSON（bridge-vessel-join-v1）<textarea id="vessel-join-json" rows="3" spellcheck="false" autocomplete="off" aria-describedby="vessel-join-hint vessel-join-status"></textarea></label>
+            <p id="vessel-join-hint" class="muted">从项目舱复制配置，再填入自己的令牌和本机仓库目录。也可以手动填写下方字段。</p>
+            <div><button id="vessel-join-apply" class="button quiet" type="button">导入并回填</button></div>
+            <p id="vessel-join-status" class="muted vessel-form-status" role="status"></p>
+          </div>
           <label>舰艇 HTTPS 地址<input id="vessel-origin" autocomplete="off" required placeholder="https://"></label>
           <label>设备令牌<input id="vessel-token" type="password" autocomplete="off" required placeholder="bvl_"></label>
-          <label>项目舱成员令牌 · 选填<input id="vessel-member-token" type="password" autocomplete="off" placeholder="bm_"></label>
-          <label>独立智力中枢地址 · 选填<input id="vessel-intel-origin" autocomplete="off" placeholder="默认使用舰艇地址"></label>
-          <label>清理签名公钥 · 选填<input id="vessel-clean-key" autocomplete="off" pattern="[0-9A-Fa-f]{64}" placeholder="从机主处核对的 64 位十六进制公钥"></label>
-          <label>项目 ID<input id="vessel-project-id" autocomplete="off" placeholder="例如 alpha"></label>
-          <label>项目仓库标识<input id="vessel-repo" autocomplete="off" placeholder="例如 bridge 或 owner/repo"></label>
-          <label>对应的本机公开仓库<input id="vessel-local" autocomplete="off" placeholder="本机绝对路径"></label>
+          <label>项目舱成员令牌（可选）<input id="vessel-member-token" type="password" autocomplete="off" placeholder="bm_"></label>
+          <label>独立智力中枢地址（可选）<input id="vessel-intel-origin" autocomplete="off" placeholder="默认使用舰艇地址"></label>
+          <label>清理 Ed25519 公钥（可选）<input id="vessel-clean-key" autocomplete="off" placeholder="从管理员处核对的 64 位十六进制公钥"></label>
+          <label>局域网本地小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="http://127.0.0.1:8009/v1/systemone" aria-describedby="vessel-local-model-hint"></label>
+          <p id="vessel-local-model-hint" class="muted">留空时，Diff 使用免费的离线静态规则，无需网络请求。使用团队模型时，先通过本机回环转发接入。</p>
+          <div id="vessel-projects" class="vessel-projects"></div>
+          <div><button id="vessel-project-add" class="button quiet" type="button">添加项目</button></div>
+          <p id="vessel-config-error" class="vessel-form-status" role="alert"></p>
           <footer><button id="unlink" class="button stop" value="disconnect" formnovalidate hidden>断开</button><button class="button quiet" value="cancel" formnovalidate>取消</button><button class="button confirm" value="confirm">连接</button></footer>
         </form>
       </dialog>
