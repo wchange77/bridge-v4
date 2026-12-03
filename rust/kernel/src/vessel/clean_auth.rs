@@ -110,26 +110,29 @@ impl ManifestSigner {
 
     #[cfg(unix)]
     pub(crate) fn initialize(state: &Path) -> io::Result<Option<Self>> {
-        use std::{fs, io::Write};
-        let signer = match Self::read(state) {
-            Ok(key) => key,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let seed = sign::random(32);
-                let temp = state.join(format!(".clean-manifest-{}.tmp", sign::hex(&sign::random(16))));
-                let mut file = crate::platform::open_private_create_new(&temp)?;
-                let saved = file.write_all(&seed).and_then(|()| file.sync_all())
-                    .and_then(|()| fs::hard_link(&temp, state.join(MANIFEST_KEY)));
-                drop(file);
-                let cleanup = fs::remove_file(&temp);
-                // A concurrent initializer may already have published its key.
-                if saved.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::AlreadyExists) { saved?; }
-                cleanup?;
-                Self::read(state)?
+        Self::install(state, false).map(Some)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn install(state: &Path, replace: bool) -> io::Result<Self> {
+        let exists = match Self::read(state) {
+            Ok(key) if !replace => {
+                std::fs::File::open(state)?.sync_all()?;
+                return Ok(key);
             }
+            Ok(_) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
             Err(e) => return Err(e),
         };
-        fs::File::open(state)?.sync_all()?;
-        Ok(Some(signer))
+        let replace = exists && replace;
+        match crate::platform::publish_private(&state.join(MANIFEST_KEY), &sign::random(32), replace) {
+            // A concurrent server start can publish the first key before us.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && !replace => {
+                std::fs::File::open(state)?.sync_all()?;
+            }
+            result => result?,
+        }
+        Self::read(state)
     }
 
     // The B-tier service runs on Unix, where the key's 0600 mode can be enforced.

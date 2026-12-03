@@ -2,9 +2,47 @@
 //! 键一个都不改（ADR-005）；内核只读它用得到的，别的原样留给原版。
 
 use serde_json::{Map, Value};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub(crate) const VESSEL_STATE: &str = "/var/lib/bridge-vessel/state";
+pub(crate) const VESSEL_GIT_ROOT: &str = "/var/lib/bridge-vessel/git";
+pub(crate) const VESSEL_SHARED_ROOT: &str = "/var/lib/bridge-vessel/shared";
+pub(crate) const VESSEL_CONFIG: &str = "config.json";
+
+fn path_env(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
+pub(crate) fn vessel_state(explicit: Option<&Path>) -> PathBuf {
+    explicit.map(Path::to_path_buf).or_else(|| path_env("BRIDGE_VESSEL_STATE"))
+        .unwrap_or_else(|| PathBuf::from(VESSEL_STATE))
+}
+
+pub(crate) fn read_vessel_config(state: &Path) -> io::Result<Option<Map<String, Value>>> {
+    const LIMIT: u64 = 1 << 20;
+    let path = state.join(VESSEL_CONFIG);
+    let file = match crate::platform::open_readonly_nofollow(&path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(io::Error::other("舰艇 config.json 须是小于 1 MiB 的普通文件"));
+    }
+    #[cfg(unix)]
+    if crate::platform::mode_bits(&meta) & 0o7777 != 0o600 {
+        return Err(io::Error::other("舰艇 config.json 权限须为 0600"));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("舰艇 config.json 过大"));
+    }
+    serde_json::from_slice(&bytes).map(Some)
+        .map_err(|_| io::Error::other("舰艇 config.json 须是 JSON 对象"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile { Bridge, Vessel }
@@ -53,6 +91,21 @@ impl Config {
 
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.raw.get(key)
+    }
+
+    pub fn load_vessel_state(&mut self, state: &Path) -> io::Result<()> {
+        if let Some(raw) = read_vessel_config(state)? { self.raw.extend(raw); }
+        Ok(())
+    }
+
+    pub fn vessel_git_root(&self) -> PathBuf {
+        path_env("BRIDGE_VESSEL_GIT_ROOT").unwrap_or_else(||
+            expanduser(self.str("members_git_root").filter(|s| !s.is_empty()).unwrap_or(VESSEL_GIT_ROOT)))
+    }
+
+    pub fn vessel_shared_root(&self) -> PathBuf {
+        path_env("BRIDGE_VESSEL_SHARED_ROOT").unwrap_or_else(||
+            self.app.join(self.str("vessel_shared_root").filter(|s| !s.is_empty()).unwrap_or(VESSEL_SHARED_ROOT)))
     }
 
     pub fn profile(&self, cli: Option<Profile>) -> Result<Profile, &'static str> {

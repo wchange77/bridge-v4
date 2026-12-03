@@ -35,7 +35,7 @@ pub use bot::ProjectContext;
 pub use help::{EvidenceDirectory, Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck};
 pub use link::{LinkClient, LinkEvent, LinkKind};
 pub use models::LocalLlm;
-pub use outbound::Outbound;
+pub use outbound::{Outbound, parse_http_url};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

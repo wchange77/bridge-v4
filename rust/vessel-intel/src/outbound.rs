@@ -59,13 +59,21 @@ pub(crate) fn loopback(url: &Url) -> bool {
     }
 }
 
-pub(crate) fn transport_url(endpoint: &str) -> Result<Url> {
+pub fn parse_http_url(endpoint: &str) -> Result<Url> {
+    let (_, address) = endpoint.split_once("://").ok_or(Error::Invalid)?;
+    let authority = address.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') || endpoint.contains('\\')
+        || endpoint.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err(Error::Invalid);
+    }
     let url = Url::parse(endpoint).map_err(|_| Error::Invalid)?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
         || url.host().is_none()
+        || url.port() == Some(0)
     {
         return Err(Error::Invalid);
     }
@@ -76,7 +84,7 @@ pub(crate) fn public_url(value: &str) -> bool {
     if value.len() > 512 {
         return false;
     }
-    let Ok(url) = transport_url(value) else {
+    let Ok(url) = parse_http_url(value) else {
         return false;
     };
     url.scheme() == "https"
@@ -104,7 +112,7 @@ pub(crate) fn public_url(value: &str) -> bool {
 
 impl Outbound {
     pub fn with_embeddings(mut self, endpoint: &str, model: &str) -> Result<Self> {
-        let endpoint = transport_url(endpoint)?;
+        let endpoint = parse_http_url(endpoint)?;
         if !loopback(&endpoint)
             || endpoint.query().is_some()
             || endpoint.path() != "/v1/embeddings"

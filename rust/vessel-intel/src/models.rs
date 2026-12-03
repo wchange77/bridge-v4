@@ -8,7 +8,7 @@ use url::{Host, Url};
 use crate::{
     Error, Result,
     acl::slug,
-    outbound::{Outbound, request_json, transport_url},
+    outbound::{Outbound, parse_http_url, request_json},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -40,15 +40,7 @@ pub struct LocalLlm {
 
 impl LocalLlm {
     pub fn new(endpoint: &str, model: &str) -> Result<Self> {
-        let (_, authority) = endpoint.split_once("://").ok_or(Error::Invalid)?;
-        let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
-        if authority.is_empty()
-            || authority.contains('@')
-            || endpoint.contains('\\')
-            || endpoint
-                .chars()
-                .any(|ch| ch.is_whitespace() || ch.is_control())
-            || model.is_empty()
+        if model.is_empty()
             || model.len() > 256
             || model
                 .chars()
@@ -56,10 +48,7 @@ impl LocalLlm {
         {
             return Err(Error::Invalid);
         }
-        let mut url = transport_url(endpoint)?;
-        if url.port() == Some(0) {
-            return Err(Error::Invalid);
-        }
+        let mut url = parse_http_url(endpoint)?;
         if url.scheme() == "http" {
             match url.host() {
                 Some(Host::Ipv4(ip))

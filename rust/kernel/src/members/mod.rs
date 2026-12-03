@@ -9,7 +9,7 @@ mod web;
 
 use std::{path::{Path, PathBuf}, sync::Arc};
 
-use crate::{config::{Config, expanduser}, py};
+use crate::{config::Config, py};
 use crate::vessel::clean_auth::ManifestSigner;
 use gitmeta::GitMeta;
 use registry::Registry;
@@ -37,11 +37,10 @@ impl Members {
         let days = cfg.get("members_token_days").map_or(30.0, |v| py::num_or0(Some(v)));
         Self {
             registry: Arc::new(Registry::new(state, hours, days)),
-            git: Arc::new(GitMeta::new(expanduser(cfg.str("members_git_root").filter(|s| !s.is_empty())
-                .unwrap_or("/var/lib/bridge-vessel/git")), cfg.str("git").unwrap_or("git"))),
+            git: Arc::new(GitMeta::new(cfg.vessel_git_root(), cfg.str("git").unwrap_or("git"))),
             decisions,
             statics: cfg.app.join("static"),
-            shared_root: cfg.app.join(cfg.str("vessel_shared_root").unwrap_or("/var/lib/bridge-vessel/shared")),
+            shared_root: cfg.vessel_shared_root(),
             file_slots: Arc::new(tokio::sync::Semaphore::new(8)),
             version: crate::git_version(cfg),
             gzip_min: usize::try_from(cfg.get("gzip_min_bytes").and_then(serde_json::Value::as_u64).unwrap_or(8192))

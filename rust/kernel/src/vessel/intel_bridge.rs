@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, Permission, Privacy, Project,
     Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result};
 
-use crate::{auth::bearer, config::{Config, expanduser}, members::{Members, registry::{Level, level, map, repo_of, valid_project}}, pow, sign};
+use crate::{auth::bearer, config::Config, members::{Members, registry::{Level, level, map, repo_of}}, pow, sign};
 
 struct Access {
     members: Arc<Members>,
@@ -19,13 +19,7 @@ struct Access {
 
 impl Access {
     fn describe(&self, data: &Value, id: &str) -> Option<Project> {
-        let repo = repo_of(data, id);
-        if data["projects"].get(id).is_none()
-            || !valid_project(id) || id.len() > 80 || id.contains("..")
-            || !valid_project(repo) || repo.contains("..")
-            || super::paths::sensitive_component(id) || super::paths::sensitive_component(repo)
-            || self.privacy.check(id, &[]).is_err() || self.privacy.check(repo, &[]).is_err()
-        { return None; }
+        let repo = super::join::public_repo(data, id, &self.privacy)?;
         Some(Project { public_engineering: true, allow_deepseek: self.mock_deepseek,
             repos: vec![repo.to_owned()], aliases: Vec::new() })
     }
@@ -133,7 +127,7 @@ pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, members: Arc<Mem
     let access = Arc::new(Access { members, privacy: Privacy::new(hashes.clone()), radar_digest, mock_deepseek: mock.is_some() });
     let app = App::with_embedded_policy(Database::open(db)?, access.clone(), Privacy::new(hashes), origins, mock)?
         .with_proof_verifier(Arc::new(NativeProof { db: db.to_owned(), access,
-            git_root: expanduser(cfg.str("members_git_root").filter(|s| !s.is_empty()).unwrap_or("/var/lib/bridge-vessel/git")) }))?;
+            git_root: cfg.vessel_git_root() }))?;
     Ok(vessel_intel::router(app).route_layer(middleware::from_fn(token_domain)))
 }
 

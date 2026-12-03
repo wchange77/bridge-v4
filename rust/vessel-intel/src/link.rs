@@ -19,7 +19,7 @@ use crate::{
     Error::Invalid,
     Permission, Result,
     acl::slug,
-    outbound::{loopback, request_json, transport_url},
+    outbound::{loopback, request_json, parse_http_url},
 };
 
 const MAX_WAIT: u64 = 25;
@@ -245,7 +245,7 @@ pub struct LinkClient {
 
 impl LinkClient {
     pub fn new(base: &str, token: String) -> Result<Self> {
-        let base = transport_url(base)?;
+        let base = parse_http_url(base)?;
         if (base.scheme() != "https" && !loopback(&base))
             || base.path() != "/"
             || base.query().is_some()

@@ -3,7 +3,10 @@ pub(crate) mod clean_auth;
 mod db;
 pub(crate) mod decisions;
 pub(crate) mod files;
+#[cfg(unix)]
+pub(crate) mod init;
 pub(crate) mod intel_bridge;
+mod join;
 mod paths;
 pub(crate) mod pod;
 #[cfg(test)]
