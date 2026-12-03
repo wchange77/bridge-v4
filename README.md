@@ -7,7 +7,7 @@
 **桌面舰桥可单机工作。团队可在自己的可信局域网部署舰艇，共用项目舱、金卡和验收记录。**
 
 - Start a local terminal or join your team's Vessel from a project Pod. [Quickstart](docs/QUICKSTART.md)
-- 在 Ubuntu/Linux 上配置专户、HTTPS、SSH 门卫及可选组件。 [局域网部署](docs/LAN-DEPLOYMENT.md)
+- 从 Release 下载舰艇预编译包，或用 Docker Compose 启动舰艇。 [局域网部署](docs/LAN-DEPLOYMENT.md)
 
 ---
 
@@ -47,12 +47,15 @@ Orca Desktop and Claude Cage are independent upstream apps with their own instal
 
 ## Quick Start / 快速开始
 
-### Prerequisites
+Get a desktop installer or a `bridge-vessel-*` server archive from [GitHub Releases](https://github.com/wchange77/bridge-v4/releases). Verify its entry in `SHA256SUMS` before extracting it. The server archive contains `bridge`, `vessel-intel`, the Web Pod assets and the initialization scripts. You can also start the Vessel with Docker Compose. [Server setup](docs/LAN-DEPLOYMENT.md) · [Desktop setup](docs/QUICKSTART.md)
 
-- **Server (`rust/`)**: Rust toolchain (Edition 2024, `rustc >= 1.97` nightly/stable matching `rust/Cargo.toml`)
-- **Desktop (`desktop/`)**: Rust `>= 1.92`, Node.js 24 LTS and npm. Linux native packaging requires `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`.
+从 [GitHub Releases](https://github.com/wchange77/bridge-v4/releases) 下载安装包。舰艇预编译包名为 `bridge-vessel-*`，用 `SHA256SUMS` 核对后解压，里面有两个可执行文件、网页资源和初始化脚本。也可用 Docker Compose 启动舰艇。 [舰艇部署](docs/LAN-DEPLOYMENT.md) · [桌面快速开始](docs/QUICKSTART.md)
 
-### 1. Build & Test the Vessel Server (`bridge` + `vessel-intel`)
+## Advanced source builds / 高级源码构建
+
+### Vessel Server (`bridge` + `vessel-intel`)
+
+Use Rust 1.97 or newer as specified in `rust/Cargo.toml`. / 使用 `rust/Cargo.toml` 要求的 Rust 1.97 或更新版本。
 
 ```bash
 # Run full server test suite
@@ -65,7 +68,9 @@ cargo build --release --locked --manifest-path rust/Cargo.toml --bin bridge --bi
 ./rust/target/release/bridge selftest
 ```
 
-### 2. Build & Test the Desktop Workbench (Tauri 2)
+### Desktop Workbench (Tauri 2)
+
+Install Rust 1.92 or newer, Node.js 24 LTS and npm. Linux native packaging requires `libwebkit2gtk-4.1-dev` and `libgtk-3-dev`.
 
 ```bash
 # Frontend unit tests, coverage & production bundle
@@ -82,7 +87,7 @@ node --test scripts/*.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --test vessel_contract
 ```
 
-### 3. Build Native Installers (`.deb` / `.dmg` / `.msi` + `.exe`)
+### Native installers (`.deb` / `.dmg` / `.msi` + `.exe`)
 
 ```bash
 # Linux / macOS
@@ -102,9 +107,9 @@ cd desktop
 
 ## Automated release / 自动发布
 
-Pushing a `v*` tag or selecting an existing tag in the **Desktop release** workflow builds and verifies installers on Linux, macOS and Windows. After all three jobs pass, the workflow uploads the installers, SBOMs and `SHA256SUMS` to a draft release for review.
+The **Bridge release** workflow runs on a `v*` tag or by selecting an existing tag. It verifies the desktop installers and Vessel server archives for Linux x86_64, macOS Apple Silicon and Windows x64, then attaches them, the desktop SBOMs and a shared `SHA256SUMS` to a draft release for review.
 
-推送 `v*` 标签或在 **Desktop release** 工作流手动选择已有标签，会在三端构建并校验安装包。三端都通过后，工作流把安装包、SBOM 和 `SHA256SUMS` 上传到发布草稿。
+推送 `v*` 标签或在 **Bridge release** 工作流选择已有标签，会在三端构建和校验桌面安装包及舰艇压缩包。通过后，发布草稿包含两类包、桌面 SBOM 和同一份 `SHA256SUMS`。
 
 ## Repository Structure / 目录结构
 

@@ -1,4 +1,4 @@
-name: Desktop release
+name: Bridge release
 
 'on':
   push:
@@ -34,8 +34,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         shell: bash
         run: |
-          [[ "$RELEASE_TAG" == v* ]] && git check-ref-format "refs/tags/$RELEASE_TAG" || {
-            echo "Expected a v-prefixed Git tag."
+          [[ "$RELEASE_TAG" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] && git check-ref-format "refs/tags/$RELEASE_TAG" || {
+            echo "Expected a v-prefixed Git tag safe for release filenames."
             exit 1
           }
           revision=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
@@ -104,8 +104,59 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  package-server:
+    name: Package Vessel (${{ matrix.platform }})
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - platform: macos-aarch64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+          - platform: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: nightly
+          targets: ${{ matrix.target }}
+      - name: Build and package the locked Vessel server
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RUST_TARGET: ${{ matrix.target }}
+          PACKAGE_DIR: ${{ runner.temp }}/bridge-vessel
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          cargo build --locked --release --manifest-path rust/Cargo.toml \
+            --target "$RUST_TARGET" --bin bridge --bin vessel-intel
+          node --test tools/release/*.test.mjs
+          node tools/release/package-server.mjs --tag "$RELEASE_TAG" \
+            --bin-dir "rust/target/$RUST_TARGET/release" --output "$PACKAGE_DIR"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bridge-vessel-${{ matrix.platform }}
+          path: ${{ runner.temp }}/bridge-vessel/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
   draft:
-    needs: [resolve, package]
+    needs: [resolve, package, package-server]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,6 +175,8 @@ jobs:
           path: ${{ runner.temp }}/bridge-platforms
       - name: Verify and assemble release assets
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           base="$RUNNER_TEMP/bridge-platforms"
           out="$RUNNER_TEMP/bridge-release"
@@ -143,8 +196,16 @@ jobs:
               cp -- "$dir/$name" "$out/$name"
             done < <(jq -r '.artifacts[].name' <<< "$report")
           done
+          for target in linux-x86_64:tar.gz macos-aarch64:tar.gz windows-x64:zip; do
+            platform=${target%%:*}
+            archive="bridge-vessel-${RELEASE_TAG}-${platform}.${target#*:}"
+            dir="$base/bridge-vessel-$platform"
+            (cd "$dir" && [[ "$(sha256sum -- "$archive")" == "$(cat SHA256SUMS)" ]])
+            [[ ! -e "$out/$archive" ]]
+            cp -- "$dir/$archive" "$out/$archive"
+          done
           cd "$out"
-          sha256sum -- *.deb *.dmg *.msi *.exe SBOM-*.json > SHA256SUMS
+          sha256sum -- *.deb *.dmg *.msi *.exe SBOM-*.json bridge-vessel-*.tar.gz bridge-vessel-*.zip > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Upload to the draft GitHub Release
         shell: bash
