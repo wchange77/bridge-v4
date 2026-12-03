@@ -2,11 +2,13 @@
 
 use std::{
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
+    process::{Child, Command, Output, Stdio},
+    sync::mpsc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -282,4 +284,179 @@ fn concurrent_initializers_publish_one_admin_config_and_key() {
     let cfg: Value =
         serde_json::from_slice(&fs::read(f.path("state/config.json")).unwrap()).unwrap();
     assert_eq!(cfg["members_cookie_secure"], true);
+}
+
+struct Vessel(Child, SocketAddr);
+
+impl Vessel {
+    fn start(fixture: &Fixture) -> Self {
+        let mut child = fixture
+            .bridge()
+            .args(["--profile", "vessel", "--state"])
+            .arg(fixture.path("state"))
+            .args(["--port", "0"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (send, receive) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let mut lines = BufReader::new(stderr);
+            let mut first = String::new();
+            let _ = lines.read_line(&mut first);
+            let _ = send.send(first);
+            let _ = std::io::copy(&mut lines, &mut std::io::sink());
+        });
+        let mut vessel = Self(child, "127.0.0.1:0".parse().unwrap());
+        let line = receive.recv_timeout(Duration::from_secs(10)).unwrap();
+        vessel.1 = line
+            .strip_prefix("舰艇内核运行在 http://")
+            .unwrap_or_else(|| panic!("{line}"))
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        vessel
+    }
+
+    fn request(&self, method: &str, path: &str, headers: &str, body: &str) -> (u16, String, Value) {
+        let timeout = Duration::from_secs(10);
+        let mut stream = TcpStream::connect_timeout(&self.1, timeout).unwrap();
+        stream.set_read_timeout(Some(timeout)).unwrap();
+        stream.set_write_timeout(Some(timeout)).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nX-Bridge: 1\r\n\
+            Content-Type: application/json\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+            self.1,
+            body.len()
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let code = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (
+            code,
+            headers.to_owned(),
+            serde_json::from_str(body).unwrap_or(Value::Null),
+        )
+    }
+
+    fn session(&self, member: &str) -> String {
+        let login = json!({"member": member, "password": "fixture join info password"});
+        let (code, headers, _) = self.request("POST", "/api/login", "", &login.to_string());
+        assert_eq!(code, 200);
+        let cookie = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("set-cookie: "))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        format!("Cookie: {cookie}\r\n")
+    }
+}
+
+impl Drop for Vessel {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn join_info_authenticates_devices_and_sessions_and_scopes_projects() {
+    let fixture = Fixture::new();
+    let info = json_output(
+        fixture
+            .init()
+            .args([
+                "--project",
+                "example-first",
+                "--local-llm-url",
+                "http://127.0.0.1:18080/reply",
+                "--local-llm-model",
+                "example/model",
+            ])
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture join info password")
+            .output()
+            .unwrap(),
+    );
+    let path = fixture.path("state/members/members.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (member, project) in [
+        ("fixture-reader", "example-first"),
+        ("fixture-editor", "example-second"),
+    ] {
+        registry["members"][member] = registry["members"]["fixture-owner"].clone();
+        registry["members"][member]["role"] = json!("member");
+        registry["members"][member]["name"] = json!(member);
+        registry["grants"][member] =
+            json!({(project): "ro", "example-private": "ro", "example-restricted": "ro"});
+    }
+    registry["projects"]["example-second"] = json!({"repo":"example-repo"});
+    registry["projects"]["example-private"] =
+        json!({"repo":"example-private", "public_engineering":false});
+    registry["projects"]["example-restricted"] = json!({"repo":"git-priv"});
+    fs::write(&path, registry.to_string()).unwrap();
+    let device = fixture
+        .bridge()
+        .args(["members", "--state"])
+        .arg(fixture.path("state"))
+        .args(["link-token", "fixture-reader", "fixture-device"])
+        .output()
+        .unwrap();
+    assert!(device.status.success());
+    let device = format!(
+        "Authorization: Bearer {}\r\n",
+        String::from_utf8(device.stdout).unwrap().trim()
+    );
+    let vessel = Vessel::start(&fixture);
+    let path = "/api/vessel/join-info";
+    assert_eq!(vessel.request("GET", path, "", "").0, 401);
+    assert_eq!(
+        vessel
+            .request("GET", path, "Authorization: Bearer other\r\n", "")
+            .0,
+        403
+    );
+    let owner = vessel.session("fixture-owner");
+    let editor = vessel.session("fixture-editor");
+    for (auth, projects) in [
+        (&device, json!(["example-first"])),
+        (&editor, json!(["example-second"])),
+        (&owner, json!(["example-first", "example-second"])),
+    ] {
+        let (code, headers, got) = vessel.request("GET", path, auth, "");
+        let mut expected = info.clone();
+        expected["projects"] = projects;
+        assert_eq!(code, 200);
+        assert!(headers.contains("cache-control: no-store"));
+        assert_eq!(got, expected);
+    }
+    assert_eq!(vessel.request("POST", path, &device, "{}").0, 405);
+    assert_eq!(
+        vessel
+            .request(
+                "GET",
+                path,
+                &format!("{editor}Authorization: Bearer other\r\n"),
+                ""
+            )
+            .0,
+        403
+    );
+    let removal = json!({"member":"fixture-reader", "project":"example-first", "level":""});
+    assert_eq!(
+        vessel
+            .request("POST", "/api/members/grant", &owner, &removal.to_string())
+            .0,
+        200
+    );
+    assert_eq!(
+        vessel.request("GET", path, &device, "").2["projects"],
+        json!([])
+    );
 }

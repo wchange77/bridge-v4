@@ -32,6 +32,10 @@ pub(crate) struct Members {
 }
 
 impl Members {
+    pub(crate) fn clean_signing_key(&self) -> Option<&str> {
+        self.clean_signer.as_ref().map(ManifestSigner::public_key)
+    }
+
     pub(crate) fn new(cfg: &Config, state: &Path, decisions: PathBuf, clean_signer: Option<ManifestSigner>) -> Self {
         let hours = cfg.get("members_session_hours").map_or(12.0, |v| py::num_or0(Some(v)));
         let days = cfg.get("members_token_days").map_or(30.0, |v| py::num_or0(Some(v)));

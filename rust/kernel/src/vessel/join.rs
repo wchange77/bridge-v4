@@ -1,7 +1,106 @@
-use serde_json::{Map, Value, json};
-use vessel_intel::{LocalLlm, Privacy, parse_http_url};
+use std::{net::SocketAddr, sync::Arc};
 
-use crate::members::registry::{level, map, repo_of, valid_project};
+use axum::{extract::Request, response::Response};
+use serde_json::{Map, Value, json};
+use vessel_intel::{Error, LocalLlm, Privacy, parse_http_url};
+
+use crate::{
+    config::Config,
+    members::{
+        Members,
+        registry::{level, map, repo_of, valid_project},
+    },
+    web::{self, Rendered},
+};
+
+pub(super) struct Metadata {
+    pub(super) vessel_url: Option<String>,
+    pub(super) local_llm_url: Option<String>,
+    pub(super) privacy: Privacy,
+}
+
+impl Metadata {
+    pub(super) fn configured(
+        cfg: &Config,
+        address: SocketAddr,
+        privacy: Privacy,
+    ) -> Result<Self, String> {
+        let vessel_url = match text(&cfg.raw, "vessel_url")? {
+            Some(url) => Some(origin(url)?),
+            None if address.ip().is_unspecified() => None,
+            None => Some(origin(&format!("http://{address}"))?),
+        };
+        let local_llm_url = local_model(
+            text(&cfg.raw, "local_llm_url")?,
+            text(&cfg.raw, "local_llm_model")?,
+        )?;
+        Ok(Self {
+            vessel_url,
+            local_llm_url,
+            privacy,
+        })
+    }
+
+    pub(super) fn for_member(&self, data: &Value, member: &str, key: Option<&str>) -> Value {
+        let projects = project_ids(data, member, &self.privacy);
+        let foreign: Vec<_> = map(&data["projects"])
+            .filter(|(id, _)| projects.binary_search(id).is_err())
+            .flat_map(|(id, _)| [id.clone(), repo_of(data, id).to_owned()])
+            .chain(
+                map(&data["members"])
+                    .filter(|(id, _)| id.as_str() != member)
+                    .map(|(id, _)| id.clone()),
+            )
+            .filter(|label| !label.is_empty())
+            .collect();
+        let allowed = |url: &'_ str| self.privacy.check(url, &foreign).is_ok();
+        document(
+            self.vessel_url.as_deref().filter(|url| allowed(url)),
+            self.local_llm_url.as_deref().filter(|url| allowed(url)),
+            key,
+            projects,
+        )
+    }
+
+    fn authorized_document(
+        &self,
+        members: &Members,
+        headers: &http::HeaderMap,
+    ) -> vessel_intel::Result<Value> {
+        let (identity, data) = members.intel_snapshot(headers)?;
+        let id = identity
+            .member()
+            .filter(|id| !super::intel_bridge::service_actor(id))
+            .ok_or(Error::Forbidden)?;
+        let document = self.for_member(&data, id, members.clean_signing_key());
+        let (current, grants) = members.intel_snapshot(headers)?;
+        if current.member() != Some(id) || (!Arc::ptr_eq(&data, &grants) && data != grants) {
+            return Err(Error::Forbidden);
+        }
+        Ok(document)
+    }
+
+    pub(super) fn response(&self, members: &Members, request: &Request) -> Response {
+        let (code, document) = match self.authorized_document(members, request.headers()) {
+            Ok(value) => (200, value),
+            Err(Error::Auth) => (
+                401,
+                json!({"ok":false, "error":"需要有效的成员会话或设备令牌"}),
+            ),
+            Err(Error::Forbidden) => (403, json!({"ok":false, "error":"入舰信息访问被拒绝"})),
+            Err(_) => (503, json!({"ok":false, "error":"入舰信息暂不可用"})),
+        };
+        web::json(
+            request.method().as_str(),
+            request.uri().path(),
+            request.headers(),
+            code,
+            &Rendered::new(document.to_string(), String::new()),
+            &[],
+            usize::MAX,
+        )
+    }
+}
 
 pub(super) fn text<'a>(raw: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, String> {
     match raw.get(key) {
@@ -70,7 +169,7 @@ pub(super) fn public_project_name(name: &str, privacy: &Privacy) -> bool {
     name.len() <= 80 && public_name(name, privacy)
 }
 
-pub(super) fn project_ids(data: &Value, member: &str, privacy: &Privacy) -> Vec<String> {
+fn project_ids(data: &Value, member: &str, privacy: &Privacy) -> Vec<String> {
     let mut projects: Vec<_> = map(&data["projects"])
         .filter(|(id, _)| {
             public_repo(data, id, privacy).is_some() && level(data, member, id).is_some()
@@ -81,7 +180,7 @@ pub(super) fn project_ids(data: &Value, member: &str, privacy: &Privacy) -> Vec<
     projects
 }
 
-pub(super) fn document(
+fn document(
     vessel_url: Option<&str>,
     local_llm_url: Option<&str>,
     signing_key: Option<&str>,
@@ -95,4 +194,46 @@ pub(super) fn document(
         "clean_signing_key": signing_key,
         "projects": projects,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_metadata_redacts_restricted_labels_and_host_paths() {
+        let metadata = Metadata {
+            vessel_url: Some("https://vessel.example".into()),
+            local_llm_url: Some("https://models.example/locked-project/reply".into()),
+            privacy: Privacy::new(vec![vessel_intel::digest("restricted-fixture")]),
+        };
+        let data = json!({
+            "members":{"fixture-member":{"role":"member","status":"active"}},
+            "projects":{
+                "shared-project":{"repo":"example"},
+                "locked-project":{"repo":"example-other"},
+                "masked-project":{"repo":"restricted-fixture"},
+                "private-project":{"repo":"example-private","private":true}
+            },
+            "grants":{"fixture-member":{"shared-project":"ro","masked-project":"ro","private-project":"ro"}}
+        });
+        let view = metadata.for_member(&data, "fixture-member", None);
+        assert_eq!(view["projects"], json!(["shared-project"]));
+        assert_eq!(view["local_llm_url"], Value::Null);
+        assert_eq!(view["vessel_url"], "https://vessel.example");
+        assert!(
+            local_model(
+                Some("https://models.example/%68ome/fixture/reply"),
+                Some("example/model")
+            )
+            .is_err()
+        );
+        assert!(
+            local_model(
+                Some("https://models.example/reply?version=2"),
+                Some("example/model")
+            )
+            .is_err()
+        );
+    }
 }

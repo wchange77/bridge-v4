@@ -122,8 +122,8 @@ impl Members {
     }
 
     fn clean_public_key(&self) -> Result<serde_json::Value, CleanError> {
-        let signer = self.clean_signer.as_ref().ok_or(CleanError::Unavailable)?;
-        Ok(json!({"ok":true,"public_key":signer.public_key()}))
+        let key = self.clean_signing_key().ok_or(CleanError::Unavailable)?;
+        Ok(json!({"ok":true,"public_key":key}))
     }
 }
 

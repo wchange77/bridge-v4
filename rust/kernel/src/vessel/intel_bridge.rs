@@ -30,7 +30,7 @@ impl Access {
     }
 }
 
-fn service_actor(member: &str) -> bool { matches!(member, "vessel-bot" | "vessel-system") }
+pub(super) fn service_actor(member: &str) -> bool { matches!(member, "vessel-bot" | "vessel-system") }
 
 impl EmbeddedAccess for Access {
     fn authenticate(&self, headers: &HeaderMap) -> Result<Identity> {

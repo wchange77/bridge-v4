@@ -341,12 +341,12 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     if !replace || options.force {
         settings.write(&state, cfg.raw, replace)?;
     }
-    let info = join::document(
-        Some(&settings.vessel_url),
-        settings.local_llm_url.as_deref(),
-        Some(signer.public_key()),
-        join::project_ids(&data, &owner, &privacy),
-    );
+    let metadata = join::Metadata {
+        vessel_url: Some(settings.vessel_url),
+        local_llm_url: settings.local_llm_url,
+        privacy,
+    };
+    let info = metadata.for_member(&data, &owner, Some(signer.public_key()));
     println!(
         "{}",
         serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?

@@ -15,7 +15,7 @@ pub(crate) mod property_rng;
 
 use std::{net::SocketAddr, path::{Path, PathBuf}, sync::Arc};
 
-use axum::{Router, extract::{ConnectInfo, Request, State}, response::Response};
+use axum::{Router, extract::{ConnectInfo, Request, State}, response::Response, routing::get};
 
 use crate::{client_ip, config::Config, fail, members::Members};
 
@@ -23,10 +23,15 @@ struct Vessel {
     members: Arc<Members>,
     fleet: alerts::Fleet,
     migration: Option<intel_bridge::Migration>,
+    join: join::Metadata,
 }
 
 async fn handle(State(app): State<Arc<Vessel>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Response {
     app.members.vessel_request(client_ip(&addr), req, &app.fleet, app.migration.as_ref()).await
+}
+
+async fn join_info(State(app): State<Arc<Vessel>>, req: Request) -> Response {
+    app.join.response(&app.members, &req)
 }
 
 pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, port: u16) {
@@ -45,11 +50,14 @@ pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, p
     } else { None };
     let intel = intel_bridge::router(cfg, &db, addr, app.clone(), fixture)
         .unwrap_or_else(|e| fail(&format!("舰艇智力中枢不可用：{e:?}")));
-    eprintln!("舰艇内核运行在 http://{addr} （Rust 后端）");
     let hashes = intel_bridge::fingerprints(cfg).unwrap_or_else(|_| fail("舰艇隐私指纹配置无效"));
+    let join = join::Metadata::configured(cfg, addr, vessel_intel::Privacy::new(hashes.clone()))
+        .unwrap_or_else(|e| fail(&e));
     let migration = intel_bridge::Migration::open(&db, hashes.clone()).unwrap_or_else(|_| fail("迁移项目投影不可用"));
     let fleet = alerts::Fleet::new(&db, state, hashes).unwrap_or_else(|_| fail("舰艇健康服务不可用"));
-    let router = Router::new().fallback(handle).with_state(Arc::new(Vessel { members: app, fleet, migration })).merge(intel);
+    let router = Router::new().route("/api/vessel/join-info", get(join_info)).fallback(handle)
+        .with_state(Arc::new(Vessel { members: app, fleet, migration, join })).merge(intel);
+    eprintln!("舰艇内核运行在 http://{addr} （Rust 后端）");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {
             tokio::select! { _ = crate::platform::wait_terminate() => {}, _ = tokio::signal::ctrl_c() => {} }
