@@ -253,6 +253,9 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
   const model = field('vessel-local-model');
   const inputs = new Map<HTMLFieldSetElement, { id: HTMLInputElement; repo: HTMLInputElement; path: HTMLInputElement }>();
 
+  button('unlink').onclick = () => dialog.close('disconnect');
+  button('vessel-cancel').onclick = () => dialog.close('cancel');
+
   function indexProjects() {
     let number = 0;
     for (const [row, fields] of inputs) {

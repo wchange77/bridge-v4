@@ -199,6 +199,7 @@ sudo install -d -o root -g "$root_group" -m 0755 "$lock_dir"
 if sudo test ! -e "$lock_dir/personal.lock" && sudo test ! -L "$lock_dir/personal.lock"; then
   sudo install -o "$slot_user" -g "$(id -gn "$slot_user")" -m 0600 /dev/null "$lock_dir/personal.lock"
 fi
+node desktop/scripts/verify-personal-lock.mjs --path "$lock_dir/personal.lock" --principal "$(id -u "$slot_user")"
 ```
 
 ### Windows / Windows
@@ -210,13 +211,19 @@ Run in elevated PowerShell on first setup. Give the operator read/traverse on th
 ```powershell
 $account = Read-Host 'Standard user (COMPUTER\name or DOMAIN\name)'
 $sid = ([System.Security.Principal.NTAccount]::new($account)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+$admins = '*S-1-5-32-544'
 $dir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'BridgeDesktop'
 if (Test-Path -LiteralPath $dir) { throw 'BridgeDesktop already exists. Verify its ACL and recovery state first.' }
 New-Item -ItemType Directory -Path $dir | Out-Null
-icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${sid}:RX"
+icacls $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' "${admins}:(OI)(CI)F" "*${sid}:RX"
 if ($LASTEXITCODE) { throw 'Could not set the BridgeDesktop directory ACL.' }
+icacls $dir /setowner $admins
+if ($LASTEXITCODE) { throw 'Could not set the BridgeDesktop directory owner.' }
 $lock = Join-Path $dir 'personal.lock'
 [IO.File]::Open($lock, [IO.FileMode]::CreateNew).Dispose()
-icacls $lock /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' "*${sid}:(GR,GW)"
+icacls $lock /inheritance:r /grant:r '*S-1-5-18:F' "${admins}:F" "*${sid}:(GR,GW)"
 if ($LASTEXITCODE) { throw 'Could not set the personal.lock ACL.' }
+icacls $lock /setowner $admins
+if ($LASTEXITCODE) { throw 'Could not set the personal.lock owner.' }
+node desktop/scripts/verify-personal-lock.mjs --path $lock --principal $sid
 ```

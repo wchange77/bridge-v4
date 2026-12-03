@@ -17,18 +17,23 @@
   - Personal subscriptions never leave the user's machine — zero credential extraction, zero raw API proxying, zero account sharing.
   - Machine-wide OS exclusive lock (`personal.lock`) enforces at most 1 active personal Claude slot per host, paired with a fixed-egress IP/ASN circuit breaker (`egress.rs` + `cell-runner`).
   - Free-runner track supports local Git worktrees (Orca) and compliant `agy acp` light-shell / whole-agent delegation.
+  - 个人凭证留在本机。个人 Claude 槽位受机级锁和固定出口约束，本机工作流支持 Git 工作树及 `agy acp`。
 - **Cross-platform workbench / 三端原生工作台（Windows · macOS · Linux）**
   - Native `portable-pty` + `xterm.js` streaming (32 KiB micro-batches, UTF-8/ANSI/OSC 7501 byte-exact), Windows Job Object & Unix process-tree reaping with zero orphan processes.
   - Virtualized `git diff` viewer tested with 50,000 lines and at most 60 mounted rows, `Ctrl+K` / `Cmd+K` command palette, and keyboard navigation.
   - Diff risk reports use offline rules by default. A local SystemOne endpoint can add model analysis. / Diff 默认离线分析风险，可用本机 SystemOne 兼容端点补充结果。
+  - 桌面端提供流式终端、虚拟化 Git 差异和键盘命令面板。
 - **LAN Team Vessel & Read-Only `vessel://` MCP / 局域网强隔离舰艇与智力中枢**
   - `bridge --profile vessel` + `vessel-intel` with Linux B-tier isolation (`ProtectHome=tmpfs`, `bridge-co.nft` outbound block, Rust SSH `git-gate` branch ACLs).
   - Project Pods (`#pod`): multi-topic group chat, `@bot` architecture review, and **`vessel-help` gold cards** with deterministic 4-check Proof-of-Work (`commit` ancestor + test exit 0 + diff scope + dual independent reviews) before fast-forward merge.
   - **Batonbox-style 3-action review** (`strike` / `comment` / `insert` + one-click strip), **SQLite `recall(id)`** overflow spill preserving prompt prefix cache stability, hybrid FTS5 + heading-tree (`PageIndex`) KB search, and **multi-step Guard + `work_id` Calls audit timeline**.
+  - Linux 专户使用 nftables 和 SSH Git 门卫。项目舱提供群聊、金卡、知识搜索和审计记录。快进合并前核对提交祖先链、测试、改动范围与两份独立审查。
 - **Explicit Host-Confirmed Local File Cleanup / 机主显式确认的本机安全清理**
   - Default-off per device; manifests signed by Vessel Ed25519 key and verified via pure-Rust BLAKE2b-512; NTFS handle-pinned / Unix `O_NOFOLLOW` atomic same-volume move into 30-day undo quarantine (rejects symlinks, hardlinks, junctions, and credential paths).
+  - 清理默认关闭。桌面核对清单签名，经机主确认后把符合条件的文件移入同盘待删除区，保留 30 天恢复期。
 - **Zero GPL/AGPL in Main Binaries / 零 GPL 许可门禁**
   - Enforced across all 5 Cargo targets and npm packages by `desktop/scripts/release-preflight.mjs`.
+  - 发布预检审计五个 Cargo 目标和 npm 锁定清单。
 
 Configure your own DNS name, HTTPS origin, project mappings and Git root. Keep tokens in the device or member workflow and use only public project identifiers in shared join JSON.
 
@@ -122,8 +127,8 @@ bridge-v4/
 
 ---
 
-## Security & License
+## Security & license / 安全与许可
 
-- Security boundaries & vulnerability reporting: [SECURITY.md](SECURITY.md)
-- Third-party attributions & zero-GPL policy: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- License: [MIT](LICENSE)
+- Security boundaries and vulnerability reporting / 安全边界与漏洞报告 [SECURITY.md](SECURITY.md)
+- Third-party notices and zero-GPL policy / 第三方声明与许可证门禁 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- License / 许可 [MIT](LICENSE)

@@ -29,17 +29,17 @@ Desktop Bridge runs personal tools on the user's device. The self-hosted Vessel 
 +---------------------------------------------------------------+
 ```
 
-## Key Components
+## Key components / 核心组件
 
-| Path | Role |
+| Path / 路径 | Role / 分工 |
 | :--- | :--- |
-| `rust/kernel/` | Core HTTP server (`bridge`), B-tier `--profile vessel`, SSH `git-gate`, PoW merge verification, Ed25519 cleanup authority (`clean_auth`), fleet telemetry |
-| `rust/vessel-intel/` | Read-only `vessel://` MCP server, SQLite FTS5 + heading-tree (`PageIndex`) KB, `recall(id)` overflow spill + GC, Batonbox 3-action review, multi-step `guard.rs` Calls audit, group chat & `@bot` |
-| `desktop/src-tauri/` | Cross-platform Tauri 2 Rust backend: ConPTY/Unix PTY micro-batcher, Windows Job Object / Unix process-tree cleanup, machine `personal.lock`, fixed-egress breaker, `cell-runner`, NTFS/Unix handle-pinned cleanup |
-| `desktop/src/` | Zero-framework TypeScript Pecan Studio UI (50k-line virtual diff, `xterm.js`, Batonbox/Recall/Calls panels, `Ctrl+K` palette, WCAG AA contrast, zero `innerHTML`) |
-| `static/views/pod*.js` | Vessel Web Project Pod (`#pod`) UI with pure-DOM safe Markdown rendering and gold-card workflows |
-| `tools/company/` | Linux B-tier systemd, `sshd_config.bridge-co`, `bridge-co.nft`, `perm-check.sh`, and `bwrap` deployment dry-run |
-| `tools/trend_radar_worker/` | Separate-process external public bulletin feeder (`brf_` token, fail-closed privacy filter) |
+| `rust/kernel/` | Vessel HTTP server, SSH `git-gate`, PoW and Ed25519 cleanup authority. / 舰艇服务、SSH 门卫、合并证明及清理签名。 |
+| `rust/vessel-intel/` | Read-only `vessel://` MCP, FTS5 and PageIndex search, `recall(id)`, group chat, Batonbox and Calls audit. / 只读智力中枢、知识搜索、按需召回、群聊、交接审批及审计。 |
+| `desktop/src-tauri/` | Native Tauri runtime, PTY, `personal.lock`, fixed-egress checks, `cell-runner` and handle-pinned cleanup. / 原生终端与进程管理、机级锁、固定出口校验及本机清理。 |
+| `desktop/src/` | TypeScript UI with DOM-only rendering, virtual diff, `xterm.js` and command palette. / 桌面工作台、虚拟化差异、终端和命令面板。 |
+| `static/views/pod*.js` | Web Project Pod with DOM-only rendering and gold-card workflows. / 网页项目舱、金卡及入舰配置。 |
+| `tools/company/` | B-tier systemd, SSH and nftables templates, checks and dry-run. / B 档系统服务、SSH 和防火墙模板及验收脚本。 |
+| `tools/trend_radar_worker/` | Separate public bulletin feeder using a scoped `brf_` token. / 使用专用 `brf_` 令牌的独立公开简报投递器。 |
 
 ## Deployment boundaries / 部署边界
 

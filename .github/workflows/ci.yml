@@ -30,7 +30,7 @@ jobs:
       - name: Run frontend unit tests & build
         working-directory: desktop
         run: |
-          npm test
+          node --experimental-test-coverage --test --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-include='src/*.ts' src/*.test.ts
           npm run build
       - name: Run zero-GPL SBOM preflight & script tests
         working-directory: desktop

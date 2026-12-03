@@ -28,6 +28,7 @@ import {
 } from './workbench.ts';
 import { readCurrentEgress, setupNetPanel } from './net-panel.ts';
 import { setupAgyPanel, setupCallsPanel, setupDiffAndToolSummary, setupHandoverPanel } from './inc-panels.ts';
+import { canUseNativeDiffModel } from './panel-logic.ts';
 import { setupVessel } from './vessel-panel.ts';
 import './style.css';
 
@@ -93,6 +94,7 @@ let snapshot: Snapshot | undefined;
 let rows = '';
 let pendingLocal = 0;
 let pendingVessel = 0;
+let localModelUrl: string | null = null;
 let vesselState: { connected: boolean; projects: string[] } = { connected: false, projects: [] };
 let syncToolSummary: () => Promise<void> = async () => {};
 let syncToolSummaryExpanded: (isExpanded: boolean) => void = () => {};
@@ -901,7 +903,7 @@ el<HTMLFormElement>('compose').onsubmit = async (event) => {
   const ticket = ++generation;
   pendingIntent = ticket;
   brain('正在准备建议 · 可直接点快捷动作', true);
-  const action = native
+  const action = native && canUseNativeDiffModel(localModelUrl)
     ? await resolveIntent(prompt.value, (text) => invoke('classify_intent', { text, ticket }))
     : 'manual';
   if (ticket !== pendingIntent) return;
@@ -1158,7 +1160,11 @@ if (native) {
   }, 15000);
   vesselCatalog = setupVessel({
     present, confirm, report, project: () => project, active: () => active,
-    onModelChange: diffAndSummary.setModelUrl,
+    onModelChange: (url) => {
+      if (url !== localModelUrl) cancelSuggestion();
+      localModelUrl = url;
+      diffAndSummary.setModelUrl(url);
+    },
     onInbox: (count) => { pendingVessel = count; render(); },
     onVesselState: (next) => {
       if (vesselState.connected !== next.connected || vesselState.projects.join() !== next.projects.join()) {

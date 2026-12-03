@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { installDesktopFixture } from '../scripts/e2e-fixture.mjs';
 import { viewports, auditDesktop } from './ui-audit.mjs';
 import { keyboardDesktop, panelDesktop } from './ui-keyboard.mjs';
+import { auditDesktopOnboarding, auditPodOnboarding, installOnboardingFixture } from './ui-onboarding.mjs';
 import { assertBoundary, auditA11y, watchUiBoundaries } from './ui-guards.mjs';
 import { enduranceTargets } from './ui-endurance.mjs';
 
@@ -22,7 +23,9 @@ const assets = new Map([
   ...(await readdir(new URL('assets/', dist))).map((name) => ['/assets/' + name,new URL('assets/' + name, dist)]),
 ]);
 const mime = { html:'text/html', css:'text/css', js:'text/javascript', png:'image/png', svg:'image/svg+xml' };
-const projects = ['alpha','beta'].map((name) => ({ project_id:name, name, access:'handback' }));
+const projects = ['alpha','beta'].map((name) => ({ project_id:name, name, access:name === 'alpha' ? 'owner' : 'handback' }));
+const joinKey = '9a'.repeat(32);
+const joinCanaries = { token:'bvl_' + 'x'.repeat(43), path:'/home/fixture/vessel-path-canary' };
 const topics = Array.from({ length:20 }, (_, i) => ({ id:i+1, title:'话题 ' + (i+1) })).reverse();
 const chats = topics.map(({ id }) => Array.from({ length:100 }, (_, i) =>
   ({ id:i+1, text:'话题消息 ' + id + ' #' + (i+1), kind:'message', author:'fixture', created_at:2000+i }))).reverse();
@@ -42,6 +45,10 @@ const server = createServer(async (req, res) => {
     'import { mount } from "/views/pod_shell.js"; mount(document.querySelector("#pod"), {memberId:"fixture"});');
   if (pathname === '/api/vessel/pod') return json(res, searchParams.has('project')
     ? { project:projects.find(({ project_id }) => project_id === searchParams.get('project')) } : { projects });
+  if (pathname === '/api/vessel/clean/public-key') return json(res, { public_key:joinKey, ...joinCanaries });
+  if (pathname === '/api/status') return json(res, { data:{ projects_live:{ git:{ repos: projects.map(({ project_id }) => ({
+    name:project_id, gitmeta:{ repo:`mirror-${project_id}` }, ...joinCanaries,
+  })) } } } });
   const part = /^\/v1\/projects\/(?:alpha|beta)\/(threads|help|link)(?:\/(\d+)\/(messages|artifacts))?$/.exec(pathname);
   if (!part) return res.writeHead(204).end();
   if (part[1] === 'link') {
@@ -56,7 +63,8 @@ const server = createServer(async (req, res) => {
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch({ args:['--no-proxy-server'], executablePath:process.env.BRIDGE_CHROMIUM });
+const browserOptions = { args:['--no-proxy-server'], executablePath:process.env.BRIDGE_CHROMIUM };
+const browser = await chromium.launch(browserOptions);
 const errors = [], foreign = [];
 
 function largeDiff() {
@@ -93,7 +101,10 @@ async function usePage(context, path, native = false) {
     return route.abort();
   });
   await page.addInitScript(watchUiBoundaries);
-  if (native) await page.addInitScript({ content:'(' + installDesktopFixture.toString() + ')();(' + largeDiff.toString() + ')();' });
+  if (native) {
+    const fixture = native === 'onboarding' ? installOnboardingFixture : largeDiff;
+    await page.addInitScript({ content:'(' + installDesktopFixture.toString() + ')();(' + fixture.toString() + ')();' });
+  }
   await page.goto(base + path);
   return page;
 }
@@ -144,6 +155,8 @@ async function testDiff(page) {
 
 const loops = 500;
 const warmup = 800;
+// Baseline samples on Chromium also drift by a few KiB between batches after collection.
+const heapGrowthStepKiB = 4;
 async function installEnduranceDrivers(desktop, pod) {
   await desktop.evaluate(() => { window.runPecanBatch = async (n) => {
     for (let i = 0; i < n; i += 1) {
@@ -185,12 +198,16 @@ async function installEnduranceDrivers(desktop, pod) {
   }; });
 }
 
-const batchRun = (page, count) => page.evaluate((n) => window.runPecanBatch(n), count);
+const batchRun = async (page, count) => {
+  // Chromium defers dialog close events for a background target on Windows.
+  await page.send('Page.bringToFront');
+  return page.evaluate((n) => window.runPecanBatch(n), count);
+};
 
-async function endurance() {
+async function endurance(memoryBrowser) {
   const init = (fn) => '(' + fn.toString() + ')();';
   const guard = init(watchUiBoundaries);
-  const run = await enduranceTargets(browser,errors,[
+  const run = await enduranceTargets(memoryBrowser,errors,[
     { url:base + '/',source:guard + init(installDesktopFixture) + init(largeDiff) },
     { url:base + '/pod#pod?project=alpha',source:guard },
   ]);
@@ -219,6 +236,7 @@ async function endurance() {
       for (let i=0; !baseline && activePolls && i<100; i+=1) await new Promise((done) => setTimeout(done,10));
       if (!baseline) assert.equal(activePolls,0,'hidden chat retained its long poll');
       for (const [n,target] of run.targets.entries()) {
+        await target.send('Page.bringToFront');
         await target.send('HeapProfiler.collectGarbage');
         const [heap,dom] = await Promise.all([target.send('Runtime.getHeapUsage'),target.send('Memory.getDOMCounters')]);
         samples[n].push({ heapKiB:Math.round(heap.usedSize/1024), ...dom });
@@ -228,11 +246,11 @@ async function endurance() {
       const last = series.at(-1), first = series[0];
       assert(last.documents <= first.documents && last.nodes <= first.nodes + 12 &&
         last.jsEventListeners <= first.jsEventListeners + 2, JSON.stringify(series));
-      assert(last.heapKiB - first.heapKiB < 256 && !series.slice(1).every((r,i) => r.heapKiB > series[i].heapKiB), JSON.stringify(samples));
+      assert(last.heapKiB - first.heapKiB < 256 && !series.slice(1).every((r,i) => r.heapKiB - series[i].heapKiB >= heapGrowthStepKiB), JSON.stringify(samples));
     }
     await assertBoundary(desktop);
     await assertBoundary(pod);
-    return { loops, warmup, sampling:'without inspector network capture, after draining hidden-chat requests', desktop:samples[0], pod:samples[1] };
+    return { loops, warmup, heapGrowthStepKiB, sampling:'JIT disabled, no inspector network capture, after draining hidden-chat requests', desktop:samples[0], pod:samples[1] };
   } finally { await run.close(); }
 }
 
@@ -252,6 +270,8 @@ try {
   }
   const keyboard = [];
   let panels;
+  const podOnboarding = [];
+  let desktopOnboarding;
   if (!baseline && (!only || only === '--keyboard-only')) for (const viewport of viewports) {
     const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
     try {
@@ -268,10 +288,25 @@ try {
       await assertBoundary(page);
     } finally { await context.close(); }
   }
+  if (!baseline && (!only || only === '--onboarding-only')) for (const [index, viewport] of viewports.entries()) {
+    const context = await browser.newContext({ viewport, permissions:['clipboard-read','clipboard-write'], reducedMotion:'reduce', serviceWorkers:'block' });
+    try {
+      const project = projects[index % projects.length];
+      const pod = await usePage(context, '/pod#pod?project=' + project.project_id);
+      const { json, ...audit } = await auditPodOnboarding(pod, { origin:base, project:project.project_id, key:joinKey, canaries:Object.values(joinCanaries) });
+      podOnboarding.push({ ...viewport, role:project.access, ...audit });
+      await assertBoundary(pod);
+      if (index === viewports.length - 1) {
+        const desktop = await usePage(context, '/', 'onboarding');
+        desktopOnboarding = await auditDesktopOnboarding(desktop, json);
+        await assertBoundary(desktop);
+      }
+    } finally { await context.close(); }
+  }
   if (only && only !== '--perf-only') {
     assert.deepEqual(errors,[]);
     assert.deepEqual(foreign,[]);
-    console.log(JSON.stringify({ matrix,keyboard,panels,errors,foreign }));
+    console.log(JSON.stringify({ matrix,keyboard,panels,podOnboarding,desktopOnboarding,errors,foreign }));
   } else {
     const context = await browser.newContext({ viewport:{ width:1440,height:900 }, reducedMotion:'reduce', serviceWorkers:'block' });
     const desktop = await usePage(context,'/',true);
@@ -292,11 +327,15 @@ try {
     await assertBoundary(desktop);
     await assertBoundary(pod);
     await context.close();
-    const memory = await endurance();
+    // Keep compiled-code growth out of retained heap samples. The frame benchmark uses normal JIT.
+    const memoryBrowser = await chromium.launch({ ...browserOptions, args:[...browserOptions.args, '--js-flags=--jitless'] });
+    let memory;
+    try { memory = await endurance(memoryBrowser); }
+    finally { await memoryBrowser.close(); }
     assert.deepEqual(errors,[]);
     assert.deepEqual(foreign,[]);
     console.log(JSON.stringify({ chromium:browser.version(), baseline, lines:50000, files:200, messages:2000,
-      chatRows, perf, memory, matrix, keyboard, panels, errors, foreign, unsafeDom:0, csp:0 }));
+      chatRows, perf, memory, matrix, keyboard, panels, podOnboarding, desktopOnboarding, errors, foreign, unsafeDom:0, csp:0 }));
   }
 } finally {
   await browser.close();
