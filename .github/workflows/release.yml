@@ -132,7 +132,7 @@ jobs:
           node-version: '24'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
-          toolchain: nightly
+          toolchain: '1.97.0'
           targets: ${{ matrix.target }}
       - name: Build and package the locked Vessel server
         shell: bash
@@ -200,7 +200,7 @@ jobs:
             platform=${target%%:*}
             archive="bridge-vessel-${RELEASE_TAG}-${platform}.${target#*:}"
             dir="$base/bridge-vessel-$platform"
-            (cd "$dir" && [[ "$(sha256sum -- "$archive")" == "$(cat SHA256SUMS)" ]])
+            (cd "$dir" && awk -v a="$archive" 'NR==1 && $0 ~ "^[0-9a-f]{64}  " { sub(/^[0-9a-f]{64}  /, ""); ok = ($0 == a) } END { exit !(NR == 1 && ok) }' SHA256SUMS && sha256sum --check --strict --status SHA256SUMS)
             [[ ! -e "$out/$archive" ]]
             cp -- "$dir/$archive" "$out/$archive"
           done

@@ -9,6 +9,9 @@ services:
       BRIDGE_LAN_IP: "${BRIDGE_LAN_IP:?Set BRIDGE_LAN_IP to the host LAN address}"
       BRIDGE_PORT: "${BRIDGE_PORT:-8791}"
       BRIDGE_VESSEL_OWNER:
+      # Used only on first start to bootstrap the owner account. After copying the join JSON,
+      # unset BRIDGE_VESSEL_OWNER_PASSWORD and recreate (`docker compose up -d --force-recreate`)
+      # so container metadata (`docker inspect`) no longer retains it.
       BRIDGE_VESSEL_OWNER_PASSWORD:
       BRIDGE_VESSEL_URL:
       VESSEL_LOCAL_LLM_URL:

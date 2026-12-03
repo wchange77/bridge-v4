@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::body::Body;
 use axum::response::Response;
@@ -7,7 +7,7 @@ use bytes::Bytes;
 use fancy_regex::Regex;
 
 use crate::{plugins::Req, web};
-use super::view::{MatcherCache, Names};
+use super::view::Names;
 
 static ALLOWED: LazyLock<Regex> = LazyLock::new(|| Regex::new(
     r"\A(?:index\.html|login\.html|vessel\.html|app\.js|[a-z]+\.css|icon\.(?:svg|ico)|core/[a-z]+\.js|views/(?:projects|members|pod|pod_shell|pod_chat)\.js|vendor/[A-Za-z0-9._-]+\.js)\z"
@@ -19,7 +19,27 @@ static HOST_LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(
     r#"\[data-h\s*=\s*["']([A-Za-z0-9][A-Za-z0-9_.-]{0,62})["']\s*\]"#
 ).unwrap());
 static HOST_COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"--h-[A-Za-z0-9_-]+").unwrap());
-static HOST_MATCHER: LazyLock<MatcherCache> = LazyLock::new(MatcherCache::default);
+static HOST_MATCHER: LazyLock<Mutex<Option<(Names, Option<Arc<Regex>>)>>> = LazyLock::new(|| Mutex::new(None));
+
+fn host_regex(names: &Names) -> Result<Option<Arc<Regex>>, fancy_regex::Error> {
+    let mut cache = HOST_MATCHER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, rx)) = cache.as_ref().filter(|(old, _)| old == names) {
+        return Ok(rx.clone());
+    }
+    let regex = if names.is_empty() {
+        None
+    } else {
+        let mut terms: Vec<_> = names.iter().collect();
+        terms.sort_by_key(|s| (std::cmp::Reverse(s.chars().count()), s.as_str()));
+        let alternatives = terms.into_iter().map(|s| fancy_regex::escape(s).into_owned()).collect::<Vec<_>>().join("|");
+        // Keep `data.upstream.foo` / `data.upstream?.foo` wire property lookups intact while scrubbing host labels everywhere else.
+        Some(Arc::new(Regex::new(&format!(
+            r"(?<![A-Za-z0-9_])(?<!upstream\.)(?<!upstream\?\.)(?i:{alternatives})(?![A-Za-z0-9_])"
+        ))?))
+    };
+    *cache = Some((names.clone(), regex.clone()));
+    Ok(regex)
+}
 
 fn scrub(input: &str, stylesheet: &str) -> Option<String> {
     // Stylesheet selectors declare the host labels present in the bundled personal dashboard.
@@ -27,7 +47,7 @@ fn scrub(input: &str, stylesheet: &str) -> Option<String> {
         .map(|m| m.map(|c| c[1].to_ascii_lowercase())).collect::<Result<_, _>>().ok()?;
     let text = PRIVATE_IP.try_replacen(input, 0, "■■").ok()?;
     let text = HOST_COLOR.try_replacen(&text, 0, "--member-host-color").ok()?;
-    let text = match HOST_MATCHER.get(&names).ok()? {
+    let text = match host_regex(&names).ok()? {
         Some(rx) => rx.try_replacen(&text, 0, "host").ok()?.into_owned(),
         None => text.into_owned(),
     };
@@ -41,10 +61,24 @@ async fn read(root: &Path, file: &str) -> Option<Vec<u8>> {
     tokio::fs::read(path).await.ok()
 }
 
+async fn read_optional(root: &Path, file: &str) -> Option<Option<Vec<u8>>> {
+    let root = tokio::fs::canonicalize(root).await.ok()?;
+    let candidate = root.join(file);
+    match tokio::fs::symlink_metadata(&candidate).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(None),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    read(&root, file).await.map(Some)
+}
+
 async fn read_scrubbed(root: &Path, file: &str) -> Option<String> {
     let text = String::from_utf8(read(root, file).await?).ok()?;
     if file == "app.css" { return scrub(&text, &text); }
-    let stylesheet = String::from_utf8(read(root, "app.css").await?).ok()?;
+    let stylesheet = match read_optional(root, "app.css").await? {
+        Some(raw) => String::from_utf8(raw).ok()?,
+        None => String::new(),
+    };
     scrub(&text, &stylesheet)
 }
 
@@ -90,8 +124,23 @@ pub(super) async fn serve(r: &Req, root: &Path) -> Response<Body> {
 fn static_host_labels_and_private_addresses_are_scrubbed() {
     let lan = std::net::Ipv4Addr::new(192, 168, 1, 7);
     let css = r#"[data-h="box-a"] { --hc: var(--h-box-a); } [data-h='box-b'] { --hc: var(--h-secondary); }"#;
-    let asset = format!("const labels = ['BOX-A', 'box-b', 'box-b2', '{lan}:3000', '192.0.2.3'];");
-    assert_eq!(scrub(&asset, css).unwrap(), "const labels = ['host', 'host', 'box-b2', '■■', '192.0.2.3'];");
+    let asset = format!("const labels = ['BOX-A', 'box-b', 'box-b2', '{lan}:3000', '192.0.2.3']; const up = data.upstream?.box_a ?? data.upstream?.box-a ?? data.upstream.box-b;");
+    assert_eq!(
+        scrub(&asset, css).unwrap(),
+        "const labels = ['host', 'host', 'box-b2', '■■', '192.0.2.3']; const up = data.upstream?.box_a ?? data.upstream?.box-a ?? data.upstream.box-b;"
+    );
     let css = scrub(css, css).unwrap();
     assert!(css.contains(r#"[data-h="host"]"#) && !css.contains("--h-"));
+}
+
+#[tokio::test]
+async fn missing_app_css_degrades_safely_without_404() {
+    let dir = std::env::temp_dir().join(format!("bridge-static-no-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let lan = std::net::Ipv4Addr::new(10, 20, 30, 40);
+    std::fs::write(dir.join("vessel.html"), format!("<!-- {lan} --h-foo --><h1>Pod</h1>")).unwrap();
+    let served = read_scrubbed(&dir, "vessel.html").await.expect("missing app.css must not fail closed to 404");
+    assert_eq!(served, "<!-- ■■ --member-host-color --><h1>Pod</h1>");
+    let _ = std::fs::remove_dir_all(&dir);
 }

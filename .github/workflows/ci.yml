@@ -77,7 +77,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
-          toolchain: nightly
+          toolchain: '1.97.0'
       - name: Run Vessel & Kernel workspace tests
         run: cargo test --locked --manifest-path rust/Cargo.toml --workspace
       - name: Verify release build compiles cleanly

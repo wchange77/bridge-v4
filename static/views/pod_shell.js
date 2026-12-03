@@ -30,24 +30,24 @@ const podIncStyles = `
 .vessel-pod .pod-form-stack { display:grid; gap:.6rem; padding:.85rem; border:1px solid var(--vs-line); border-radius:.6rem; background:var(--vs-ground); min-width:0; }
 .vessel-pod .pod-form-stack label { display:grid; gap:.3rem; min-width:0; color:var(--vs-muted); font-size:.84rem; }
 .vessel-pod .pod-form-stack textarea { width:100%; min-height:4.5rem; padding:.5rem .7rem; border:1px solid var(--vs-line-strong); border-radius:.5rem; background:var(--vs-well); color:var(--vs-text); font:inherit; resize:vertical; }
-.vessel-pod .pod-lines { list-style:none; padding:.4rem 0; margin:0; max-height:15rem; overflow:auto; border:1px solid var(--vs-line); border-radius:.55rem; background:var(--vs-well); font:.8rem/1.6 var(--vs-mono); }
+.vessel-pod .pod-lines { list-style:none; padding:.4rem 0; margin:0; max-height:15rem; overflow:auto; border:1px solid var(--vs-line); border-radius:.55rem; background:var(--vs-well); font-family:var(--vs-mono); font-size:.8rem; line-height:1.6; }
 .vessel-pod .pod-line { display:grid; grid-template-columns:2.5rem minmax(0, 1fr); gap:.5rem; padding:.15rem .6rem .15rem .35rem; background:var(--vs-well); }
-.vessel-pod .pod-line[data-mark='strike'] { background:#26181a; }
+.vessel-pod .pod-line[data-mark='strike'] { background:var(--vs-coral-bg); }
 .vessel-pod .pod-line[data-mark='strike'] .pod-linetext { color:var(--vs-coral); text-decoration:line-through; }
-.vessel-pod .pod-line[data-mark='comment'] { background:#1b172c; }
-.vessel-pod .pod-lineno { min-height:0; padding:0 .25rem; border:0; background:transparent; box-shadow:none; color:var(--vs-muted); text-align:right; font:600 .78rem/1.6 var(--vs-mono); }
+.vessel-pod .pod-line[data-mark='comment'] { background:var(--vs-comment-bg); }
+.vessel-pod .pod-lineno { min-height:0; padding:0 .25rem; border:0; background:transparent; box-shadow:none; color:var(--vs-muted); text-align:right; font-family:var(--vs-mono); font-weight:600; font-size:.78rem; line-height:1.6; }
 .vessel-pod .pod-lineno:hover:not(:disabled) { background:transparent; color:var(--vs-violet); }
 .vessel-pod .pod-linetext { color:var(--vs-text); white-space:pre-wrap; overflow-wrap:anywhere; }
 .vessel-pod .pod-ann-item, .vessel-pod .pod-call-item { display:grid; gap:.4rem; width:100%; padding:.7rem .85rem; border:1px solid var(--vs-line); border-radius:.55rem; background:var(--vs-ground); min-width:0; }
 .vessel-pod .pod-badges { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .5rem; }
-.vessel-pod .pod-badge { display:inline-flex; align-items:center; padding:.12rem .55rem; border:1px solid var(--vs-line-strong); border-radius:999px; background:var(--vs-raised); color:var(--vs-light); font:600 .74rem/1.35 var(--vs-mono); white-space:nowrap; }
-.vessel-pod .pod-badge[data-tone='ok'] { background:#151c17; border-color:#a7c2ac4d; color:var(--vs-green); }
-.vessel-pod .pod-badge[data-tone='warn'] { background:#261f19; border-color:#d9cebe4d; color:var(--vs-gold); }
-.vessel-pod .pod-badge[data-tone='danger'] { background:#26181a; border-color:#f28a8552; color:var(--vs-coral); }
-.vessel-pod .pod-badge[data-tone='info'] { background:#211739; border-color:#8b5cf66d; color:var(--vs-violet); }
-.vessel-pod .pod-pre { margin:0; padding:.65rem .8rem; max-height:15rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--vs-line); border-radius:.55rem; background:var(--vs-well); color:var(--vs-light); font:.8rem/1.6 var(--vs-mono); }
+.vessel-pod .pod-badge { display:inline-flex; align-items:center; padding:.12rem .55rem; border:1px solid var(--vs-line-strong); border-radius:999px; background:var(--vs-raised); color:var(--vs-light); font-family:var(--vs-font-sans); font-weight:550; font-size:.75rem; line-height:1.35; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.vessel-pod .pod-badge[data-tone='ok'] { background:var(--vs-green-bg); border-color:var(--vs-green-edge); color:var(--vs-green); }
+.vessel-pod .pod-badge[data-tone='warn'] { background:var(--vs-gold-bg); border-color:var(--vs-gold-edge); color:var(--vs-gold); }
+.vessel-pod .pod-badge[data-tone='danger'] { background:var(--vs-coral-bg); border-color:var(--vs-coral-edge); color:var(--vs-coral); }
+.vessel-pod .pod-badge[data-tone='info'] { background:var(--vs-violet-deep); border-color:var(--vs-violet-edge); color:var(--vs-violet); }
+.vessel-pod .pod-pre { margin:0; padding:.65rem .8rem; max-height:15rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--vs-line); border-radius:.55rem; background:var(--vs-well); color:var(--vs-light); font-family:var(--vs-mono); font-size:.8rem; line-height:1.6; }
 .vessel-pod .pod-recall-box { display:grid; gap:.45rem; margin-top:.5rem; padding-top:.5rem; border-top:1px solid var(--vs-line); min-width:0; }
-.vessel-pod .pod-guard-warn { padding:.6rem .75rem; border:1px solid #d9cebe66; border-radius:.5rem; background:#261f19; color:var(--vs-gold); font-size:.84rem; }
+.vessel-pod .pod-guard-warn { padding:.6rem .75rem; border:1px solid var(--vs-gold-edge-strong); border-radius:.5rem; background:var(--vs-gold-bg); color:var(--vs-gold); font-size:.84rem; }
 `;
 
 export function projectFromHash(hash) {
@@ -633,6 +633,87 @@ export function load(project, { request = requestJSON, signal } = {}) {
   return request(project ? query(api, { project }) : api, { signal });
 }
 
+const ORIGIN_CREDENTIAL = /(?<![a-z0-9])(?:(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|glpat-|sk[-_])[a-z0-9_-]{12,}|(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])|aiza[a-z0-9_-]{25,}|eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,})|-----begin .*private key-----/i;
+const ORIGIN_PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bearer(?:\s|$)|secret_key|access_token|refresh_token|client_secret|passwd|-----begin|(?<![a-z0-9])(?:bvl_|bm_|brf_|sk[-_]|gh[pousr]_|github_pat_|glpat-)|(?<![a-z0-9])(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])|(?<![a-z0-9])aiza[a-z0-9_-]{25,}|(?<![a-z0-9])eyj[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}/i;
+
+function parseIpv4Host(host) {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (!m) return null;
+  const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  return octets.every((n) => n >= 0 && n <= 255) ? octets : null;
+}
+
+function parseIpv6Host(host) {
+  if (!host.startsWith('[') || !host.endsWith(']')) return null;
+  const halves = host.slice(1, -1).toLowerCase().split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part) => {
+    if (!part) return [];
+    const groups = part.split(':');
+    if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+    return groups.map((g) => parseInt(g, 16));
+  };
+  const left = parsePart(halves[0]);
+  const right = halves.length === 2 ? parsePart(halves[1]) : [];
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isForbiddenOriginIp(host) {
+  const badV4 = ([a, b, c, d]) => a === 0 || (a === 169 && b === 254) || (a >= 224 && a <= 239) || (a === 255 && b === 255 && c === 255 && d === 255);
+  const v4 = parseIpv4Host(host);
+  if (v4) return badV4(v4);
+  const v6 = parseIpv6Host(host);
+  if (!v6) return false;
+  if (v6.every((n) => n === 0)) return true;
+  if ((v6[0] & 0xffc0) === 0xfe80 || (v6[0] & 0xfe00) === 0xfc00 || (v6[0] & 0xff00) === 0xff00) return true;
+  if (v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0xffff) {
+    return badV4([v6[6] >> 8, v6[6] & 0xff, v6[7] >> 8, v6[7] & 0xff]);
+  }
+  return false;
+}
+
+function isVesselHttpHost(host) {
+  if (host === '127.0.0.1' || host === '[::1]') return true;
+  const v4 = parseIpv4Host(host);
+  if (!v4) return false;
+  const [a, b] = v4;
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127);
+}
+
+export function usableOrigin(raw) {
+  if (typeof raw !== 'string') return false;
+  const text = raw.trim();
+  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\x00-\x1f\x7f\\@?#%]/.test(text) || ORIGIN_CREDENTIAL.test(text) || ORIGIN_PRIVATE_REF.test(text)) {
+    return false;
+  }
+  try {
+    const url = new URL(text);
+    if (!url.hostname || url.port === '0' || url.pathname !== '/' || isForbiddenOriginIp(url.hostname)) return false;
+    return url.protocol === 'https:' || (url.protocol === 'http:' && isVesselHttpHost(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
+function usableModelUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\x00-\x1f\x7f\\@?#%]/.test(text) || ORIGIN_CREDENTIAL.test(text) || ORIGIN_PRIVATE_REF.test(text)) {
+    return null;
+  }
+  try {
+    const url = new URL(text);
+    if (!url.hostname || url.port === '0' || isForbiddenOriginIp(url.hostname)) return null;
+    const allowed = url.protocol === 'https:' || (url.protocol === 'http:' && (isVesselHttpHost(url.hostname) || url.hostname === 'localhost'));
+    return allowed ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 function joinGuide(ctx) {
   const guide = el('details', null, 'vs-card vs-join-guide');
   const title = el('summary', '如何用桌面舰桥接入当前项目舱');
@@ -641,13 +722,9 @@ function joinGuide(ctx) {
   manual.tabIndex = 0;
   manual.setAttribute('aria-label', '手动复制的入舰信息');
   manual.hidden = true;
-  const credential = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|glpat-|sk[-_])[a-z0-9_-]{12,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[a-z0-9_-]{25,}\b|\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}\b|-----BEGIN .*PRIVATE KEY-----/i;
-  const privateRef = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|glpat-|akia|asia|aiza|secret_key|access_token|refresh_token|client_secret|passwd/i;
-  const publicName = (text) => validId(text) && !privateRef.test(text);
+  const publicName = (text) => validId(text) && !ORIGIN_PRIVATE_REF.test(text);
   const origin = location.origin;
-  const usableOrigin = !credential.test(origin) && (location.protocol === 'https:' || (location.protocol === 'http:' &&
-    ['127.0.0.1', '[::1]'].includes(location.hostname)));
-  const endpoint = usableOrigin ? origin : '';
+  const endpoint = usableOrigin(origin) ? new URL(origin).origin : '';
   const project = publicName(ctx.project) ? ctx.project : '';
 
   async function copy(value, label, feedback = copyStatus) {
@@ -661,7 +738,7 @@ function joinGuide(ctx) {
       manual.textContent = value;
       manual.hidden = false;
       manual.focus();
-      copyStatus.textContent = '浏览器未允许访问剪贴板。请选择下方内容后手动复制。';
+      feedback.textContent = '浏览器未允许访问剪贴板。请选择下方内容后手动复制。';
     }
   }
 
@@ -681,7 +758,7 @@ function joinGuide(ctx) {
       action.disabled = !text;
     };
   }
-  const publishEndpoint = fact('舰艇地址', '请从管理员指定的 HTTPS 地址打开项目舱。');
+  const publishEndpoint = fact('舰艇地址', '请从局域网/Tailscale HTTP 或 HTTPS 地址打开项目舱。');
   publishEndpoint(endpoint);
   fact('项目 ID', '项目 ID 不可用于桌面入舰。')(project);
   const publishKey = fact('清理公钥', '正在读取…');
@@ -701,29 +778,18 @@ function joinGuide(ctx) {
   body.append(el('p', '在桌面「连接舰艇」中粘贴入舰配置，再填管理员私发的设备令牌和本机仓库目录。启用清理前，请先与管理员核对公钥。', 'vs-copy'),
     facts, pack, copyStatus, manual);
   guide.append(title, body);
-  const address = (value, model = false) => {
-    const raw = typeof value === 'string' ? value.trim() : '';
-    if (!/^https?:\/\/[^/]/i.test(raw) || /[\s\x00-\x1f\x7f\\@?#%]/.test(raw) || credential.test(raw)) return null;
-    try {
-      const { hostname, protocol, pathname } = new URL(raw);
-      const loopback = ['127.0.0.1', '[::1]'].includes(hostname);
-      if (!model) return pathname === '/' && (protocol === 'https:' || loopback) ? raw : null;
-      const [a, b] = hostname.split('.').map(Number);
-      const lan = /^\d+\.\d+\.\d+\.\d+$/.test(hostname) && (a === 10 || a === 127 || (a === 192 && b === 168) ||
-        (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127));
-      return protocol === 'https:' || loopback || hostname === 'localhost' || lan ? raw : null;
-    } catch { return null; }
-  };
+
   async function prepare() {
     retry.hidden = true;
     quick.disabled = pack.disabled = true;
     quickStatus.textContent = '正在准备入舰配置。';
     const serverJoin = await ctx.request('/api/vessel/join-info').catch(() => null);
     if (ctx.signal.aborted) return;
-    const published = serverJoin?.schema === 'bridge-vessel-join-v1' && address(serverJoin.vessel_url);
-    const vesselUrl = endpoint || published;
+    const serverEndpoint = serverJoin?.schema === 'bridge-vessel-join-v1' && usableOrigin(serverJoin.vessel_url)
+      ? new URL(serverJoin.vessel_url).origin : '';
+    const vesselUrl = endpoint || serverEndpoint;
     let publicKey, repo = '';
-    if (published) {
+    if (serverEndpoint) {
       publicKey = serverJoin.clean_signing_key;
       const matched = items(serverJoin.projects).find((row) => row?.project_id === project);
       const repoParts = typeof matched?.repo === 'string' ? matched.repo.split('/') : [];
@@ -742,18 +808,22 @@ function joinGuide(ctx) {
     publishEndpoint(vesselUrl);
     publishKey(key, '公钥暂不可用。请向管理员确认。');
     if (!vesselUrl || !project || !repo) {
-      quickStatus.textContent = '入舰配置暂不可用。重试或向管理员核对舰艇地址与仓库标识。';
+      quickStatus.textContent = !vesselUrl
+        ? '当前地址不可用于桌面入舰，请改用受信任的 HTTPS、局域网或 Tailscale 地址。'
+        : '入舰配置暂不可用。重试或向管理员核对舰艇地址与仓库标识。';
       retry.hidden = false;
       return;
     }
+    const serverIntel = serverEndpoint && typeof serverJoin.intel_url === 'string' && usableOrigin(serverJoin.intel_url)
+      ? new URL(serverJoin.intel_url).origin : null;
     const model = typeof serverJoin?.local_llm_model === 'string' ? serverJoin.local_llm_model.trim() : '';
     joinPayload = {
       schema: 'bridge-vessel-join-v1',
       vessel_url: vesselUrl,
-      intel_url: published ? address(serverJoin.intel_url) : null,
-      local_llm_url: published ? address(serverJoin.local_llm_url, true) : null,
-      local_llm_model: published && model && model.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(model) &&
-        !credential.test(model) && !privateRef.test(model) ? model : null,
+      intel_url: serverIntel,
+      local_llm_url: serverEndpoint ? usableModelUrl(serverJoin.local_llm_url) : null,
+      local_llm_model: serverEndpoint && model && model.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(model) &&
+        !ORIGIN_CREDENTIAL.test(model) && !ORIGIN_PRIVATE_REF.test(model) ? model : null,
       clean_signing_key: key || null,
       projects: [{ project_id: project, repo }],
     };
@@ -787,7 +857,7 @@ function overview(data, totals, unassigned, ctx, openTab) {
   const branch = fact('最近分支', recent ? shortRef(recent.ref) : project.git_missing ? 'Git 正本未接入' : '暂无分支');
   if (recent) branch.classList.add('vs-brief-ref');
   const sha = typeof recent?.head_sha === 'string' ? recent.head_sha : '';
-  const commit = fact('最近提交', sha ? sha.slice(0,12) : '暂无提交');
+  const commit = fact('最近提交', sha ? sha.slice(0, 12) : '暂无提交');
   if (sha) { commit.classList.add('vs-brief-ref'); commit.title = sha; }
   const offers = fact('待接单', '正在读取…');
   const topics = fact('活跃话题', '正在读取…');
@@ -854,20 +924,36 @@ function overview(data, totals, unassigned, ctx, openTab) {
   return grid;
 }
 
+const POW_CHECKS = [['commit', '提交祖先链'], ['test', '验收测试'], ['diff_scope', '变更范围'], ['blind_reviews', '跨厂双盲审查']];
+
+export function describeTaskPow(task) {
+  const checks = task?.pow?.checks || {};
+  const passed = POW_CHECKS.filter(([key]) => checks[key] === true).length;
+  const ready = Boolean(task?.pow?.ready) && passed === 4;
+  const expired = passed === 4 && !ready;
+  const summary = ready ? '四项验证通过' : (expired ? '四项记录已过期 · 待复验' : `${passed} / 4 项已通过`);
+  const lamps = POW_CHECKS.map(([key, label]) => {
+    const ok = checks[key] === true;
+    const pass = ready && ok;
+    const state = pass ? '通过' : (ok ? (expired ? '已过期' : '已记录') : '待验');
+    return { key, label, ok, pass, text: `${label} · ${state}`, className: pass ? 'vs-pass' : 'vs-muted' };
+  });
+  return { passed, ready, expired, summary, lamps };
+}
+
 function branches(data, ctx, canWrite) {
   const refs = (rows, empty) => list(items(rows), empty, (row) => [el('span', shortRef(row.ref)), el('code', row.head_sha?.slice(0, 12) || '—')]);
   const result = el('div', null, 'vs-grid');
   result.append(block('Git 分支', refs(data.branches, data.project.git_missing ? '此项目尚未挂载 Git 正本。' : '暂无分支。')),
     block('交回分支', refs(data.handbacks, '暂无交回分支。')));
-  const source = [['commit', '提交祖先链'], ['test', '验收测试'], ['diff_scope', '变更范围'], ['blind_reviews', '跨厂双盲审查']];
   result.append(block('任务与 Proof of Work', list(items(data.tasks), '暂无附带正式 PoW 的任务。', (task) => {
     const row = el('div', null, 'vs-task');
     row.append(el('h3', task.title), el('code', task.work_id));
+    const pow = describeTaskPow(task);
+    if (pow.expired) row.append(el('p', pow.summary, 'vs-missing'));
     const checks = el('div', null, 'vs-checks');
-    for (const [key, label] of source) {
-      const ok = task.pow?.checks?.[key] === true;
-      const lamp = el('span', `${label} · ${ok ? '通过' : '待验'}`, ok ? 'vs-pass' : 'vs-muted');
-      checks.append(lamp);
+    for (const item of pow.lamps) {
+      checks.append(el('span', item.text, item.className));
     }
     row.append(checks);
     return [row];
@@ -1032,7 +1118,7 @@ function safeLink(url, label) {
 }
 
 function radar(data) {
-  const upstream = data.upstream?.ubuntu;
+  const upstream = data.upstream?.host ?? data.upstream?.ubuntu ?? Object.values(data.upstream || {})[0];
   const row = (item) => {
     const entry = el('div');
     entry.append(safeLink(item.url || item.link, item.title || item.subject || item.name || item.handle || item.repo || '公开记录'));
@@ -1137,12 +1223,14 @@ export function mount(root, options = {}) {
   stylesheet.rel = 'stylesheet';
   stylesheet.href = new URL('../vessel.css', import.meta.url).href;
   const incStyle = el('style', podIncStyles);
+  const statusHost = options.statusHost instanceof Element ? options.statusHost : null;
   const header = el('header', null, 'vs-header');
   const brand = el('span', '项目舱', 'vs-brand');
   const connection = status('正在连接项目目录');
   connection.className = 'vs-connection';
   connection.setAttribute('aria-live', 'polite');
-  header.append(brand, connection);
+  if (statusHost) statusHost.replaceChildren(connection);
+  else header.append(brand, connection);
   const layout = el('div', null, 'vs-layout');
   const rail = el('aside', null, 'vs-rail');
   const picker = el('select');
@@ -1152,9 +1240,9 @@ export function mount(root, options = {}) {
   projects.setAttribute('aria-label', '共享项目');
   rail.append(el('h2', '共享项目'), picker, projects);
   const main = el('section', null, 'vs-main');
-  main.append(podState('正在加载项目目录。', { loading:true }));
+  main.append(podState('正在加载项目目录。', { loading: true }));
   layout.append(rail, main);
-  root.replaceChildren(stylesheet, incStyle, header, layout);
+  root.replaceChildren(...(statusHost ? [stylesheet, incStyle, layout] : [stylesheet, incStyle, header, layout]));
   let controller, disposeChat, catalog = [], totals, unassigned = [], memberId, tabIndex = 0, catalogReady = false;
   const entries = new Map();
   const draftsByProject = new Map();
@@ -1174,12 +1262,12 @@ export function mount(root, options = {}) {
     }
     if (!entries.has(project)) {
       main.replaceChildren(podState(project ? '没有这个项目的授权。请切换到已授权项目。'
-        : '暂无已授权项目。请联系舰艇管理员授权。', { retry:initialize }));
+        : '暂无已授权项目。请联系舰艇管理员授权。', { retry: initialize }));
       return;
     }
     const ctx = { project, signal, readOnly: options.readOnly === true,
       request: (path, args = {}) => request(path, { ...args, signal: args.signal || signal }) };
-    main.replaceChildren(podState('正在加载当前项目。', { loading:true }));
+    main.replaceChildren(podState('正在加载当前项目。', { loading: true }));
     void load(project, { request, signal }).then((data) => {
       if (signal.aborted) return;
       if (data.project?.project_id !== project) throw new Error('Unexpected project');
@@ -1251,7 +1339,7 @@ export function mount(root, options = {}) {
       main.replaceChildren(hero, nav, ...panels);
       show(tabIndex);
     }).catch((cause) => {
-      if (!signal.aborted) main.replaceChildren(podState(readFailure(cause, '当前项目'), { retry:navigate }));
+      if (!signal.aborted) main.replaceChildren(podState(readFailure(cause, '当前项目'), { retry: navigate }));
     });
   }
 
@@ -1259,11 +1347,12 @@ export function mount(root, options = {}) {
     catalogReady = false;
     connection.textContent = '正在连接项目目录';
     delete connection.dataset.online;
-    main.replaceChildren(podState('正在加载项目目录。', { loading:true }));
+    main.replaceChildren(podState('正在加载项目目录。', { loading: true }));
     try {
       const response = await load('', { request, signal: lifecycle.signal });
       if (lifecycle.signal.aborted) return;
       if (!Array.isArray(response?.projects)) throw new Error('Invalid project catalog');
+      options.onCatalog?.(response);
       catalog = items(response.projects).filter((item) => validId(item.project_id));
       totals = response.migration_totals;
       unassigned = items(response.unassigned_attachments);
@@ -1291,13 +1380,13 @@ export function mount(root, options = {}) {
       if (lifecycle.signal.aborted) return;
       connection.textContent = navigator.onLine ? '连接失败' : '离线';
       connection.dataset.online = 'false';
-      main.replaceChildren(podState(readFailure(cause, '项目目录'), { retry:initialize }));
+      main.replaceChildren(podState(readFailure(cause, '项目目录'), { retry: initialize }));
     }
   }
   picker.onchange = () => { location.hash = prefix + new URLSearchParams({ project: picker.value }); };
   window.addEventListener('hashchange', navigate, { signal: lifecycle.signal });
   void initialize();
-  return () => { controller?.abort(); lifecycle.abort(); disposeChat?.(); draftsByProject.clear(); root.replaceChildren(); root.classList.remove('vessel-pod'); };
+  return () => { controller?.abort(); lifecycle.abort(); disposeChat?.(); draftsByProject.clear(); statusHost?.replaceChildren(); root.replaceChildren(); root.classList.remove('vessel-pod'); };
 }
 
 export const mountPodShell = mount;

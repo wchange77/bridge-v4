@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="舰艇项目舱：查看共享项目动态、分支与 PoW、共享文件、项目群聊与智力中枢。">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#08080a">
   <title>舰艇项目舱</title>
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/app.css">
@@ -12,7 +13,7 @@
   <link rel="stylesheet" href="/vessel.css">
 </head>
 <body class="pod-shell">
-  <header class="pod-bar">
+  <header class="pod-bar pod-bar-grid">
     <a class="pod-brand" href="/">
       <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false">
         <rect width="32" height="32" rx="6" fill="#17141e"/>
@@ -21,6 +22,7 @@
       </svg>
       舰艇
     </a>
+    <div id="pod-bar-status" class="pod-bar-status"></div>
     <nav aria-label="舰艇">
       <a href="/projects#projects">项目列表</a>
       <a id="pod-members" href="/members#members" hidden>成员管理</a>
@@ -33,11 +35,14 @@
   <script type="module">
     import { mountPodShell } from '/views/pod_shell.js';
     const root = document.getElementById('pod-shell-root');
-    if (root) mountPodShell(root);
-    fetch('/api/vessel/pod', { credentials: 'same-origin', cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { const m = document.getElementById('pod-members'); if (m && d) m.hidden = !d.owner; })
-      .catch(() => {});
+    const statusHost = document.getElementById('pod-bar-status');
+    const membersLink = document.getElementById('pod-members');
+    if (root) {
+      mountPodShell(root, {
+        statusHost,
+        onCatalog: (d) => { if (membersLink && d) membersLink.hidden = !d.owner; },
+      });
+    }
   </script>
 </body>
 </html>

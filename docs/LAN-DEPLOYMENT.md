@@ -63,6 +63,8 @@ export BRIDGE_VESSEL_OWNER_PASSWORD
 docker compose up --build -d
 unset BRIDGE_VESSEL_OWNER_PASSWORD
 docker compose logs --no-log-prefix vessel
+# Recreate without the bootstrap password so `docker inspect` no longer holds it:
+docker compose up -d --force-recreate
 ```
 
 On Windows, run the same setup from PowerShell with Docker Desktop. / Windows 上可用 PowerShell 配合 Docker Desktop。
@@ -75,11 +77,13 @@ $env:BRIDGE_VESSEL_OWNER_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 
 docker compose up --build -d
 Remove-Item Env:BRIDGE_VESSEL_OWNER_PASSWORD
 docker compose logs --no-log-prefix vessel
+# Recreate without the bootstrap password so `docker inspect` no longer holds it:
+docker compose up -d --force-recreate
 ```
 
-Open the host LAN IP and published port in your browser. Copy the join JSON from the first-start logs. For desktop clients, set `BRIDGE_VESSEL_URL` to your trusted HTTPS proxy origin before the first start. Set `VESSEL_LOCAL_LLM_URL` and `VESSEL_LOCAL_LLM_MODEL` together to advertise a model reachable from the clients. Compose passes `VESSEL_DEEPSEEK_API_KEY` as `DEEPSEEK_API_KEY` for an explicitly run standalone `vessel-intel` with its own access policy. The embedded Intel service runs offline by default.
+Open the host LAN IP and published port in your browser. Copy the join JSON from the first-start logs, then run `docker compose up -d --force-recreate` after unsetting `BRIDGE_VESSEL_OWNER_PASSWORD` (the entrypoint already unsets it before `exec ./bridge`; recreating removes it from Docker container metadata while keeping the `vessel-data` volume). For desktop clients, set `BRIDGE_VESSEL_URL` to your trusted HTTPS proxy origin before the first start. Set `VESSEL_LOCAL_LLM_URL` and `VESSEL_LOCAL_LLM_MODEL` together to advertise a model reachable from the clients. Compose passes `VESSEL_DEEPSEEK_API_KEY` as `DEEPSEEK_API_KEY` for an explicitly run standalone `vessel-intel` with its own access policy. The embedded Intel service runs offline by default.
 
-浏览器打开宿主机局域网地址和映射端口。首次启动日志包含入舰 JSON。桌面端接入前，在首次启动时通过 `BRIDGE_VESSEL_URL` 填写受信任的 HTTPS 代理地址。可同时设置本地模型 URL 和模型名，模型地址须能从同事设备访问。Compose 将可选的 `VESSEL_DEEPSEEK_API_KEY` 注入为 `DEEPSEEK_API_KEY`，供另行配置访问策略后启动的独立 `vessel-intel` 使用。内嵌 Intel 默认离线。
+浏览器打开宿主机局域网地址和映射端口。先从首次启动日志复制入舰 JSON，清掉终端里的 `BRIDGE_VESSEL_OWNER_PASSWORD` 后再执行一次 `docker compose up -d --force-recreate`（入口脚本已在 `exec ./bridge` 前清理子进程环境变量，重建容器可连同 `docker inspect` 元数据中的首启口令一并移除，且保留 `vessel-data` 卷）。桌面端接入前，在首次启动时通过 `BRIDGE_VESSEL_URL` 填写受信任的 HTTPS 代理地址。可同时设置本地模型 URL 和模型名，模型地址须能从同事设备访问。Compose 将可选的 `VESSEL_DEEPSEEK_API_KEY` 注入为 `DEEPSEEK_API_KEY`，供另行配置访问策略后启动的独立 `vessel-intel` 使用。内嵌 Intel 默认离线。
 
 The named `vessel-data` volume persists state, Git and shared files under `/var/lib/bridge-vessel`. Keep it when recreating the container. The container runs as a non-root account and bootstraps only when the config is absent. For Git/SSH and PoW workflows, use the Linux B-tier deployment with host Git and SSH.
 
