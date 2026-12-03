@@ -1,28 +1,36 @@
 name: CI
 
-on:
+'on':
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   desktop-frontend-and-preflight:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          node-version: "22"
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
       - name: Install frontend deps
         working-directory: desktop
         run: npm ci
       - name: Run frontend unit tests & build
         working-directory: desktop
         run: |
-          npm test
+          node --experimental-test-coverage --test --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-include='src/*.ts' src/*.test.ts
           npm run build
       - name: Run zero-GPL SBOM preflight & script tests
         working-directory: desktop
@@ -30,21 +38,32 @@ jobs:
           node scripts/release-preflight.mjs
           node --test scripts/*.test.mjs
       - name: Syntax-check Vessel Pod views
-        run: node --check static/views/pod.js static/views/pod_chat.js static/views/pod_shell.js
+        run: |
+          for file in static/views/pod*.js; do
+            node --check "$file"
+          done
 
   desktop-rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
       - name: Run Desktop Rust unit & contract tests
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --test vessel_contract
 
   server-rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb
+        with:
+          toolchain: nightly
       - name: Run Vessel & Kernel workspace tests
         run: cargo test --locked --manifest-path rust/Cargo.toml --workspace
       - name: Verify release build compiles cleanly

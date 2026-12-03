@@ -220,6 +220,16 @@
 .vessel-pod .vs-facts dt { font-size: .78rem; color: var(--vs-muted); }
 .vessel-pod .vs-facts dd { font-variant-numeric: tabular-nums; padding-top: .16rem; font-weight: 550; }
 .vessel-pod .vs-totals dd { font: 600 1.4rem/1.25 var(--vs-mono); letter-spacing: -.02em; }
+.vessel-pod .vs-join-guide > summary { font-size: 1rem; font-weight: 650; min-height: 1.5rem; }
+.vessel-pod .vs-join-body, .vessel-pod .vs-join-facts { display: grid; gap: .75rem; min-width: 0; }
+.vessel-pod .vs-join-facts > div { min-width: 0; border-top: 1px solid var(--vs-line); padding-top: .55rem; }
+.vessel-pod .vs-join-facts dt { font-size: .82rem; color: var(--vs-muted); }
+.vessel-pod .vs-join-facts dd { display: flex; align-items: center; justify-content: space-between; gap: .4rem .8rem; flex-wrap: wrap; }
+.vessel-pod .vs-join-facts code { min-width: 0; overflow-wrap: anywhere; }
+.vessel-pod .vs-join-body > button { justify-self: start; }
+.vessel-pod .vs-join-body [role='status']:empty { position: absolute; }
+.vessel-pod .vs-join-manual { min-width: 0; margin: 0; padding: .65rem .8rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vs-well); border: 1px solid var(--vs-line-strong); border-radius: .5rem; }
+.vessel-pod .vs-join-manual:focus-visible { outline: 2px solid var(--vs-violet); outline-offset: 2px; }
 .vessel-pod .vs-list { list-style: none; padding: 0; }
 .vessel-pod .vs-list > li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .85rem; padding: .6rem 0; }
 .vessel-pod .vs-list > li + li { border-top: 1px solid var(--vs-line); }
@@ -312,7 +322,7 @@
 
 @media (min-width: 1024px) {
   .vessel-pod .vs-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .vessel-pod .vs-overview-archive { grid-column: 1 / -1; }
+  .vessel-pod :is(.vs-overview-archive, .vs-join-guide) { grid-column: 1 / -1; }
 }
 
 @media (max-width: 720px) {

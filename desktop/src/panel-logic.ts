@@ -1,5 +1,124 @@
 import { isValidWorkId, auditSurfaceLabel, formatAuditTime, type AuditEvent, type HandoverAnnotation } from './workbench.ts';
 
+export const JOIN_CONFIG_LIMIT = 24_576;
+export const VESSEL_PROJECT_LIMIT = 16;
+const JOIN_FORMAT = 'bridge-vessel-join-v1';
+const JOIN_FIELDS = ['format', 'endpoint', 'intel_endpoint', 'clean_signing_key', 'local_llm_url', 'projects'];
+const CREDENTIAL = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|sk[-_])[a-z0-9_-]{12,}|-----BEGIN .*PRIVATE KEY-----/i;
+const PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|akia|secret_key|access_token|refresh_token|client_secret|passwd/i;
+
+export interface VesselProjectRef { project_id: string; repo: string }
+
+function joinRecord(value: unknown, fields: readonly string[], description: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${description}须为 JSON 对象。`);
+  const entries = Object.entries(value);
+  if (entries.some(([key]) => !fields.includes(key))) {
+    throw new Error(`${description}含未知字段。请移除令牌、本机路径或其他额外字段。`);
+  }
+  if (entries.some(([, text]) => typeof text === 'string' && CREDENTIAL.test(text))) {
+    throw new Error('入舰配置含疑似个人令牌或私钥。请向管理员索取不含凭证的配置。');
+  }
+  return value as Record<string, unknown>;
+}
+
+function optionalText(value: unknown, label: string): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string') throw new Error(`${label}须填写文本或留空。`);
+  return value.trim() || null;
+}
+
+function httpUrl(text: string, issue: string): URL {
+  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\x00-\x1f\x7f\\@?#]/.test(text)) throw new Error(issue);
+  try {
+    const url = new URL(text);
+    if (!url.hostname || CREDENTIAL.test(decodeURIComponent(text))) throw new Error(issue);
+    return url;
+  } catch { throw new Error(issue); }
+}
+
+function vesselOrigin(value: unknown, label: string, required = false): string | null {
+  const issue = `${label}须为 HTTPS 源地址（无账号、路径、查询或片段）。本机联调支持回环 HTTP。`;
+  const text = optionalText(value, label);
+  if (!text) {
+    if (required) throw new Error(`缺少${label}。`);
+    return null;
+  }
+  const url = httpUrl(text, issue);
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  if (url.pathname !== '/' || (url.protocol === 'http:' && !loopback)) throw new Error(issue);
+  return url.origin;
+}
+
+function isLanModelHost(host: string) {
+  const ipv4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  if (ipv4) {
+    const first = Number(ipv4[1]), second = Number(ipv4[2]);
+    return first === 10 || first === 127 || (first === 192 && second === 168)
+      || (first === 172 && second >= 16 && second <= 31)
+      || (first === 100 && second >= 64 && second <= 127) || (first === 169 && second === 254);
+  }
+  if (host.startsWith('[')) return /^\[(?:::1\]$|f[cd][\da-f]{2}:|fe[89ab][\da-f]:)/.test(host);
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(host) || /\.(?:local|lan|internal|home\.arpa)$/.test(host);
+}
+
+export function parseLocalModelUrl(value: unknown): string | null {
+  const label = '局域网小模型地址';
+  const text = optionalText(value, label);
+  if (!text) return null;
+  const issue = `${label}须为局域网或回环的 HTTP(S) 地址，且不含凭证、查询或片段。`;
+  const url = httpUrl(text, issue);
+  if (!isLanModelHost(url.hostname)) throw new Error(issue);
+  return url.pathname === '/' ? url.origin : url.href;
+}
+
+export function canUseNativeDiffModel(url: string | null) {
+  if (!url) return false;
+  // The value comes from parseLocalModelUrl. Match the socket and route used by the native command.
+  const { protocol, hostname, port, pathname } = new URL(url);
+  return protocol === 'http:' && hostname === '127.0.0.1' && port === '8009' && (pathname === '/' || pathname === '/v1/systemone');
+}
+
+function projectSlug(value: string) {
+  return /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(value) && !value.includes('..') && !PRIVATE_REF.test(value);
+}
+
+function parseVesselProjects(value: unknown): VesselProjectRef[] {
+  if (!Array.isArray(value)) throw new Error('项目列表 projects 须为 JSON 数组。');
+  if (value.length > VESSEL_PROJECT_LIMIT) throw new Error(`最多登记 ${VESSEL_PROJECT_LIMIT} 个公开项目。`);
+  const ids = new Set<string>();
+  return value.map((entry) => {
+    const row = joinRecord(entry, ['project_id', 'repo'], '项目条目');
+    const project_id = optionalText(row.project_id, '项目 ID');
+    const repo = optionalText(row.repo, '仓库标识');
+    if (!project_id || !projectSlug(project_id)) throw new Error('请填写有效的公开项目 ID。');
+    if (!repo) throw new Error('请填写仓库标识（仓库名或 owner/repo）。');
+    const parts = repo.split('/');
+    if (parts.length > 2 || !parts.every(projectSlug)) throw new Error('请填写有效的公开仓库标识（仓库名或 owner/repo）。');
+    if (ids.has(project_id)) throw new Error('项目列表含重复的项目 ID。');
+    ids.add(project_id);
+    return { project_id, repo };
+  });
+}
+
+export function parseVesselJoinConfig(raw: string) {
+  // shortcut: 24 KiB 足以容纳 16 个项目，入舰协议扩充时再调整。
+  if (raw.length > JOIN_CONFIG_LIMIT) throw new Error('入舰配置过长，请检查是否粘贴了其他内容。');
+  if (CREDENTIAL.test(raw)) throw new Error('入舰配置含疑似个人令牌或私钥。请向管理员索取不含凭证的配置。');
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new Error('入舰配置不是有效的 JSON，请完整复制后重试。'); }
+  const pack = joinRecord(parsed, JOIN_FIELDS, '入舰配置');
+  if (pack.format !== JOIN_FORMAT) throw new Error(`入舰配置缺少或不支持 format，须为 ${JOIN_FORMAT}。`);
+  const endpoint = vesselOrigin(pack.endpoint, '舰艇地址', true)!;
+  const intel_endpoint = vesselOrigin(pack.intel_endpoint, 'Intel 地址');
+  const local_llm_url = parseLocalModelUrl(pack.local_llm_url);
+  const clean_signing_key = optionalText(pack.clean_signing_key, '清理签名公钥')?.toLowerCase() ?? null;
+  if (clean_signing_key && !/^[0-9a-f]{64}$/.test(clean_signing_key)) {
+    throw new Error('清理签名公钥须为 64 位十六进制 Ed25519 公钥。');
+  }
+  return { endpoint, intel_endpoint, clean_signing_key, local_llm_url, projects: parseVesselProjects(pack.projects) };
+}
+
 type Decision = 'accepted' | 'rejected';
 type Change = { id: string; before?: Decision; after?: Decision };
 

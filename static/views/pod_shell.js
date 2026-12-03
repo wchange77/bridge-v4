@@ -619,7 +619,87 @@ export function load(project, { request = requestJSON, signal } = {}) {
   return request(project ? query(api, { project }) : api, { signal });
 }
 
-function overview(data, totals, unassigned) {
+function joinGuide(ctx) {
+  const guide = el('details', null, 'vs-card vs-join-guide');
+  const title = el('summary', '如何用桌面舰桥接入当前项目舱');
+  const copyStatus = status('');
+  const manual = el('pre', null, 'vs-join-manual');
+  manual.tabIndex = 0;
+  manual.setAttribute('aria-label', '手动复制的入舰信息');
+  manual.hidden = true;
+  const credential = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|sk[-_])[a-z0-9_-]{12,}/i;
+  const publicName = (text) => validId(text) && !/private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|akia|secret_key|access_token|refresh_token|client_secret|passwd/i.test(text);
+  const origin = location.origin;
+  const usableOrigin = !credential.test(origin) && (location.protocol === 'https:' || (location.protocol === 'http:' &&
+    ['127.0.0.1', '[::1]'].includes(location.hostname)));
+  const endpoint = usableOrigin ? origin : '';
+  const project = publicName(ctx.project) ? ctx.project : '';
+  let repo = '', key = '';
+
+  async function copy(value, label) {
+    manual.hidden = true;
+    try {
+      await navigator.clipboard.writeText(value);
+      copyStatus.textContent = `已复制${label}。`;
+    } catch {
+      if (ctx.signal.aborted) return;
+      manual.textContent = value;
+      manual.hidden = false;
+      manual.focus();
+      copyStatus.textContent = '浏览器未允许访问剪贴板。请选择下方内容后手动复制。';
+    }
+  }
+
+  const facts = el('dl', null, 'vs-join-facts');
+  function fact(label, initial) {
+    const pair = el('div');
+    const value = el('code', initial);
+    let current = '';
+    const action = button(`复制${label}`, () => { void copy(current, label); });
+    const detail = el('dd');
+    detail.append(value, action);
+    pair.append(el('dt', label), detail);
+    facts.append(pair);
+    return (text, empty = initial) => {
+      current = text;
+      value.textContent = text || empty;
+      action.disabled = !text;
+    };
+  }
+  fact('舰艇地址', '请从管理员指定的 HTTPS 地址打开项目舱。')(endpoint);
+  fact('项目 ID', '项目 ID 不可用于桌面入舰。')(project);
+  const publishKey = fact('清理公钥', '正在读取…');
+  publishKey('');
+  const pack = button('复制入舰配置 JSON', () => { void copy(JSON.stringify({
+    format: 'bridge-vessel-join-v1', endpoint, clean_signing_key: key || null,
+    projects: [{ project_id: project, repo }],
+  }, null, 2), '入舰配置'); }, 'vs-gold');
+  pack.disabled = true;
+
+  const body = el('div', null, 'vs-join-body');
+  body.append(el('p', '在桌面「连接舰艇」中粘贴入舰配置，再填管理员私发的设备令牌和本机仓库目录。启用清理前，请先与管理员核对公钥。', 'vs-copy'),
+    facts, pack, copyStatus, manual);
+  guide.append(title, body);
+  let loaded = false;
+  guide.addEventListener('toggle', async () => {
+    if (!guide.open || loaded) return;
+    loaded = true;
+    const [result, git] = await Promise.all([
+      ctx.request('/api/vessel/clean/public-key').catch(() => null),
+      endpoint && project ? ctx.request('/api/status').catch(() => null) : null,
+    ]);
+    if (ctx.signal.aborted) return;
+    if (typeof result?.public_key === 'string' && /^[0-9a-f]{64}$/i.test(result.public_key)) key = result.public_key.toLowerCase();
+    publishKey(key, '公钥暂不可用。请向管理员确认。');
+    const name = items(git?.data?.projects_live?.git?.repos).find((row) => row?.name === project)?.gitmeta?.repo;
+    if (publicName(name)) repo = name;
+    pack.disabled = !repo;
+    if (!repo && endpoint && project) copyStatus.textContent = '仓库标识暂不可用，请向管理员确认后在桌面手工填写。';
+  });
+  return guide;
+}
+
+function overview(data, totals, unassigned, ctx) {
   const project = data.project;
   const facts = el('dl', null, 'vs-facts');
   for (const [label, value] of [['默认分支', shortRef(project.default_ref)], ['项目权限', levelLabel(project.access)],
@@ -639,6 +719,7 @@ function overview(data, totals, unassigned) {
   const intro = el('p', project.intro || '', 'vs-copy');
   const head = block('项目概览', ...(project.intro ? [intro] : []), facts);
   grid.append(head, block('周报与记录', reportList));
+  if (Object.hasOwn(levels, project.access)) grid.append(joinGuide(ctx));
   if (totals) {
     const fields = [['迁移项目', 'projects'], ['工程手册', 'guides'], ['图谱术语', 'terms'], ['公开 Skill', 'skills'], ['附件清单', 'attachments']];
     const stat = el('dl', null, 'vs-facts vs-totals');
@@ -998,7 +1079,7 @@ export function mount(root, options = {}) {
       nav.setAttribute('aria-label', '项目舱板块');
       const canWrite = !ctx.readOnly && Object.hasOwn(levels, data.project.access) && data.project.access !== 'ro';
       const renderers = [
-        (panel) => panel.append(overview(data, totals, unassigned)),
+        (panel) => panel.append(overview(data, totals, unassigned, ctx)),
         (panel) => panel.append(branches(data, ctx, canWrite)),
         (panel) => { const grid = el('div', null, 'vs-grid'); grid.append(sharedFiles(ctx), cleanup(ctx, canWrite)); panel.append(grid); },
         (panel) => {

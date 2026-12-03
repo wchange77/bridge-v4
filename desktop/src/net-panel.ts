@@ -178,8 +178,9 @@ export function setupNetPanel(api: NetPanelApi) {
     const warn = data.warnings.length > 0 || data.tailscale.exit_node_active || (data.proxy.available && !data.proxy.listening);
     const ok = !warn && (data.proxy.listening || data.tailscale.state === 'Running');
     trigger.dataset.state = warn ? 'warn' : ok ? 'ok' : 'idle';
-    const proxyHint = data.proxy.listening ? `代理 :${data.proxy.port}` : '代理未监听';
-    const tsHint = data.tailscale.state ? `TS ${data.tailscale.state}` : 'TS 未知';
+    const proxyHint = data.proxy.listening ? `代理 :${data.proxy.port}`
+      : data.proxy.absent && !data.proxy.available ? '可选代理未启用' : '代理未监听';
+    const tsHint = data.tailscale.installed ? `Tailscale ${data.tailscale.state ?? '状态未知'}` : 'Tailscale 未安装';
     trigger.title = `本机网络 · ${proxyHint} · ${tsHint}`;
   }
 
@@ -222,9 +223,7 @@ export function setupNetPanel(api: NetPanelApi) {
   function renderStatus(data?: LocalNetStatus) {
     const dialog = el<HTMLDialogElement>('net-dialog');
     button('net-refresh').disabled = !api.native;
-    button('net-ts-probe-nc').disabled = !api.native;
-    button('net-ts-clear-exit').disabled = !api.native;
-    button('net-ts-up').disabled = !api.native;
+    for (const id of ['net-ts-probe-nc', 'net-ts-clear-exit', 'net-ts-up']) button(id).disabled = !data?.tailscale.installed;
 
     if (!api.native) {
       el('net-meta').textContent = '浏览器预览模式 · 请在舰桥桌面应用内读取本机代理与 Tailscale';
@@ -243,7 +242,8 @@ export function setupNetPanel(api: NetPanelApi) {
       return;
     }
 
-    el('net-meta').textContent = `${data.host} · 数据源 ${data.source === 'agentd' ? 'kit-agentd :8791' : '本机 CLI 直采'}`;
+    const usingAgent = data.source === 'agentd';
+    el('net-meta').textContent = `${data.host} · ${usingAgent ? '数据源 kit-agentd :8791' : '本机 CLI 直采 · 可选守护进程未启用'}`;
 
     const warningsBox = el('net-warnings');
     if (data.warnings.length) {
@@ -259,9 +259,10 @@ export function setupNetPanel(api: NetPanelApi) {
     }
 
     const proxy = data.proxy;
+    const proxyAbsent = proxy.absent && !proxy.available;
     const proxyPill = el('net-proxy-pill');
-    if (proxy.absent && !proxy.available) {
-      proxyPill.textContent = '未配置';
+    if (proxyAbsent) {
+      proxyPill.textContent = '未启用';
       proxyPill.dataset.state = 'idle';
     } else if (proxy.listening) {
       proxyPill.textContent = '监听中';
@@ -272,7 +273,7 @@ export function setupNetPanel(api: NetPanelApi) {
     }
     el('net-proxy-listen').textContent = proxy.port > 0
       ? `127.0.0.1:${proxy.port} · ${proxy.listening ? '正常监听' : '未监听'}${proxy.connections !== null ? ` · ${proxy.connections} 连接` : ''}`
-      : (proxy.error ?? '未发现 mihomo-split 配置');
+      : '—';
     el('net-proxy-mode').textContent = [proxy.mode, proxy.version].filter(Boolean).join(' · ') || '—';
     const egressParts = [
       data.egress.ip,
@@ -280,8 +281,8 @@ export function setupNetPanel(api: NetPanelApi) {
       data.egress.asn ? `AS${data.egress.asn}` : null,
       data.egress.expected_country ? `期望 ${data.egress.expected_country}` : null,
     ].filter(Boolean);
-    el('net-egress-info').textContent = egressParts.join(' · ') || '未测到（可在 Cage 弹窗点「读取当前出口」）';
-    const health = egressHealth(proxy.listening,data.egress?.gate_ok);
+    el('net-egress-info').textContent = egressParts.join(' · ') || (proxyAbsent ? '—' : '未测到（可在 Cage 弹窗点「读取当前出口」）');
+    const health = proxyAbsent ? { state: 'idle', label: '固定出口待配置' } : egressHealth(proxy.listening, data.egress?.gate_ok);
     el('net-egress-health').dataset.state = health.state;
     el('net-egress-health').textContent = health.label;
 
@@ -432,7 +433,7 @@ export function setupNetPanel(api: NetPanelApi) {
     });
     replacePreservingFocus(
       el('net-proxy-groups'),
-      groupCards.length ? groupCards : [emptyNote(proxy.error ?? '暂无可操作的代理分组')],
+      proxyAbsent ? [optionalProxyCard()] : groupCards.length ? groupCards : [emptyNote(proxy.error ?? '暂无可操作的代理分组')],
     );
 
     const ts = data.tailscale;
@@ -447,19 +448,19 @@ export function setupNetPanel(api: NetPanelApi) {
       tsPill.textContent = ts.state ?? '异常';
       tsPill.dataset.state = 'failed';
     }
-    el('net-ts-self').textContent = [ts.self_name, ts.self_ip, ts.version ? `v${ts.version}` : null].filter(Boolean).join(' · ') || (ts.error ?? '—');
+    el('net-ts-self').textContent = [ts.self_name, ts.self_ip, ts.version ? `v${ts.version}` : null].filter(Boolean).join(' · ') || '—';
     el('net-ts-dns').textContent = ts.self_dns ?? ts.suffix ?? '—';
     el('net-ts-exit').textContent = ts.exit_node_active
       ? `已开启 (${ts.exit_node_name ?? ts.exit_node_id ?? '未知'}) · 存在代理环路风险`
-      : '未开启（安全）';
-    el('net-ts-exit').className = ts.exit_node_active ? 'coral' : 'sage';
+      : ts.installed ? '未开启（安全）' : '—';
+    el('net-ts-exit').className = ts.exit_node_active ? 'coral' : ts.installed ? 'sage' : '';
     if (ts.netcheck && !ts.netcheck.error) {
       const udp = ts.netcheck.udp ? 'UDP通' : 'UDP不通';
       const nat = ts.netcheck.hard_nat ? 'Symmetric NAT' : '可打洞 NAT';
       const derp = ts.netcheck.nearest ? `最近 ${ts.netcheck.nearest}` : null;
       el('net-ts-netcheck').textContent = [udp, nat, derp].filter(Boolean).join(' · ');
     } else {
-      el('net-ts-netcheck').textContent = ts.netcheck?.error ?? '点击下方 Netcheck 探测';
+      el('net-ts-netcheck').textContent = ts.installed ? (ts.netcheck?.error ?? '点击下方 Netcheck 探测') : '—';
     }
     button('net-ts-clear-exit').classList.toggle('gold-text', ts.exit_node_active);
 
@@ -536,8 +537,17 @@ export function setupNetPanel(api: NetPanelApi) {
     });
     replacePreservingFocus(
       el('net-ts-peers'),
-      peerCards.length ? peerCards : [emptyNote(ts.error ?? '暂无 Tailscale peer 记录')],
+      peerCards.length ? peerCards : [emptyNote(ts.installed ? (ts.error ?? '暂无 Tailscale 节点') : 'Tailscale 是可选的组网工具。')],
     );
+  }
+
+  function optionalProxyCard() {
+    const card = document.createElement('article');
+    card.className = 'net-card';
+    const title = document.createElement('strong');
+    title.textContent = '可选组件未启用';
+    card.append(title, emptyNote('普通终端和局域网入舰可以直接使用。配置固定出口后，这里会显示本机代理状态。'));
+    return card;
   }
 
   async function refresh() {
@@ -552,6 +562,11 @@ export function setupNetPanel(api: NetPanelApi) {
       next = await invoke<LocalNetStatus>('local_net_status');
     } catch {
       if (ticket !== refreshSeq) return;
+      if (!status) {
+        renderTrigger();
+        el('net-meta').textContent = '暂时无法读取可选网络组件。';
+        return;
+      }
       button('net-control').dataset.state = 'warn';
       el('net-meta').textContent = '本机网络数据暂不可用。保留最后读数；请确认本机代理或 Tailscale 已运行，然后刷新。';
       el('net-egress-health').dataset.state = 'waiting_approval';

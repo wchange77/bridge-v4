@@ -1,0 +1,158 @@
+name: Desktop release
+
+'on':
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v-prefixed Git tag to package
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      revision: ${{ steps.tag.outputs.revision }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the source revision
+        id: tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" == v* ]] && git check-ref-format "refs/tags/$RELEASE_TAG" || {
+            echo "Expected a v-prefixed Git tag."
+            exit 1
+          }
+          revision=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$revision" == "$(git rev-parse "$GITHUB_SHA^{commit}")" ]]
+          fi
+          printf 'tag=%s\nrevision=%s\n' "$RELEASE_TAG" "$revision" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package ${{ matrix.platform }}
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-latest
+          - platform: macos
+            runner: macos-latest
+          - platform: windows
+            runner: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Install native Linux prerequisites
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev
+      - name: Install and test the locked frontend
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci
+          npm test
+          node --test scripts/release.test.mjs
+      - name: Run release preflight and build native installers
+        # The existing entry point runs the all-target SBOM gate before invoking Tauri.
+        shell: bash
+        env:
+          PACKAGE_DIR: ${{ runner.temp }}/bridge-installers
+        run: node desktop/scripts/release-artifacts.mjs --output "$PACKAGE_DIR"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bridge-${{ matrix.platform }}
+          path: ${{ runner.temp }}/bridge-installers/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  draft:
+    needs: [resolve, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: bridge-*
+          path: ${{ runner.temp }}/bridge-platforms
+      - name: Verify and assemble release assets
+        shell: bash
+        run: |
+          base="$RUNNER_TEMP/bridge-platforms"
+          out="$RUNNER_TEMP/bridge-release"
+          mkdir "$out"
+          declare -A expected=([linux]=linux [macos]=darwin [windows]=win32)
+          for platform in linux macos windows; do
+            dir="$base/bridge-$platform"
+            report=$(node --input-type=module -e '
+              import { verifyArtifacts } from "./desktop/scripts/release-artifacts.mjs";
+              console.log(JSON.stringify(await verifyArtifacts(process.argv[1])));
+            ' "$dir")
+            jq -e --arg platform "${expected[$platform]}" '.passed and .platform == $platform' <<< "$report" >/dev/null
+            jq -e '.passed == true and .sbom.violations == 0' "$dir/release-preflight.json" >/dev/null
+            jq '.sbom' "$dir/release-preflight.json" > "$out/SBOM-$platform.json"
+            while IFS= read -r name; do
+              [[ ! -e "$out/$name" ]]
+              cp -- "$dir/$name" "$out/$name"
+            done < <(jq -r '.artifacts[].name' <<< "$report")
+          done
+          cd "$out"
+          sha256sum -- *.deb *.dmg *.msi *.exe SBOM-*.json > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload to the draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_REVISION: ${{ needs.resolve.outputs.revision }}
+        run: |
+          [[ "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" == "$RELEASE_REVISION" ]]
+          assets=("$RUNNER_TEMP"/bridge-release/*)
+          if status=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            [[ "$status" == true ]] || { echo "The release is already published."; exit 1; }
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --draft --generate-notes
+          fi

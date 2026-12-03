@@ -1,4 +1,5 @@
 import { boundedDiffRange, DIFF_LINE_HEIGHT, displayDiffLine } from './diff-index.ts';
+import { OFFLINE_DIFF_LIMIT } from './diff-analysis.ts';
 import { setupDiffNavigation } from './diff-navigation.ts';
 import { setupPaneLayout } from './pane-layout.ts';
 import { setupPalette, type Command } from './command-palette.ts';
@@ -27,6 +28,7 @@ import {
 } from './workbench.ts';
 import { readCurrentEgress, setupNetPanel } from './net-panel.ts';
 import { setupAgyPanel, setupCallsPanel, setupDiffAndToolSummary, setupHandoverPanel } from './inc-panels.ts';
+import { canUseNativeDiffModel } from './panel-logic.ts';
 import { setupVessel } from './vessel-panel.ts';
 import './style.css';
 
@@ -92,6 +94,7 @@ let snapshot: Snapshot | undefined;
 let rows = '';
 let pendingLocal = 0;
 let pendingVessel = 0;
+let localModelUrl: string | null = null;
 let vesselState: { connected: boolean; projects: string[] } = { connected: false, projects: [] };
 let syncToolSummary: () => Promise<void> = async () => {};
 let syncToolSummaryExpanded: (isExpanded: boolean) => void = () => {};
@@ -556,7 +559,6 @@ async function refreshSnapshot() {
   el('slot-count').textContent = commercial ? `${slots.length} · 商业` : `${slots.length} / 1`;
   button('quota').hidden = !slots.some((slot) => slot.id === 'cage' && slot.phase === 'running');
   button('recover').hidden = !snapshot.recovery && !egressAlerts.some((slot) => slot.id === 'cage');
-  button('cage-install').hidden = snapshot.cage?.available !== false;
   button('update').hidden = !snapshot.cage?.update;
   if (snapshot.cage?.update) button('update').textContent = `Cage ${snapshot.cage.update} 可更新`;
   if (snapshot.worktrees.length) {
@@ -901,7 +903,7 @@ el<HTMLFormElement>('compose').onsubmit = async (event) => {
   const ticket = ++generation;
   pendingIntent = ticket;
   brain('正在准备建议 · 可直接点快捷动作', true);
-  const action = native
+  const action = native && canUseNativeDiffModel(localModelUrl)
     ? await resolveIntent(prompt.value, (text) => invoke('classify_intent', { text, ticket }))
     : 'manual';
   if (ticket !== pendingIntent) return;
@@ -928,6 +930,25 @@ const diffAndSummary = setupDiffAndToolSummary({
   project: () => project,
   active: () => active,
   ensureRepo: settings,
+  refreshDiff,
+  diffSnapshot: () => {
+    const cache = diffCache;
+    if (!cache || cache.source !== diffTargetKey()) return;
+    const total = cache.totalLines;
+    if (cache.legacyLines) return {
+      total, lines: cache.legacyLines.slice(0, OFFLINE_DIFF_LIMIT).map((text) => ({ text, kind: classifyDiffLine(text) })),
+    };
+    const repo = project.repo;
+    const id = active ?? null;
+    return {
+      total, lines: cache.lines,
+      read: async () => {
+        const window = await invoke<DiffWindow>('local_git_diff_window', { repo, id, start: 0, limit: OFFLINE_DIFF_LIMIT });
+        if (window.start !== 0 || window.hash !== cache.hash || diffCache?.hash !== cache.hash || cache.source !== diffTargetKey()) return;
+        return window.lines;
+      },
+    };
+  },
   openTerminal: () => {
     expanded = true;
     render();
@@ -1044,7 +1065,7 @@ if (native) {
     }
   };
   button('cage-install').onclick = async () => {
-    if (await confirm('打开 Cage 官方发布页', 'Cage 0.2.3', '请在发布页选择本机安装包')) void invoke('cage_release').catch(report);
+    if (await confirm('打开 Claude Cage 官方发布页', 'Claude Cage', '请在发布页选择对应系统的独立安装包')) void invoke('cage_release').catch(report);
   };
   button('recover').onclick = async () => {
     const slot = snapshot?.recovery_slot ?? null;
@@ -1139,6 +1160,11 @@ if (native) {
   }, 15000);
   vesselCatalog = setupVessel({
     present, confirm, report, project: () => project, active: () => active,
+    onModelChange: (url) => {
+      if (url !== localModelUrl) cancelSuggestion();
+      localModelUrl = url;
+      diffAndSummary.setModelUrl(url);
+    },
     onInbox: (count) => { pendingVessel = count; render(); },
     onVesselState: (next) => {
       if (vesselState.connected !== next.connected || vesselState.projects.join() !== next.projects.join()) {
@@ -1170,7 +1196,7 @@ if (native) {
   });
 } else {
   button('pair').onclick = () => { void pair(); };
-  for (const id of ['vessel-control', 'clean-control', 'clean-history', 'health-control', 'clean-settings-link', 'handover-open']) button(id).disabled = true;
+  for (const id of ['vessel-control', 'cage-install', 'clean-control', 'clean-history', 'health-control', 'clean-settings-link', 'handover-open']) button(id).disabled = true;
 }
 renderContext();
 render();
