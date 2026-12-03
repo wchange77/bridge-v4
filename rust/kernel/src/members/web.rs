@@ -125,21 +125,27 @@ impl Members {
     }
 
     pub(crate) fn intel_identity(&self, headers: &http::HeaderMap) -> vessel_intel::Result<vessel_intel::Identity> {
+        self.intel_snapshot(headers).map(|(identity, _)| identity)
+    }
+
+    pub(crate) fn intel_snapshot(&self, headers: &http::HeaderMap) -> vessel_intel::Result<(vessel_intel::Identity, Arc<Value>)> {
         use vessel_intel::{Error, Identity};
         let (data, sessions) = self.registry.snapshot().map_err(|_| Error::Unavailable)?;
-        if headers.contains_key("authorization") {
+        let identity = if headers.contains_key("authorization") {
             let token = bearer(headers).ok_or(Error::Auth)?;
-            if token.starts_with(NodeScope::VesselLink.prefix()) {
-                return self.registry.identify_link(&data, &sessions, token)
-                    .map(|(member, _)| Identity::Link(member.to_owned())).ok_or(Error::Auth);
+            match token {
+                token if token.starts_with(NodeScope::VesselLink.prefix()) => self.registry.identify_link(&data, &sessions, token)
+                    .map(|(member, _)| Identity::Link(member.to_owned())),
+                token if token.starts_with("bm_") => self.registry.identify(&data, &sessions, token, true)
+                    .map(|(member, _)| Identity::Member(member.to_owned())),
+                _ => return Err(Error::Forbidden),
             }
-            if !token.starts_with("bm_") { return Err(Error::Forbidden); }
-            return self.registry.identify(&data, &sessions, token, true)
-                .map(|(member, _)| Identity::Member(member.to_owned())).ok_or(Error::Auth);
-        }
-        let raw = headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
-        self.registry.identify(&data, &sessions, member_cookie(raw), false)
-            .map(|(member, _)| Identity::Member(member.to_owned())).ok_or(Error::Auth)
+        } else {
+            let raw = headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
+            self.registry.identify(&data, &sessions, member_cookie(raw), false)
+                .map(|(member, _)| Identity::Member(member.to_owned()))
+        }.ok_or(Error::Auth)?;
+        Ok((identity, data))
     }
 
     pub(crate) async fn vessel_request(&self, ip: String, req: Request, fleet: &alerts::Fleet,

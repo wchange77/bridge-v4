@@ -1,7 +1,7 @@
 # 舰艇 Git 门卫的专用 sshd 模板。
 [Unit]
-Description=公司舰桥 git 门卫的 sshd（只听 Tailscale 地址 2222，只许 bridge-vessel）
-After=network-online.target tailscaled.service
+Description=舰艇 Git 门卫的专用 sshd
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -20,14 +20,15 @@ RestartSec=10
 
 # ---- 沙箱：门卫（以 bridge-vessel 身份跑在这个 sshd 底下）看不到个人的东西 ----
 ProtectHome=tmpfs
+TemporaryFileSystem=/var/lib/bridge-vessel:ro
 BindReadOnlyPaths=/var/lib/bridge-vessel/bridge /var/lib/bridge-vessel/.ssh
 BindPaths=/var/lib/bridge-vessel/state /var/lib/bridge-vessel/git
 InaccessiblePaths=-/srv/git -/srv/git-priv -/srv/vault -/srv/releases -/media -/mnt
 PrivateTmp=yes
 
-# ---- 网络：只和 Tailscale 网段收发 ----
+# 默认只让本机连接。开放给成员前，按 README 配置实际 LAN CIDR。
 IPAddressDeny=any
-IPAddressAllow=100.64.0.0/10
+IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target

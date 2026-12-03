@@ -1,10 +1,48 @@
-//! 配置：和 `server.py` 的 `load_config` 一样，先读 `config.example.json`，再用 `config.json` 盖（只盖顶层键）。
-//! 键一个都不改（ADR-005）；内核只读它用得到的，别的原样留给原版。
+//! 个人舰桥合并样例与本机配置。舰艇优先使用独立状态目录中的配置。
 
 use serde_json::{Map, Value};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub(crate) const VESSEL_STATE: &str = "/var/lib/bridge-vessel/state";
+pub(crate) const VESSEL_GIT_ROOT: &str = "/var/lib/bridge-vessel/git";
+pub(crate) const VESSEL_SHARED_ROOT: &str = "/var/lib/bridge-vessel/shared";
+pub(crate) const VESSEL_CONFIG: &str = "config.json";
+pub(crate) const VESSEL_PORT: u16 = 8791;
+
+fn path_env(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
+pub(crate) fn vessel_state(explicit: Option<&Path>) -> PathBuf {
+    explicit.map(Path::to_path_buf).or_else(|| path_env("BRIDGE_VESSEL_STATE"))
+        .unwrap_or_else(|| PathBuf::from(VESSEL_STATE))
+}
+
+pub(crate) fn read_vessel_config(state: &Path) -> io::Result<Option<Map<String, Value>>> {
+    const LIMIT: u64 = 1 << 20;
+    let path = state.join(VESSEL_CONFIG);
+    let file = match crate::platform::open_readonly_nofollow(&path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(io::Error::other("舰艇 config.json 须是小于 1 MiB 的普通文件"));
+    }
+    #[cfg(unix)]
+    if crate::platform::mode_bits(&meta) & 0o7777 != 0o600 {
+        return Err(io::Error::other("舰艇 config.json 权限须为 0600"));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("舰艇 config.json 过大"));
+    }
+    serde_json::from_slice(&bytes).map(Some)
+        .map_err(|_| io::Error::other("舰艇 config.json 须是 JSON 对象"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile { Bridge, Vessel }
@@ -37,22 +75,35 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn load(app: &Path) -> Config {
-        let mut raw = Map::new();
-        for name in ["config.example.json", "config.json"] {
-            let p = app.join(name);
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                match serde_json::from_str::<Value>(&text) {
-                    Ok(Value::Object(m)) => raw.extend(m),
-                    _ => eprintln!("{} 不是 JSON 对象，跳过", p.display()),
-                }
-            }
+    pub fn load(app: &Path, profile: Option<Profile>, state: &Path) -> io::Result<Self> {
+        let make = |raw| Self { raw, app: app.to_path_buf() };
+        if profile == Some(Profile::Vessel) {
+            return Ok(make(read_vessel_config(state)?
+                .unwrap_or_else(|| read_app_config(&app.join("config.json")))));
         }
-        Config { raw, app: app.to_path_buf() }
+        let local = read_app_config(&app.join("config.json"));
+        if profile.is_none() && local.get("profile").is_some_and(|v| v == "vessel") {
+            let mut raw = read_vessel_config(state)?.unwrap_or(local);
+            raw.insert("profile".to_owned(), "vessel".into());
+            return Ok(make(raw));
+        }
+        let mut raw = read_app_config(&app.join("config.example.json"));
+        raw.extend(local);
+        Ok(make(raw))
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.raw.get(key)
+    }
+
+    pub fn vessel_git_root(&self) -> PathBuf {
+        path_env("BRIDGE_VESSEL_GIT_ROOT").unwrap_or_else(||
+            expanduser(self.str("members_git_root").filter(|s| !s.is_empty()).unwrap_or(VESSEL_GIT_ROOT)))
+    }
+
+    pub fn vessel_shared_root(&self) -> PathBuf {
+        path_env("BRIDGE_VESSEL_SHARED_ROOT").unwrap_or_else(||
+            self.app.join(self.str("vessel_shared_root").filter(|s| !s.is_empty()).unwrap_or(VESSEL_SHARED_ROOT)))
     }
 
     pub fn profile(&self, cli: Option<Profile>) -> Result<Profile, &'static str> {
@@ -89,6 +140,16 @@ impl Config {
             _ => Map::new(),
         }
     }
+}
+
+fn read_app_config(path: &Path) -> Map<String, Value> {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        match serde_json::from_str(&text) {
+            Ok(map) => return map,
+            Err(_) => eprintln!("{} 不是 JSON 对象，跳过", path.display()),
+        }
+    }
+    Map::new()
 }
 
 #[test]

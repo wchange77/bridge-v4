@@ -246,6 +246,26 @@ pub fn open_private_create_new(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(unix)]
+pub fn publish_private(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let temp = dir.join(format!(".vessel-{}.tmp", crate::sign::hex(&crate::sign::random(16))));
+    let mut file = open_private_create_new(&temp)?;
+    let result = (|| {
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        if replace { fs::rename(&temp, path) } else { fs::hard_link(&temp, path) }
+    })();
+    drop(file);
+    let cleanup = if !replace || result.is_err() { fs::remove_file(&temp) } else { Ok(()) };
+    result?;
+    cleanup?;
+    File::open(dir)?.sync_all()
+}
+
+#[cfg(unix)]
 pub fn open_private_append_nofollow(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)

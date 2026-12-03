@@ -214,7 +214,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
 
 pub(crate) fn members_cli(args: &[String]) -> Result<()> {
     if matches!(args, [x] if x == "-h" || x == "--help") {
-        println!("bridge members --state DIR add-owner ID NAME\nbridge members --state DIR list");
+        println!("bridge members --state DIR add-owner ID NAME\nbridge members --state DIR list\nbridge members --state DIR link-token MEMBER DEVICE");
         return Ok(());
     }
     let [flag, state, rest @ ..] = args else { return Err(invalid("需要 --state")); };
@@ -233,7 +233,11 @@ pub(crate) fn members_cli(args: &[String]) -> Result<()> {
                 println!("{}\t{}\t{}\t{}\t{}", py::py_str(&m["id"]), py::py_str(&m["role_name"]), py::py_str(&m["status"]), py::py_str(&m["name"]), pairs.join(", "));
             }
         }
-        _ => return Err(invalid("用 add-owner ID NAME 或 list")),
+        [action, member, device] if action == "link-token" => {
+            let (_, token) = reg.new_link_token(member, device, WriteBy::Local)?;
+            println!("{token}");
+        }
+        _ => return Err(invalid("用 add-owner ID NAME、list 或 link-token MEMBER DEVICE")),
     }
     Ok(())
 }

@@ -40,6 +40,15 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         }
         [cmd, rest @ ..] if cmd == "set-password" => set_password(rest)?,
         [cmd, rest @ ..] if cmd == "text-scan" => text_scan::run(rest)?,
+        [cmd, rest @ ..] if cmd == "init-vessel" => {
+            #[cfg(unix)]
+            crate::vessel::init::run(rest)?;
+            #[cfg(not(unix))]
+            {
+                let _ = rest;
+                return Err("init-vessel 需要支持 Unix 0700/0600 权限的文件系统".into());
+            }
+        }
         [cmd, flag, state] if cmd == "clean-public-key" && flag == "--state" => {
             let key = crate::vessel::clean_auth::ManifestSigner::read_public_key(Path::new(state))
                 .map_err(|e| format!("读不了舰艇清理公钥：{e}"))?;
@@ -54,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             println!("{} {} bytes", path.display(), data.len());
         }
         [help] if matches!(help.as_str(), "-h" | "--help") => {
-            println!("bridge ops <port|version|busy|summary|note|set-password|text-scan|make-icon|clean-public-key>");
+            println!("bridge ops <port|version|busy|summary|note|set-password|text-scan|make-icon|clean-public-key|init-vessel>");
         }
         _ => return Err("不认识的运维命令。用 bridge ops --help 查看用法".into()),
     }

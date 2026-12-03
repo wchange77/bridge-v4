@@ -29,26 +29,26 @@ SIGNING_KEY = "clean-manifest.ed25519"
 
 
 class Case:
-    def __init__(self, binary, directory, source=None):
+    def __init__(self, binary, directory, source=None, *, paths=("state", "git", "shared"), legacy_config=True):
         self.binary = str(binary)
         self.root = directory
         self.app = directory / "app"
         self.app.mkdir()
-        self.state = directory / "state"
-        self.state.mkdir()
+        self.state, self.git_root, self.shared_root = (directory / path for path in paths)
+        self.state.mkdir(mode=0o700, parents=True)
         self.db = self.state / "vessel.db"
         if source is not None:
             shutil.copyfile(source, self.db)
-        self.git_root = directory / "git"
-        self.git_root.mkdir()
+        self.git_root.mkdir(mode=0o700, parents=True)
         self.work_root = directory / "work"
-        (self.app / "config.json").write_text(json.dumps({
-            "bind": "127.0.0.1",
-            "members_git_root": str(self.git_root),
-            "vessel_shared_root": str(directory / "shared"),
-            "vessel_radar_token_sha256": hashlib.sha256(FEEDER.encode()).hexdigest(),
-            "vessel_test_deepseek_reply": MOCK_REPLY,
-        }))
+        if legacy_config:
+            (self.app / "config.json").write_text(json.dumps({
+                "bind": "127.0.0.1",
+                "members_git_root": str(self.git_root),
+                "vessel_shared_root": str(self.shared_root),
+                "vessel_radar_token_sha256": hashlib.sha256(FEEDER.encode()).hexdigest(),
+                "vessel_test_deepseek_reply": MOCK_REPLY,
+            }))
         self.env = GIT_ENV.copy()
         self.count = 0
         self.count_lock = threading.Lock()

@@ -1,23 +1,25 @@
 # 舰艇 B 档模板。服务和 SSH 门卫的安装路径见 README.md。
 [Unit]
-Description=舰艇 B 档（bridge-vessel，只听 Tailscale 地址）
-After=network-online.target tailscaled.service
+Description=舰艇 B 档（bridge-vessel）
+After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=bridge-vessel
 Group=bridge-vessel
 WorkingDirectory=/var/lib/bridge-vessel/bridge
+Environment=BRIDGE_VESSEL_STATE=/var/lib/bridge-vessel/state
 # 先装防火墙规则（bridge-co 不许主动往外连，见 bridge-co.nft）；装不上就不起服务（fail closed）。行首的「+」= 这一步用 root 跑。
 ExecStartPre=+/usr/sbin/nft -f /etc/bridge-co/bridge-co.nft
-ExecStart=/var/lib/bridge-vessel/bridge/bin/bridge --app /var/lib/bridge-vessel/bridge --profile vessel --state /var/lib/bridge-vessel/state
-# Tailscale 地址还没起来时 bind 会失败：隔 10 秒再试
+ExecStart=/var/lib/bridge-vessel/bridge/bin/bridge --app /var/lib/bridge-vessel/bridge --profile vessel
+# 网卡地址尚未就绪时，隔 10 秒再试。
 Restart=on-failure
 RestartSec=10
 UMask=0077
 
 # ---- 沙箱：这个进程看不到个人的东西 ----
 ProtectHome=tmpfs
+TemporaryFileSystem=/var/lib/bridge-vessel:ro
 BindReadOnlyPaths=/var/lib/bridge-vessel/bridge
 BindPaths=/var/lib/bridge-vessel/state /var/lib/bridge-vessel/git /var/lib/bridge-vessel/shared
 ProtectSystem=strict
@@ -42,10 +44,9 @@ ProtectHostname=yes
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
-# ---- 网络：只和 Tailscale 网段收发（bind 已经只听 Tailscale 地址，这里再挡一层；本机回环也不通）----
-# 以后改用 tailscale serve（https）时，bind 改 127.0.0.1，这里加一行 IPAddressAllow=localhost
+# 默认只让本机连接。开放给成员前，按 README 配置实际 LAN CIDR。
 IPAddressDeny=any
-IPAddressAllow=100.64.0.0/10
+IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target

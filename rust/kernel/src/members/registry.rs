@@ -178,12 +178,46 @@ impl Registry {
         self.data.change(|d| {
             let members = object(d, "members");
             if members.contains_key(&mid) { return Err(invalid("这个账号已经有了")); }
-            members.insert(mid.clone(), json!({"name": if name.is_empty() { &mid } else { &name }, "role": role, "status": "active",
-                "created": (self.now)(), "revoked_at": 0, "pw": hash, "keys": []}));
+            members.insert(mid.clone(), self.member_record(&mid, &name, role, hash));
             Ok(())
         })?;
         self.audit(by.id(), "", "add", &format!("{mid}（{label}）"), true, 0);
         Ok(())
+    }
+
+    fn member_record(&self, id: &str, name: &str, role: &str, hash: Value) -> Value {
+        json!({"name": if name.is_empty() { id } else { name }, "role": role, "status": "active",
+            "created": (self.now)(), "revoked_at": 0, "pw": hash, "keys": []})
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn bootstrap_owner(&self, id: &str, project: Option<&str>,
+        password: impl FnOnce() -> Result<String>) -> Result<Arc<Value>> {
+        let initial = self.data()?;
+        let hash = if needs_first_owner(&initial, id)? {
+            let password = password()?;
+            check_length(&password)?;
+            Some(password::hash(&password))
+        } else { None };
+        let _lock = self.authorized_write(WriteBy::Local)?;
+        let current = self.data()?;
+        let add_owner = needs_first_owner(&current, id)?;
+        let project = project.filter(|name| project_key(&current, name).is_none());
+        if add_owner || project.is_some() {
+            self.data.change(|d| {
+                if add_owner {
+                    let hash = hash.ok_or_else(|| invalid("管理员已变化，请重新执行初始化"))?;
+                    object(d, "members").insert(id.to_string(), self.member_record(id, id, "owner", hash));
+                }
+                if let Some(name) = project { self.register_in(d, name.to_owned(), name)?; }
+                Ok(())
+            })?;
+            self.audit(WriteBy::Local.id(), "", "init-vessel", id, true, 0);
+        }
+        // Retry the directory sync even when the preceding run already published members.json.
+        std::fs::File::open(&self.root).and_then(|dir| dir.sync_all())
+            .map_err(|_| Error::Unavailable("成员目录无法同步".into()))?;
+        self.data()
     }
 
     pub(super) fn set_password(&self, mid: &str, pw: &str, by: WriteBy<'_>, old: Option<&str>) -> Result<()> {
@@ -383,7 +417,7 @@ impl Registry {
         self.issue_token(mid, label, None, by)
     }
 
-    pub(super) fn new_link_token(&self, mid: &str, device: &str, by: WriteBy<'_>) -> Result<(String, String)> {
+    pub(crate) fn new_link_token(&self, mid: &str, device: &str, by: WriteBy<'_>) -> Result<(String, String)> {
         if !valid_id(device) { return Err(invalid("舰桥设备 ID 要 2–32 个小写字母、数字、- 或 _")); }
         self.issue_token(mid, device, Some(device), by)
     }
@@ -467,6 +501,19 @@ impl Registry {
         Ok(json!({"members": members, "projects": projects, "tokens": tokens,
             "roles": ROLES.into_iter().collect::<BTreeMap<_, _>>(), "levels": LEVELS.into_iter().collect::<BTreeMap<_, _>>()}))
     }
+}
+
+#[cfg(unix)]
+fn needs_first_owner(data: &Value, id: &str) -> Result<bool> {
+    if active(data, id).is_some_and(|member| member["role"] == "owner") {
+        return Ok(false);
+    }
+    if data["members"].get(id).is_some()
+        || map(&data["members"]).any(|(id, _)| active(data, id).is_some_and(|m| m["role"] == "owner"))
+    {
+        return Err(invalid("已有成员或管理员记录，请指定现有的有效管理员 ID"));
+    }
+    Ok(true)
 }
 
 fn mktable(v: &Value) -> Value {

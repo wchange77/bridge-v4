@@ -166,20 +166,17 @@ async fn karpo_mock_uses_systemone_choice_protocol() {
         "/v1/systemone",
         post(|headers: HeaderMap, Json(body): Json<Value>| async move {
             assert!(!headers.contains_key("authorization"));
+            assert_eq!(body["model"], "example/decision:v2");
             assert_eq!(body["questions"]["recommendation"]["type"], "choice");
             assert_eq!(body["state"]["project_id"], "alpha");
             Json(json!({"answers":{"recommendation":{"choice":"interfaces"}}}))
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut outbound = Outbound::default().with_karpo();
-    outbound.karpo = Some(
-        url::Url::parse(&format!(
-            "http://{}/v1/systemone",
-            listener.local_addr().unwrap()
-        ))
-        .unwrap(),
-    );
+    let url = format!("http://{}/v1/systemone", listener.local_addr().unwrap());
+    let outbound = Outbound::default()
+        .with_local_llm(&url, "example/decision:v2")
+        .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     let api = router(app(outbound));
     send(
