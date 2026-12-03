@@ -140,19 +140,18 @@ button { font: inherit; color: inherit; }
 @keyframes rise-part { from { opacity: 0; transform: translateY(18px); } }
 @keyframes tick { from { color: var(--sys); } }
 @keyframes flow { to { stroke-dashoffset: -48; } }
-@keyframes ping { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--hc) 45%, transparent); } to { box-shadow: 0 0 0 14px transparent; } }
 
 /* ---------- 外框：侧栏 + 内容 ---------- */
 .app { position: relative; z-index: 2; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); max-width: 1760px; margin-inline: auto; min-height: 100vh; min-height: 100dvh; }
 /* 侧栏、导航、内容区、页眉、手机顶栏 / 底栏的样子在后面「v11 · Astryx 第 4 批」一段 */
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--icon-2); flex: none; }   /* 状态点（Astryx StatusDot：8px，不带光圈） */
+.dot { width: 8px; height: 3px; border-radius: 1px; background: var(--icon-2); flex: none; }
 .dot.ok { background: var(--ok); }
 .dot.warn { background: var(--warn); } .dot.crit { background: var(--crit); }
 .dot.run { background: var(--info); animation: blink 1.2s infinite; }
 .ic { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 .legdots { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
-.legdot { width: 9px; height: 9px; border-radius: 50%; background: var(--lc, var(--muted)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lc, var(--muted)) 25%, transparent); }
+.legdot { width: 9px; height: 5px; border-radius: 1px; background: var(--lc, var(--muted)); }
 .legdot.none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--rule); }
 .legdot.queued, .legdot.idle { opacity: 0.55; }
 .legdot.stuck, .legdot.failed { background: var(--hot); box-shadow: 0 0 0 2px var(--hot-soft); }
@@ -177,7 +176,7 @@ button { font: inherit; color: inherit; }
 .deck .ghost { position: absolute; z-index: -1; right: -0.6vw; top: 44%; font: 800 11vw/0.8 var(--font-display); letter-spacing: -0.06em; color: var(--ink); opacity: 0.022;
   white-space: nowrap; pointer-events: none; user-select: none; }
 .deck-l { display: flex; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
-.deck-k { font: 500 10.5px/1.2 var(--font-mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); }
+.deck-k { font: 550 var(--fs-sub)/1.3 var(--font-body); color: var(--muted); }
 .deck-big { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 30px; }
 .deck-big > div { display: grid; gap: 6px; }
 .deck-big b { font: 300 clamp(52px, 5.4vw, 88px)/0.9 var(--font-display); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -202,11 +201,11 @@ button { font: inherit; color: inherit; }
 .stn[data-h="ubuntu"] { --hc: var(--h-ubuntu); } .stn[data-h="mac"] { --hc: var(--h-mac); }
 .stn[data-h="win-desktop"] { --hc: var(--h-desktop); } .stn[data-h="win-laptop"] { --hc: var(--h-laptop); }
 .stn { position: absolute; z-index: 1; transform: translate(-50%, -50%); }
-.stn.run .st-card { animation: ping 2.8s var(--ease-out) infinite; animation-delay: var(--d, 0s); }   /* 数据新鲜的工位：一圈识别色慢慢扩散 */
 .st-card { display: grid; gap: 2px; width: max-content; max-width: 240px; padding: 8px 11px 9px; border: 1px solid var(--rule); border-radius: 10px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  background: var(--panel); }
+.stn.run .st-card { border-color: color-mix(in srgb, var(--hc) 40%, var(--rule)); }
 .st-card .nm { display: flex; align-items: center; gap: 6px; font: 600 12.5px/1.3 var(--font-mono); white-space: nowrap; }
-.st-card .nm i { width: 7px; height: 7px; border-radius: 50%; background: var(--hc); flex: none; }
+.st-card .nm i { width: 8px; height: 3px; border-radius: 1px; background: var(--hc); flex: none; }
 .st-card .sub { font: 400 11px/1.4 var(--font-mono); color: var(--muted); white-space: nowrap; }
 .st-card .sub.hot { color: var(--hot); }
 .st-card.down { border-color: color-mix(in srgb, var(--hot) 45%, transparent); }
@@ -308,7 +307,7 @@ td.miss { outline: 1px dashed var(--idle); outline-offset: -3px; }
 /* 机器名的识别色（app.js 给 .host / .host-chip 补上 data-h）；机器名 Token 本身的样子在「v11 · Astryx」一段 */
 [data-h="ubuntu"] { --hc: var(--h-ubuntu); } [data-h="mac"] { --hc: var(--h-mac); }
 [data-h="win-desktop"] { --hc: var(--h-desktop); } [data-h="win-laptop"] { --hc: var(--h-laptop); }
-.hdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--hc, var(--idle)); }
+.hdot { display: inline-block; width: 8px; height: 3px; border-radius: 1px; background: var(--hc, var(--idle)); vertical-align: middle; }
 
 /* 筛选条的排布（输入框、分段控件、标签的样子在「v11 · Astryx」一段） */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
@@ -321,7 +320,7 @@ td.miss { outline: 1px dashed var(--idle); outline-offset: -3px; }
 .chips > .chip { max-width: 100%; overflow-wrap: anywhere; }   /* 很长的名字（conda 环境路径等）在窄屏上换行 */
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font: 12.5px var(--font-mono); }
 h3.sub { margin-top: 8px; font: 600 14.5px/1.3 var(--font-body); }
-h4.mini-h { margin: 8px 0 0; font: 500 10.5px/1.3 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
+h4.mini-h { margin: 8px 0 0; font: 600 var(--fs-sub)/1.3 var(--font-body); color: var(--muted); }
 mark { padding: 0 1px; background: color-mix(in srgb, var(--hot) 22%, transparent); color: var(--ink); }
 
 /* 告警清单里成组的行、行尾的动作（告警清单 .alerts / 一行 .alert 的样子在「v11 · Astryx 第 3 批」一段） */
@@ -371,7 +370,7 @@ details[open] > summary { margin-bottom: 6px; }
    原来整段写在 style= 里，v11 第 5 批挪到这里；点的左右位置是算出来的，style 里只留 left */
 .cr-bar { position: relative; height: 14px; min-width: 10em; border-bottom: 1px solid var(--rule); }
 .cr-now { position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px dashed var(--accent); }
-.cr-dot { position: absolute; top: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
+.cr-dot { position: absolute; top: 3px; width: 5px; height: 8px; border-radius: 1px; background: var(--idle); }
 .cr-dot.ok { background: var(--ok); } .cr-dot.crit { background: var(--crit); } .cr-dot.accent { background: var(--accent); }
 .cr-dot.cr-next { background: none; border: 1.5px solid var(--muted); }   /* 下一次（空心）；不叫 .next：交接的 .next 有上内边距和虚线 */
 .plan-at { margin: 0; }
@@ -565,7 +564,7 @@ svg.spark .xh { stroke: var(--muted); stroke-width: 1; vector-effect: non-scalin
 .of-src { margin: 0 0 var(--s2); padding-left: 1.2em; color: var(--muted); }
 .of-head { flex-wrap: wrap; row-gap: var(--s1); }
 .us-strip { display: flex; flex-wrap: wrap; gap: 4px var(--s3); align-items: baseline; width: 100%; }
-.of-leg i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.of-leg i { display: inline-block; width: 8px; height: 3px; border-radius: 1px; margin-right: 4px; vertical-align: middle; }
 
 /* 协作室 v3：每轮改动的 diff、正在调用的 agent 进度 */
 .rm-diff { white-space: pre; overflow-x: auto; max-height: 60vh; }
@@ -588,6 +587,7 @@ svg.spark .xh { stroke: var(--muted); stroke-width: 1; vector-effect: non-scalin
 .dm.sys { justify-self: center; border: 0; background: none; padding: 2px 0; }
 .dm-who { font: 500 11.5px var(--font-mono); color: var(--muted); margin-bottom: 4px; }
 .dm-text { white-space: pre-line; overflow-wrap: anywhere; }
+.card-reply { display: grid; gap: .3rem; margin-block: .5rem; color: var(--muted); font-size: var(--fs-sub); }
 .dm textarea { width: 100%; margin-top: 8px; }
 .dm .filters { margin-top: 8px; }
 
@@ -630,7 +630,7 @@ details > summary:hover { color: var(--ink); }
   font: 400 var(--fs-body)/var(--lh-body) var(--font-body); transition: background-color var(--dur) var(--ease-std); }
 .rm-row:hover { background: var(--hover); }
 .rm-row.sel { background: var(--muted-bg); font-weight: 500; }
-.rm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--icon-2); }
+.rm-dot { flex: none; width: 8px; height: 3px; border-radius: 1px; background: var(--icon-2); }
 .rm-dot.ok { background: var(--ok); } .rm-dot.warn { background: var(--warn); } .rm-dot.crit { background: var(--crit); } .rm-dot.run { background: var(--info); } .rm-dot.idle { background: color-mix(in srgb, var(--muted) 55%, transparent); }
 .rm-row-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rm-row-m { flex: none; color: var(--muted); font-size: var(--fs-sub); font-weight: 400; }
@@ -713,25 +713,25 @@ details > summary:hover { color: var(--ink); }
 .nav .badge { margin-left: auto; }
 .ui-tabs .n.hot { background: var(--hot-fill); color: var(--hot-fill-fg); }
 
-/* 状态（Astryx StatusDot）：8px 圆点 + 灰字，不要框、不要底；圆点 ok 绿 / warn 暗黄 / 出错红 / 在跑蓝。出错的（crit、bad）字也是红的 */
+/* 状态用文字说明，短线只辅助扫读。 */
 .pill, .pill.ok, .pill.warn, .pill.crit, .pill.bad, .pill.idle, .pill.run { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: 0; background: none;
   color: var(--muted); font: 400 var(--fs-sub)/var(--lh-sup) var(--font-body); letter-spacing: 0; text-transform: none; white-space: nowrap; }
-.pill::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--icon-2); }
+.pill::before { content: ""; flex: none; width: 8px; height: 3px; border-radius: 1px; background: var(--icon-2); }
 .pill.ok::before { background: var(--ok); } .pill.warn::before { background: var(--warn); }
 .pill.run::before { background: var(--info); animation: blink 1.4s infinite; }
 .pill.crit, .pill.bad { color: var(--hot); font-weight: 500; }
 .pill.crit::before, .pill.bad::before { background: var(--crit); }
 
-/* Token（Astryx Token）：标签、机器名。高 24、圆角 6、左右 8、灰底、不要框；机器名前面照旧一个识别色小圆点 */
+/* Token（Astryx Token）：标签、机器名。机器名前面保留识别色。 */
 .chip { display: inline-block; padding: 2px 8px; border: 0; border-radius: var(--r-mark); background: var(--muted-bg); color: var(--ink);
   font: 400 var(--fs-foot)/20px var(--font-body); letter-spacing: 0; }
-.chip.ok::before, .chip.crit::before, .chip.run::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; }
+.chip.ok::before, .chip.crit::before, .chip.run::before { content: ""; display: inline-block; width: 8px; height: 3px; margin-right: 6px; border-radius: 1px; vertical-align: middle; }
 .chip.ok::before { background: var(--ok); } .chip.crit::before { background: var(--crit); } .chip.run::before { background: var(--info); }
 .chip.crit { color: var(--hot); } .chip.run { color: var(--sys); }
 .chip.miss { background: none; outline: 1px dashed var(--rule-strong); outline-offset: -1px; color: var(--muted); }   /* 缺的、没定的：虚线框 */
 .host, .host-chip { display: inline-flex; align-items: center; gap: 6px; align-self: start; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-mark);
   background: var(--muted-bg); color: var(--ink); font: 500 var(--fs-foot)/1 var(--font-body); letter-spacing: 0; white-space: nowrap; }
-.host::before, .host-chip::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--hc, var(--idle)); }
+.host::before, .host-chip::before { content: ""; flex: none; width: 8px; height: 3px; border-radius: 1px; background: var(--hc, var(--idle)); }
 .host.canon, .host-chip.canon, .chip.self { box-shadow: inset 0 0 0 1px var(--ink); color: var(--ink); font-weight: 600; }   /* 正本、自己这份：描一圈墨色 */
 
 /* 筛选小按钮（.chipbtn）：小号次按钮；按下 = 近黑底 */
@@ -957,7 +957,6 @@ button.ov-tile:hover { background-image: linear-gradient(var(--hover) 0 0); }
 .conn > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crit-count { display: flex; align-items: center; gap: var(--s2); min-height: var(--el-h); padding: 0 var(--s2); border: 0; border-radius: var(--r-el); background: transparent; text-align: left;
   color: var(--hot); font: 500 var(--fs-callout)/var(--lh-body) var(--font-body); cursor: pointer; transition: background-color var(--dur) var(--ease-std); }
-.crit-count::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--crit); }
 .crit-count:hover { background: var(--hover); }
 
 /* 导航项（SideNavItem）：高 32、左右 8、圆角 10、14px 字重 400、墨色字、灰图标；悬停叠一层灰；选中 muted 底、字重 500、图标墨色 */
@@ -1051,7 +1050,7 @@ button.ov-tile:hover { background-image: linear-gradient(var(--hover) 0 0); }
   .bottom-bar button[aria-selected="true"], .bottom-bar button[aria-selected="true"] .ic { color: var(--ink); }
   .bottom-bar button[aria-selected="true"] { font-weight: 600; }
   .bottom-bar .ic { width: 22px; height: 22px; }
-  .bottom-bar .badge-dot { position: absolute; top: 2px; left: calc(50% + 8px); width: 8px; height: 8px; border-radius: 50%; background: var(--crit); }
+  .bottom-bar .badge-dot { position: absolute; top: 3px; left: calc(50% + 8px); width: 8px; height: 4px; border-radius: 1px; background: var(--crit); }
   .bottom-bar .badge { position: absolute; top: 0; left: calc(50% + 6px); min-width: 18px; height: 16px; margin: 0; padding: 0 5px; border-radius: var(--r-full);   /* 页签上的数挂在图标右上角，不在字底下漏一个数 */
     background: var(--hot-fill); color: var(--hot-fill-fg); font: 500 var(--fs-cap)/16px var(--font-body); text-align: center; }
   /* 进了组，顶上一排组内页签（可横滑）：灰底胶囊，选中的近黑 */
@@ -1146,7 +1145,7 @@ button.ov-tile:hover { background-image: linear-gradient(var(--hover) 0 0); }
 .flash-deal { animation: flash-deal .7s cubic-bezier(.2, .8, .2, 1) backwards; }
 @keyframes flash-deal { from { transform: perspective(800px) translateY(14px) rotateY(-70deg) scale(.96); opacity: .55; } }
 .flash-d1 { animation-delay: 90ms; } .flash-d2 { animation-delay: 180ms; } .flash-d3 { animation-delay: 270ms; } .flash-d4 { animation-delay: 360ms; } .flash-d5 { animation-delay: 450ms; } .flash-d6 { animation-delay: 540ms; }
-.flash-spark { position: absolute; width: 6px; height: 6px; border-radius: 50%; pointer-events: none; background: var(--spark); z-index: 2;
+.flash-spark { position: absolute; width: 6px; height: 2px; border-radius: 1px; pointer-events: none; background: var(--spark); z-index: 2;
   animation: flash-spark .8s ease-out forwards; }
 @keyframes flash-spark { to { transform: translate(var(--dx), var(--dy)) scale(.2); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .flash-deal, .flash-spark { animation: none; } .flash.ember::before { animation: none; } }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { installDesktopFixture } from '../scripts/e2e-fixture.mjs';
 import { viewports, auditDesktop } from './ui-audit.mjs';
 import { keyboardDesktop, panelDesktop } from './ui-keyboard.mjs';
-import { auditDesktopOnboarding, auditPodOnboarding, installOnboardingFixture } from './ui-onboarding.mjs';
+import { auditDesktopOnboarding, auditDialogDismissal, auditPodOnboarding, auditPodStates, installOnboardingFixture } from './ui-onboarding.mjs';
 import { assertBoundary, auditA11y, watchUiBoundaries } from './ui-guards.mjs';
 import { enduranceTargets } from './ui-endurance.mjs';
 
@@ -19,21 +20,28 @@ const root = baseline ? pathToFileURL(process.env.BRIDGE_COMPARE_ROOT + '/') : n
 const dist = new URL('desktop/dist/', root);
 const assets = new Map([
   ['/', new URL('index.html', dist)],
-  ...['/vessel.css','/views/pod_shell.js','/views/pod_chat.js'].map((path) => [path,new URL('static' + path, root)]),
+  ...['/vessel.html','/app.css','/icon.svg','/pod.css','/vessel.css','/views/pod_shell.js','/views/pod_chat.js']
+    .map((path) => [path,new URL('static' + path, root)]),
   ...(await readdir(new URL('assets/', dist))).map((name) => ['/assets/' + name,new URL('assets/' + name, dist)]),
 ]);
 const mime = { html:'text/html', css:'text/css', js:'text/javascript', png:'image/png', svg:'image/svg+xml' };
 const projects = ['alpha','beta'].map((name) => ({ project_id:name, name, access:name === 'alpha' ? 'owner' : 'handback' }));
+const recent = ({ project_id }) => ({ ref:'refs/heads/review/' + project_id, head_sha:(project_id === 'alpha' ? 'a' : 'b').repeat(40), at:2000 });
+const help = [{ status:'offered' }, { status:'accepted' }, { status:'returned' }];
 const joinKey = '9a'.repeat(32);
 const joinCanaries = { token:'bvl_' + 'x'.repeat(43), path:'/home/fixture/vessel-path-canary' };
 const topics = Array.from({ length:20 }, (_, i) => ({ id:i+1, title:'话题 ' + (i+1) })).reverse();
 const chats = topics.map(({ id }) => Array.from({ length:100 }, (_, i) =>
   ({ id:i+1, text:'话题消息 ' + id + ' #' + (i+1), kind:'message', author:'fixture', created_at:2000+i }))).reverse();
 const json = (res, body) => res.writeHead(200, { 'Content-Type':'application/json' }).end(JSON.stringify(body));
+const vesselBoot = (await readFile(assets.get('/vessel.html'), 'utf8')).match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
+const vesselScriptHash = vesselBoot && createHash('sha256').update(vesselBoot).digest('base64');
 let activePolls = 0;
 const server = createServer(async (req, res) => {
-  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'");
   const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1');
+  const script = pathname === '/vessel.html' && vesselScriptHash ? " 'sha256-" + vesselScriptHash + "'" : '';
+  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'" + script +
+    "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'");
   const file = assets.get(pathname);
   if (file) {
     const content = await readFile(file);
@@ -43,8 +51,10 @@ const server = createServer(async (req, res) => {
     '<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><title>项目舱夹具</title><main id="pod"></main><script type="module" src="/boot.js"></script>');
   if (pathname === '/boot.js') return res.writeHead(200, { 'Content-Type':'text/javascript' }).end(
     'import { mount } from "/views/pod_shell.js"; mount(document.querySelector("#pod"), {memberId:"fixture"});');
-  if (pathname === '/api/vessel/pod') return json(res, searchParams.has('project')
-    ? { project:projects.find(({ project_id }) => project_id === searchParams.get('project')) } : { projects });
+  if (pathname === '/api/vessel/pod') {
+    const project = projects.find(({ project_id }) => project_id === searchParams.get('project'));
+    return json(res, project ? { project, branches:[recent(project)] } : { projects, owner:true });
+  }
   if (pathname === '/api/vessel/clean/public-key') return json(res, { public_key:joinKey, ...joinCanaries });
   if (pathname === '/api/status') return json(res, { data:{ projects_live:{ git:{ repos: projects.map(({ project_id }) => ({
     name:project_id, gitmeta:{ repo:`mirror-${project_id}` }, ...joinCanaries,
@@ -56,6 +66,7 @@ const server = createServer(async (req, res) => {
     const timer = setTimeout(() => json(res, []), 500);
     res.once('close', () => { clearTimeout(timer); activePolls -= 1; });
   } else if (part[1] === 'threads' && !part[2]) json(res, topics);
+  else if (part[1] === 'help') json(res, help);
   else if (part[3] === 'messages') json(res, (chats[Number(part[2])-1] || [])
     .filter((row) => row.id < (Number(searchParams.get('before')) || 101)).slice(-75));
   else json(res, []);
@@ -271,7 +282,9 @@ try {
   const keyboard = [];
   let panels;
   const podOnboarding = [];
+  const dialogDismissal = [];
   let desktopOnboarding;
+  let podStates;
   if (!baseline && (!only || only === '--keyboard-only')) for (const viewport of viewports) {
     const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
     try {
@@ -288,12 +301,23 @@ try {
       await assertBoundary(page);
     } finally { await context.close(); }
   }
+  if (!baseline && (!only || only === '--dialog-close-only')) for (const viewport of viewports) {
+    const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
+    try {
+      const page = await usePage(context,'/',true);
+      dialogDismissal.push({ ...viewport, ...await auditDialogDismissal(page) });
+      await assertBoundary(page);
+    } finally { await context.close(); }
+  }
   if (!baseline && (!only || only === '--onboarding-only')) for (const [index, viewport] of viewports.entries()) {
     const context = await browser.newContext({ viewport, permissions:['clipboard-read','clipboard-write'], reducedMotion:'reduce', serviceWorkers:'block' });
     try {
       const project = projects[index % projects.length];
-      const pod = await usePage(context, '/pod#pod?project=' + project.project_id);
-      const { json, ...audit } = await auditPodOnboarding(pod, { origin:base, project:project.project_id, key:joinKey, canaries:Object.values(joinCanaries) });
+      const pod = await usePage(context, '/vessel.html#pod?project=' + project.project_id);
+      const row = recent(project);
+      const { json, ...audit } = await auditPodOnboarding(pod, { origin:base, project:project.project_id,
+        key:joinKey, canaries:Object.values(joinCanaries), branch:row.ref.slice(11), commit:row.head_sha.slice(0,12),
+        offered:'1', topics:String(topics.length) });
       podOnboarding.push({ ...viewport, role:project.access, ...audit });
       await assertBoundary(pod);
       if (index === viewports.length - 1) {
@@ -303,10 +327,16 @@ try {
       }
     } finally { await context.close(); }
   }
+  if (!baseline && (!only || only === '--onboarding-only')) {
+    const context = await browser.newContext({ viewport:{width:1280,height:800},
+      permissions:['clipboard-read','clipboard-write'], reducedMotion:'reduce', serviceWorkers:'block' });
+    try { podStates = await auditPodStates(context, { origin:base, projects, key:joinKey, canaries:joinCanaries }); }
+    finally { await context.close(); }
+  }
   if (only && only !== '--perf-only') {
     assert.deepEqual(errors,[]);
     assert.deepEqual(foreign,[]);
-    console.log(JSON.stringify({ matrix,keyboard,panels,podOnboarding,desktopOnboarding,errors,foreign }));
+    console.log(JSON.stringify({ matrix,keyboard,panels,podOnboarding,desktopOnboarding,podStates,dialogDismissal,errors,foreign }));
   } else {
     const context = await browser.newContext({ viewport:{ width:1440,height:900 }, reducedMotion:'reduce', serviceWorkers:'block' });
     const desktop = await usePage(context,'/',true);
@@ -335,7 +365,7 @@ try {
     assert.deepEqual(errors,[]);
     assert.deepEqual(foreign,[]);
     console.log(JSON.stringify({ chromium:browser.version(), baseline, lines:50000, files:200, messages:2000,
-      chatRows, perf, memory, matrix, keyboard, panels, podOnboarding, desktopOnboarding, errors, foreign, unsafeDom:0, csp:0 }));
+      chatRows, perf, memory, matrix, keyboard, panels, podOnboarding, desktopOnboarding, podStates, dialogDismissal, errors, foreign, unsafeDom:0, csp:0 }));
   }
 } finally {
   await browser.close();

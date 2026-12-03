@@ -94,7 +94,21 @@ function status(message, loading = false) {
   return node;
 }
 
-// 加载态：aria-busy 同时给读屏和样式（vessel.css 在文字前画一个小转圈）。
+function readFailure(cause, source) {
+  if (!navigator.onLine) return '网络已断开。恢复连接后重试。';
+  if (cause?.status === 401 || cause?.status === 403) return failed(cause);
+  return cause instanceof TypeError ? `暂时连不上舰艇，未能读取${source}。请检查网络后重试。`
+    : `舰艇暂时无法提供${source}。请重试。`;
+}
+
+function podState(message, { loading = false, retry } = {}) {
+  const box = el('div', null, 'vs-state');
+  box.append(status(message, loading));
+  if (retry) box.append(button('重试', retry));
+  return box;
+}
+
+// 加载文字同时给读屏和视图；不以动效或颜色代替状态。
 function busy(node, on) {
   node.setAttribute('aria-busy', String(on));
 }
@@ -627,22 +641,23 @@ function joinGuide(ctx) {
   manual.tabIndex = 0;
   manual.setAttribute('aria-label', '手动复制的入舰信息');
   manual.hidden = true;
-  const credential = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|sk[-_])[a-z0-9_-]{12,}/i;
-  const publicName = (text) => validId(text) && !/private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|akia|secret_key|access_token|refresh_token|client_secret|passwd/i.test(text);
+  const credential = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|glpat-|sk[-_])[a-z0-9_-]{12,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[a-z0-9_-]{25,}\b|\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}\b|-----BEGIN .*PRIVATE KEY-----/i;
+  const privateRef = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|glpat-|akia|asia|aiza|secret_key|access_token|refresh_token|client_secret|passwd/i;
+  const publicName = (text) => validId(text) && !privateRef.test(text);
   const origin = location.origin;
   const usableOrigin = !credential.test(origin) && (location.protocol === 'https:' || (location.protocol === 'http:' &&
     ['127.0.0.1', '[::1]'].includes(location.hostname)));
   const endpoint = usableOrigin ? origin : '';
   const project = publicName(ctx.project) ? ctx.project : '';
-  let repo = '', key = '';
 
-  async function copy(value, label) {
+  async function copy(value, label, feedback = copyStatus) {
     manual.hidden = true;
     try {
       await navigator.clipboard.writeText(value);
-      copyStatus.textContent = `已复制${label}。`;
+      if (!ctx.signal.aborted) feedback.textContent = `已复制${label}。`;
     } catch {
       if (ctx.signal.aborted) return;
+      guide.open = true;
       manual.textContent = value;
       manual.hidden = false;
       manual.focus();
@@ -666,82 +681,148 @@ function joinGuide(ctx) {
       action.disabled = !text;
     };
   }
-  fact('舰艇地址', '请从管理员指定的 HTTPS 地址打开项目舱。')(endpoint);
+  const publishEndpoint = fact('舰艇地址', '请从管理员指定的 HTTPS 地址打开项目舱。');
+  publishEndpoint(endpoint);
   fact('项目 ID', '项目 ID 不可用于桌面入舰。')(project);
   const publishKey = fact('清理公钥', '正在读取…');
   publishKey('');
   let joinPayload = null;
-  const pack = button('复制入舰配置 JSON', () => {
-    const out = joinPayload ?? {
-      schema: 'bridge-vessel-join-v1',
-      vessel_url: endpoint,
-      intel_url: null,
-      local_llm_url: null,
-      local_llm_model: null,
-      clean_signing_key: key || null,
-      projects: [{ project_id: project, repo }],
-    };
-    void copy(JSON.stringify(out, null, 2), '入舰配置');
-  }, 'vs-gold');
-  pack.disabled = true;
+  const quickStatus = status('正在准备入舰配置。');
+  const copyConfig = (feedback) => {
+    if (joinPayload) void copy(JSON.stringify(joinPayload, null, 2), '入舰配置', feedback);
+  };
+  const quick = button('复制入舰配置', () => copyConfig(quickStatus), 'vs-join-quick');
+  const pack = button('复制入舰配置 JSON', () => copyConfig(copyStatus));
+  const retry = button('重试入舰配置', () => { void prepare(); });
+  const actions = el('div', null, 'vs-join-actions');
+  actions.append(quick, retry, quickStatus);
 
   const body = el('div', null, 'vs-join-body');
   body.append(el('p', '在桌面「连接舰艇」中粘贴入舰配置，再填管理员私发的设备令牌和本机仓库目录。启用清理前，请先与管理员核对公钥。', 'vs-copy'),
     facts, pack, copyStatus, manual);
   guide.append(title, body);
-  let loaded = false;
-  guide.addEventListener('toggle', async () => {
-    if (!guide.open || loaded) return;
-    loaded = true;
+  const address = (value, model = false) => {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!/^https?:\/\/[^/]/i.test(raw) || /[\s\x00-\x1f\x7f\\@?#%]/.test(raw) || credential.test(raw)) return null;
+    try {
+      const { hostname, protocol, pathname } = new URL(raw);
+      const loopback = ['127.0.0.1', '[::1]'].includes(hostname);
+      if (!model) return pathname === '/' && (protocol === 'https:' || loopback) ? raw : null;
+      const [a, b] = hostname.split('.').map(Number);
+      const lan = /^\d+\.\d+\.\d+\.\d+$/.test(hostname) && (a === 10 || a === 127 || (a === 192 && b === 168) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127));
+      return protocol === 'https:' || loopback || hostname === 'localhost' || lan ? raw : null;
+    } catch { return null; }
+  };
+  async function prepare() {
+    retry.hidden = true;
+    quick.disabled = pack.disabled = true;
+    quickStatus.textContent = '正在准备入舰配置。';
     const serverJoin = await ctx.request('/api/vessel/join-info').catch(() => null);
     if (ctx.signal.aborted) return;
-    if (serverJoin && serverJoin.schema === 'bridge-vessel-join-v1' && typeof serverJoin.vessel_url === 'string') {
-      if (typeof serverJoin.clean_signing_key === 'string' && /^[0-9a-f]{64}$/i.test(serverJoin.clean_signing_key)) {
-        key = serverJoin.clean_signing_key.toLowerCase();
-      }
-      publishKey(key, '公钥暂不可用。请向管理员确认。');
-      const serverProjects = Array.isArray(serverJoin.projects)
-        ? serverJoin.projects.filter((row) => row && typeof row.project_id === 'string' && typeof row.repo === 'string')
-        : [];
-      const matched = serverProjects.find((row) => row.project_id === project);
-      const scopedProjects = matched ? [matched] : serverProjects;
-      joinPayload = {
-        schema: 'bridge-vessel-join-v1',
-        vessel_url: endpoint || serverJoin.vessel_url,
-        intel_url: typeof serverJoin.intel_url === 'string' ? serverJoin.intel_url : null,
-        local_llm_url: typeof serverJoin.local_llm_url === 'string' ? serverJoin.local_llm_url : null,
-        local_llm_model: typeof serverJoin.local_llm_model === 'string' ? serverJoin.local_llm_model : null,
-        clean_signing_key: key || null,
-        projects: scopedProjects,
-      };
-      pack.disabled = !joinPayload.vessel_url || scopedProjects.length === 0;
-      if (pack.disabled && project) copyStatus.textContent = '仓库标识暂不可用，请向管理员确认后在桌面手工填写。';
+    const published = serverJoin?.schema === 'bridge-vessel-join-v1' && address(serverJoin.vessel_url);
+    const vesselUrl = endpoint || published;
+    let publicKey, repo = '';
+    if (published) {
+      publicKey = serverJoin.clean_signing_key;
+      const matched = items(serverJoin.projects).find((row) => row?.project_id === project);
+      const repoParts = typeof matched?.repo === 'string' ? matched.repo.split('/') : [];
+      if (repoParts.length && repoParts.length <= 2 && repoParts.every(publicName)) repo = matched.repo;
+    } else {
+      const [result, git] = await Promise.all([
+        ctx.request('/api/vessel/clean/public-key').catch(() => null),
+        endpoint && project ? ctx.request('/api/status').catch(() => null) : null,
+      ]);
+      if (ctx.signal.aborted) return;
+      publicKey = result?.public_key;
+      const name = items(git?.data?.projects_live?.git?.repos).find((row) => row?.name === project)?.gitmeta?.repo;
+      if (publicName(name)) repo = name;
+    }
+    const key = typeof publicKey === 'string' && /^[0-9a-f]{64}$/i.test(publicKey) ? publicKey.toLowerCase() : '';
+    publishEndpoint(vesselUrl);
+    publishKey(key, '公钥暂不可用。请向管理员确认。');
+    if (!vesselUrl || !project || !repo) {
+      quickStatus.textContent = '入舰配置暂不可用。重试或向管理员核对舰艇地址与仓库标识。';
+      retry.hidden = false;
       return;
     }
-    const [result, git] = await Promise.all([
-      ctx.request('/api/vessel/clean/public-key').catch(() => null),
-      endpoint && project ? ctx.request('/api/status').catch(() => null) : null,
-    ]);
-    if (ctx.signal.aborted) return;
-    if (typeof result?.public_key === 'string' && /^[0-9a-f]{64}$/i.test(result.public_key)) key = result.public_key.toLowerCase();
-    publishKey(key, '公钥暂不可用。请向管理员确认。');
-    const name = items(git?.data?.projects_live?.git?.repos).find((row) => row?.name === project)?.gitmeta?.repo;
-    if (publicName(name)) repo = name;
-    pack.disabled = !repo;
-    if (!repo && endpoint && project) copyStatus.textContent = '仓库标识暂不可用，请向管理员确认后在桌面手工填写。';
-  });
-  return guide;
+    const model = typeof serverJoin?.local_llm_model === 'string' ? serverJoin.local_llm_model.trim() : '';
+    joinPayload = {
+      schema: 'bridge-vessel-join-v1',
+      vessel_url: vesselUrl,
+      intel_url: published ? address(serverJoin.intel_url) : null,
+      local_llm_url: published ? address(serverJoin.local_llm_url, true) : null,
+      local_llm_model: published && model && model.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(model) &&
+        !credential.test(model) && !privateRef.test(model) ? model : null,
+      clean_signing_key: key || null,
+      projects: [{ project_id: project, repo }],
+    };
+    quick.disabled = pack.disabled = false;
+    quickStatus.textContent = '';
+  }
+  void prepare();
+  return { guide, actions };
 }
 
-function overview(data, totals, unassigned, ctx) {
+function overview(data, totals, unassigned, ctx, openTab) {
   const project = data.project;
-  const facts = el('dl', null, 'vs-facts');
-  for (const [label, value] of [['默认分支', shortRef(project.default_ref)], ['项目权限', levelLabel(project.access)],
-    ['共享文件', data.files?.status === 'ok' ? `${number.format(data.files.entries)} 项 · ${bytes(data.files.bytes)}` : '待接入']]) {
+  const grid = el('div', null, 'vs-grid vs-overview');
+  const head = el('section', null, 'vs-card vs-brief');
+  const bar = el('div', null, 'vs-brief-head');
+  bar.append(el('h2', '项目概览'));
+  const join = Object.hasOwn(levels, project.access) ? joinGuide(ctx) : null;
+  if (join) bar.append(join.actions);
+  head.append(bar);
+  if (project.intro) head.append(el('p', project.intro, 'vs-copy'));
+
+  const facts = el('dl', null, 'vs-facts vs-brief-data');
+  function fact(label, value) {
     const pair = el('div');
-    pair.append(el('dt', label), el('dd', value));
+    const detail = el('dd', value);
+    pair.append(el('dt', label), detail);
     facts.append(pair);
+    return detail;
   }
+  const recent = items(data.branches).find((row) => typeof row?.ref === 'string' && row.ref.startsWith('refs/heads/'));
+  const branch = fact('最近分支', recent ? shortRef(recent.ref) : project.git_missing ? 'Git 正本未接入' : '暂无分支');
+  if (recent) branch.classList.add('vs-brief-ref');
+  const sha = typeof recent?.head_sha === 'string' ? recent.head_sha : '';
+  const commit = fact('最近提交', sha ? sha.slice(0,12) : '暂无提交');
+  if (sha) { commit.classList.add('vs-brief-ref'); commit.title = sha; }
+  const offers = fact('待接单', '正在读取…');
+  const topics = fact('活跃话题', '正在读取…');
+  const updated = recent?.at > 0 && formatTs(recent.at);
+  const files = data.files?.status === 'ok' ? `共享文件 ${number.format(data.files.entries)} 项 · ${bytes(data.files.bytes)}` : null;
+  const meta = [updated ? `最近提交于 ${updated}` : null,
+    project.default_ref ? `默认分支 ${shortRef(project.default_ref)}` : null, files].filter(Boolean);
+  const links = el('div', null, 'vs-brief-links');
+  links.append(button('查看分支', () => openTab(1)), button('进入项目群聊', () => openTab(3)));
+  const feedback = status('正在读取项目活动。', true);
+  const retry = button('重试活动', () => { void refreshActivity(); });
+  const activity = el('div', null, 'vs-brief-activity');
+  activity.append(feedback, retry);
+  head.append(facts, links, ...(meta.length ? [el('p', meta.join(' · '), 'vs-muted')] : []), activity);
+  async function refreshActivity() {
+    retry.hidden = true;
+    feedback.textContent = '正在读取项目活动。';
+    busy(feedback, true);
+    const base = '/v1/projects/' + encodeURIComponent(ctx.project);
+    const results = await Promise.allSettled([ctx.request(base + '/help'), ctx.request(base + '/threads')]);
+    if (ctx.signal.aborted) return;
+    busy(feedback, false);
+    const [cards, threads] = results.map((row) => row.status === 'fulfilled' && Array.isArray(row.value) ? row.value : null);
+    offers.textContent = cards ? number.format(cards.filter((row) => row?.status === 'offered').length) : '暂不可用';
+    topics.textContent = threads ? number.format(threads.filter((row) => Number.isSafeInteger(row?.id) && row.id > 0).length) : '暂不可用';
+    topics.title = '项目群聊最近一页，最多 50 个话题';
+    if (!cards || !threads) {
+      feedback.textContent = readFailure(results.find((row) => row.status === 'rejected')?.reason, '项目活动');
+      retry.hidden = false;
+    } else {
+      feedback.textContent = threads.length === 50 ? '话题显示最近 50 个，更多请打开项目群聊。' : '';
+    }
+  }
+  void refreshActivity();
+
   const reports = items(data.weekly_reports);
   const reportList = list(reports, '暂无获授权的周报。', (row) => {
     const detail = el('details');
@@ -749,11 +830,8 @@ function overview(data, totals, unassigned, ctx) {
     if (row.body) detail.append(el('p', row.body, 'vs-copy'));
     return [detail];
   });
-  const grid = el('div', null, 'vs-grid vs-overview');
-  const intro = el('p', project.intro || '', 'vs-copy');
-  const head = block('项目概览', ...(project.intro ? [intro] : []), facts);
   grid.append(head, block('周报与记录', reportList));
-  if (Object.hasOwn(levels, project.access)) grid.append(joinGuide(ctx));
+  if (join) grid.append(join.guide);
   if (totals) {
     const fields = [['迁移项目', 'projects'], ['工程手册', 'guides'], ['图谱术语', 'terms'], ['公开 Skill', 'skills'], ['附件清单', 'attachments']];
     const stat = el('dl', null, 'vs-facts vs-totals');
@@ -1060,7 +1138,7 @@ export function mount(root, options = {}) {
   stylesheet.href = new URL('../vessel.css', import.meta.url).href;
   const incStyle = el('style', podIncStyles);
   const header = el('header', null, 'vs-header');
-  const brand = el('span', '舰艇', 'vs-brand');
+  const brand = el('span', '项目舱', 'vs-brand');
   const connection = status('正在连接项目目录');
   connection.className = 'vs-connection';
   connection.setAttribute('aria-live', 'polite');
@@ -1074,14 +1152,15 @@ export function mount(root, options = {}) {
   projects.setAttribute('aria-label', '共享项目');
   rail.append(el('h2', '共享项目'), picker, projects);
   const main = el('section', null, 'vs-main');
-  main.append(status('正在加载项目。', true));
+  main.append(podState('正在加载项目目录。', { loading:true }));
   layout.append(rail, main);
   root.replaceChildren(stylesheet, incStyle, header, layout);
-  let controller, disposeChat, catalog = [], totals, unassigned = [], memberId, tabIndex = 0;
+  let controller, disposeChat, catalog = [], totals, unassigned = [], memberId, tabIndex = 0, catalogReady = false;
   const entries = new Map();
   const draftsByProject = new Map();
 
   function navigate() {
+    if (!catalogReady) return;
     const project = projectFromHash(location.hash) || catalog[0]?.project_id;
     disposeChat?.();
     disposeChat = undefined;
@@ -1094,12 +1173,13 @@ export function mount(root, options = {}) {
       else link.removeAttribute('aria-current');
     }
     if (!entries.has(project)) {
-      main.replaceChildren(status(project ? '没有这个项目的授权。' : '暂无已授权项目。'));
+      main.replaceChildren(podState(project ? '没有这个项目的授权。请切换到已授权项目。'
+        : '暂无已授权项目。请联系舰艇管理员授权。', { retry:initialize }));
       return;
     }
     const ctx = { project, signal, readOnly: options.readOnly === true,
       request: (path, args = {}) => request(path, { ...args, signal: args.signal || signal }) };
-    main.replaceChildren(status('正在加载项目。', true));
+    main.replaceChildren(podState('正在加载当前项目。', { loading:true }));
     void load(project, { request, signal }).then((data) => {
       if (signal.aborted) return;
       if (data.project?.project_id !== project) throw new Error('Unexpected project');
@@ -1113,7 +1193,10 @@ export function mount(root, options = {}) {
       nav.setAttribute('aria-label', '项目舱板块');
       const canWrite = !ctx.readOnly && Object.hasOwn(levels, data.project.access) && data.project.access !== 'ro';
       const renderers = [
-        (panel) => panel.append(overview(data, totals, unassigned, ctx)),
+        (panel) => panel.append(overview(data, totals, unassigned, ctx, (index) => {
+          show(index);
+          tabs[index].focus();
+        })),
         (panel) => panel.append(branches(data, ctx, canWrite)),
         (panel) => { const grid = el('div', null, 'vs-grid'); grid.append(sharedFiles(ctx), cleanup(ctx, canWrite)); panel.append(grid); },
         (panel) => {
@@ -1168,14 +1251,19 @@ export function mount(root, options = {}) {
       main.replaceChildren(hero, nav, ...panels);
       show(tabIndex);
     }).catch((cause) => {
-      if (!signal.aborted) main.replaceChildren(status(failed(cause)), button('重试', navigate));
+      if (!signal.aborted) main.replaceChildren(podState(readFailure(cause, '当前项目'), { retry:navigate }));
     });
   }
 
   async function initialize() {
+    catalogReady = false;
+    connection.textContent = '正在连接项目目录';
+    delete connection.dataset.online;
+    main.replaceChildren(podState('正在加载项目目录。', { loading:true }));
     try {
       const response = await load('', { request, signal: lifecycle.signal });
       if (lifecycle.signal.aborted) return;
+      if (!Array.isArray(response?.projects)) throw new Error('Invalid project catalog');
       catalog = items(response.projects).filter((item) => validId(item.project_id));
       totals = response.migration_totals;
       unassigned = items(response.unassigned_attachments);
@@ -1197,12 +1285,13 @@ export function mount(root, options = {}) {
       }
       connection.textContent = `已连接 · ${catalog.length} 个项目`;
       connection.dataset.online = 'true';
+      catalogReady = true;
       navigate();
     } catch (cause) {
       if (lifecycle.signal.aborted) return;
-      connection.textContent = '连接失败';
+      connection.textContent = navigator.onLine ? '连接失败' : '离线';
       connection.dataset.online = 'false';
-      main.replaceChildren(status(failed(cause)), button('重试', initialize));
+      main.replaceChildren(podState(readFailure(cause, '项目目录'), { retry:initialize }));
     }
   }
   picker.onchange = () => { location.hash = prefix + new URLSearchParams({ project: picker.value }); };

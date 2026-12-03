@@ -454,6 +454,13 @@ dialog[open]::backdrop { background: #000000b8; transition-duration: var(--settl
 }
 dialog h2 { font-size: 18px; line-height: 1.3; letter-spacing: -.01em; margin-bottom: 4px }
 dialog form { display: grid; gap: 12px; min-width: 0 }
+.dialog-heading { position: relative; min-height: 32px; padding-inline-end: 42px; }
+.dialog-heading > * { min-width: 0; }
+.dialog-heading .dialog-dismiss {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0;
+  display: grid; place-items: center; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0;
+}
+.dialog-dismiss svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 dialog label { display: grid; gap: 6px; min-width: 0; color: var(--light); font-size: 12px }
 dialog .inline-check { display: flex; align-items: center; gap: 8px }
 dialog input[type=checkbox] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--lavender) }
@@ -543,7 +550,7 @@ label.catalog-entry:has(:checked) { border-color: #8b5cf68c; background: #171427
 .net-controls select { flex: 1 1 170px; min-width: 0; width: auto }
 .net-peer { grid-template-columns: minmax(0, 1fr) auto; align-items: center }
 .net-peer-info { display: grid; gap: 2px; min-width: 0 }
-.net-peer-info strong, .net-peer-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.net-peer-info strong, .net-peer-info small { overflow-wrap: anywhere }
 .net-latency { min-width: 48px; text-align: right; color: var(--light) }
 @media (max-width: 600px) { .net-peer { grid-template-columns: minmax(0, 1fr) } }
 
@@ -624,6 +631,7 @@ label.catalog-entry:has(:checked) { border-color: #8b5cf68c; background: #171427
 .handover-ann-head, .handover-ann-actions, .call-head, .call-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px }
 .handover-ann-body { font-size: 12px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere }
 .calls-list { display: grid; gap: 8px; min-width: 0 }
+.calls-list summary, .handover-lineno { min-height: 24px }
 .call-entry {
   display: grid; gap: 5px; padding: 9px 11px; border: 1px solid var(--stroke); border-radius: var(--r-md); background: var(--card); min-width: 0;
 }
@@ -689,6 +697,12 @@ label.catalog-entry:has(:checked) { border-color: #8b5cf68c; background: #171427
   .shell[data-view=terminal] #terminal { height: 60vh }
   .terminal-bar { flex-wrap: wrap }
   .network { padding: 8px }
+}
+@media (max-width: 360px) {
+  .topbar .net-trigger, .topbar .settings { grid-row: 3; }
+  .topbar #update { grid-row: 4; }
+  .connection span { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .network { grid-template-columns: minmax(0, 5fr) minmax(18px, 1.5fr) minmax(0, 3fr); }
 }
 
 /* Keep decorative hairlines separate from the contrast required to identify controls. */

@@ -313,6 +313,9 @@ function present(dialogId: string): Promise<boolean> {
       resolve(value === 'confirm');
     };
     modal.addEventListener('keydown', wrapFocus, { signal });
+    modal.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('button[data-dialog-dismiss]')) finish('cancel');
+    }, { signal });
     modal.addEventListener('submit', (event) => {
       event.preventDefault();
       const control = event.submitter;
@@ -321,6 +324,9 @@ function present(dialogId: string): Promise<boolean> {
     modal.addEventListener('cancel', (event) => { event.preventDefault(); finish(''); }, { signal });
     modal.addEventListener('close', () => { if (!modal.open) finish(modal.returnValue); }, { signal });
     modal.showModal();
+    if (document.activeElement?.matches('.dialog-dismiss')) {
+      controls().find((control) => !control.matches('[data-dialog-dismiss]'))?.focus({ preventScroll: true });
+    }
     if (dialogId === 'approval') modal.querySelector<HTMLButtonElement>('button[value=cancel]')?.focus({ preventScroll: true });
   });
 }
