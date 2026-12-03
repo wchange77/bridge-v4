@@ -1,5 +1,4 @@
-//! 配置：和 `server.py` 的 `load_config` 一样，先读 `config.example.json`，再用 `config.json` 盖（只盖顶层键）。
-//! 键一个都不改（ADR-005）；内核只读它用得到的，别的原样留给原版。
+//! 个人舰桥合并样例与本机配置。舰艇优先使用独立状态目录中的配置。
 
 use serde_json::{Map, Value};
 use std::io::{self, Read};
@@ -9,6 +8,7 @@ pub(crate) const VESSEL_STATE: &str = "/var/lib/bridge-vessel/state";
 pub(crate) const VESSEL_GIT_ROOT: &str = "/var/lib/bridge-vessel/git";
 pub(crate) const VESSEL_SHARED_ROOT: &str = "/var/lib/bridge-vessel/shared";
 pub(crate) const VESSEL_CONFIG: &str = "config.json";
+pub(crate) const VESSEL_PORT: u16 = 8791;
 
 fn path_env(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from)
@@ -75,27 +75,25 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn load(app: &Path) -> Config {
-        let mut raw = Map::new();
-        for name in ["config.example.json", "config.json"] {
-            let p = app.join(name);
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                match serde_json::from_str::<Value>(&text) {
-                    Ok(Value::Object(m)) => raw.extend(m),
-                    _ => eprintln!("{} 不是 JSON 对象，跳过", p.display()),
-                }
-            }
+    pub fn load(app: &Path, profile: Option<Profile>, state: &Path) -> io::Result<Self> {
+        let make = |raw| Self { raw, app: app.to_path_buf() };
+        if profile == Some(Profile::Vessel) {
+            return Ok(make(read_vessel_config(state)?
+                .unwrap_or_else(|| read_app_config(&app.join("config.json")))));
         }
-        Config { raw, app: app.to_path_buf() }
+        let local = read_app_config(&app.join("config.json"));
+        if profile.is_none() && local.get("profile").is_some_and(|v| v == "vessel") {
+            let mut raw = read_vessel_config(state)?.unwrap_or(local);
+            raw.insert("profile".to_owned(), "vessel".into());
+            return Ok(make(raw));
+        }
+        let mut raw = read_app_config(&app.join("config.example.json"));
+        raw.extend(local);
+        Ok(make(raw))
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.raw.get(key)
-    }
-
-    pub fn load_vessel_state(&mut self, state: &Path) -> io::Result<()> {
-        if let Some(raw) = read_vessel_config(state)? { self.raw.extend(raw); }
-        Ok(())
     }
 
     pub fn vessel_git_root(&self) -> PathBuf {
@@ -142,6 +140,16 @@ impl Config {
             _ => Map::new(),
         }
     }
+}
+
+fn read_app_config(path: &Path) -> Map<String, Value> {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        match serde_json::from_str(&text) {
+            Ok(map) => return map,
+            Err(_) => eprintln!("{} 不是 JSON 对象，跳过", path.display()),
+        }
+    }
+    Map::new()
 }
 
 #[test]

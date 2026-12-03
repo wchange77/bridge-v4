@@ -113,11 +113,13 @@ pub(super) fn fingerprints(cfg: &Config) -> Result<Vec<String>> {
     Ok(hashes)
 }
 
-pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, members: Arc<Members>, mock: Option<String>) -> Result<Router> {
+pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin: Option<&str>,
+    members: Arc<Members>, mock: Option<String>) -> Result<Router> {
     let hashes = fingerprints(cfg)?;
     let radar_digest = cfg.str("vessel_radar_token_sha256").map(str::to_owned);
     if radar_digest.as_deref().is_some_and(|h| !pow::sha256(h)) { return Err(Error::Invalid); }
     let mut origins = cfg.strings("vessel_intel_origins");
+    origins.extend(published_origin.map(str::to_owned));
     if !addr.ip().is_unspecified() {
         let host = if addr.port() == 80 {
             match addr.ip() { std::net::IpAddr::V4(ip) => ip.to_string(), std::net::IpAddr::V6(ip) => format!("[{ip}]") }

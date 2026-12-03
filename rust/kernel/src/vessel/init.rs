@@ -12,7 +12,7 @@ use vessel_intel::Privacy;
 
 use super::{clean_auth::ManifestSigner, intel_bridge, join};
 use crate::{
-    config::{self, Config, VESSEL_CONFIG, VESSEL_GIT_ROOT, VESSEL_SHARED_ROOT},
+    config::{self, Config, VESSEL_CONFIG, VESSEL_GIT_ROOT, VESSEL_PORT, VESSEL_SHARED_ROOT},
     git_gate::prompt_password,
     members::{
         registry::{Registry, valid_id},
@@ -103,7 +103,7 @@ impl Settings {
             .parse()
             .map_err(|_| "bind 须是 IP 地址")?;
         let port = match raw.get("port") {
-            None => 8791,
+            None => VESSEL_PORT,
             Some(port) => port
                 .as_u64()
                 .and_then(|n| u16::try_from(n).ok())

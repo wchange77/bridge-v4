@@ -334,20 +334,21 @@ fn main() {
 async fn serve() {
     let a = args();
     let app = std::fs::canonicalize(&a.app).unwrap_or_else(|e| fail(&format!("--app {}：{e}", a.app.display())));
-    let mut cfg = config::Config::load(&app);
+    let vessel_state = config::vessel_state(a.state.as_deref());
+    let mut cfg = config::Config::load(&app, a.profile, &vessel_state)
+        .unwrap_or_else(|e| fail(&format!("读不了舰艇配置：{e}")));
     let profile = cfg.profile(a.profile).unwrap_or_else(|e| fail(e));
-    let vessel_state = (profile == config::Profile::Vessel).then(|| config::vessel_state(a.state.as_deref()));
-    if let Some(state) = &vessel_state {
-        cfg.load_vessel_state(state).unwrap_or_else(|e| fail(&format!("读不了舰艇配置：{e}")));
-    }
-    let db = profile.db(&cfg, vessel_state.as_deref().or(a.state.as_deref()));
-    let port = a.port.unwrap_or_else(|| cfg.get("port").and_then(|v| v.as_u64()).map_or(8765, |p| p as u16));
+    let is_vessel = profile == config::Profile::Vessel;
+    let db = profile.db(&cfg, if is_vessel { Some(&vessel_state) } else { a.state.as_deref() });
+    let default_port = if is_vessel { config::VESSEL_PORT } else { 8765 };
+    let port = a.port.or_else(|| cfg.get("port").and_then(|v| v.as_u64())
+        .and_then(|port| u16::try_from(port).ok())).unwrap_or(default_port);
     let bind = cfg.str("bind").unwrap_or("127.0.0.1").to_string();
-    if let Some(state) = vessel_state {
+    if is_vessel {
         if a.upstream.is_some() || cfg.strings("kernel_off").iter().any(|m| m == "members") {
             fail("vessel 只使用原生共享接口，不能回退到个人后端");
         }
-        return vessel::serve(&cfg, &state, db, &bind, port).await;
+        return vessel::serve(&cfg, &vessel_state, db, &bind, port).await;
     }
     if cfg.str("files_db").is_none() && (cfg.str("db_path").is_some() || db.is_file()) {
         cfg.raw.insert("files_db".into(), serde_json::json!(db));

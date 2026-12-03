@@ -48,11 +48,11 @@ pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, p
     let fixture = if cfg!(feature = "vessel-test-fixtures") && addr.ip().is_loopback() {
         cfg.str("vessel_test_deepseek_reply").map(str::to_owned)
     } else { None };
-    let intel = intel_bridge::router(cfg, &db, addr, app.clone(), fixture)
-        .unwrap_or_else(|e| fail(&format!("舰艇智力中枢不可用：{e:?}")));
     let hashes = intel_bridge::fingerprints(cfg).unwrap_or_else(|_| fail("舰艇隐私指纹配置无效"));
     let join = join::Metadata::configured(cfg, addr, vessel_intel::Privacy::new(hashes.clone()))
         .unwrap_or_else(|e| fail(&e));
+    let intel = intel_bridge::router(cfg, &db, addr, join.vessel_url.as_deref(), app.clone(), fixture)
+        .unwrap_or_else(|e| fail(&format!("舰艇智力中枢不可用：{e:?}")));
     let migration = intel_bridge::Migration::open(&db, hashes.clone()).unwrap_or_else(|_| fail("迁移项目投影不可用"));
     let fleet = alerts::Fleet::new(&db, state, hashes).unwrap_or_else(|_| fail("舰艇健康服务不可用"));
     let router = Router::new().route("/api/vessel/join-info", get(join_info)).fallback(handle)

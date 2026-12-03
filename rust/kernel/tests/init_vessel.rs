@@ -295,6 +295,9 @@ impl Vessel {
             .args(["--profile", "vessel", "--state"])
             .arg(fixture.path("state"))
             .args(["--port", "0"])
+            .env_remove("HOME")
+            .env_remove("TMPDIR")
+            .env("PATH", fixture.path("empty-bin"))
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -357,6 +360,71 @@ impl Vessel {
             .unwrap();
         format!("Cookie: {cookie}\r\n")
     }
+}
+
+#[test]
+fn state_config_runs_vessel_apis_without_personal_runtime() {
+    let fixture = Fixture::new();
+    json_output(
+        fixture
+            .init()
+            .args([
+                "--project",
+                "example-project",
+                "--vessel-url",
+                "https://vessel.example",
+            ])
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture join info password")
+            .output()
+            .unwrap(),
+    );
+    fs::write(
+        fixture.path("config.example.json"),
+        "broken personal template",
+    )
+    .unwrap();
+    fs::write(
+        fixture.path("config.json"),
+        json!({
+            "kernel_off": ["members"],
+            "db_path": fixture.path("unused-personal/bridge.db"),
+            "git": fixture.path("unused-personal/git"),
+            "hub": {"kit": fixture.path("unused-personal")}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::create_dir(fixture.path("shared/example-project")).unwrap();
+    let vessel = Vessel::start(&fixture);
+    let session = vessel.session("fixture-owner");
+    let (code, _, health) = vessel.request("GET", "/api/health", "", "");
+    assert_eq!(code, 200);
+    assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
+    for path in [
+        "/api/ui",
+        "/api/whoami",
+        "/api/status",
+        "/api/busy",
+        "/api/fleet",
+        "/api/decisions",
+        "/api/vessel/alerts",
+        "/api/vessel/pod",
+        "/api/vessel/clean/public-key",
+        "/api/vessel/join-info",
+        "/api/vessel/files?project=example-project",
+    ] {
+        assert_eq!(vessel.request("GET", path, &session, "").0, 200, "{path}");
+    }
+    let origin = format!("{session}Origin: https://vessel.example\r\n");
+    assert_eq!(
+        vessel
+            .request("GET", "/v1/projects/example-project/threads", &origin, "")
+            .0,
+        200
+    );
+    assert_eq!(vessel.request("GET", "/api/nodes", &session, "").0, 404);
+    assert!(fixture.path("state/vessel.db").is_file());
+    assert!(!fixture.path("unused-personal").exists());
 }
 
 impl Drop for Vessel {

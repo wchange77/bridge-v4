@@ -46,7 +46,7 @@ impl Members {
             statics: cfg.app.join("static"),
             shared_root: cfg.vessel_shared_root(),
             file_slots: Arc::new(tokio::sync::Semaphore::new(8)),
-            version: crate::git_version(cfg),
+            version: env!("CARGO_PKG_VERSION").into(),
             gzip_min: usize::try_from(cfg.get("gzip_min_bytes").and_then(serde_json::Value::as_u64).unwrap_or(8192))
                 .unwrap_or(usize::MAX),
             secure: cfg.truthy("members_cookie_secure"),
