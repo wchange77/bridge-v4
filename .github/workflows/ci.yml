@@ -27,7 +27,7 @@ jobs:
       - name: Run zero-GPL SBOM preflight & script tests
         working-directory: desktop
         run: |
-          node scripts/release-preflight.mjs --offline
+          node scripts/release-preflight.mjs
           node --test scripts/*.test.mjs
       - name: Syntax-check Vessel Pod views
         run: node --check static/views/pod.js static/views/pod_chat.js static/views/pod_shell.js

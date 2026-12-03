@@ -791,7 +791,7 @@ mod tests {
         });
 
         let mut shell = CommandBuilder::new("/bin/sh");
-        shell.args(["-c", "i=0; while [ $i -lt 8 ]; do printf 'chunk-%s\\n' \"$i\"; i=$((i+1)); done; printf 'TAIL-END'"]);
+        shell.args(["-c", "i=0; while [ $i -lt 8 ]; do printf 'chunk-%s\\n' \"$i\"; i=$((i+1)); done; printf 'TAIL-END'; sleep 0.05"]);
         let id = terminals.open(shell).unwrap();
 
         loop {
