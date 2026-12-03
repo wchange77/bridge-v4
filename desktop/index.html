@@ -220,14 +220,17 @@
       </dialog>
       <dialog id="preferences" aria-labelledby="preferences-title">
         <form method="dialog" id="settings-form">
-          <h2 id="preferences-title">本机设置</h2>
+          <div class="dialog-heading">
+            <h2 id="preferences-title">本机设置</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <label>公开项目目录<input id="repo" autocomplete="off" placeholder="本机绝对路径"></label>
           <label>参考分支<input id="branch" value="main" autocomplete="off"></label>
           <label>自由身伙伴<select id="partner"><option value="codex">Codex</option><option value="gemini">Gemini</option><option value="agy">Antigravity (agy · 个人订阅)</option></select></label>
           <label>锁定验收测试<select id="suite"><option value="cargo">cargo test --locked</option><option value="npm">npm test</option><option value="python">Python unittest</option></select></label>
           <label>工作范围<input id="scopes" autocomplete="off" placeholder="相对目录，用逗号隔开两个并行目录"></label>
           <div class="quick-actions"><button id="health-control" class="text-button" type="button">设备健康上报</button><button id="clean-settings-link" class="text-button" type="button">清理目录白名单</button></div>
-          <footer><button class="button quiet" value="cancel">取消</button><button class="button confirm" value="confirm">应用</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>取消</button><button class="button confirm" value="confirm">应用</button></footer>
         </form>
       </dialog>
       <dialog id="cage-config" aria-labelledby="cage-config-title">
@@ -258,10 +261,13 @@
       </dialog>
       <dialog id="vessel-config" aria-labelledby="vessel-title">
         <form method="dialog">
-          <h2 id="vessel-title">连接舰艇</h2>
+          <div class="dialog-heading">
+            <h2 id="vessel-title">连接舰艇</h2>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
+          </div>
           <div class="vessel-join-import">
             <label>粘贴入舰配置 JSON（bridge-vessel-join-v1）<textarea id="vessel-join-json" rows="2" spellcheck="false" autocomplete="off" aria-describedby="vessel-join-hint vessel-join-status"></textarea></label>
-            <p id="vessel-join-hint" class="muted">从项目舱复制配置，再填入自己的令牌和本机仓库目录。也可以手动填写下方字段。</p>
+            <p id="vessel-join-hint" class="muted">从项目舱复制，导入后填设备令牌和本机仓库目录。也可手填。</p>
             <div><button id="vessel-join-apply" class="button quiet" type="button">导入并回填</button></div>
             <p id="vessel-join-status" class="muted vessel-form-status" role="status"></p>
           </div>
@@ -281,7 +287,7 @@
             </div>
           </details>
           <p id="vessel-config-error" class="vessel-form-status" role="alert"></p>
-          <footer><button id="unlink" class="button stop" type="button" hidden>断开</button><button id="vessel-cancel" class="button quiet" type="button">取消</button><button class="button confirm" value="confirm">连接</button></footer>
+          <footer><button id="unlink" class="button stop" type="button" hidden>断开</button><button id="vessel-cancel" class="button quiet" type="button" data-dialog-dismiss>取消</button><button class="button confirm" value="confirm">连接</button></footer>
         </form>
       </dialog>
       <dialog id="cleanup-config" aria-labelledby="cleanup-title">
@@ -343,9 +349,10 @@
       </dialog>
       <dialog id="net-dialog" class="net-drawer" aria-labelledby="net-title">
         <form method="dialog">
-          <div class="section-head">
+          <div class="section-head dialog-heading">
             <div><h2 id="net-title">本机网络（VPS · Tailscale）</h2><p id="net-meta" class="muted" role="status"></p></div>
             <button id="net-refresh" class="button quiet" type="button">刷新</button>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <div id="net-warnings" class="net-warnings" role="status" hidden></div>
           <section class="net-section" aria-labelledby="net-proxy-heading">
@@ -373,7 +380,7 @@
             </div>
             <div id="net-ts-peers" class="net-cards"></div>
           </section>
-          <footer><button class="button quiet" value="cancel">关闭</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>取消</button></footer>
         </form>
       </dialog>
       <dialog id="agy-dialog" class="panel-drawer" aria-labelledby="agy-title">
@@ -396,9 +403,10 @@
       </dialog>
       <dialog id="handover-dialog" class="panel-drawer" aria-labelledby="handover-title">
         <form method="dialog">
-          <div class="section-head">
+          <div class="section-head dialog-heading">
             <h2 id="handover-title">交接单 · 三动作审批</h2>
             <div class="section-actions"><button id="handover-new-toggle" class="text-button" type="button">新建交接单</button><button id="handover-refresh" class="text-button" type="button">刷新</button></div>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <div class="panel-grid">
             <label>项目<select id="handover-project"></select></label>
@@ -449,14 +457,15 @@
               <pre id="handover-final-text" class="log" tabindex="0"></pre>
             </section>
           </section>
-          <footer><button class="button quiet" value="cancel">关闭</button><button id="handover-finalize" class="button confirm" type="button" hidden>一键去标定稿</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>取消</button><button id="handover-finalize" class="button confirm" type="button" hidden>一键去标定稿</button></footer>
         </form>
       </dialog>
       <dialog id="calls-dialog" class="panel-drawer" aria-labelledby="calls-title">
         <form method="dialog">
-          <div class="section-head">
+          <div class="section-head dialog-heading">
             <h2 id="calls-title">Calls 审计时间线</h2>
             <div class="section-actions"><button id="calls-export" class="text-button" type="button" disabled>复制脱敏摘要</button><button id="calls-refresh" class="text-button" type="button">刷新</button></div>
+            <button class="button quiet dialog-dismiss" type="button" aria-label="关闭" data-dialog-dismiss><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 4l8 8m0-8-8 8"/></svg></button>
           </div>
           <div class="panel-grid">
             <label>审计来源<select id="calls-scope"><option value="local">本机审计</option><option value="vessel">舰艇审计</option></select></label>
@@ -470,7 +479,7 @@
           </div>
           <p id="calls-status" class="muted" role="status"></p>
           <div id="calls-list" class="calls-list"></div>
-          <footer><button class="button quiet" value="cancel">关闭</button></footer>
+          <footer><button class="button quiet" type="button" data-dialog-dismiss>取消</button></footer>
         </form>
       </dialog>
     </div>

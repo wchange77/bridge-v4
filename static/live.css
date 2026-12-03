@@ -13,8 +13,8 @@
 .obs-steps span { margin-right: 6px; font: 400 var(--fs-cap) var(--font-mono); color: var(--faint); }
 .obs-steps .arr { color: var(--faint); }
 .lv-conn, .lv-conn.ok, .lv-conn.run, .lv-conn.crit { font-size: var(--fs-sub); color: var(--ink-2); }
-.lv-conn::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--idle); vertical-align: 0; }
-.lv-conn.ok::before { background: var(--hot); }   /* 像 aisafetyhot 的"● 收录回放"：在推送就是一颗红点 */
+.lv-conn::before { content: ""; display: inline-block; width: 8px; height: 3px; margin-right: 7px; border-radius: 1px; background: var(--idle); vertical-align: middle; }
+.lv-conn.ok::before { background: var(--hot); }
 .lv-conn.run::before { background: var(--sys); animation: blink 1.2s infinite; }
 .lv-conn.crit { color: var(--crit); } .lv-conn.crit::before { background: var(--crit); }
 
@@ -112,7 +112,7 @@
 .watch-r { position: relative; min-width: 0; }
 .watch-r canvas { display: block; }
 .watch-legend { position: absolute; top: 12px; left: 16px; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-sub); color: var(--muted); }
-.ring { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: -1px; }
+.ring { display: inline-block; width: 9px; height: 6px; margin-right: 5px; border: 1.5px solid currentColor; border-radius: 1px; vertical-align: 1px; }
 .ring.crit { color: var(--crit); } .ring.warn { color: var(--warn); }
 .c-tick { display: flex; align-items: center; gap: 16px; padding: 10px 20px; overflow: hidden; }
 .c-tick > b { flex: none; font-size: var(--fs-sub); }

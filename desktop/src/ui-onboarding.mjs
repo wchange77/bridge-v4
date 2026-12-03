@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { documentContrast } from '../scripts/e2e-contrast.mjs';
 import { parseVesselJoinConfig } from './panel-logic.ts';
-import { auditA11y } from './ui-guards.mjs';
+import { assertBoundary, auditA11y, watchUiBoundaries } from './ui-guards.mjs';
 
 export function installOnboardingFixture() {
   const shell = window.__TAURI_INTERNALS__;
@@ -33,17 +33,30 @@ export function installOnboardingFixture() {
   };
 }
 
-export async function auditPodOnboarding(page, { origin, project, key, canaries }) {
+export async function auditPodOnboarding(page, { origin, project, key, canaries, branch, commit, offered, topics }) {
   const guide = page.locator('.vs-join-guide');
   const title = guide.locator('summary');
   const pack = guide.getByRole('button', { name: '复制入舰配置 JSON' });
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   assert.equal(await guide.evaluate((node) => node.open), false);
+  assert.equal(await page.locator('.pod-brand > svg[aria-hidden=true]').count(), 1);
+  const overview = page.locator('.vs-overview');
+  const digest = overview.locator('.vs-brief-data');
+  assert.equal(await overview.getByText('项目权限', { exact: true }).count(), 0);
+  await digest.getByText(branch, { exact: true }).waitFor();
+  await digest.getByText(commit, { exact: true }).waitFor();
+  await digest.getByText(offered, { exact: true }).waitFor();
+  await digest.getByText(topics, { exact: true }).waitFor();
+  await overview.getByRole('button', { name: '复制入舰配置', exact: true }).click();
+  await overview.getByText('已复制入舰配置。', { exact: true }).waitFor();
+  assert.equal(await guide.evaluate((node) => node.open), false);
+  const quickJson = await clipboard();
   await title.focus();
   await page.keyboard.press('Enter');
   await pack.click();
   await guide.getByRole('status').getByText('已复制入舰配置。', { exact: true }).waitFor();
   const json = await clipboard();
+  assert.deepEqual(JSON.parse(quickJson), JSON.parse(json));
   const parsed = parseVesselJoinConfig(json);
   assert.deepEqual(parsed, {
     endpoint: origin, clean_signing_key: key, intel_endpoint: null, local_llm_url: null, local_llm_model: null,
@@ -72,13 +85,145 @@ export async function auditPodOnboarding(page, { origin, project, key, canaries 
   const a11y = await auditA11y(page);
   if (page.viewportSize().width === 390) {
     await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('Clipboard permission denied'); }; });
-    await pack.click();
+    await title.click();
+    await overview.getByRole('button', { name: '复制入舰配置', exact: true }).click();
     const manual = guide.getByLabel('手动复制的入舰信息');
     await manual.waitFor();
     assert.deepEqual(parseVesselJoinConfig(await manual.textContent()), parsed);
     assert(await manual.evaluate((node) => node === document.activeElement));
   }
   return { json, overflow, a11y, minContrast: contrast.minimum };
+}
+
+export async function auditDialogDismissal(page) {
+  const checked = [];
+  for (const [launcher, name] of [
+    ['vessel-control','vessel-config'], ['settings','preferences'], ['net-control','net-dialog'],
+    ['calls-open','calls-dialog'], ['handover-open','handover-dialog'],
+  ]) {
+    const open = page.locator('#' + launcher);
+    const dialog = page.locator('#' + name);
+    const top = dialog.locator('button.dialog-dismiss');
+    const bottom = dialog.locator('footer').getByRole('button', { name: /^(?:取消|关闭)$/ });
+    const modes = [
+      async () => {
+        assert.equal(await top.getAttribute('type'), 'button');
+        assert.equal(await top.getAttribute('aria-label'), '关闭');
+        const { x, y, width, height } = await top.boundingBox();
+        const box = await dialog.boundingBox();
+        assert(width >= 28 && height >= 28 && y >= box.y && y - box.y < 32 &&
+          box.x + box.width - (x + width) < 48, name + ' dismiss target');
+        await auditA11y(page);
+        await top.focus();
+        await page.keyboard.press('Enter');
+      },
+      async () => bottom.click(),
+      async () => page.keyboard.press('Escape'),
+    ];
+    for (const dismiss of modes) {
+      await open.click();
+      await dialog.waitFor();
+      await dismiss();
+      await dialog.waitFor({ state: 'hidden' });
+      assert(await open.evaluate((node) => node === document.activeElement), name + ' restores focus');
+    }
+    checked.push(name);
+  }
+  const viewport = page.viewportSize();
+  if (viewport.width === 390) {
+    await page.setViewportSize({ width:320, height:450 });
+    await page.locator('#vessel-control').click();
+    await page.locator('#vessel-config[open]').waitFor();
+    assert(await page.locator('#vessel-origin').evaluate((field) =>
+      field.getBoundingClientRect().bottom <= field.form.querySelector('footer').getBoundingClientRect().top),
+    'vessel address is visible above the footer at 320 × 450 CSS px');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(viewport);
+  }
+  return { checked, a11y:0, ...(viewport.width === 390 ? { zoomReflow:true } : {}) };
+}
+
+export async function auditPodStates(context, { origin, projects, key, canaries }) {
+  const page = await context.newPage();
+  const errors = [];
+  let offlineExpected = false;
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return;
+    const path = new URL(message.location().url || origin).pathname;
+    if ((/^\/(?:api\/vessel\/pod|v1\/projects\/beta\/threads)$/.test(path) && /503/.test(message.text())) ||
+        (offlineExpected && message.text() === 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED')) return;
+    errors.push(message.text());
+  });
+  await page.addInitScript(watchUiBoundaries);
+  await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  let releaseCatalog;
+  const firstCatalog = new Promise((resolve) => { releaseCatalog = resolve; });
+  let empty = true, projectError = true, activityError = true;
+  await page.route('**/api/vessel/pod*', async (route) => {
+    if (!new URL(route.request().url()).searchParams.has('project')) {
+      await firstCatalog;
+      return route.fulfill({ json: { projects: empty ? [] : projects, owner:true } });
+    }
+    return projectError ? route.fulfill({ status:503, json:{ error:'fixture' } }) : route.fallback();
+  });
+  await page.route('**/v1/projects/beta/threads', (route) =>
+    activityError ? route.fulfill({ status:503, json:{ error:'fixture' } }) : route.fallback());
+  await page.route('**/api/vessel/join-info', (route) => route.fulfill({ json:{
+    schema:'bridge-vessel-join-v1', vessel_url:origin,
+    intel_url:origin + '?access_token=' + canaries.token,
+    local_llm_url:origin + '/model', local_llm_model:'team/decision:v1', clean_signing_key:key,
+    projects:projects.map(({ project_id }) => ({ project_id, repo:'mirror-' + project_id, ...canaries })), ...canaries,
+  } }));
+  const retry = page.getByRole('button', { name:'重试', exact:true });
+  try {
+    await page.goto(origin + '/vessel.html', { waitUntil:'domcontentloaded' });
+    await page.getByText('正在加载项目目录。', { exact:true }).waitFor();
+    releaseCatalog();
+    await page.getByText('暂无已授权项目。请联系舰艇管理员授权。', { exact:true }).waitFor();
+    empty = false;
+    await retry.click();
+    await page.getByText('舰艇暂时无法提供当前项目。请重试。', { exact:true }).waitFor();
+    assert.equal(await page.locator('.vs-brief-data').count(), 0);
+    projectError = false;
+    await retry.click();
+    const digest = page.locator('.vs-brief-data');
+    await digest.getByText('20', { exact:true }).waitFor();
+    await page.locator('.vs-join-quick:enabled').waitFor();
+
+    offlineExpected = true;
+    await context.setOffline(true);
+    await page.getByRole('link', { name:'beta', exact:true }).click();
+    await page.getByText('网络已断开。恢复连接后重试。', { exact:true }).waitFor();
+    await context.setOffline(false);
+    offlineExpected = false;
+    await retry.click();
+    await page.getByRole('heading', { name:'beta', exact:true }).waitFor();
+    await digest.getByText('暂不可用', { exact:true }).waitFor();
+    await digest.getByText('1', { exact:true }).waitFor();
+    activityError = false;
+    await page.getByRole('button', { name:'重试活动', exact:true }).click();
+    await digest.getByText('20', { exact:true }).waitFor();
+    await page.getByRole('button', { name:'复制入舰配置', exact:true }).click();
+    await page.getByText('已复制入舰配置。', { exact:true }).waitFor();
+    const json = await page.evaluate(() => navigator.clipboard.readText());
+    assert(Object.values(canaries).every((value) => !json.includes(value)));
+    assert.deepEqual(parseVesselJoinConfig(json), {
+      endpoint:origin, clean_signing_key:key, intel_endpoint:null, local_llm_url:origin + '/model',
+      local_llm_model:'team/decision:v1', projects:[{ project_id:'beta', repo:'mirror-beta' }],
+    });
+    await page.getByRole('button', { name:'查看分支', exact:true }).click();
+    const branches = page.getByRole('tab', { name:'分支与 PoW' });
+    assert.equal(await branches.getAttribute('aria-selected'), 'true');
+    assert(await branches.evaluate((tab) => tab === document.activeElement));
+    await assertBoundary(page);
+    assert.deepEqual(errors, []);
+    return { loading:true, empty:true, offlineRetry:true, apiRetry:true, partialRetry:true, publishedBundle:true, a11y:await auditA11y(page) };
+  } finally {
+    releaseCatalog();
+    await context.setOffline(false);
+    await page.close();
+  }
 }
 
 export async function auditDesktopOnboarding(page, fromPod) {

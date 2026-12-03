@@ -69,19 +69,7 @@
 .vessel-pod .vs-copy { max-width: 70ch; white-space: pre-wrap; }
 /* 空态：虚线框里的一句话，不留一片空白 */
 .vessel-pod .vs-empty { padding: .85rem 1rem; border: 1px dashed var(--vs-line-strong); border-radius: .6rem; text-align: center; }
-/* 加载态：文字前一个小转圈，只画在伪元素上 */
-.vessel-pod [aria-busy='true']::before {
-  content: '';
-  display: inline-block;
-  width: .7rem;
-  height: .7rem;
-  margin-inline-end: .5rem;
-  border: 1.5px solid #c2b4ff40;
-  border-top-color: var(--vs-violet);
-  border-radius: 50%;
-  vertical-align: -.06rem;
-  animation: vs-spin .8s linear infinite;
-}
+.vessel-pod [aria-busy='true'] { color: var(--vs-light); }
 .vessel-pod summary { display: flex; align-items: baseline; gap: .5rem; list-style: none; border-radius: .35rem; color: var(--vs-text); }
 .vessel-pod summary::-webkit-details-marker { display: none; }
 .vessel-pod summary::before { content: '›'; flex: none; display: inline-block; color: var(--vs-violet); transition: transform var(--vs-settle) var(--vs-ease); }
@@ -99,31 +87,12 @@
   border-bottom: 1px solid var(--vs-line);
 }
 .vessel-pod .vs-brand { display: inline-flex; align-items: center; gap: .63rem; font-size: 1rem; font-weight: 700; white-space: nowrap; }
-.vessel-pod .vs-brand::before {
-  content: '';
-  width: .77rem;
-  height: .77rem;
-  transform: rotate(45deg);
-  border: 1px solid var(--vs-violet);
-  box-shadow: inset 0 0 0 2px var(--vs-dark);
-  background: var(--vs-indigo);
-}
 .vessel-pod .vs-connection {
-  color: var(--vs-light); display: flex; align-items: center; gap: .55rem; min-width: 0;
-  border: 1px solid var(--vs-line-strong); border-radius: 2rem; padding: .24rem .65rem; background: var(--vs-panel);
+  color: var(--vs-light); min-width: 0;
+  border-inline-start: 1px solid var(--vs-line-strong); padding: .15rem .6rem;
 }
-.vessel-pod .vs-connection::before {
-  content: '';
-  flex: none;
-  width: .5rem;
-  height: .5rem;
-  border-radius: 50%;
-  background: #696476;
-  box-shadow: 0 0 0 0 #0000;
-}
-.vessel-pod .vs-connection[data-online='true']::before { background: var(--vs-green); box-shadow: 0 0 0 3px #a7c2ac24; }
-.vessel-pod .vs-connection[data-online='false'] { color: var(--vs-coral); }
-.vessel-pod .vs-connection[data-online='false']::before { background: var(--vs-coral); }
+.vessel-pod .vs-connection[data-online='true'] { border-color: var(--vs-green); }
+.vessel-pod .vs-connection[data-online='false'] { border-color: var(--vs-coral); color: var(--vs-coral); }
 .vessel-pod .vs-layout {
   display: grid;
   grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
@@ -138,7 +107,7 @@
   border-inline-end: 1px solid var(--vs-line);
   background: var(--vs-side);
 }
-.vessel-pod .vs-rail h2 { margin: 0 .7rem .75rem; font: 600 .7rem/1.4 var(--vs-mono); letter-spacing: .1em; color: var(--vs-muted); }
+.vessel-pod .vs-rail h2 { margin: 0 .7rem .75rem; font-size: .8125rem; font-weight: 650; color: var(--vs-muted); }
 .vessel-pod .vs-rail select { display: none; }
 .vessel-pod .vs-projects { position: sticky; top: 1.25rem; display: grid; gap: .2rem; max-height: calc(100dvh - 2.5rem); overflow-y: auto; scrollbar-width: thin; }
 /* 竖向留白用透明边框：两行截断时第三行不会从内边距里露头 */
@@ -161,7 +130,7 @@
 .vessel-pod .vs-projects a:active { background: #141319; }
 .vessel-pod .vs-projects a[aria-current='page'] { background: #1b1630; color: #e6deff; font-weight: 600; border-inline-start-color: var(--vs-active); }
 .vessel-pod .vs-main { min-width: 0; padding: 1.75rem clamp(1.1rem, 3.6vw, 3.5rem) 3rem; }
-.vessel-pod .vs-main > [role='status'] { padding-block: 1rem; }
+.vessel-pod .vs-state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding-block: .75rem; border-block: 1px solid var(--vs-line); }
 .vessel-pod .vs-heading { display: flex; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; }
 .vessel-pod h1 { min-width: 0; font-size: clamp(1.4rem, 2.4vw, 1.9rem); line-height: 1.2; font-weight: 680; letter-spacing: -.03em; text-wrap: balance; }
 .vessel-pod .vs-pill {
@@ -220,6 +189,20 @@
 .vessel-pod .vs-facts dt { font-size: .78rem; color: var(--vs-muted); }
 .vessel-pod .vs-facts dd { font-variant-numeric: tabular-nums; padding-top: .16rem; font-weight: 550; }
 .vessel-pod .vs-totals dd { font: 600 1.4rem/1.25 var(--vs-mono); letter-spacing: -.02em; }
+.vessel-pod .vs-brief { grid-column: 1 / -1; }
+.vessel-pod :is(.vs-brief-head, .vs-brief-links, .vs-brief-activity, .vs-join-actions) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+}
+.vessel-pod .vs-brief-head { justify-content: space-between; }
+.vessel-pod .vs-brief-data { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.vessel-pod .vs-brief-data dd { color: var(--vs-text); font-size: 1rem; }
+.vessel-pod .vs-brief-ref { font-family: var(--vs-mono); overflow-wrap: anywhere; }
+.vessel-pod .vs-brief-links button { border-color: var(--vs-line); }
+.vessel-pod .vs-join-quick { min-height: 2.75rem; color: #f2edff; background: #2b1d48; border-color: #9375d9; }
+.vessel-pod .vs-join-quick:hover:not(:disabled) { color: #fff; background: #3a2860; border-color: var(--vs-violet); }
+.vessel-pod :is(.vs-join-actions, .vs-brief-activity) [role='status']:empty { position: absolute; }
+.vessel-pod .vs-brief-activity:has([role='status']:empty + [hidden]) { margin-top: 0; }
+.vessel-pod .vs-overview .vs-list summary { min-height: 24px; }
 .vessel-pod .vs-join-guide > summary { font-size: 1rem; font-weight: 650; min-height: 1.5rem; }
 .vessel-pod .vs-join-body, .vessel-pod .vs-join-facts { display: grid; gap: .75rem; min-width: 0; }
 .vessel-pod .vs-join-facts > div { min-width: 0; border-top: 1px solid var(--vs-line); padding-top: .55rem; }
@@ -318,11 +301,10 @@
 .vessel-pod .vs-archive details { margin: .6rem 0 0 .95rem; }
 
 @keyframes vs-panel-in { from { transform: translateX(var(--vs-shift)); } }
-@keyframes vs-spin { to { transform: rotate(1turn); } }
-
 @media (min-width: 1024px) {
-  .vessel-pod .vs-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .vessel-pod :is(.vs-overview-archive, .vs-join-guide) { grid-column: 1 / -1; }
+  .vessel-pod .vs-overview { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); }
+  .vessel-pod .vs-brief-data { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); }
+  .vessel-pod .vs-overview-archive { grid-column: 1 / -1; }
 }
 
 @media (max-width: 720px) {
@@ -332,9 +314,9 @@
   .vessel-pod .vs-rail h2, .vessel-pod .vs-projects { display: none; }
   .vessel-pod .vs-rail select { display: block; width: 100%; min-height: 2.75rem; }
   .vessel-pod .vs-main { padding: 1.1rem .95rem 2rem; }
-  /* 五个标签等宽排成一行，全部看得见；极窄屏允许标签内换行 */
-  .vessel-pod .vs-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
-  .vessel-pod .vs-tabs button { min-height: 2.9rem; padding-inline: .1rem; font-size: .75rem; line-height: 1.25; }
+  /* 按标签长度分列，给「分支与 PoW」留出一行。 */
+  .vessel-pod .vs-tabs { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 5fr) repeat(2, minmax(0, 4fr)); gap: 0; }
+  .vessel-pod .vs-tabs button { min-height: 2.9rem; padding-inline: 0; font-size: .75rem; line-height: 1.25; }
   .vessel-pod .vs-tabs button::after { inset-inline: .35rem; }
   .vessel-pod .vs-card { padding: .95rem; }
   .vessel-pod .vs-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

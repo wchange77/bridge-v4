@@ -149,7 +149,7 @@ function renderDecide() {
     const reply = c.options.some((o) => o.key === "continue");
     return `<div class="dm flash${BridgeFlash.deal("side:" + c.id, i)}" data-card="${esc(c.id)}"><div class="dm-who"><span class="flash-badge">待你决定</span> ${esc(c.source || "审批")} · ${ago(c.created)}</div>
       <div class="dm-text">${esc(c.say || `${c.title}\n${c.reason || ""}`)}</div>${flashOpts(c)}
-      ${reply ? `<textarea class="card-text" rows="2" maxlength="2000" placeholder="回一句话（可空）" data-draft="${esc(c.id)}">${esc(DECIDE.drafts[c.id] || "")}</textarea>` : ""}
+      ${reply ? `<label class="card-reply">回一句话（可选）<textarea class="card-text" rows="2" maxlength="2000" data-draft="${esc(c.id)}">${esc(DECIDE.drafts[c.id] || "")}</textarea></label>` : ""}
       ${c.rec ? `<div class="rec-why small"><svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg><span>推荐「${esc(c.rec.label)}」${c.rec.why ? `：${esc(c.rec.why)}` : ""}</span></div>` : ""}
       <div class="filters">${c.options.map((o) => { const rec = c.rec?.key === o.key;   // 推荐的是主按钮（同 core/ui.js 的 cardOptions）
         return `<button type="button" class="btn sm${rec ? " primary" : o.danger ? " danger-line" : ""}" data-card-choice="${esc(o.key)}">${esc(o.label)}${rec ? `<span class="rec-tag">推荐</span>` : ""}</button>`; }).join("")}

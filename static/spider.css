@@ -45,3 +45,8 @@
 @keyframes sp-gg {
   0%, 30% { background-color: var(--hot-soft); }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-overlay { display: none; }
+  :is(.sp-g-a, .sp-g-b, .sp-g-c, .sp-g-d, .sp-g-e, .sp-g-f, .sp-g-g) { animation: none; }
+}
