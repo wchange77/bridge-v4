@@ -2,7 +2,7 @@
 
 use bridge_v4_desktop::{
     agy::{self, AgyAcpRequest, AgyDelegateResult, AgyProbe},
-    brain::{Brain, DiffExplain, Intent},
+    brain::{self, Brain, DiffExplain, Intent},
     bundle_handover::CHECKPOINT_INTERVAL,
     cell_link,
     desk::{CageRequest, Desk, Snapshot, TestView},
@@ -101,13 +101,22 @@ fn local_control(state: State<Desktop>) -> ControlInfo {
     state.control.clone()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn classify_intent(
     state: State<'_, Desktop>,
     ticket: u64,
     text: String,
+    local_llm_url: Option<String>,
 ) -> Result<Option<Intent>, String> {
-    Ok(state.brain.classify(ticket, &text).await)
+    let url = model_url(&state.desk, local_llm_url.as_deref())?;
+    Ok(state.brain.classify(ticket, &text, url.as_ref()).await)
+}
+
+fn model_url(desk: &Desk, explicit: Option<&str>) -> Result<Option<reqwest::Url>, String> {
+    match explicit {
+        Some(url) => Ok(Some(brain::parse_model_url(url)?)),
+        None => Ok(desk.local_llm_url(None)),
+    }
 }
 
 #[tauri::command]
@@ -147,12 +156,14 @@ async fn explain_local_diff(
     state: State<'_, Desktop>,
     repo: String,
     id: Option<u32>,
+    local_llm_url: Option<String>,
 ) -> Result<DiffExplain, String> {
+    let url = model_url(&state.desk, local_llm_url.as_deref())?;
     let dir = id
         .and_then(|id| state.desk.work_path(id))
         .unwrap_or_else(|| PathBuf::from(repo));
     let (summary, samples) = bridge_v4_desktop::git::working_diff_with_summary(&dir).await?;
-    Ok(bridge_v4_desktop::brain::explain_diff(&summary, &samples).await)
+    Ok(brain::explain_diff(&summary, &samples, url.as_ref()).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]

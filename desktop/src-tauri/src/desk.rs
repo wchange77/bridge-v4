@@ -1,4 +1,5 @@
 use crate::{
+    brain,
     bundle_handover::{self, Checkpoint, Handover, Reason},
     egress::Egress,
     git,
@@ -12,6 +13,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -108,6 +110,26 @@ pub struct Desk {
     on_notice: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DesktopConfig {
+    local_llm_url: Option<String>,
+}
+
+fn read_config<T: for<'de> Deserialize<'de>>(dir: &Path, name: &str) -> Option<T> {
+    let mut data = Vec::new();
+    let path = dir.join(name);
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    std::fs::File::open(path)
+        .ok()?
+        .take(16_385)
+        .read_to_end(&mut data)
+        .ok()?;
+    (data.len() <= 16_384).then(|| serde_json::from_slice(&data).ok())?
+}
+
 impl Desk {
     pub fn open(
         dir: PathBuf,
@@ -165,6 +187,16 @@ impl Desk {
 
     pub fn state_dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn local_llm_url(&self, explicit: Option<&str>) -> Option<reqwest::Url> {
+        let config: DesktopConfig =
+            read_config(&self.dir, "desktop-config.json").unwrap_or_default();
+        brain::resolve_model_url(
+            explicit,
+            config.local_llm_url.as_deref(),
+            std::env::var("BRIDGE_BRAIN_URL").ok().as_deref(),
+        )
     }
 
     pub async fn orca_resume(&self, id: &str) -> Result<Vec<Worktree>, String> {

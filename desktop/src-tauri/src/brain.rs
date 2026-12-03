@@ -3,7 +3,7 @@ use crate::{
     vessel_client::private_marker,
 };
 use parking_lot::Mutex;
-use reqwest::{Client, redirect::Policy};
+use reqwest::{Client, Url, redirect::Policy};
 use ring::digest::{Context as DigestContext, SHA256};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -16,7 +16,6 @@ use std::{
 };
 use tokio::{sync::oneshot, time::timeout};
 
-const KARPO: &str = "http://127.0.0.1:8009/v1/systemone";
 const COLD_START: Duration = Duration::from_secs(65);
 const EXPLAIN_CACHE_TTL: Duration = Duration::from_secs(30);
 const EXPLAIN_CACHE_MAX_ENTRIES: usize = 32;
@@ -76,8 +75,13 @@ pub struct Brain {
 }
 
 impl Brain {
-    pub async fn classify(&self, ticket: u64, text: &str) -> Option<Intent> {
-        self.run(ticket, classify(text)).await
+    pub async fn classify(
+        &self,
+        ticket: u64,
+        text: &str,
+        local_llm_url: Option<&Url>,
+    ) -> Option<Intent> {
+        self.run(ticket, classify(text, local_llm_url)).await
     }
 
     async fn run(&self, ticket: u64, work: impl Future<Output = Option<Intent>>) -> Option<Intent> {
@@ -253,14 +257,21 @@ struct TypedChoice<T> {
     choice: T,
 }
 
-pub async fn explain_diff(summary: &DiffSummary, sample_lines: &[String]) -> DiffExplain {
+pub async fn explain_diff(
+    summary: &DiffSummary,
+    sample_lines: &[String],
+    local_llm_url: Option<&Url>,
+) -> DiffExplain {
+    let Some(url) = local_llm_url.filter(|url| model_scheme_allowed(url)) else {
+        return local_fallback_explain_with_samples(summary, sample_lines);
+    };
     let Ok(client) = local_client(COLD_START) else {
         return local_fallback_explain_with_samples(summary, sample_lines);
     };
     explain_diff_with_cache(
         &DIFF_EXPLAIN_CACHE,
         &client,
-        KARPO,
+        url.as_str(),
         summary,
         sample_lines,
         EXPLAIN_CACHE_TTL,
@@ -1024,9 +1035,112 @@ pub fn local_fallback_explain_with_samples(
     }
 }
 
-pub async fn classify(text: &str) -> Option<Intent> {
-    let client = local_client(COLD_START).ok()?;
-    classify_with(&client, KARPO, text).await
+pub fn parse_model_url(value: &str) -> Result<Url, &'static str> {
+    endpoint_url(value)
+        .filter(model_scheme_allowed)
+        .ok_or("本地大脑地址必须是无凭证 HTTPS，或回环、私网、Tailscale IP 的 HTTP")
+}
+
+pub(crate) fn endpoint_url(value: &str) -> Option<Url> {
+    let (scheme, tail) = value.split_once("://")?;
+    let authority = tail.split(['/', '?', '#']).next()?;
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        || value.len() > 2048
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')
+        || authority.is_empty()
+        || authority.contains('@')
+    {
+        return None;
+    }
+    let url = Url::parse(value).ok()?;
+    (url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0))
+    .then_some(url)
+}
+
+fn model_scheme_allowed(url: &Url) -> bool {
+    url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+        && !url.query_pairs().any(|(key, _)| {
+            matches!(
+                key.to_ascii_lowercase().as_str(),
+                "token"
+                    | "access_token"
+                    | "refresh_token"
+                    | "key"
+                    | "api_key"
+                    | "apikey"
+                    | "password"
+                    | "secret"
+                    | "client_secret"
+                    | "authorization"
+            )
+        })
+        && (url.scheme() == "https" || url.scheme() == "http" && lan_host(url))
+}
+
+pub(crate) fn loopback_host(url: &Url) -> bool {
+    url.host_str() == Some("localhost")
+        || host_ip(url).is_some_and(|ip| ip.to_canonical().is_loopback())
+}
+
+pub(crate) fn lan_host(url: &Url) -> bool {
+    loopback_host(url)
+        || host_ip(url).is_some_and(|ip| match ip.to_canonical() {
+            IpAddr::V4(ip) => {
+                let [a, b, ..] = ip.octets();
+                ip.is_private() || a == 100 && (64..=127).contains(&b)
+            }
+            IpAddr::V6(_) => false,
+        })
+}
+
+fn host_ip(url: &Url) -> Option<IpAddr> {
+    url.host_str()?.trim_matches(['[', ']']).parse().ok()
+}
+
+pub(crate) fn resolve_model_url(
+    explicit: Option<&str>,
+    saved: Option<&str>,
+    environment: Option<&str>,
+) -> Option<Url> {
+    parse_model_url(explicit.or(saved).or(environment)?).ok()
+}
+
+fn offline_intent(text: &str) -> Intent {
+    match text
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches(['.', '。', '!', '！'])
+    {
+        "git diff" | "diff" | "差异" | "查看差异" | "查看 git 差异" | "只读查看当前 git 差异" => {
+            Intent::GitDiff
+        }
+        "orca" | "start orca" | "启动 orca" => Intent::Orca,
+        "cage" | "start cage" | "启动 cage" => Intent::Cage,
+        _ => Intent::Manual,
+    }
+}
+
+pub async fn classify(text: &str, local_llm_url: Option<&Url>) -> Option<Intent> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 2048 {
+        return None;
+    }
+    if let Some(url) = local_llm_url.filter(|url| model_scheme_allowed(url))
+        && shareable_hint(text)
+        && let Ok(client) = local_client(COLD_START)
+        && let Some(intent) = classify_with(&client, url.as_str(), text).await
+    {
+        return Some(intent);
+    }
+    Some(offline_intent(text))
 }
 
 pub fn local_client(timeout: Duration) -> Result<Client, reqwest::Error> {
@@ -1171,6 +1285,108 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    #[test]
+    fn validates_model_addresses_and_resolves_configuration_in_order() {
+        use std::net::Ipv4Addr;
+
+        for octets in [
+            [127, 2, 3, 4],
+            [10, 1, 2, 3],
+            [172, 16, 0, 1],
+            [172, 31, 0, 1],
+            [192, 168, 0, 1],
+            [100, 64, 0, 1],
+            [100, 127, 255, 254],
+        ] {
+            let ip = Ipv4Addr::from(octets);
+            assert!(parse_model_url(&format!("http://{ip}/decide")).is_ok());
+        }
+        for octets in [
+            [172, 15, 0, 1],
+            [172, 32, 0, 1],
+            [100, 63, 255, 254],
+            [100, 128, 0, 1],
+            [169, 254, 0, 1],
+            [0, 0, 0, 0],
+            [192, 0, 2, 1],
+        ] {
+            let ip = Ipv4Addr::from(octets);
+            assert!(parse_model_url(&format!("http://{ip}/decide")).is_err());
+        }
+        let url = |scheme, host| format!("{scheme}://{host}");
+        let manual = url("https", "model.example.invalid/api?model=small");
+        let saved = url("http", "localhost/api");
+        let environment = url("http", "[::1]/v1/systemone");
+        assert!(parse_model_url(&environment).is_ok());
+        assert!(parse_model_url(&url("http", "[fc00::1]")).is_err());
+        for authority in [
+            "user:pass@localhost",
+            "user@localhost",
+            "@localhost",
+            "localhost.evil.invalid",
+            "example.invalid",
+            "localhost:65536",
+            "",
+            "localhost\\ignored",
+        ] {
+            assert!(parse_model_url(&url("http", authority)).is_err());
+        }
+        assert!(parse_model_url(&url("https", "user@model.example.invalid")).is_err());
+        assert!(parse_model_url(&url("ftp", "localhost")).is_err());
+        assert!(parse_model_url("https:/model.example.invalid").is_err());
+        assert!(parse_model_url("https:///model.example.invalid").is_err());
+        for (given, stored, env, expected) in [
+            (
+                Some(&manual),
+                Some(&saved),
+                Some(&environment),
+                Some(&manual),
+            ),
+            (None, Some(&saved), Some(&environment), Some(&saved)),
+            (None, None, Some(&environment), Some(&environment)),
+            (None, None, None, None),
+            (Some(&String::new()), Some(&saved), Some(&environment), None),
+        ] {
+            assert_eq!(
+                resolve_model_url(
+                    given.map(String::as_str),
+                    stored.map(String::as_str),
+                    env.map(String::as_str)
+                ),
+                expected.map(|s| parse_model_url(s).unwrap())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn unconfigured_brain_uses_offline_diff_and_exact_shortcuts() {
+        let summary = DiffSummary {
+            files: 1,
+            insertions: 1,
+            ..DiffSummary::default()
+        };
+        assert_eq!(
+            explain_diff(&summary, &[], None).await.source,
+            "local_fallback"
+        );
+        let brain = Brain::default();
+        for (index, (text, expected)) in [
+            ("  Git Diff  ", Intent::GitDiff),
+            ("启动 Orca", Intent::Orca),
+            ("启动 Cage", Intent::Cage),
+            ("不要启动 Cage", Intent::Manual),
+            ("检查一下", Intent::Manual),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                brain.classify(index as u64 + 1, text, None).await,
+                Some(expected)
+            );
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn cold_start_waits_65_seconds_before_retrying_and_can_succeed() {
         let started = tokio::time::Instant::now();
@@ -1246,17 +1462,18 @@ mod tests {
     #[tokio::test]
     #[ignore = "opt-in LAN Karpo smoke; check the on-demand proxy is stopped first"]
     async fn real_karpo_classification() {
-        let started = std::time::Instant::now();
-        let action = classify("只读查看当前 Git 差异").await;
-        println!(
-            "Karpo action={action:?}, elapsed_ms={}",
-            started.elapsed().as_millis()
+        let url =
+            parse_model_url(&std::env::var("BRIDGE_BRAIN_URL").expect("set BRIDGE_BRAIN_URL"))
+                .unwrap();
+        assert_eq!(
+            classify_with(
+                &local_client(COLD_START).unwrap(),
+                url.as_str(),
+                "只读查看当前 Git 差异"
+            )
+            .await,
+            Some(Intent::GitDiff)
         );
-        if let Some(action) = action {
-            assert_eq!(action, Intent::GitDiff);
-        } else {
-            println!("Karpo unavailable after two bounded attempts; manual button mode");
-        }
     }
 
     #[tokio::test]
