@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::members::registry::{Level, level, map, project_key, repo_of, valid_id, valid_project};
-use crate::pow::{self, Evidence, MergeError, Policy, Repo, ReviewRecord, Reviewer, TestRecord, Verification};
+use crate::pow::{self, Evidence, MergeError, Policy, Repo, ReviewRecord, Reviewer, TestRecord, Tier, Verification};
 use super::{db, files};
 
 #[cfg(test)]
@@ -72,7 +72,7 @@ impl Task {
     }
 
     fn view(&self, id: &str, ready: bool) -> Value {
-        let mut row = json!({"work_id":self.work_id,"title":self.title,"head_sha":self.evidence.head_sha,
+        let mut row = json!({"work_id":self.work_id,"title":self.title,"tier":self.policy.tier,"head_sha":self.evidence.head_sha,
             "pow":{"ready":ready,"checks":self.verification}});
         if self.policy.tester == id {
             row["acceptance"] = json!({"command":self.command,"command_sha256":self.policy.command_sha256});
@@ -106,6 +106,19 @@ impl Task {
             _ => Err(Error::Denied),
         }
     }
+}
+
+const LIGHT_MAX_FILES: u32 = 100;
+
+/// 按默认分支根目录的标记文件定验收命令，和桌面舰桥认验收套件的规则一致。
+fn detect_command(repo: &Repo, commit: &str) -> Option<Vec<String>> {
+    let names = repo.stdout(&["ls-tree", "--name-only", commit])?;
+    let has = |name: &str| names.lines().any(|line| line == name);
+    let argv: &[&str] = if has("Cargo.toml") { &["cargo", "test", "--locked"] }
+        else if has("package.json") { &["npm", "test"] }
+        else if has("pyproject.toml") || has("setup.py") { &["python3", "-B", "-m", "unittest", "discover"] }
+        else { return None };
+    Some(argv.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
 pub(super) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
@@ -227,26 +240,58 @@ impl Pod<'_> {
         let mut task = Task { work_id:String::new(), title:draft.title.trim().to_string(), worker:draft.worker,
             evidence:Evidence::default(), verification:Verification::default(),
             policy:Policy { base_sha, source_ref:String::new(), target_ref, tester:draft.tester,
-                command_sha256:pow::command_digest(&draft.command), paths:draft.paths, max_files:draft.max_files, reviewers:draft.reviewers },
+                command_sha256:pow::command_digest(&draft.command), paths:draft.paths, max_files:draft.max_files,
+                reviewers:draft.reviewers.to_vec(), tier:Tier::Strict },
             command:draft.command };
         if !task.has_members(data, project) { return Err(Error::Denied); }
+        self.store(project, id, &mut task, "task_create")?;
+        Ok(json!({"ok":true,"work_id":task.work_id,"source_ref":task.policy.source_ref,
+            "target_ref":task.policy.target_ref,"base_sha":task.policy.base_sha}))
+    }
+
+    /// 一句话出卡：锁定基线和验收命令，范围是整个仓库。接卡人自己跑验收，不要独立审查。
+    pub(crate) fn create_light(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
+        command: Option<Vec<String>>) -> Result<Value, Error> {
+        let (project, access) = scope(data, id, requested)?;
+        if access == Level::Read || !valid_id(worker) { return Err(Error::Denied); }
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > 160 || title.chars().any(char::is_control) { return Err(Error::Invalid); }
+        let repo = self.repo(data, project).ok_or(Error::Missing)?;
+        let target_ref = repo.default_ref().ok_or(Error::Missing)?;
+        let base_sha = repo.head(&target_ref).ok_or(Error::Missing)?;
+        let command = match command { Some(argv) => argv, None => detect_command(&repo, &base_sha).ok_or(Error::Missing)? };
+        if !(1..=12).contains(&command.len())
+            || command.iter().any(|a| a.is_empty() || a.len() > 256 || a.chars().any(char::is_control))
+        { return Err(Error::Invalid); }
+        let mut task = Task { work_id:String::new(), title:title.to_string(), worker:worker.to_string(),
+            evidence:Evidence::default(), verification:Verification::default(),
+            policy:Policy { base_sha, source_ref:String::new(), target_ref, tester:worker.to_string(),
+                command_sha256:pow::command_digest(&command), paths:Vec::new(), max_files:LIGHT_MAX_FILES,
+                reviewers:Vec::new(), tier:Tier::Light },
+            command };
+        if !task.has_members(data, project) { return Err(Error::Denied); }
+        self.store(project, id, &mut task, "card_create")?;
+        Ok(json!({"ok":true,"work_id":task.work_id,"source_ref":task.policy.source_ref,"target_ref":task.policy.target_ref,
+            "base_sha":task.policy.base_sha,"repo":repo_of(data, project),"command":task.command}))
+    }
+
+    /// 看板用：这张卡的任务有没有合并过。
+    pub(crate) fn merged(&self, data: &Value, requested: &str, work: &str) -> bool {
+        let Some(project) = project_key(data, requested) else { return false };
+        pow::valid_work_id(work) && self.repo(data, project).is_some_and(|repo| pow::merged(&repo, project, work).is_some())
+    }
+
+    fn store(&self, project: &str, id: &str, task: &mut Task, action: &str) -> Result<(), Error> {
         let db = db::open(self.db)?;
         for _ in 0..16 {
             task.work_id = pow::fresh_work_id();
             task.policy.source_ref = format!("refs/heads/handback/{}/{}", task.worker, task.work_id);
             let inserted = db.execute("INSERT INTO vessel_pod_tasks(project,work_id,document) VALUES (?1,?2,?3)
-                ON CONFLICT(project,work_id) DO NOTHING", params![project, task.work_id, encode(&task)?])?;
+                ON CONFLICT(project,work_id) DO NOTHING", params![project, task.work_id, encode(task)?])?;
             if inserted == 1 {
-                let _ = vessel_intel::guard::record_pod_event(
-                    self.db,
-                    project,
-                    id,
-                    &task.work_id,
-                    "task_create",
-                    &task.policy.source_ref,
-                );
-                return Ok(json!({"ok":true,"work_id":task.work_id,"source_ref":task.policy.source_ref,
-                    "target_ref":task.policy.target_ref,"base_sha":task.policy.base_sha}));
+                let _ = vessel_intel::guard::record_pod_event(self.db, project, id, &task.work_id, action,
+                    &task.policy.source_ref);
+                return Ok(());
             }
         }
         Err(Error::Conflict)
@@ -292,6 +337,62 @@ impl Pod<'_> {
 mod tests {
     use super::*;
     use crate::{git_gate::receive::server_git, proc, sign};
+
+    #[test]
+    fn light_cards_lock_base_command_and_whole_repo_for_the_worker() {
+        let root = crate::platform::preferred_tmp_dir().join(format!("pod-light-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir(&root).unwrap();
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+        let repo = root.join("alpha.git");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str], data: &[u8]| {
+            let result = proc::run_input(server_git().current_dir(&repo)
+                .args(["-c","user.name=Fixture","-c","user.email=fixture@example.invalid"]).args(args), data, 8)
+                .unwrap().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.err));
+            String::from_utf8(result.out).unwrap().trim().to_owned()
+        };
+        git(&["init", "--bare", "-b", "main"], b"");
+        let blob = git(&["hash-object", "-w", "--stdin"], b"[package]\n");
+        let tree = git(&["mktree"], format!("100644 blob {blob}\tCargo.toml\n").as_bytes());
+        let base = git(&["commit-tree", &tree, "-m", "base"], b"");
+        git(&["update-ref", "refs/heads/main", &base], b"");
+        let db = root.join("vessel.db");
+        initialize(&db).unwrap();
+        let active = json!({"role":"member","status":"active"});
+        let registry = json!({"projects":{"alpha":{}}, "members":{"alice":active, "bob":active, "reader":active},
+            "grants":{"alice":{"alpha":"handback"}, "bob":{"alpha":"handback"}, "reader":{"alpha":"ro"}}});
+        let pod = Pod { db:&db, shared_root:&root, git_root:&root };
+        let made = pod.create_light(&registry, "alice", "alpha", "alice", "  把导出按钮挪到右上角 ", None).unwrap();
+        let work = made["work_id"].as_str().unwrap();
+        assert!(pow::valid_work_id(work));
+        assert_eq!(made["base_sha"], base.as_str());
+        assert_eq!(made["source_ref"], format!("refs/heads/handback/alice/{work}"));
+        assert_eq!(made["repo"], "alpha");
+        assert_eq!(made["command"], json!(["cargo", "test", "--locked"]));
+        let task = get(&Connection::open(&db).unwrap(), "alpha", work).unwrap();
+        assert_eq!(task.title, "把导出按钮挪到右上角");
+        assert_eq!((task.policy.tier, task.policy.tester.as_str(), task.policy.paths.len()), (Tier::Light, "alice", 0));
+        assert!(task.policy.reviewers.is_empty() && task.verification.reviews_required);
+        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["tier"], "light");
+        // 给别人出卡：任务锁给接卡人，由他自己验收。
+        let given = pod.create_light(&registry, "alice", "alpha", "bob", "修一下", Some(vec!["make".into(), "check".into()]))
+            .unwrap();
+        assert!(given["source_ref"].as_str().unwrap().starts_with("refs/heads/handback/bob/"));
+        assert_eq!(given["command"], json!(["make", "check"]));
+        // 只读成员不能出卡，也不能被派活；命令要能跑。
+        assert!(matches!(pod.create_light(&registry, "reader", "alpha", "reader", "x", None), Err(Error::Denied)));
+        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "reader", "x", None), Err(Error::Denied)));
+        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", " ", None), Err(Error::Invalid)));
+        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", "x", Some(vec![String::new()])),
+            Err(Error::Invalid)));
+        let empty = git(&["mktree"], b"");
+        let bare = git(&["commit-tree", &empty, "-p", &base, "-m", "no suite"], b"");
+        git(&["update-ref", "refs/heads/main", &bare], b"");
+        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", "x", None), Err(Error::Missing)));
+    }
 
     #[test]
     fn ready_tasks_use_refs_outside_the_200_branch_projection() {
@@ -341,10 +442,10 @@ mod tests {
             policy: Policy {
                 base_sha: base, source_ref: source_ref.clone(), target_ref: target_ref.into(),
                 tester: "tester".into(), command_sha256: command_sha256.clone(), paths: vec!["file".into()],
-                max_files: 1, reviewers: [
+                max_files: 1, reviewers: vec![
                     Reviewer { member: "review-a".into(), provider: "openai".into() },
                     Reviewer { member: "review-b".into(), provider: "anthropic".into() },
-                ],
+                ], tier: Tier::Strict,
             },
             evidence: Evidence {
                 head_sha: head.clone(),

@@ -46,6 +46,15 @@ pub(crate) struct Reviewer {
     pub provider: String,
 }
 
+/// 验收档位。轻档给自己办的卡：祖先链、接卡人本人跑的锁定测试、改动范围，不要独立审查。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Tier {
+    Light,
+    #[default]
+    Strict,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Policy {
     pub base_sha: String,
@@ -53,9 +62,13 @@ pub(crate) struct Policy {
     pub target_ref: String,
     pub tester: String,
     pub command_sha256: String,
+    /// 严格档必须列出；轻档留空表示整个仓库。
     pub paths: Vec<String>,
     pub max_files: u32,
-    pub reviewers: [Reviewer; 2],
+    pub reviewers: Vec<Reviewer>,
+    /// 旧任务没有这个字段，按严格档读。
+    #[serde(default)]
+    pub tier: Tier,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -81,22 +94,36 @@ pub(crate) struct ReviewRecord {
     pub report_sha256: String,
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Verification {
     pub commit: bool,
     pub test: bool,
     pub diff_scope: bool,
     pub blind_reviews: bool,
     pub diff_stat: String,
+    /// 轻档不要独立审查。旧记录没有这个字段，按要审查读。
+    #[serde(default = "reviews_required")]
+    pub reviews_required: bool,
+}
+
+fn reviews_required() -> bool { true }
+
+impl Default for Verification {
+    fn default() -> Self {
+        Self { commit: false, test: false, diff_scope: false, blind_reviews: false, diff_stat: String::new(),
+            reviews_required: true }
+    }
 }
 
 impl Verification {
-    pub fn pass(&self) -> bool { self.commit && self.test && self.diff_scope && self.blind_reviews }
+    pub fn pass(&self) -> bool {
+        self.commit && self.test && self.diff_scope && (self.blind_reviews || !self.reviews_required)
+    }
 }
 
-pub(crate) fn independent_reviewers(reviewers: &[Reviewer; 2]) -> bool {
+pub(crate) fn independent_reviewers(reviewers: &[Reviewer]) -> bool {
     let allowed = ["openai", "anthropic", "google", "deepseek", "zhipu"];
-    reviewers[0].member != reviewers[1].member && reviewers[0].provider != reviewers[1].provider
+    reviewers.len() == 2 && reviewers[0].member != reviewers[1].member && reviewers[0].provider != reviewers[1].provider
         && reviewers.iter().all(|r| allowed.contains(&r.provider.as_str()))
 }
 
@@ -184,7 +211,9 @@ impl Repo {
         args.extend(["--quiet", base, head, "--"]);
         let excludes: Vec<_> = policy.paths.iter().map(|path| format!(":(exclude,top,literal){path}")).collect();
         args.extend(excludes.iter().map(String::as_str));
-        let confined = !excludes.is_empty() && self.git(&args).is_some_and(|p| p.status.success());
+        // 轻档的空范围就是整个仓库；严格档没有范围就不算在范围内。
+        let confined = if excludes.is_empty() { policy.tier == Tier::Light }
+            else { self.git(&args).is_some_and(|p| p.status.success()) };
         let mut args = common.to_vec();
         args.extend(["--shortstat", base, head, "--"]);
         let stat = self.stdout(&args).unwrap_or_default();
@@ -210,7 +239,7 @@ pub(crate) fn verify_records(policy: &Policy, evidence: &Evidence, commit: bool,
     let blind_reviews = independent_reviewers(&policy.reviewers) && policy.reviewers.iter().all(|r|
         evidence.reviews.get(&r.member).is_some_and(|v| &v.head_sha == head && v.verdict == "pass" && sha256(&v.report_sha256))
     );
-    Verification { commit, test, diff_scope, blind_reviews, diff_stat }
+    Verification { commit, test, diff_scope, blind_reviews, diff_stat, reviews_required: policy.tier == Tier::Strict }
 }
 
 pub(crate) fn safe_prefixes(paths: &[String]) -> bool {
@@ -308,6 +337,32 @@ mod tests {
         assert!(valid_work_id(&fresh_work_id()));
     }
 
+    #[test]
+    fn light_tier_needs_no_reviews_and_old_records_stay_strict() {
+        let policy = Policy { base_sha:"1".repeat(40), source_ref:"refs/heads/handback/alice/wk-20261201-2059-acde".into(),
+            target_ref:"refs/heads/main".into(), tester:"alice".into(), command_sha256:command_digest(&["check".into()]),
+            paths:Vec::new(), max_files:100, reviewers:Vec::new(), tier:Tier::Light };
+        let head = "2".repeat(40);
+        let evidence = Evidence { head_sha:head.clone(), test:Some(TestRecord { actor:"alice".into(), head_sha:head,
+            command_sha256:policy.command_sha256.clone(), exit_code:0, output_sha256:"a".repeat(64) }), reviews:BTreeMap::new() };
+        let light = verify_records(&policy, &evidence, true, (true, "1 file changed".into()));
+        assert!(light.pass() && !light.blind_reviews && !light.reviews_required);
+        let strict = verify_records(&Policy { tier:Tier::Strict, ..policy.clone() }, &evidence, true, (true, String::new()));
+        assert!(!strict.pass() && strict.reviews_required);
+        let mut failed = evidence.clone();
+        failed.test.as_mut().unwrap().exit_code = 1;
+        assert!(!verify_records(&policy, &failed, true, (true, String::new())).pass());
+        assert!(!verify_records(&policy, &evidence, false, (true, String::new())).pass());
+        let old: Policy = serde_json::from_value(serde_json::json!({"base_sha":"1","source_ref":"s","target_ref":"t",
+            "tester":"x","command_sha256":"c","paths":["a"],"max_files":1,
+            "reviewers":[{"member":"a","provider":"openai"},{"member":"b","provider":"anthropic"}]})).unwrap();
+        assert_eq!(old.tier, Tier::Strict);
+        let old: Verification = serde_json::from_value(serde_json::json!({"commit":true,"test":true,"diff_scope":true,
+            "blind_reviews":false,"diff_stat":""})).unwrap();
+        assert!(old.reviews_required && !old.pass());
+        assert!(!Verification::default().pass());
+    }
+
     #[cfg(unix)]
     #[test]
     fn four_checks_use_repo_and_locked_evidence() {
@@ -339,7 +394,8 @@ mod tests {
         let source_ref = format!("refs/heads/{branch}");
         let policy = Policy { base_sha:base.clone(), source_ref:source_ref.clone(), target_ref:"refs/heads/main".into(),
             tester:"runner".into(), command_sha256:command_digest(&["check".into()]), paths:vec!["allowed".into()], max_files:1,
-            reviewers:[Reviewer{member:"review-a".into(),provider:"openai".into()}, Reviewer{member:"review-b".into(),provider:"anthropic".into()}] };
+            reviewers:vec![Reviewer{member:"review-a".into(),provider:"openai".into()}, Reviewer{member:"review-b".into(),provider:"anthropic".into()}],
+            tier:Tier::Strict };
         let mut evidence = Evidence { head_sha:head.clone(), test:Some(TestRecord { actor:"runner".into(),
             head_sha:head.clone(), command_sha256:policy.command_sha256.clone(), exit_code:0, output_sha256:"a".repeat(64) }),
             reviews:policy.reviewers.iter().map(|r| (r.member.clone(), ReviewRecord { head_sha:head.clone(), verdict:"pass".into(), report_sha256:"b".repeat(64) })).collect() };
@@ -351,6 +407,11 @@ mod tests {
         let mut wrong = policy.clone();
         wrong.paths = vec!["other".into()];
         assert!(!verify(&repo, &wrong, &evidence).diff_scope);
+        let mut whole = policy.clone();
+        whole.paths = Vec::new();
+        assert!(!verify(&repo, &whole, &evidence).diff_scope);
+        whole.tier = Tier::Light;
+        assert!(verify(&repo, &whole, &evidence).diff_scope);
         let mut wrong = policy.clone();
         wrong.reviewers[1].provider = wrong.reviewers[0].provider.clone();
         assert!(!verify(&repo, &wrong, &evidence).blind_reviews);

@@ -1,5 +1,6 @@
 mod acl;
 mod bot;
+mod cards;
 mod chat;
 pub mod guard;
 mod help;
@@ -32,6 +33,7 @@ use tokio::sync::{Semaphore, watch};
 
 pub use acl::{AccessConfig, AccessPolicy, Identity, Permission, Privacy, Project, digest};
 pub use bot::ProjectContext;
+pub use cards::{NewTask, TaskFactory};
 pub use help::{EvidenceDirectory, Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck};
 pub use link::{LinkClient, LinkEvent, LinkKind};
 pub use models::LocalLlm;
@@ -223,6 +225,7 @@ struct Core {
     link_slots: Arc<Semaphore>,
     model_slots: Arc<Semaphore>,
     proof: Option<Arc<dyn ProofVerifier>>,
+    tasks: Option<Arc<dyn TaskFactory>>,
 }
 
 impl App {
@@ -272,11 +275,18 @@ impl App {
             link_slots: Arc::new(Semaphore::new(64)),
             model_slots: Arc::new(Semaphore::new(2)),
             proof: None,
+            tasks: None,
         })))
     }
 
     pub fn with_proof_verifier(mut self, verifier: Arc<dyn ProofVerifier>) -> Result<Self> {
         Arc::get_mut(&mut self.0).ok_or(Error::Invalid)?.proof = Some(verifier);
+        Ok(self)
+    }
+
+    /// 出卡要宿主先在任务板上锁定任务；没有接上时出卡接口回 503。
+    pub fn with_task_factory(mut self, tasks: Arc<dyn TaskFactory>) -> Result<Self> {
+        Arc::get_mut(&mut self.0).ok_or(Error::Invalid)?.tasks = Some(tasks);
         Ok(self)
     }
 
@@ -357,6 +367,7 @@ pub fn router(app: App) -> Router {
         .merge(chat::routes())
         .merge(bot::routes())
         .merge(help::routes())
+        .merge(cards::routes())
         .merge(recall::routes())
         .merge(review::routes())
         .merge(guard::routes())

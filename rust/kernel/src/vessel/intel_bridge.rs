@@ -5,8 +5,8 @@ use http::{HeaderMap, Method};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, Permission, Privacy, Project,
-    Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result};
+use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, NewTask, Permission, Privacy, Project,
+    Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result, TaskFactory};
 
 use crate::{auth::bearer, config::Config, members::{Members, registry::{Level, level, map, repo_of}}, pow, sign};
 
@@ -85,6 +85,7 @@ fn token_domain_allowed(method: &Method, uri_path: &str, supplied: &str) -> bool
     match path.as_slice() {
         ["", "mcp"] => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "help"] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "cards"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "recall", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "handovers"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "handovers", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
@@ -142,8 +143,10 @@ pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin
     }
     let access = Arc::new(Access { members, privacy: Privacy::new(hashes.clone()), radar_digest, mock_deepseek: mock.is_some() });
     let app = App::with_embedded_policy(Database::open(db)?, access.clone(), Privacy::new(hashes), origins, mock)?
-        .with_proof_verifier(Arc::new(NativeProof { db: db.to_owned(), access,
-            git_root: cfg.vessel_git_root() }))?;
+        .with_proof_verifier(Arc::new(NativeProof { db: db.to_owned(), access: access.clone(),
+            git_root: cfg.vessel_git_root() }))?
+        .with_task_factory(Arc::new(NativeTasks { db: db.to_owned(), access, git_root: cfg.vessel_git_root(),
+            shared_root: cfg.vessel_shared_root() }))?;
     Ok(vessel_intel::router(app).route_layer(middleware::from_fn(token_domain)))
 }
 
@@ -201,6 +204,44 @@ impl ProofVerifier for NativeProof {
             }
             Ok(())
         }))
+    }
+}
+
+/// 出卡时在任务板上锁定轻档任务。
+struct NativeTasks {
+    access: Arc<Access>,
+    db: PathBuf,
+    git_root: PathBuf,
+    shared_root: PathBuf,
+}
+
+impl NativeTasks {
+    fn pod(&self) -> super::pod::Pod<'_> {
+        super::pod::Pod { db: &self.db, shared_root: &self.shared_root, git_root: &self.git_root }
+    }
+}
+
+impl TaskFactory for NativeTasks {
+    fn create_light(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>)
+        -> Result<NewTask> {
+        let _member_lock = self.access.members.intel_write_lock().map_err(|_| Error::Unavailable)?;
+        let data = self.access.members.intel_registry().map_err(|_| Error::Unavailable)?;
+        let made = self.pod().create_light(&data, issuer, project, worker, title, command).map_err(|err| match err {
+            super::pod::Error::Denied => Error::Forbidden,
+            super::pod::Error::Invalid => Error::Invalid,
+            super::pod::Error::Missing => Error::NotFound,
+            super::pod::Error::Conflict => Error::Conflict,
+            super::pod::Error::Unavailable => Error::Unavailable,
+        })?;
+        let text = |key: &str| made[key].as_str().map(str::to_owned).ok_or(Error::Storage);
+        let branch = text("source_ref")?.strip_prefix("refs/heads/").ok_or(Error::Storage)?.to_owned();
+        let command = made["command"].as_array().ok_or(Error::Storage)?.iter()
+            .map(|arg| arg.as_str().map(str::to_owned).ok_or(Error::Storage)).collect::<Result<Vec<_>>>()?;
+        Ok(NewTask { work_id: text("work_id")?, repo: text("repo")?, branch, base_sha: text("base_sha")?, command })
+    }
+
+    fn merged(&self, project: &str, work_id: &str) -> bool {
+        self.access.members.intel_registry().is_ok_and(|data| self.pod().merged(&data, project, work_id))
     }
 }
 
@@ -326,6 +367,9 @@ mod tests {
             (Method::GET, "/v1/projects/alpha/audit/calls", true, true, false),
             (Method::POST, "/v1/projects/alpha/audit/calls", true, true, false),
             (Method::POST, "/v1/radar/inbox", false, false, true),
+            (Method::GET, "/v1/projects/alpha/cards", true, true, false),
+            (Method::POST, "/v1/projects/alpha/cards", true, true, false),
+            (Method::DELETE, "/v1/projects/alpha/cards", true, false, false),
         ] {
             assert_eq!(token_domain_allowed(&method, uri, "bm"), bm_ok, "bm {method} {uri}");
             assert_eq!(token_domain_allowed(&method, uri, "bvl"), bvl_ok, "bvl {method} {uri}");

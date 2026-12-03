@@ -225,7 +225,7 @@ impl ProofVerifier for EvidenceDirectory {
     }
 }
 
-fn card_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
+pub(crate) fn card_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     fn parse<T: serde::de::DeserializeOwned>(col: usize, value: &str) -> rusqlite::Result<T> {
         serde_json::from_str(value).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Text, Box::new(e))
@@ -259,7 +259,7 @@ fn lookup(conn: &Connection, project: &str, work_id: &str) -> Result<Option<Card
         params![project,work_id], card_row).optional().map_err(Into::into)
 }
 
-fn checked(app: &App, project: &str, card: &Details) -> Result<()> {
+pub(crate) fn checked(app: &App, project: &str, card: &Details) -> Result<()> {
     if !WORK_ID.is_match(&card.work_id)
         || !slug(&card.to_member)
         || !(1..=12).contains(&card.criteria.len())
@@ -339,7 +339,7 @@ fn check_help_guard(
     Ok((decision, confirmed))
 }
 
-fn audit_help_allowed(
+pub(crate) fn audit_help_allowed(
     app: &App,
     project: &str,
     member: &str,
@@ -365,7 +365,7 @@ fn audit_help_allowed(
     );
 }
 
-fn authorize_help(
+pub(crate) fn authorize_help(
     app: &App,
     headers: &HeaderMap,
     project: &str,

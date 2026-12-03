@@ -43,7 +43,7 @@ fn pod_proof_state_machine_seeded_5000() {
             command: draft.command, evidence: Evidence::default(), verification: Verification::default(),
             policy: Policy { base_sha: oids[0].clone(), source_ref: format!("refs/heads/handback/{WORKER}/{work}"),
                 target_ref: "refs/heads/main".into(), command_sha256: digest.clone(), paths: draft.paths,
-                max_files: draft.max_files, tester: draft.tester, reviewers: draft.reviewers } };
+                max_files: draft.max_files, tester: draft.tester, reviewers: draft.reviewers.to_vec(), tier: Tier::Strict } };
         let mut source = 1;
         let mut target = 0;
         let mut marker = None;
