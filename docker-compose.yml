@@ -1,0 +1,24 @@
+services:
+  vessel:
+    build: .
+    ports:
+      - target: 8791
+        published: "${BRIDGE_PORT:-8791}"
+        host_ip: "${BRIDGE_LAN_IP:?Set BRIDGE_LAN_IP to the host LAN address}"
+    environment:
+      BRIDGE_LAN_IP: "${BRIDGE_LAN_IP:?Set BRIDGE_LAN_IP to the host LAN address}"
+      BRIDGE_PORT: "${BRIDGE_PORT:-8791}"
+      BRIDGE_VESSEL_OWNER:
+      BRIDGE_VESSEL_OWNER_PASSWORD:
+      BRIDGE_VESSEL_URL:
+      VESSEL_LOCAL_LLM_URL:
+      VESSEL_LOCAL_LLM_MODEL:
+      VESSEL_DEEPSEEK_MODEL:
+      DEEPSEEK_API_KEY: "${VESSEL_DEEPSEEK_API_KEY:-}"
+    volumes:
+      - vessel-data:/var/lib/bridge-vessel
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  vessel-data:

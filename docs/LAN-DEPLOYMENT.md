@@ -1,18 +1,99 @@
 # LAN deployment / 局域网部署
 
-Run the Vessel on a dedicated Ubuntu/Linux account. Serve HTTPS and Git to a trusted LAN or tailnet, with separate directories for the app, the member registry, team repositories and shared files. In the examples, replace `vessel.example.test`, `192.0.2.20` and `192.0.2.0/24` with your team DNS name, LAN address and approved client range. The public repository never needs your real values or credentials.
+Start the Web Pod from a prebuilt server archive or Docker Compose on a trusted LAN. Use the B-tier Linux setup below for HTTPS and restricted Git over SSH. Replace example addresses and names with your own deployment values.
 
-用 Ubuntu/Linux 专户运行舰艇。只向可信局域网或 tailnet 开放 HTTPS 和 Git。程序、成员登记、团队仓库和共享文件分别放置。示例主机名、地址和网段都要换成自己的部署值。
+在可信局域网用预编译包或 Docker Compose 启动网页项目舱。团队需要 HTTPS 和受限的 Git SSH 入口时，见下文 Linux B 档部署。示例地址和名称请换成自己的值。
+
+## Prebuilt server / 预编译包
+
+Choose a [GitHub Release](https://github.com/wchange77/bridge-v4/releases) with a `bridge-vessel-<tag>-<platform>` archive. Match the archive's SHA-256 to the line for that filename in `SHA256SUMS`. Use `sha256sum` on Linux, `shasum -a 256` on macOS or `Get-FileHash -Algorithm SHA256` on Windows.
+
+在 Release 中按下表选包。解压前算 SHA-256，与同一期 `SHA256SUMS` 中对应文件名的一行核对。
+
+| Host / 主机 | Archive suffix / 包名后缀 |
+| --- | --- |
+| Linux x86_64 (glibc) | `linux-x86_64.tar.gz` |
+| macOS Apple Silicon | `macos-aarch64.tar.gz` |
+| Windows x64 native binaries | `windows-x64.zip` |
+
+### Linux and macOS / Linux 与 macOS
+
+Extract the archive and enter its directory. Replace the LAN IP with an address assigned to the server. The installer prompts for an owner ID and password. It creates the state directory with mode `0700`, writes `config.json` with mode `0600`, and prints the join JSON. Open the address shown by `bridge` to sign in to the Web Pod.
+
+解压并进入包目录，将局域网地址换成服务端实际使用的地址。脚本会提示输入管理员 ID 和密码，创建权限为 `0700` 的状态目录与 `0600` 的配置文件，并打印入舰 JSON。启动后打开终端显示的地址登录项目舱。
+
+```bash
+export BRIDGE_LAN_IP='<server LAN IP>'
+./install-vessel.sh --state "$PWD/vessel-state" --lan-ip "$BRIDGE_LAN_IP" --port 8791
+./bridge --app "$PWD" --profile vessel --state "$PWD/vessel-state"
+```
+
+For desktop users, configure a trusted HTTPS proxy and pass its origin with `--vessel-url` at initialization. The startup address is the HTTP listen address. The join JSON advertises the HTTPS origin. To advertise a local model, pass `--local-llm-url` and `--local-llm-model` together. State, Git and shared data use sibling directories by default. Their parent must exist and support Unix file permissions. [HTTPS setup](#https-nftables-and-ssh--https防火墙与-ssh)
+
+给同事的桌面端入舰时，先配置受信任的 HTTPS 代理，再通过 `--vessel-url` 指定其地址。服务仍用 HTTP 监听，入舰包通告 HTTPS 地址。可同时传入 `--local-llm-url` 和 `--local-llm-model`。状态、Git 和共享数据默认用同级目录，父目录须已存在并支持 Unix 权限。
+
+### Windows / Windows
+
+Use Docker Desktop in Linux container mode for the quick LAN deployment. For PowerShell initialization, extract the **Linux x86_64** archive in a WSL 2 distribution and give the script its Linux path. The Windows ZIP includes the native programs. Vessel initialization, including production of the Ed25519 signing key, requires Unix file permissions. Keep the state on the WSL Linux filesystem. For LAN access from WSL, use an IP assigned to WSL, such as one available in mirrored networking mode.
+
+Windows 可用 Docker Desktop 的 Linux 容器模式启动。也可在 WSL 2 解压 **Linux x86_64** 预编译包，并在 PowerShell 用 Windows ZIP 同附的脚本调用它。签名密钥初始化需要 Unix 权限，状态目录放在 WSL 的 Linux 文件系统。让局域网访问 WSL 时，应使用 WSL 实际持有的地址，例如镜像网络模式下的地址。
+
+```powershell
+$env:BRIDGE_VESSEL_LINUX_BUNDLE = '<absolute WSL path to the extracted Linux archive>'
+$state = '<absolute WSL path for Vessel state>'
+$lanIp = '<WSL LAN IP>'
+.\install-vessel.ps1 --state $state --lan-ip $lanIp --port 8791
+wsl.exe --exec "$env:BRIDGE_VESSEL_LINUX_BUNDLE/bridge" --app $env:BRIDGE_VESSEL_LINUX_BUNDLE --profile vessel --state $state
+```
+
+## Docker Compose / 容器部署
+
+From a checkout containing `docker-compose.yml`, start the Web Pod with the host's actual LAN IP and an owner password of at least ten characters. The initial image build compiles Rust inside Docker and can take a few minutes.
+
+在含 `docker-compose.yml` 的源码目录运行。填宿主机的实际 LAN 地址和至少十个字符的管理员密码。首次构建会在容器内编译，可能需要几分钟。
+
+```bash
+export BRIDGE_LAN_IP='<host LAN IP>'
+export BRIDGE_PORT=8791
+export BRIDGE_VESSEL_OWNER=fleet-owner
+printf 'Owner password: '
+IFS= read -r -s BRIDGE_VESSEL_OWNER_PASSWORD
+printf '\n'
+export BRIDGE_VESSEL_OWNER_PASSWORD
+docker compose up --build -d
+unset BRIDGE_VESSEL_OWNER_PASSWORD
+docker compose logs --no-log-prefix vessel
+```
+
+On Windows, run the same setup from PowerShell with Docker Desktop. / Windows 上可用 PowerShell 配合 Docker Desktop。
+
+```powershell
+$env:BRIDGE_LAN_IP = '<host LAN IP>'
+$env:BRIDGE_PORT = '8791'
+$env:BRIDGE_VESSEL_OWNER = 'fleet-owner'
+$env:BRIDGE_VESSEL_OWNER_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Owner password' -AsSecureString)).Password
+docker compose up --build -d
+Remove-Item Env:BRIDGE_VESSEL_OWNER_PASSWORD
+docker compose logs --no-log-prefix vessel
+```
+
+Open the host LAN IP and published port in your browser. Copy the join JSON from the first-start logs. For desktop clients, set `BRIDGE_VESSEL_URL` to your trusted HTTPS proxy origin before the first start. Set `VESSEL_LOCAL_LLM_URL` and `VESSEL_LOCAL_LLM_MODEL` together to advertise a model reachable from the clients. Compose passes `VESSEL_DEEPSEEK_API_KEY` as `DEEPSEEK_API_KEY` for an explicitly run standalone `vessel-intel` with its own access policy. The embedded Intel service runs offline by default.
+
+浏览器打开宿主机局域网地址和映射端口。首次启动日志包含入舰 JSON。桌面端接入前，在首次启动时通过 `BRIDGE_VESSEL_URL` 填写受信任的 HTTPS 代理地址。可同时设置本地模型 URL 和模型名，模型地址须能从同事设备访问。Compose 将可选的 `VESSEL_DEEPSEEK_API_KEY` 注入为 `DEEPSEEK_API_KEY`，供另行配置访问策略后启动的独立 `vessel-intel` 使用。内嵌 Intel 默认离线。
+
+The named `vessel-data` volume persists state, Git and shared files under `/var/lib/bridge-vessel`. Keep it when recreating the container. The container runs as a non-root account and bootstraps only when the config is absent. For Git/SSH and PoW workflows, use the Linux B-tier deployment with host Git and SSH.
+
+`vessel-data` 卷保留状态、Git 和共享文件。重建容器时保留此卷。容器以普通用户运行，配置缺失时才初始化。Git/SSH 与 PoW 工作流使用下文带宿主机 Git 和 SSH 的 B 档部署。
 
 ## B-tier Linux installation / Linux B 档专户
 
-1. On the server, install Git, OpenSSH, nftables and the reverse proxy you use. A source build also needs the Rust toolchain from `rust/Cargo.toml`. Run the build from the public checkout. [B-tier templates](../tools/company/README.md)
+1. On the server, install Git, OpenSSH, nftables and a reverse proxy. Download and verify the Linux server archive, then extract it and set `bundle` to its directory. Use a source checkout for the service templates. [B-tier templates](../tools/company/README.md)
 
-   安装 Git、OpenSSH、nftables 和 HTTPS 反向代理。源码构建需 `rust/Cargo.toml` 要求的 Rust 版本。从公开源码目录执行。
+   安装 Git、OpenSSH、nftables 和 HTTPS 代理。校验并解压 Linux 预编译包，将 `bundle` 指向解压目录。部署模板从仓库源码取得。
 
    ```sh
    sudo apt-get install git openssh-server nftables nginx bubblewrap jq
-   cargo build --locked --release --manifest-path rust/Cargo.toml --bin bridge --bin vessel-intel
+   bundle='<absolute path to the extracted Linux archive>'
    ```
 
 2. Create the service account with its own group and a locked password. Keep `/bin/sh` for SSH forced commands. Use a fresh installation directory for these first-install commands and keep large state on the server's data volume. Install the app as a read-only service input.
@@ -27,8 +108,8 @@ Run the Vessel on a dedicated Ubuntu/Linux account. Serve HTTPS and Git to a tru
    sudo install -d -m 0700 -o bridge-vessel -g bridge-vessel \
      "$base" "$base/state" "$base/git" "$base/shared" "$base/.ssh"
    sudo install -d -m 0755 "$base/bridge/bin" "$base/bridge/static" /etc/bridge-co
-   sudo install -m 0755 rust/target/release/bridge "$base/bridge/bin/bridge"
-   sudo cp -R static/. "$base/bridge/static/"
+   sudo install -m 0755 "$bundle/bridge" "$bundle/vessel-intel" "$base/bridge/bin/"
+   sudo cp -R "$bundle/static/." "$base/bridge/static/"
    sudo -u bridge-vessel "$base/bridge/bin/bridge" ops init-vessel \
      --state "$base/state" --git-root "$base/git" --shared-root "$base/shared" \
      --bind 127.0.0.1:8791 --vessel-url https://vessel.example.test \

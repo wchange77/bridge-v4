@@ -2,9 +2,9 @@
 
 ## 5 minutes on one computer / 5 分钟单机体验
 
-1. Install the Bridge package for your OS from the repository's Releases or build it from source. Verify the download with `SHA256SUMS` before opening it. [Build commands](../README.md#quick-start--快速开始)
+1. Install the Bridge desktop package for your OS from [GitHub Releases](https://github.com/wchange77/bridge-v4/releases). Verify the download with `SHA256SUMS` before opening it.
 
-   从仓库的 Releases 下载安装包，并用 `SHA256SUMS` 核对下载。也可以按 README 从源码构建。
+   从 Releases 下载桌面安装包，用 `SHA256SUMS` 核对下载。
 
 2. Open **本机设置** (Local settings), select the absolute path to an existing Git checkout, then use the terminal or create a local Orca worktree. `Ctrl+K` or `⌘K` opens the command palette. Use the Git Diff panel to try offline risk analysis on an uncommitted change.
 
@@ -14,25 +14,27 @@
 
    已安装 `agy` 的设备可以在本机使用它。独立的 Orca 桌面版和 Claude Cage 从各自上游安装。通过舰桥启动 Cage 个人槽位前，还要配置固定出口和机级锁。
 
+## Start a LAN Vessel / 启动局域网舰艇
+
+Download and verify a prebuilt Vessel archive, then run its installer and start `bridge`. If you already use Docker, run `docker compose up --build -d` after setting the LAN address and initial owner. [Prebuilt server](LAN-DEPLOYMENT.md#prebuilt-server--预编译包) · [Docker Compose](LAN-DEPLOYMENT.md#docker-compose--容器部署)
+
+下载并校验预编译包，运行初始化脚本后启动 `bridge`。也可设置局域网地址和初始管理员后用 Docker Compose 启动。
+
 ## 10-minute team setup / 10 分钟团队入舰
 
-This walkthrough starts after the Linux host has a trusted HTTPS origin, a registered Git repository with an initial commit and the desktop installers are ready. Follow the deployment guide to prepare these once per team. [LAN deployment](LAN-DEPLOYMENT.md)
+Use a trusted HTTPS origin for desktop connections. The initialization output includes the `bridge-vessel-join-v1` JSON. Register and seed a Git repository before trying the first gold card. [HTTPS and Git setup](LAN-DEPLOYMENT.md#b-tier-linux-installation--linux-b-档专户)
 
-以下步骤从舰艇已有受信任的 HTTPS 地址、已登记并含初始提交的 Git 仓库，以及同事已安装桌面端开始。首次装机参照部署指南。
+桌面端需要受信任的 HTTPS 地址。初始化会打印 `bridge-vessel-join-v1` JSON。体验第一张金卡前，先登记 Git 仓库并推送初始提交。
 
-1. **Initialize & start the Vessel / 初始化并启动舰艇.** Run `bridge ops init-vessel --state <dir> --git-root <dir> --shared-root <dir> --bind 127.0.0.1:8791 --vessel-url https://vessel.example.test --owner <id> --project <name>` to create the owner account, Ed25519 cleanup signing key, `state/config.json`, and print a ready-to-share `bridge-vessel-join-v1` JSON bundle. Start `bridge --profile vessel --state <dir>` (or `bridge-co.service`) and sign in as the owner.
-
-   运行 `bridge ops init-vessel` 一键生成管理员账号、清理验签密钥、`state/config.json` 与可直接分发的 `bridge-vessel-join-v1` 入舰配置包；随后启动 `bridge --profile vessel --state <dir>`（或 `bridge-co.service`）并以管理员身份登录。
-
-2. **Invite a member / 添加成员.** In **成员管理**, create a member and grant the project. Grant `handback` to a worker through the grant API when they should write only their own handback branches. Issue a separate `bvl_` per device and share it privately. Issue the member's own `bm_` as well for desktop Pod evidence on the embedded server. [Member and device setup](LAN-DEPLOYMENT.md#projects-and-tokens--项目与令牌)
+1. **Invite a member / 添加成员.** In **成员管理**, create a member and grant the project. Grant `handback` to a worker through the grant API when they should write only their own handback branches. Issue a separate `bvl_` per device and share it privately. Issue the member's own `bm_` as well for desktop Pod evidence on the embedded server. [Member and device setup](LAN-DEPLOYMENT.md#projects-and-tokens--项目与令牌)
 
    在 **成员管理** 添加成员并授权项目。接单人可用 `handback`，只写自己的交回分支。每台设备单独签发并私发一个 `bvl_`。用桌面端登记内置项目舱的验收证据时，再发该成员自己的 `bm_`。
 
-3. **Join from the desktop / 从桌面入舰.** Sign in to the Web Pod and open **如何用桌面舰桥接入当前项目舱** under **概览与周报**. Copy the join JSON. On the desktop, open **连接舰艇**, paste it and choose **导入并回填**. Fill in the `bvl_` token and the local path to each repository you want to connect, plus the `bm_` if you will use Pod evidence. Open the dialog again to disconnect. Terminals and worktrees stay available in solo mode.
+2. **Join from the desktop / 从桌面入舰.** Sign in to the Web Pod and open **如何用桌面舰桥接入当前项目舱** under **概览与周报**. Copy the join JSON. On the desktop, open **连接舰艇**, paste it and choose **导入并回填**. Fill in the `bvl_` token and the local path to each repository you want to connect, plus the `bm_` if you will use Pod evidence. Open the dialog again to disconnect. Terminals and worktrees stay available in solo mode.
 
    在网页项目舱的 **概览与周报** 展开 **如何用桌面舰桥接入当前项目舱**，复制 JSON。回到桌面 **连接舰艇**，粘贴并点 **导入并回填**。逐个填写要接入的本机仓库目录，输入自己的 `bvl_`，需要项目舱证据时也填 `bm_`。断开后仍可使用本机终端和工作树。
 
-4. **Try the first card / 接第一张金卡.** Start in a scratch project with a designated worker, tester and two independent reviewers. Create a formal task first, then issue a help card with the same work ID. Run the test and reviews before merging. [First gold card and merge](#first-gold-card-and-merge--第一张金卡与合并)
+3. **Try the first card / 接第一张金卡.** Start in a scratch project with a designated worker, tester and two independent reviewers. Create a formal task first, then issue a help card with the same work ID. Run the test and reviews before merging. [First gold card and merge](#first-gold-card-and-merge--第一张金卡与合并)
 
    用练习项目分配一位接单人、一位验收人和两位独立审查者。先登记正式任务，再用同一个工作号发金卡。通过测试和审查后合并。
 
