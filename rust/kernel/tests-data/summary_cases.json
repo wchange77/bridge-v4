@@ -1,0 +1,566 @@
+{
+ "busy": [
+  {
+   "input": {
+    "rooms": {},
+    "phase": "",
+    "duty": false,
+    "digest": false,
+    "ask": 0,
+    "cards": {},
+    "now": 1700000500
+   },
+   "result": {
+    "ok": true,
+    "busy": []
+   }
+  },
+  {
+   "input": {
+    "rooms": {
+     "working": {
+      "id": "working",
+      "state": "running"
+     },
+     "planned": {
+      "id": "planned",
+      "state": "planned"
+     },
+     "paused": {
+      "id": "paused",
+      "state": "paused",
+      "pause": {
+       "at": 1699997801
+      }
+     },
+     "expired": {
+      "id": "expired",
+      "state": "paused",
+      "pause": {
+       "at": 1699997800
+      }
+     },
+     "topic": {
+      "id": "topic",
+      "state": "done",
+      "topic_running": true
+     }
+    },
+    "phase": "checking",
+    "duty": true,
+    "digest": true,
+    "ask": 2,
+    "cards": {
+     "running": {
+      "kind": "action",
+      "title": "更新名单",
+      "run": {
+       "state": "running"
+      }
+     },
+     "done": {
+      "kind": "action",
+      "title": "已完成",
+      "run": {
+       "state": "done"
+      }
+     },
+     "other": {
+      "kind": "other",
+      "title": "别的卡",
+      "run": {
+       "state": "running"
+      }
+     }
+    },
+    "now": 1700000500
+   },
+   "result": {
+    "ok": true,
+    "busy": [
+     "协作室房间 working（running）",
+     "协作室房间 planned（planned）",
+     "协作室房间 paused（paused）",
+     "一键检查",
+     "协作室房间 topic 在答话题",
+     "值班员",
+     "月底消化",
+     "问舰桥 2 个",
+     "接入中心：更新名单"
+    ]
+   }
+  },
+  {
+   "input": {
+    "rooms": {
+     "working": {
+      "id": "working",
+      "state": "running"
+     },
+     "planned": {
+      "id": "planned",
+      "state": "planned"
+     },
+     "paused": {
+      "id": "paused",
+      "state": "paused",
+      "pause": {
+       "at": 1699997801
+      }
+     },
+     "expired": {
+      "id": "expired",
+      "state": "paused",
+      "pause": {
+       "at": 1699997800
+      }
+     },
+     "topic": {
+      "id": "topic",
+      "state": "done",
+      "topic_running": true
+     }
+    },
+    "phase": "fixing",
+    "duty": false,
+    "digest": false,
+    "ask": 0,
+    "cards": {
+     "running": {
+      "kind": "action",
+      "title": "更新名单",
+      "run": {
+       "state": "running"
+      }
+     },
+     "done": {
+      "kind": "action",
+      "title": "已完成",
+      "run": {
+       "state": "done"
+      }
+     },
+     "other": {
+      "kind": "other",
+      "title": "别的卡",
+      "run": {
+       "state": "running"
+      }
+     }
+    },
+    "now": 1700000500
+   },
+   "result": {
+    "ok": true,
+    "busy": [
+     "协作室房间 working（running）",
+     "协作室房间 planned（planned）",
+     "协作室房间 paused（paused）",
+     "一键修复",
+     "协作室房间 topic 在答话题",
+     "接入中心：更新名单"
+    ]
+   }
+  }
+ ],
+ "wins": [
+  {
+   "input": {
+    "rooms": {
+     "today": {
+      "id": "today",
+      "name": "名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名",
+      "state": "done",
+      "ended": 1699938000
+     },
+     "yesterday": {
+      "id": "yesterday",
+      "state": "done",
+      "ended": 1699937999
+     },
+     "unsettled": {
+      "id": "unsettled",
+      "state": "unsettled",
+      "ended": 1699938500
+     }
+    },
+    "agents": {},
+    "jobs": {
+     "hub": {
+      "jobs": [
+       {
+        "id": "x",
+        "state": "finished",
+        "ended": 1699938001
+       },
+       {
+        "id": "y",
+        "state": "failed",
+        "ended": 1699938001
+       }
+      ]
+     },
+     "spare": null
+    },
+    "day": "2023-11-14",
+    "day0": 1699938000
+   },
+   "result": {
+    "ok": true,
+    "day": "2023-11-14",
+    "count": 2,
+    "by": {
+     "room": 1,
+     "agent": 0,
+     "job": 1
+    },
+    "items": [
+     {
+      "kind": "job",
+      "title": "hub · x",
+      "at": 1699938001,
+      "link": "#live"
+     },
+     {
+      "kind": "room",
+      "title": "名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名",
+      "at": 1699938000,
+      "link": "#rooms?id=today"
+     }
+    ]
+   }
+  },
+  {
+   "input": {
+    "rooms": {
+     "today": {
+      "id": "today",
+      "name": "名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名",
+      "state": "done",
+      "ended": 1699938000
+     },
+     "yesterday": {
+      "id": "yesterday",
+      "state": "done",
+      "ended": 1699937999
+     },
+     "unsettled": {
+      "id": "unsettled",
+      "state": "unsettled",
+      "ended": 1699938500
+     }
+    },
+    "agents": {
+     "good": {
+      "id": "good",
+      "state": "completed",
+      "text": "这件事 \t 已做完　。",
+      "ended": 1699938001
+     },
+     "blank": {
+      "id": "blank",
+      "state": "completed",
+      "text": "  ",
+      "ended": 1699938001
+     },
+     "suspect": {
+      "id": "suspect",
+      "state": "completed",
+      "suspect": true,
+      "ended": 1699938100
+     }
+    },
+    "jobs": {
+     "hub": {
+      "jobs": [
+       {
+        "id": "x",
+        "state": "finished",
+        "ended": 1699938001
+       },
+       {
+        "id": "y",
+        "state": "failed",
+        "ended": 1699938001
+       }
+      ]
+     },
+     "spare": null
+    },
+    "day": "2023-11-14",
+    "day0": 1699938000
+   },
+   "result": {
+    "ok": true,
+    "day": "2023-11-14",
+    "count": 4,
+    "by": {
+     "room": 1,
+     "agent": 2,
+     "job": 1
+    },
+    "items": [
+     {
+      "kind": "agent",
+      "title": "这件事 已做完 。",
+      "at": 1699938001,
+      "link": "#nodes?job=good"
+     },
+     {
+      "kind": "agent",
+      "title": "blank",
+      "at": 1699938001,
+      "link": "#nodes?job=blank"
+     },
+     {
+      "kind": "job",
+      "title": "hub · x",
+      "at": 1699938001,
+      "link": "#live"
+     },
+     {
+      "kind": "room",
+      "title": "名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名",
+      "at": 1699938000,
+      "link": "#rooms?id=today"
+     }
+    ]
+   }
+  },
+  {
+   "input": {
+    "rooms": {
+     "today": {
+      "id": "today",
+      "name": "名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名名",
+      "state": "done",
+      "ended": 1699938000
+     },
+     "yesterday": {
+      "id": "yesterday",
+      "state": "done",
+      "ended": 1699937999
+     },
+     "unsettled": {
+      "id": "unsettled",
+      "state": "unsettled",
+      "ended": 1699938500
+     }
+    },
+    "agents": {
+     "good": {
+      "id": "good",
+      "state": "completed",
+      "text": "这件事 \t 已做完　。",
+      "ended": 1699938001
+     },
+     "blank": {
+      "id": "blank",
+      "state": "completed",
+      "text": "  ",
+      "ended": 1699938001
+     },
+     "suspect": {
+      "id": "suspect",
+      "state": "completed",
+      "suspect": true,
+      "ended": 1699938100
+     }
+    },
+    "jobs": {
+     "hub": {
+      "jobs": [
+       {
+        "id": "x",
+        "state": "finished",
+        "ended": 1699938001
+       },
+       {
+        "id": "y",
+        "state": "failed",
+        "ended": 1699938001
+       },
+       {
+        "id": "2",
+        "state": "finished",
+        "ended": 1699938002
+       },
+       {
+        "id": "3",
+        "state": "finished",
+        "ended": 1699938003
+       },
+       {
+        "id": "4",
+        "state": "finished",
+        "ended": 1699938004
+       },
+       {
+        "id": "5",
+        "state": "finished",
+        "ended": 1699938005
+       },
+       {
+        "id": "6",
+        "state": "finished",
+        "ended": 1699938006
+       },
+       {
+        "id": "7",
+        "state": "finished",
+        "ended": 1699938007
+       },
+       {
+        "id": "8",
+        "state": "finished",
+        "ended": 1699938008
+       },
+       {
+        "id": "9",
+        "state": "finished",
+        "ended": 1699938009
+       },
+       {
+        "id": "10",
+        "state": "finished",
+        "ended": 1699938010
+       },
+       {
+        "id": "11",
+        "state": "finished",
+        "ended": 1699938011
+       },
+       {
+        "id": "12",
+        "state": "finished",
+        "ended": 1699938012
+       },
+       {
+        "id": "13",
+        "state": "finished",
+        "ended": 1699938013
+       },
+       {
+        "id": "14",
+        "state": "finished",
+        "ended": 1699938014
+       },
+       {
+        "id": "15",
+        "state": "finished",
+        "ended": 1699938015
+       },
+       {
+        "id": "16",
+        "state": "finished",
+        "ended": 1699938016
+       },
+       {
+        "id": "17",
+        "state": "finished",
+        "ended": 1699938017
+       },
+       {
+        "id": "18",
+        "state": "finished",
+        "ended": 1699938018
+       },
+       {
+        "id": "19",
+        "state": "finished",
+        "ended": 1699938019
+       }
+      ]
+     },
+     "spare": null
+    },
+    "day": "2023-11-14",
+    "day0": 1699938000
+   },
+   "result": {
+    "ok": true,
+    "day": "2023-11-14",
+    "count": 22,
+    "by": {
+     "room": 1,
+     "agent": 2,
+     "job": 19
+    },
+    "items": [
+     {
+      "kind": "job",
+      "title": "hub · 19",
+      "at": 1699938019,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 18",
+      "at": 1699938018,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 17",
+      "at": 1699938017,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 16",
+      "at": 1699938016,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 15",
+      "at": 1699938015,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 14",
+      "at": 1699938014,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 13",
+      "at": 1699938013,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 12",
+      "at": 1699938012,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 11",
+      "at": 1699938011,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 10",
+      "at": 1699938010,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 9",
+      "at": 1699938009,
+      "link": "#live"
+     },
+     {
+      "kind": "job",
+      "title": "hub · 8",
+      "at": 1699938008,
+      "link": "#live"
+     }
+    ]
+   }
+  }
+ ]
+}

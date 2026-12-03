@@ -1,0 +1,20 @@
+# 计划 4.3「协作」套件。月底消化迁移见 ADR-067。
+id = "digest"
+name = "月底消化"
+suite = "协作"
+pages = []
+
+[[route]]
+method = "GET"
+path = "/api/digest"
+who = "trusted"
+handler = "digest"
+module = "digest"
+
+[[route]]
+method = "POST"
+path = "/api/digest/run"
+who = "four"
+deny = "月底消化只能在四台机器上操作"
+handler = "digest_run"
+module = "digest"

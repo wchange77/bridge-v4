@@ -1,0 +1,42 @@
+{
+  "forceLoginMethod": "claudeai",
+  "forceLoginOrgUUID": [
+    "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+  ],
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)"
+    ]
+  },
+  "allowedMcpServers": [
+    {
+      "serverUrl": "https://mcp.company.example/*"
+    }
+  ],
+  "allowManagedMcpServersOnly": true,
+  "disableClaudeAiConnectors": true,
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": [
+        "git.company.example"
+      ],
+      "allowManagedDomainsOnly": true
+    }
+  },
+  "env": {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  "requiredMinimumVersion": "2.1.314",
+  "companyAnnouncements": [
+    "公司项目：agent 只在项目笼里用，只碰这一个项目；离职时所有钥匙、令牌、席位一起收回。"
+  ]
+}

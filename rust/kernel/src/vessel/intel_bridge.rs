@@ -1,0 +1,325 @@
+use std::{net::SocketAddr, path::{Path, PathBuf}, sync::Arc};
+
+use axum::{Router, extract::Request, middleware::{self, Next}, response::Response};
+use http::{HeaderMap, Method};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, Permission, Privacy, Project,
+    Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result};
+
+use crate::{auth::bearer, config::{Config, expanduser}, members::{Members, registry::{Level, level, map, repo_of, valid_project}}, pow, sign};
+
+struct Access {
+    members: Arc<Members>,
+    privacy: Privacy,
+    radar_digest: Option<String>,
+    mock_deepseek: bool,
+}
+
+impl Access {
+    fn describe(&self, data: &Value, id: &str) -> Option<Project> {
+        let repo = repo_of(data, id);
+        if data["projects"].get(id).is_none()
+            || !valid_project(id) || id.len() > 80 || id.contains("..")
+            || !valid_project(repo) || repo.contains("..")
+            || super::paths::sensitive_component(id) || super::paths::sensitive_component(repo)
+            || self.privacy.check(id, &[]).is_err() || self.privacy.check(repo, &[]).is_err()
+        { return None; }
+        Some(Project { public_engineering: true, allow_deepseek: self.mock_deepseek,
+            repos: vec![repo.to_owned()], aliases: Vec::new() })
+    }
+
+    fn allows(&self, data: &Value, member: &str, project: &str, permission: Permission) -> bool {
+        !service_actor(member) && self.describe(data, project).is_some()
+            && level(data, member, project).is_some_and(|access| permission == Permission::Read || access != Level::Read)
+    }
+}
+
+fn service_actor(member: &str) -> bool { matches!(member, "vessel-bot" | "vessel-system") }
+
+impl EmbeddedAccess for Access {
+    fn authenticate(&self, headers: &HeaderMap) -> Result<Identity> {
+        if let Some(token) = bearer(headers) && let Some(body) = token.strip_prefix("brf_") {
+            if (32..=80).contains(&body.len()) && body.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                && self.radar_digest.as_ref().is_some_and(|hash| sign::same(hash, &vessel_intel::digest(token)))
+            { return Ok(Identity::RadarFeeder); }
+            return Err(Error::Auth);
+        }
+        let who = self.members.intel_identity(headers)?;
+        if who.member().is_some_and(service_actor) { return Err(Error::Forbidden); }
+        Ok(who)
+    }
+
+    fn project(&self, project: &str) -> Option<Project> {
+        self.describe(self.members.intel_registry().ok()?.as_ref(), project)
+    }
+
+    fn permits(&self, member: &str, project: &str, permission: Permission) -> bool {
+        self.members.intel_registry().is_ok_and(|data| self.allows(&data, member, project, permission))
+    }
+
+    fn projects(&self) -> Vec<String> {
+        self.members.intel_registry().map(|data| map(&data["projects"])
+            .filter(|(id, _)| self.describe(&data, id).is_some()).map(|(id, _)| id.clone()).collect()).unwrap_or_default()
+    }
+
+    fn members(&self, project: &str) -> Vec<String> {
+        self.members.intel_registry().map(|data| map(&data["members"])
+            .filter(|(id, _)| self.allows(&data, id, project, Permission::Read)).map(|(id, _)| id.clone()).collect()).unwrap_or_default()
+    }
+
+    fn other_project_labels(&self, project: Option<&str>) -> Result<Vec<String>> {
+        let data = self.members.intel_registry().map_err(|_| Error::Unavailable)?;
+        Ok(other_project_labels(&data, project))
+    }
+}
+
+pub(crate) fn other_project_labels(data: &Value, project: Option<&str>) -> Vec<String> {
+    let mut labels = Vec::new();
+    let identifies_project = |s: &str| s.len() >= 3 && s.bytes().any(|b| b.is_ascii_alphabetic());
+    for (id, _) in map(&data["projects"]).filter(|(id, _)| Some(id.as_str()) != project) {
+        let repo = repo_of(data, id);
+        if identifies_project(repo) { labels.push(repo.to_owned()); }
+        if id != repo && identifies_project(id) { labels.push(id.clone()); }
+    }
+    labels
+}
+
+fn token_domain_allowed(method: &Method, uri_path: &str, supplied: &str) -> bool {
+    let path: Vec<_> = uri_path.split('/').collect();
+    match path.as_slice() {
+        ["", "mcp"] => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "help"] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "recall", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "handovers"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "handovers", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "audit", "calls"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "radar", "inbox"] => supplied == "brf",
+        ["", "v1", "projects", _, "link"] | ["", "v1", "projects", _, "link", "events"]
+        | ["", "v1", "projects", _, "help", _, "accept" | "launch" | "return"] => supplied == "bvl",
+        _ => supplied == "bm",
+    }
+}
+
+async fn token_domain(request: Request, next: Next) -> std::result::Result<Response, Error> {
+    let supplied = match bearer(request.headers()) {
+        Some(token) => token.split_once('_').map_or("", |(prefix, _)| prefix),
+        None if request.headers().contains_key("authorization") => return Err(Error::Forbidden),
+        None if request.headers().contains_key("cookie") => "bm",
+        None => return Err(Error::Auth),
+    };
+    if !token_domain_allowed(request.method(), request.uri().path(), supplied) { return Err(Error::Forbidden); }
+    Ok(next.run(request).await)
+}
+
+pub(super) fn fingerprints(cfg: &Config) -> Result<Vec<String>> {
+    let hashes = cfg.strings("vessel_private_fingerprints");
+    if hashes.len() > 4096 || hashes.iter().any(|h| !pow::sha256(h)) { return Err(Error::Invalid); }
+    Ok(hashes)
+}
+
+pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, members: Arc<Members>, mock: Option<String>) -> Result<Router> {
+    let hashes = fingerprints(cfg)?;
+    let radar_digest = cfg.str("vessel_radar_token_sha256").map(str::to_owned);
+    if radar_digest.as_deref().is_some_and(|h| !pow::sha256(h)) { return Err(Error::Invalid); }
+    let mut origins = cfg.strings("vessel_intel_origins");
+    if !addr.ip().is_unspecified() {
+        let host = if addr.port() == 80 {
+            match addr.ip() { std::net::IpAddr::V4(ip) => ip.to_string(), std::net::IpAddr::V6(ip) => format!("[{ip}]") }
+        } else { addr.to_string() };
+        origins.push(format!("http://{host}"));
+    }
+    let access = Arc::new(Access { members, privacy: Privacy::new(hashes.clone()), radar_digest, mock_deepseek: mock.is_some() });
+    let app = App::with_embedded_policy(Database::open(db)?, access.clone(), Privacy::new(hashes), origins, mock)?
+        .with_proof_verifier(Arc::new(NativeProof { db: db.to_owned(), access,
+            git_root: expanduser(cfg.str("members_git_root").filter(|s| !s.is_empty()).unwrap_or("/var/lib/bridge-vessel/git")) }))?;
+    Ok(vessel_intel::router(app).route_layer(middleware::from_fn(token_domain)))
+}
+
+struct NativeProof {
+    access: Arc<Access>,
+    db: PathBuf,
+    git_root: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct LockedTask {
+    worker: String,
+    command: Vec<String>,
+    policy: pow::Policy,
+    evidence: pow::Evidence,
+}
+
+impl ProofVerifier for NativeProof {
+    fn verify(&self, scope: &ProofScope<'_>, proof: &Proof) -> Result<()> {
+        let recheck = self.verify_for_receipt(scope, proof)?;
+        recheck(&super::db::open(&self.db)?)
+    }
+
+    fn verify_for_receipt(&self, scope: &ProofScope<'_>, proof: &Proof) -> Result<ReceiptCheck<'_>> {
+        // Keep the registry stable, then pin the Git ref before opening the receipt transaction.
+        let member_lock = self.access.members.intel_write_lock().map_err(|_| Error::Unavailable)?;
+        let conn = super::db::open(&self.db)?;
+        let document = task_document(&conn, scope.project_id, scope.work_id)?.ok_or(Error::Forbidden)?;
+        let task: LockedTask = serde_json::from_str(&document).map_err(|_| Error::Storage)?;
+        let data = self.access.members.intel_registry().map_err(|_| Error::Unavailable)?;
+        let project = self.access.describe(&data, scope.project_id).ok_or(Error::Forbidden)?;
+        if !project.repos.iter().any(|repo| repo == scope.repo)
+            || task.worker != scope.to_member || task.command != scope.criteria
+            || task.policy.source_ref != format!("refs/heads/{}", scope.branch)
+            || task.policy.base_sha != proof.base_sha || task.evidence.head_sha != proof.head_sha
+            || !self.access.allows(&data, &task.worker, scope.project_id, Permission::Write)
+            || !self.access.allows(&data, &task.policy.tester, scope.project_id, Permission::Read)
+            || task.policy.reviewers.iter().any(|r| !self.access.allows(&data, &r.member, scope.project_id, Permission::Read))
+        { return Err(Error::Forbidden); }
+        let repo = pow::Repo::open(&self.git_root.join(format!("{}.git", scope.repo))).ok_or(Error::Unavailable)?;
+        if !pow::verify(&repo, &task.policy, &task.evidence).pass() || !diff_matches(&repo, proof) {
+            return Err(Error::Forbidden);
+        }
+        let source = task.policy.source_ref;
+        let head = proof.head_sha.clone();
+        let git_lock = repo.hold_head(&source, &head).ok_or(Error::Forbidden)?;
+        let (project, work) = (scope.project_id.to_owned(), scope.work_id.to_owned());
+        Ok(Box::new(move |tx| {
+            let _held = (&member_lock, &git_lock);
+            if task_document(tx, &project, &work)?.as_deref() != Some(document.as_str()) {
+                return Err(Error::Conflict);
+            }
+            if repo.head(&source).as_deref() != Some(head.as_str()) {
+                return Err(Error::Forbidden);
+            }
+            Ok(())
+        }))
+    }
+}
+
+fn task_document(conn: &Connection, project: &str, work: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT document FROM vessel_pod_tasks WHERE project=?1 AND work_id=?2",
+        [project, work], |row| row.get(0)).optional()?)
+}
+
+fn diff_matches(repo: &pow::Repo, proof: &Proof) -> bool {
+    let Some(raw) = repo.stdout(&["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames",
+        &proof.base_sha, &proof.head_sha, "--"]) else { return false; };
+    let count = |n: &str| if n == "-" { Some(0) } else { n.parse::<u32>().ok() };
+    let parse = |row: &str| {
+        let mut fields = row.splitn(3, '\t');
+        Some(ProofDiff { insertions: count(fields.next()?)?, deletions: count(fields.next()?)?,
+            path: fields.next()?.to_owned() })
+    };
+    let Some(mut got) = raw.trim_end_matches('\0').split('\0').map(parse).collect::<Option<Vec<_>>>() else { return false; };
+    let mut expected = proof.diff_stat.clone();
+    got.sort_by(|a, b| a.path.cmp(&b.path));
+    expected.sort_by(|a, b| a.path.cmp(&b.path));
+    got == expected
+}
+
+/// The rehearsal schema keeps source numbers; the member registry uses one canonical project key.
+pub(crate) struct Migration {
+    db: PathBuf,
+    privacy: Privacy,
+}
+
+const MIGRATED_PREFIX: &str = "8092-";
+
+fn source_key(id: &str) -> Option<&str> {
+    let key = id.strip_prefix(MIGRATED_PREFIX)?;
+    (!key.is_empty() && key.len() <= 18 && key.bytes().all(|b| b.is_ascii_digit())).then_some(key)
+}
+
+impl Migration {
+    pub(crate) fn open(db: &Path, hashes: Vec<String>) -> Result<Option<Self>> {
+        let mut conn = super::db::open(db)?;
+        if !conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='view' AND name='vessel_pods')",
+            [], |r| r.get::<_, bool>(0))?
+        { return Ok(None); }
+
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let sources = {
+            let mut query = tx.prepare("SELECT project_id FROM vessel_pods
+                WHERE EXISTS (SELECT 1 FROM kb_sections WHERE kb_sections.project_id=vessel_pods.project_id) LIMIT 257")?;
+            query.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if sources.len() > 256 { return Err(Error::Storage); }
+        for source in sources {
+            let canonical = format!("{MIGRATED_PREFIX}{source}");
+            if source_key(&canonical).is_none() { return Err(Error::Storage); }
+            tx.execute("UPDATE kb_sections SET project_id=?1 WHERE project_id=?2", params![canonical, source])?;
+            tx.execute("UPDATE kb_fts SET scope=?1 WHERE scope=?2",
+                params![vessel_intel::digest(&canonical), vessel_intel::digest(&source)])?;
+        }
+        tx.commit()?;
+        Ok(Some(Self { db: db.to_owned(), privacy: Privacy::new(hashes) }))
+    }
+
+    fn safe_text(&self, text: String, foreign: &[String], fallback: &str) -> String {
+        if text.is_empty() || text.len() > 240 || text.chars().any(char::is_control)
+            || self.privacy.check(&text, foreign).is_err()
+        { fallback.to_owned() } else { text }
+    }
+
+    fn project(&self, conn: &Connection, project: &str, data: &Value) -> Result<Option<Value>> {
+        let Some(source) = source_key(project) else { return Ok(None); };
+        let row: Option<(String, i64)> = conn.query_row(
+            "SELECT COALESCE(name,''), (SELECT count(*) FROM vessel_pow_archive a WHERE a.project_id=p.project_id)
+             FROM vessel_pods p WHERE p.project_id=?1", [source], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        Ok(row.map(|(name, pow)| json!({"project_id":project,"source_project_id":source,
+            "name":self.safe_text(name, &other_project_labels(data, Some(project)), "迁移项目"),"historical_pow_count":pow})))
+    }
+
+    /// Extend an already-authorized Pod projection. Source tasks have no project id and are owner-only.
+    pub(crate) fn augment(&self, data: &Value, view: &mut Value) -> Result<()> {
+        let conn = super::db::open(&self.db)?;
+        if let Some(project) = view["project"]["project_id"].as_str() {
+            if let Some(info) = self.project(&conn, project, data)? { view["migration"] = info; }
+            return Ok(());
+        }
+        let mut projects = Vec::new();
+        for row in view["projects"].as_array().ok_or(Error::Storage)? {
+            let project = row["project_id"].as_str().ok_or(Error::Storage)?;
+            if let Some(info) = self.project(&conn, project, data)? { projects.push(info); }
+        }
+        let mut result = json!({"projects":projects});
+        if view["owner"] == true {
+            let mut query = conn.prepare("SELECT CAST(id AS TEXT), COALESCE(title,''), COALESCE(status,'')
+                FROM vessel_task_board ORDER BY id LIMIT 100")?;
+            let source = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+            let mut tasks = Vec::new();
+            for row in source {
+                let (id, title, status) = row?;
+                if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) { continue; }
+                tasks.push(json!({"source_id":id,"title":self.safe_text(title, &[], "迁移任务"),
+                    "status":self.safe_text(status, &[], "unknown")}));
+            }
+            result["unassigned_tasks"] = json!(tasks);
+        }
+        view["migration"] = result;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_domain_enforces_bm_and_bvl_boundaries_for_v4_routes() {
+        for (method, uri, bm_ok, bvl_ok, brf_ok) in [
+            (Method::GET, "/v1/projects/alpha/recall/rc-0123456789abcdef", true, true, false),
+            (Method::GET, "/v1/projects/alpha/handovers", true, true, false),
+            (Method::POST, "/v1/projects/alpha/handovers", true, true, false),
+            (Method::GET, "/v1/projects/alpha/handovers/wk-20261202-1200-abcd", true, true, false),
+            (Method::POST, "/v1/projects/alpha/handovers/wk-20261202-1200-abcd/annotate", true, false, false),
+            (Method::POST, "/v1/projects/alpha/handovers/wk-20261202-1200-abcd/decide", true, false, false),
+            (Method::POST, "/v1/projects/alpha/handovers/wk-20261202-1200-abcd/finalize", true, false, false),
+            (Method::GET, "/v1/projects/alpha/audit/calls", true, true, false),
+            (Method::POST, "/v1/projects/alpha/audit/calls", true, true, false),
+            (Method::POST, "/v1/radar/inbox", false, false, true),
+        ] {
+            assert_eq!(token_domain_allowed(&method, uri, "bm"), bm_ok, "bm {method} {uri}");
+            assert_eq!(token_domain_allowed(&method, uri, "bvl"), bvl_ok, "bvl {method} {uri}");
+            assert_eq!(token_domain_allowed(&method, uri, "brf"), brf_ok, "brf {method} {uri}");
+        }
+    }
+}

@@ -1,0 +1,13 @@
+# 计划 4.3「值守」套件。问舰桥迁移见 ADR-069。
+id = "ask"
+name = "问舰桥"
+suite = "值守"
+pages = []
+
+[[route]]
+method = "POST"
+path = "/api/ask"
+who = "four"
+deny = "问舰桥只能在四台机器上用"
+handler = "ask"
+module = "ask"

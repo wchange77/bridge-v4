@@ -1,0 +1,745 @@
+{
+ "now": 1800000000,
+ "cfg": {
+  "nodes_enabled": true,
+  "guest_cidrs": [
+   "100.101.22.0/24"
+  ],
+  "bridge_urls": [
+   "http://192.168.1.20:8790",
+   "http://100.99.22.1:8790",
+   "http://example.test"
+  ],
+  "node_proxy": "http://192.168.1.20:7897"
+ },
+ "steps": [
+  {
+   "op": "endpoints",
+   "args": [],
+   "save": null,
+   "expected": [
+    {
+     "label": "在同一个局域网",
+     "url": "http://192.168.1.20:8790",
+     "where": "lan"
+    },
+    {
+     "label": "在外地（Tailscale）",
+     "url": "http://100.99.22.1:8790",
+     "where": "tailscale"
+    }
+   ]
+  },
+  {
+   "op": "view",
+   "args": [],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "enabled": true,
+    "protocol": "2",
+    "nodes": [],
+    "codes": 0,
+    "remote": true,
+    "guest_max_days": 30
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/pair-code",
+    {
+     "name": "实验室 $坏"
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "名字最多 60 个字，不要引号、反引号和 $"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/pair-code",
+    {
+     "days": true
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "天数要是 1 到 3650 的整数"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/pair-code",
+    {
+     "days": 7,
+     "until": 1800008000
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "「几天」和「到某天」只选一个"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/pair-code",
+    {
+     "until": 1800000100
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "到期时间要在一小时以后、十年以内"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/pair-code",
+    {
+     "agents": [
+      "claude"
+     ]
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "新电脑上只允许 codex 接活"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/pair-code",
+    {
+     "name": "实验室",
+     "note": "样本",
+     "days": 90
+    },
+    "127.0.0.1"
+   ],
+   "save": "$code",
+   "expected": {
+    "ok": true,
+    "code": "$code",
+    "expires": 1800
+   }
+  },
+  {
+   "op": "plan",
+   "args": [
+    "$code",
+    "http://192.168.1.20:8790",
+    "127.0.0.1",
+    "1"
+   ],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "bridge": "http://192.168.1.20:8790",
+    "ip": "127.0.0.1",
+    "code_ok": true,
+    "expires_in": 1800,
+    "agents": [
+     "codex"
+    ],
+    "name": "实验室",
+    "online_node": null,
+    "exe": {
+     "name": "agentdock.exe",
+     "size": 18,
+     "sha256": "6f1af2dfc4d7f16dacf404b1f6c9fd4a65cfffb8edde6dcf957463a0e41fb1ed"
+    },
+    "node": {
+     "name": "node-v20.1.2-win-x64.zip",
+     "version": "v20.1.2",
+     "size": 15,
+     "sha256": "f8b1f712f078009f786ea23ebe0a2b14498c80f454453ed6e8384ad54041acfc"
+    },
+    "proxy": "http://192.168.1.20:7897",
+    "npm_registry": "https://registry.npmmirror.com",
+    "bridge_urls": [
+     "http://192.168.1.20:8790",
+     "http://100.99.22.1:8790"
+    ],
+    "ws": "http://100.99.22.1:8790"
+   }
+  },
+  {
+   "op": "plan",
+   "args": [
+    "$code",
+    "http://192.168.1.20:8790",
+    "100.101.22.2",
+    "1"
+   ],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "bridge": "http://192.168.1.20:8790",
+    "ip": "100.101.22.2",
+    "code_ok": true,
+    "expires_in": 1800,
+    "agents": [
+     "codex"
+    ],
+    "name": "实验室",
+    "online_node": null,
+    "exe": {
+     "name": "agentdock.exe",
+     "size": 18,
+     "sha256": "6f1af2dfc4d7f16dacf404b1f6c9fd4a65cfffb8edde6dcf957463a0e41fb1ed"
+    },
+    "node": {
+     "name": "node-v20.1.2-win-x64.zip",
+     "version": "v20.1.2",
+     "size": 15,
+     "sha256": "f8b1f712f078009f786ea23ebe0a2b14498c80f454453ed6e8384ad54041acfc"
+    },
+    "proxy": "",
+    "npm_registry": "https://registry.npmmirror.com",
+    "bridge_urls": [
+     "http://192.168.1.20:8790"
+    ],
+    "ws": "http://100.99.22.1:8790"
+   }
+  },
+  {
+   "op": "plan",
+   "args": [
+    "",
+    "http://192.168.1.20:8790",
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "bridge": "http://192.168.1.20:8790",
+    "ip": "127.0.0.1",
+    "code_ok": false,
+    "expires_in": 0,
+    "agents": [
+     "codex"
+    ],
+    "name": "",
+    "online_node": null,
+    "exe": null,
+    "node": {
+     "name": "node-v20.1.2-win-x64.zip",
+     "version": "v20.1.2",
+     "size": 15,
+     "sha256": "f8b1f712f078009f786ea23ebe0a2b14498c80f454453ed6e8384ad54041acfc"
+    },
+    "proxy": "",
+    "npm_registry": "https://registry.npmmirror.com",
+    "bridge_urls": [
+     "http://192.168.1.20:8790",
+     "http://100.99.22.1:8790"
+    ],
+    "ws": ""
+   }
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "bad",
+     "name": "坏"
+    },
+    "100.101.22.2",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    400,
+    {
+     "ok": false,
+     "error": "device_id 或 name 不合规"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "100.101.22.2",
+    "http://192.168.1.20:8790"
+   ],
+   "save": "$node",
+   "expected": [
+    201,
+    {
+     "node": {
+      "id": "$node"
+     },
+     "device_token": "$token"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "100.101.22.2",
+    "http://192.168.1.20:8790"
+   ],
+   "save": null,
+   "expected": [
+    201,
+    {
+     "node": {
+      "id": "$node"
+     },
+     "device_token": "$token"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-02",
+     "name": "实验室"
+    },
+    "100.101.22.2",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "view",
+   "args": [],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "enabled": true,
+    "protocol": "2",
+    "nodes": [
+     {
+      "id": "$node",
+      "name": "实验室",
+      "note": "样本",
+      "enabled": true,
+      "paired_at": 1800000000,
+      "paired_ip": "100.101.22.2",
+      "online": false,
+      "ip": null,
+      "since": null,
+      "last_seen": null,
+      "hello": null,
+      "where": "tailscale",
+      "guest": true,
+      "rtt_ms": null,
+      "ws": null,
+      "expires_at": 1802592000,
+      "expired": false,
+      "capped": true
+     }
+    ],
+    "codes": 0,
+    "remote": true,
+    "guest_max_days": 30
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/expiry",
+    {
+     "id": "$node",
+     "forever": true
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "访客的设备只能有时效，不能改成永久"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/expiry",
+    {
+     "id": "$node",
+     "renew": 1
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "访客的设备最多给到 30 天后（2 月 14 日）：要更久，快到期时再续期"
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/expiry",
+    {
+     "id": "$node",
+     "days": 2
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "expires_at": 1800172800
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/enable",
+    {
+     "id": "$node",
+     "on": false
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "ok": true
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/rename",
+    {
+     "id": "$node",
+     "name": "更名"
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "ok": true
+   }
+  },
+  {
+   "op": "view",
+   "args": [],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "enabled": true,
+    "protocol": "2",
+    "nodes": [
+     {
+      "id": "$node",
+      "name": "更名",
+      "note": "样本",
+      "enabled": false,
+      "paired_at": 1800000000,
+      "paired_ip": "100.101.22.2",
+      "online": false,
+      "ip": null,
+      "since": null,
+      "last_seen": null,
+      "hello": null,
+      "where": "tailscale",
+      "guest": true,
+      "rtt_ms": null,
+      "ws": null,
+      "expires_at": 1800172800,
+      "expired": false
+     }
+    ],
+    "codes": 0,
+    "remote": true,
+    "guest_max_days": 30
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/remove",
+    {
+     "id": "$node"
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "ok": true
+   }
+  },
+  {
+   "op": "view",
+   "args": [],
+   "save": null,
+   "expected": {
+    "ok": true,
+    "enabled": true,
+    "protocol": "2",
+    "nodes": [],
+    "codes": 0,
+    "remote": true,
+    "guest_max_days": 30
+   }
+  },
+  {
+   "op": "handle_post",
+   "args": [
+    "/api/nodes/remove",
+    {
+     "id": "$node"
+    },
+    "127.0.0.1"
+   ],
+   "save": null,
+   "expected": {
+    "value_error": "没有这个节点"
+   }
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    403,
+    {
+     "ok": false,
+     "error": "配对码不对、过期了或已经用过"
+    }
+   ]
+  },
+  {
+   "op": "pair",
+   "args": [
+    {
+     "code": "$code",
+     "device_id": "test-device-01",
+     "name": "实验室"
+    },
+    "127.0.0.1",
+    ""
+   ],
+   "save": null,
+   "expected": [
+    429,
+    {
+     "ok": false,
+     "error": "配对失败太多次，10 分钟后再试"
+    }
+   ]
+  }
+ ]
+}

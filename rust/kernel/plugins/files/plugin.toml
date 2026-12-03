@@ -1,0 +1,64 @@
+# 计划 4.3「文件」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "files"
+name = "文件"
+suite = "文件"
+pages = ["files", "space", "clean"]
+
+# 阶段 4（数据面，rust/kernel/src/data.rs）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/dups"
+who = "trusted"
+handler = "dups"
+
+[[route]]
+method = "GET"
+path = "/api/dups/pair"
+who = "trusted"
+handler = "dups_pair"
+
+[[route]]
+method = "GET"
+path = "/api/cleanup"
+who = "trusted"
+handler = "cleanup"
+
+[[route]]
+method = "POST"
+path = "/api/cleanup"
+who = "member"
+handler = "cleanup_post"
+deny = "清理单只能在四台机器上改、确认（口令登录的设备只能看）"
+
+[[route]]
+method = "GET"
+path = "/api/locate"
+who = "trusted"
+handler = "locate"
+
+# 阶段 4 最后一批（文件索引 files.rs、待定页 curate.rs）。
+
+[[route]]
+method = "GET"
+path = "/api/search"
+who = "trusted"
+handler = "search"
+
+[[route]]
+method = "GET"
+path = "/api/copies"
+who = "trusted"
+handler = "copies"
+
+[[route]]
+method = "GET"
+path = "/api/space"
+who = "trusted"
+handler = "space"
+
+[[route]]
+method = "GET"
+path = "/api/space/summary"
+who = "trusted"
+handler = "space_summary"

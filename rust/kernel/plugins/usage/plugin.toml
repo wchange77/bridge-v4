@@ -1,0 +1,13 @@
+# 计划 4.3「值守」套件。页面在阶段 2 登记；/api/usage 在阶段 6 后半搬进内核（usage.rs）。
+id = "usage"
+name = "用量"
+suite = "值守"
+pages = []
+
+# 阶段 6 后半（rust/PHASE6B.md 第 1 个）：config 的 kernel_off 里写 "usage" 就照旧转给原版
+[[route]]
+method = "GET"
+path = "/api/usage"
+who = "trusted"
+handler = "usage"
+module = "usage"

@@ -1,0 +1,373 @@
+mod acl;
+mod bot;
+mod chat;
+pub mod guard;
+mod help;
+mod kb;
+mod link;
+mod mcp;
+mod models;
+mod outbound;
+mod radar;
+pub mod recall;
+pub mod review;
+
+use std::{
+    borrow::Cow,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
+use rusqlite::Connection;
+use serde_json::json;
+use tokio::sync::{Semaphore, watch};
+
+pub use acl::{AccessConfig, AccessPolicy, Identity, Permission, Privacy, Project, digest};
+pub use bot::ProjectContext;
+pub use help::{EvidenceDirectory, Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck};
+pub use link::{LinkClient, LinkEvent, LinkKind};
+pub use outbound::Outbound;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Auth,
+    Forbidden,
+    Invalid,
+    NotFound,
+    Conflict,
+    Unavailable,
+    Storage,
+}
+
+impl Error {
+    pub(crate) fn status(self) -> StatusCode {
+        match self {
+            Self::Auth => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Invalid => StatusCode::BAD_REQUEST,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Conflict => StatusCode::CONFLICT,
+            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Storage
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let mut response =
+            (status, Json(json!({"error": status.canonical_reason()}))).into_response();
+        if self == Self::Auth {
+            response
+                .headers_mut()
+                .insert("www-authenticate", "Bearer".parse().unwrap());
+        }
+        response
+    }
+}
+
+pub struct Database(Mutex<Connection>);
+
+#[cfg(test)]
+#[path = "../tests/support/range_rng.rs"]
+mod range_rng;
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::init(guard::open_db(path, true)?)
+    }
+
+    pub fn memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Self> {
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        guard::enable_wal(&conn)?;
+        conn.execute_batch(include_str!("schema.sql"))?;
+        guard::ensure_schema(&conn)?;
+        kb::migrate_page_index(&mut conn)?;
+        recall::migrate(&mut conn)?;
+        bot::migrate_delivery(&mut conn)?;
+        help::migrate_launch_key(&mut conn)?;
+        Ok(Self(Mutex::new(conn)))
+    }
+
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.0.lock().map_err(|_| Error::Storage)
+    }
+}
+
+#[derive(Clone)]
+pub struct App(Arc<Core>);
+
+/// Live host policy. Decisions are resolved again on long-poll wakeups and before writes.
+pub trait EmbeddedAccess: Send + Sync {
+    fn authenticate(&self, headers: &HeaderMap) -> Result<Identity>;
+    fn project(&self, project: &str) -> Option<Project>;
+    fn permits(&self, member: &str, project: &str, permission: Permission) -> bool;
+    fn projects(&self) -> Vec<String>;
+    fn members(&self, project: &str) -> Vec<String>;
+    fn other_project_labels(&self, project: Option<&str>) -> Result<Vec<String>>;
+}
+
+enum Policy {
+    Standalone(Arc<dyn AccessPolicy>),
+    Embedded(Arc<dyn EmbeddedAccess>),
+}
+
+impl Policy {
+    fn project(&self, project: &str) -> Option<Cow<'_, Project>> {
+        match self {
+            Self::Standalone(p) => p.project(project).map(Cow::Borrowed),
+            Self::Embedded(p) => p.project(project).map(Cow::Owned),
+        }
+    }
+
+    fn permits(&self, member: &str, project: &str, permission: Permission) -> bool {
+        match self {
+            Self::Standalone(p) => p.permits(member, project, permission),
+            Self::Embedded(p) => p.permits(member, project, permission),
+        }
+    }
+
+    fn projects(&self) -> Vec<String> {
+        match self {
+            Self::Standalone(p) => p.projects(),
+            Self::Embedded(p) => p.projects(),
+        }
+    }
+
+    fn members(&self, project: &str) -> Vec<String> {
+        match self {
+            Self::Standalone(p) => p.members(project),
+            Self::Embedded(p) => p.members(project),
+        }
+    }
+
+    fn authorized(&self, who: &Identity, project: &str, permission: Permission) -> bool {
+        match self {
+            Self::Standalone(p) => p.authorized(who, project, permission),
+            Self::Embedded(p) => acl::slug(project)
+                && p.project(project).is_some_and(|info| info.public_engineering)
+                && who.member().is_some_and(|member| p.permits(member, project, permission)),
+        }
+    }
+}
+
+enum Models {
+    Standalone(Outbound),
+    Embedded { deepseek_fixture: Option<String> },
+}
+
+impl Models {
+    fn embedding_source(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Standalone(outbound) => outbound.embedding_source(),
+            Self::Embedded { .. } => None,
+        }
+    }
+
+    fn configured(&self, provider: models::Provider) -> bool {
+        match self {
+            Self::Standalone(outbound) => outbound.configured(provider),
+            Self::Embedded { deepseek_fixture } => {
+                provider == models::Provider::Deepseek && deepseek_fixture.is_some()
+            }
+        }
+    }
+
+    async fn answer(&self, provider: models::Provider, context: serde_json::Value) -> Result<String> {
+        match self {
+            Self::Standalone(outbound) => outbound.answer(provider, context).await,
+            Self::Embedded { deepseek_fixture } => {
+                deepseek_fixture.clone().filter(|_| self.configured(provider)).ok_or(Error::Unavailable)
+            }
+        }
+    }
+
+    async fn embed(&self, chunks: &[String]) -> Option<Vec<Vec<f32>>> {
+        match self {
+            Self::Standalone(outbound) => outbound.embed(chunks).await,
+            Self::Embedded { .. } => None,
+        }
+    }
+}
+
+struct Core {
+    database: Database,
+    access: Policy,
+    privacy: Privacy,
+    origins: Vec<String>,
+    outbound: Models,
+    link_changed: watch::Sender<()>,
+    link_slots: Arc<Semaphore>,
+    model_slots: Arc<Semaphore>,
+    proof: Option<Arc<dyn ProofVerifier>>,
+}
+
+impl App {
+    pub fn new(database: Database, policy: AccessConfig, outbound: Outbound) -> Result<Self> {
+        let (privacy, origins) = policy.settings()?;
+        Self::with_policy(database, Arc::new(policy), privacy, origins, outbound)
+    }
+
+    pub fn with_policy(
+        database: Database,
+        access: Arc<dyn AccessPolicy>,
+        privacy: Privacy,
+        origins: Vec<String>,
+        outbound: Outbound,
+    ) -> Result<Self> {
+        Self::with_runtime(database, Policy::Standalone(access), privacy, origins, Models::Standalone(outbound))
+    }
+
+    /// Embedded vessels never create outbound model or embedding connections.
+    pub fn with_embedded_policy(
+        database: Database,
+        access: Arc<dyn EmbeddedAccess>,
+        privacy: Privacy,
+        origins: Vec<String>,
+        deepseek_fixture: Option<String>,
+    ) -> Result<Self> {
+        Self::with_runtime(database, Policy::Embedded(access), privacy, origins, Models::Embedded { deepseek_fixture })
+    }
+
+    fn with_runtime(
+        database: Database,
+        access: Policy,
+        privacy: Privacy,
+        origins: Vec<String>,
+        outbound: Models,
+    ) -> Result<Self> {
+        if origins.iter().any(|origin| !acl::valid_origin(origin)) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self(Arc::new(Core {
+            database,
+            access,
+            privacy,
+            origins,
+            outbound,
+            link_changed: watch::channel(()).0,
+            link_slots: Arc::new(Semaphore::new(64)),
+            model_slots: Arc::new(Semaphore::new(2)),
+            proof: None,
+        })))
+    }
+
+    pub fn with_proof_verifier(mut self, verifier: Arc<dyn ProofVerifier>) -> Result<Self> {
+        Arc::get_mut(&mut self.0).ok_or(Error::Invalid)?.proof = Some(verifier);
+        Ok(self)
+    }
+
+    fn project(
+        &self,
+        headers: &HeaderMap,
+        project: &str,
+        permission: Permission,
+    ) -> Result<Identity> {
+        let caller = self.identity(headers)?;
+        if !self.0.access.authorized(&caller, project, permission) {
+            return Err(Error::Forbidden);
+        }
+        Ok(caller)
+    }
+
+    fn identity(&self, headers: &HeaderMap) -> Result<Identity> {
+        let access = match &self.0.access {
+            Policy::Standalone(access) => access,
+            Policy::Embedded(access) => return access.authenticate(headers),
+        };
+        let token = headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or(Error::Auth)?;
+        access.authenticate(token).ok_or(Error::Auth)
+    }
+
+    fn safe(&self, project: Option<&str>, text: &str) -> Result<()> {
+        self.0.privacy.check(text, &self.other_project_labels(project)?)
+    }
+
+    fn other_project_labels(&self, project: Option<&str>) -> Result<Vec<String>> {
+        Ok(match &self.0.access {
+            Policy::Standalone(access) => access.other_project_labels(project),
+            Policy::Embedded(access) => access.other_project_labels(project)?,
+        })
+    }
+}
+
+fn write_intent(headers: &HeaderMap) -> Result<()> {
+    if headers.get("x-bridge").is_some_and(|value| value == "1") {
+        Ok(())
+    } else {
+        Err(Error::Forbidden)
+    }
+}
+
+async fn http_boundary(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if request.headers().get_all("origin").iter().any(|origin| {
+        !origin
+            .to_str()
+            .ok()
+            .is_some_and(|origin| app.0.origins.iter().any(|allowed| allowed == origin))
+    }) {
+        return Error::Forbidden.into_response();
+    }
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert("cache-control", "no-store".parse().unwrap());
+    response
+        .headers_mut()
+        .insert("x-content-type-options", "nosniff".parse().unwrap());
+    response
+}
+
+pub fn router(app: App) -> Router {
+    Router::new()
+        .merge(mcp::routes())
+        .merge(link::routes())
+        .merge(radar::routes())
+        .merge(chat::routes())
+        .merge(bot::routes())
+        .merge(help::routes())
+        .merge(recall::routes())
+        .merge(review::routes())
+        .merge(guard::routes())
+        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(middleware::from_fn_with_state(app.clone(), http_boundary))
+        .with_state(app)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|_| Error::Invalid)
+}
+
+fn now_sql() -> i64 {
+    acl::unix_time() as i64
+}

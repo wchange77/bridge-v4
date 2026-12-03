@@ -1,0 +1,12 @@
+# 出口白名单：HTTPS（443）只放行这些主机。一行一个，# 开头是注释。
+# 模型 API 和登录：按 Claude Code 官方「网络要求」（code.claude.com/docs/en/network-config），以官方最新文档为准。
+api.anthropic.com
+claude.ai
+claude.com
+platform.claude.com
+# 公司用 SSO 登录才要：
+# sso.claude.com
+# 走公司模型网关（ANTHROPIC_BASE_URL）时，换成网关地址，上面四个按网关的要求删减：
+# llm-gateway.company.example
+# 公司 git 走 HTTPS 时加上（走 ssh 的写在 git_ssh.txt）：
+# git.company.example

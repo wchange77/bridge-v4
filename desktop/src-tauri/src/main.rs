@@ -1,0 +1,1027 @@
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
+use bridge_v4_desktop::{
+    agy::{self, AgyAcpRequest, AgyDelegateResult, AgyProbe},
+    brain::{Brain, DiffExplain, Intent},
+    bundle_handover::CHECKPOINT_INTERVAL,
+    cell_link,
+    desk::{CageRequest, Desk, Snapshot, TestView},
+    egress::{self, Egress},
+    git::DiffWindow,
+    guard::{CallAuditEvent, DEFAULT_RECALL_LIMIT, LocalGuard, LocalRecall, RecallSlice},
+    local_clean::{Cleaner, Preview, Receipt, Settings as CleanSettings, UndoItem},
+    loopback::{ControlInfo, Loopback},
+    net::{
+        self, CurrentEgress, LocalNetStatus, ProxyDelayResult, ProxySelectResult,
+        TailscaleHealResult, TailscaleProbeResult,
+    },
+    orca::{Partner, WorkRequest, Worktree},
+    pow::Suite,
+    prisoner::{Provider, UPDATE_INTERVAL},
+    terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
+    vessel::{Connect, HealthView, HelpLaunch, HelpRunner, Vessel, View as VesselView},
+    vessel_client::{
+        Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
+    },
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tauri::{Emitter, Manager, State, WindowEvent, menu::Menu, tray::TrayIconBuilder};
+use tauri_plugin_notification::NotificationExt;
+
+#[derive(Clone)]
+struct Dirty {
+    app: tauri::AppHandle,
+    rev: Arc<AtomicU64>,
+}
+
+impl Dirty {
+    fn new(app: tauri::AppHandle) -> Self {
+        Self {
+            app,
+            rev: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn emit(&self) {
+        let rev = self.rev.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.app.emit("desktop-dirty", rev);
+    }
+}
+
+struct Desktop {
+    desk: Arc<Desk>,
+    control: ControlInfo,
+    vessel: Arc<Vessel>,
+    cleaner: Arc<Cleaner>,
+    guard: Arc<LocalGuard>,
+    recall: Arc<LocalRecall>,
+    brain: Brain,
+    dirty: Dirty,
+}
+
+#[tauri::command]
+fn terminal_list(state: State<Desktop>) -> Vec<TerminalState> {
+    state.desk.terminals.states()
+}
+
+#[tauri::command]
+fn terminal_read(state: State<Desktop>, id: u32, offset: usize) -> Result<Output, String> {
+    state.desk.terminals.output(id, offset)
+}
+
+#[tauri::command]
+async fn terminal_input(state: State<'_, Desktop>, id: u32, input: String) -> Result<(), String> {
+    let terminals = state.desk.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || terminals.input(id, input.as_bytes()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn terminal_resize(state: State<Desktop>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    state.desk.terminals.resize(id, cols, rows)
+}
+
+#[tauri::command]
+async fn terminal_stop(state: State<'_, Desktop>, id: Option<u32>) -> Result<(), String> {
+    state.desk.stop(id, false).await;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+fn local_control(state: State<Desktop>) -> ControlInfo {
+    state.control.clone()
+}
+
+#[tauri::command]
+async fn classify_intent(
+    state: State<'_, Desktop>,
+    ticket: u64,
+    text: String,
+) -> Result<Option<Intent>, String> {
+    Ok(state.brain.classify(ticket, &text).await)
+}
+
+#[tauri::command]
+fn cancel_intent(state: State<Desktop>, ticket: u64) {
+    state.brain.cancel(ticket);
+}
+
+#[tauri::command]
+async fn local_git_diff(
+    state: State<'_, Desktop>,
+    repo: String,
+    id: Option<u32>,
+) -> Result<String, String> {
+    let dir = id
+        .and_then(|id| state.desk.work_path(id))
+        .unwrap_or_else(|| PathBuf::from(repo));
+    bridge_v4_desktop::git::working_diff(&dir).await
+}
+
+#[tauri::command]
+async fn local_git_diff_window(
+    state: State<'_, Desktop>,
+    repo: String,
+    id: Option<u32>,
+    start: usize,
+    limit: usize,
+    force: Option<bool>,
+) -> Result<DiffWindow, String> {
+    let dir = id
+        .and_then(|id| state.desk.work_path(id))
+        .unwrap_or_else(|| PathBuf::from(repo));
+    bridge_v4_desktop::git::working_diff_window(&dir, start, limit, force.unwrap_or(false)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn explain_local_diff(
+    state: State<'_, Desktop>,
+    repo: String,
+    id: Option<u32>,
+) -> Result<DiffExplain, String> {
+    let dir = id
+        .and_then(|id| state.desk.work_path(id))
+        .unwrap_or_else(|| PathBuf::from(repo));
+    let (summary, samples) = bridge_v4_desktop::git::working_diff_with_summary(&dir).await?;
+    Ok(bridge_v4_desktop::brain::explain_diff(&summary, &samples).await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn terminal_tool_summary(
+    state: State<'_, Desktop>,
+    repo: String,
+    id: Option<u32>,
+) -> Result<ToolSummaryCard, String> {
+    let dir = id
+        .and_then(|id| state.desk.work_path(id))
+        .unwrap_or_else(|| PathBuf::from(&repo));
+    let diff_summary = if dir.as_os_str().is_empty() {
+        bridge_v4_desktop::git::DiffSummary::default()
+    } else {
+        bridge_v4_desktop::git::working_diff_summary(&dir).await?
+    };
+    let (tail, test_view) = if let Some(terminal_id) = id {
+        let tail = state
+            .desk
+            .terminals
+            .transcript_tail_text(terminal_id, 16 * 1024)
+            .unwrap_or_default();
+        let test_view = state.desk.evidence(terminal_id).map(|(_, view)| view);
+        (tail, test_view)
+    } else {
+        (String::new(), None)
+    };
+    Ok(bridge_v4_desktop::terminal::extract_tool_summary(
+        id,
+        &tail,
+        &diff_summary,
+        test_view.as_ref(),
+    ))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn agy_probe() -> AgyProbe {
+    agy::probe().await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn agy_acp_start(
+    state: State<'_, Desktop>,
+    repo: PathBuf,
+    base: String,
+    prompt: Option<String>,
+    suite: Suite,
+    scopes: Option<Vec<String>>,
+) -> Result<Vec<Worktree>, String> {
+    let result = agy::start_acp_shell(
+        &state.desk,
+        AgyAcpRequest {
+            repo,
+            base,
+            prompt: prompt.unwrap_or_default(),
+            suite,
+            scopes: scopes.unwrap_or_default(),
+        },
+    )
+    .await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn agy_delegate(
+    state: State<'_, Desktop>,
+    repo: PathBuf,
+    prompt: String,
+    work_id: Option<String>,
+) -> Result<AgyDelegateResult, String> {
+    let target = repo
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "repo".into());
+    let outcome = agy::delegate(state.desk.state_dir(), &repo, &prompt, work_id.as_deref()).await;
+    match &outcome {
+        Ok(result) => {
+            state.guard.record_event(
+                "agy",
+                "agy_delegate",
+                work_id.as_deref(),
+                &target,
+                vec![],
+                "allow",
+                &format!(
+                    "exit={:?} bytes={} spilled={}",
+                    result.exit_code, result.total_bytes, result.truncated
+                ),
+            );
+        }
+        Err(err) => {
+            state.guard.record_event(
+                "agy",
+                "agy_delegate",
+                work_id.as_deref(),
+                &target,
+                vec!["agy_delegate_rejected".into()],
+                "block",
+                err,
+            );
+        }
+    }
+    state.dirty.emit();
+    outcome
+}
+
+#[tauri::command]
+fn desktop_snapshot(state: State<Desktop>) -> Snapshot {
+    state.desk.snapshot()
+}
+
+#[tauri::command]
+async fn orca_start(
+    state: State<'_, Desktop>,
+    request: WorkRequest,
+) -> Result<Vec<Worktree>, String> {
+    let result = state.desk.orca_start(request).await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn orca_resume(state: State<'_, Desktop>, id: String) -> Result<Vec<Worktree>, String> {
+    let result = state.desk.orca_resume(&id).await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn cage_start(state: State<'_, Desktop>, request: CageRequest) -> Result<u32, String> {
+    let result = state.desk.cage_start(request).await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn cage_update(state: State<'_, Desktop>, version: String) -> Result<(), String> {
+    state.desk.upgrade(&version).await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+async fn prison_recover(
+    state: State<'_, Desktop>,
+    confirmed_stopped: bool,
+    slot: Option<bridge_v4_desktop::prisoner::Recovery>,
+) -> Result<(), String> {
+    if !confirmed_stopped {
+        return Err("请确认原隔离环境已停机".into());
+    }
+    state.desk.recover(slot.as_ref()).await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+fn runner_code(state: State<Desktop>, provider: Provider, fixed: Egress) -> Result<String, String> {
+    let code = state.desk.prison.issue(provider, fixed, Instant::now())?;
+    state.dirty.emit();
+    Ok(code)
+}
+
+#[tauri::command]
+async fn runner_start(
+    state: State<'_, Desktop>,
+    id: String,
+    repo: PathBuf,
+    reference: String,
+    suite: bridge_v4_desktop::pow::Suite,
+) -> Result<(), String> {
+    state
+        .desk
+        .start_external(&id, repo, &reference, suite)
+        .await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+fn runner_stop(state: State<Desktop>, id: String) {
+    state.desk.prison.stop(Some(&id), None);
+    state.dirty.emit();
+}
+
+#[tauri::command]
+async fn cage_quota(state: State<'_, Desktop>) -> Result<(), String> {
+    state.desk.stop(None, true).await;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+async fn take_handover(
+    state: State<'_, Desktop>,
+    partner: Partner,
+) -> Result<Vec<Worktree>, String> {
+    let result = state.desk.handover(partner).await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn verify_work(state: State<'_, Desktop>, id: u32) -> Result<TestView, String> {
+    let result = state.desk.verify(id).await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
+#[tauri::command]
+fn cage_release() -> Result<(), String> {
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../cage-release.json"))
+        .map_err(|_| "Cage 发布清单损坏")?;
+    let release = manifest["release"].as_str().ok_or("Cage 发布地址缺失")?;
+    #[cfg(target_os = "linux")]
+    let (program, args) = ("xdg-open", [release]);
+    #[cfg(target_os = "macos")]
+    let (program, args) = ("open", [release]);
+    #[cfg(windows)]
+    let (program, args) = ("rundll32.exe", ["url.dll,FileProtocolHandler", release]);
+    std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "无法打开 Cage 官方发布页".into())
+}
+
+#[tauri::command]
+async fn vessel_connect(
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+    request: Connect,
+) -> Result<(), String> {
+    let dirty = state.dirty.clone();
+    state
+        .vessel
+        .connect(request, state.cleaner.clone(), move || {
+            let _ = app.emit("vessel-gold", ());
+            dirty.emit();
+            let _ = app
+                .notification()
+                .builder()
+                .title("舰桥 · 帮忙金卡")
+                .body("舰艇有一件事等你查看")
+                .show();
+        })
+        .await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+fn vessel_disconnect(state: State<Desktop>) {
+    state.vessel.disconnect();
+    state.dirty.emit();
+}
+
+#[tauri::command]
+fn vessel_snapshot(state: State<Desktop>) -> VesselView {
+    state.vessel.view()
+}
+
+#[tauri::command]
+async fn vessel_accept(
+    state: State<'_, Desktop>,
+    expected: Help,
+    runner: HelpRunner,
+    suite: bridge_v4_desktop::pow::Suite,
+) -> Result<HelpLaunch, String> {
+    let launch = state
+        .vessel
+        .accept(&state.desk, &expected, runner, suite)
+        .await?;
+    state.dirty.emit();
+    Ok(launch)
+}
+
+#[tauri::command]
+fn vessel_evidence(state: State<Desktop>, id: u32) -> Option<(TestView, bool)> {
+    state
+        .vessel
+        .evidence(&state.desk, id)
+        .map(|(_, view, authorized)| (view, authorized))
+}
+
+#[tauri::command]
+async fn vessel_proof(state: State<'_, Desktop>, id: u32, prepare: bool) -> Result<(), String> {
+    state.vessel.send_proof(&state.desk, id, prepare).await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+async fn vessel_catalog(
+    state: State<'_, Desktop>,
+    kind: Catalog,
+    project: String,
+    query: String,
+) -> Result<serde_json::Value, String> {
+    let result = state.vessel.read_catalog(kind, &project, &query).await;
+    state.guard.record_event(
+        "vessel_mcp",
+        "vessel_mcp",
+        None,
+        &project,
+        vec![],
+        if result.is_ok() { "allow" } else { "block" },
+        if result.is_ok() {
+            "只读智力中枢读取成功"
+        } else {
+            "只读智力中枢读取被拒或失败"
+        },
+    );
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn local_recall(
+    state: State<Desktop>,
+    id: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<RecallSlice, String> {
+    state
+        .recall
+        .recall(&id, offset.unwrap_or(0), limit.unwrap_or(DEFAULT_RECALL_LIMIT))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_recall(
+    state: State<'_, Desktop>,
+    project: String,
+    id: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    state
+        .vessel
+        .recall(
+            &project,
+            &id,
+            offset.unwrap_or(0),
+            limit.unwrap_or(DEFAULT_RECALL_LIMIT),
+        )
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_handover_list(
+    state: State<'_, Desktop>,
+    project: String,
+) -> Result<serde_json::Value, String> {
+    state.vessel.handover_list(&project).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_handover_get(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+) -> Result<serde_json::Value, String> {
+    state.vessel.handover_get(&project, &work_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_handover_create(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+    title: String,
+    source_markdown: String,
+    recall_ids: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let res = state
+        .vessel
+        .handover_create(
+            &project,
+            &HandoverCreate {
+                work_id: work_id.clone(),
+                title,
+                source_markdown,
+                recall_ids,
+            },
+        )
+        .await;
+    state.guard.record_event(
+        "handover",
+        "handover",
+        Some(&work_id),
+        &project,
+        vec![],
+        if res.is_ok() { "allow" } else { "block" },
+        "handover_create",
+    );
+    state.dirty.emit();
+    res
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_handover_annotate(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+    op: HandoverOp,
+    line_start: usize,
+    line_end: usize,
+    text: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let res = state
+        .vessel
+        .handover_annotate(
+            &project,
+            &work_id,
+            &HandoverAnnotation {
+                op,
+                line_start,
+                line_end,
+                text,
+            },
+        )
+        .await;
+    state.guard.record_event(
+        "handover",
+        "handover",
+        Some(&work_id),
+        &project,
+        vec![],
+        if res.is_ok() { "allow" } else { "block" },
+        "handover_annotate",
+    );
+    state.dirty.emit();
+    res
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_handover_decide(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+    decisions: Vec<HandoverDecision>,
+) -> Result<serde_json::Value, String> {
+    let res = state
+        .vessel
+        .handover_decide(&project, &work_id, &decisions)
+        .await;
+    state.guard.record_event(
+        "handover",
+        "handover",
+        Some(&work_id),
+        &project,
+        vec![],
+        if res.is_ok() { "allow" } else { "block" },
+        "handover_decide",
+    );
+    state.dirty.emit();
+    res
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_handover_finalize(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+) -> Result<serde_json::Value, String> {
+    let res = state.vessel.handover_finalize(&project, &work_id).await;
+    state.guard.record_event(
+        "handover",
+        "handover",
+        Some(&work_id),
+        &project,
+        vec![],
+        if res.is_ok() { "allow" } else { "block" },
+        "handover_finalize",
+    );
+    state.dirty.emit();
+    res
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_calls_timeline(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    state
+        .vessel
+        .calls_timeline(&project, work_id.as_deref(), limit)
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn local_calls_timeline(
+    state: State<Desktop>,
+    work_id: Option<String>,
+    limit: Option<usize>,
+) -> Vec<CallAuditEvent> {
+    state
+        .guard
+        .timeline(work_id.as_deref(), limit.unwrap_or(100))
+}
+
+#[tauri::command]
+fn vessel_health(state: State<Desktop>) -> HealthView {
+    state.vessel.health()
+}
+
+#[tauri::command]
+async fn vessel_health_set(state: State<'_, Desktop>, enabled: bool) -> Result<(), String> {
+    state.vessel.set_health(enabled).await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+fn clean_settings(state: State<Desktop>) -> CleanSettings {
+    state.cleaner.settings()
+}
+
+#[tauri::command]
+async fn clean_configure(state: State<'_, Desktop>, settings: CleanSettings) -> Result<(), String> {
+    state
+        .vessel
+        .configure_clean(state.cleaner.clone(), settings)
+        .await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+async fn clean_preview(state: State<'_, Desktop>, id: String) -> Result<Preview, String> {
+    let (vessel, cleaner) = (state.vessel.clone(), state.cleaner.clone());
+    let preview = tauri::async_runtime::spawn_blocking(move || vessel.preview_clean(&cleaner, &id))
+        .await
+        .map_err(|_| "清理预检未完成")??;
+    state.dirty.emit();
+    Ok(preview)
+}
+
+#[tauri::command]
+fn clean_cancel(state: State<Desktop>, ticket: String) {
+    state.cleaner.cancel(&ticket);
+    state.dirty.emit();
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn clean_execute(
+    state: State<'_, Desktop>,
+    ticket: String,
+    confirm_guard: Option<bool>,
+) -> Result<Receipt, String> {
+    let receipt = state
+        .vessel
+        .finish_clean_confirmed(&state.cleaner, &ticket, confirm_guard.unwrap_or(false))
+        .await?;
+    state.dirty.emit();
+    Ok(receipt)
+}
+
+#[tauri::command]
+async fn clean_history(state: State<'_, Desktop>) -> Result<Vec<UndoItem>, String> {
+    let cleaner = state.cleaner.clone();
+    tauri::async_runtime::spawn_blocking(move || cleaner.undoable())
+        .await
+        .map_err(|_| "本机清理记录不可读")?
+}
+
+#[tauri::command]
+async fn clean_undo(state: State<'_, Desktop>, key: String) -> Result<Receipt, String> {
+    let cleaner = state.cleaner.clone();
+    let receipt = tauri::async_runtime::spawn_blocking(move || cleaner.undo(&key))
+        .await
+        .map_err(|_| "恢复操作未完成")??;
+    state.dirty.emit();
+    Ok(receipt)
+}
+
+#[tauri::command]
+async fn local_net_status() -> LocalNetStatus {
+    net::local_net_status().await
+}
+
+#[tauri::command]
+async fn local_net_egress(port: Option<u16>) -> Result<CurrentEgress, String> {
+    net::local_net_egress(port).await
+}
+
+#[tauri::command]
+async fn local_proxy_delay(group: String) -> Result<ProxyDelayResult, String> {
+    net::local_proxy_delay(&group).await
+}
+
+#[tauri::command]
+async fn local_proxy_select(
+    group: String,
+    name: String,
+    confirm_egress: bool,
+) -> Result<ProxySelectResult, String> {
+    net::local_proxy_select(&group, &name, confirm_egress).await
+}
+
+#[tauri::command]
+async fn local_tailscale_probe(
+    kind: String,
+    target: Option<String>,
+) -> Result<TailscaleProbeResult, String> {
+    net::local_tailscale_probe(&kind, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn local_tailscale_heal(action: String) -> Result<TailscaleHealResult, String> {
+    net::local_tailscale_heal(&action).await
+}
+
+fn background(desk: Arc<Desk>, dirty: Dirty) {
+    let update = desk.clone();
+    let update_dirty = dirty.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            if update.refresh_cage().await {
+                update_dirty.emit();
+            }
+            tokio::time::sleep(UPDATE_INTERVAL).await;
+        }
+    });
+    let audit = desk.clone();
+    let audit_dirty = dirty.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if audit.monitor().await {
+                audit_dirty.emit();
+            }
+        }
+    });
+    let guard = desk.clone();
+    let guard_dirty = dirty.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut probes = tokio::time::interval(egress::PROBE_PERIOD);
+        probes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            probes.tick().await;
+            if guard.audit_egress().await {
+                guard_dirty.emit();
+            }
+        }
+    });
+    let cells = desk.clone();
+    let cells_dirty = dirty.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if cells.external_checkpoints(false).await {
+                cells_dirty.emit();
+            }
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(CHECKPOINT_INTERVAL).await;
+            let saved = desk.save_checkpoint(false).await;
+            let external = desk.external_checkpoints(true).await;
+            if saved || external {
+                dirty.emit();
+            }
+        }
+    });
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![
+            terminal_list,
+            terminal_read,
+            terminal_input,
+            terminal_resize,
+            terminal_stop,
+            local_control,
+            classify_intent,
+            cancel_intent,
+            local_git_diff,
+            local_git_diff_window,
+            explain_local_diff,
+            terminal_tool_summary,
+            agy_probe,
+            agy_acp_start,
+            agy_delegate,
+            desktop_snapshot,
+            orca_start,
+            orca_resume,
+            cage_start,
+            cage_update,
+            prison_recover,
+            runner_code,
+            runner_start,
+            runner_stop,
+            cage_quota,
+            take_handover,
+            verify_work,
+            cage_release,
+            vessel_connect,
+            vessel_disconnect,
+            vessel_snapshot,
+            vessel_accept,
+            vessel_evidence,
+            vessel_proof,
+            vessel_catalog,
+            local_recall,
+            vessel_recall,
+            vessel_handover_list,
+            vessel_handover_get,
+            vessel_handover_create,
+            vessel_handover_annotate,
+            vessel_handover_decide,
+            vessel_handover_finalize,
+            vessel_calls_timeline,
+            local_calls_timeline,
+            vessel_health,
+            vessel_health_set,
+            clean_settings,
+            clean_configure,
+            clean_preview,
+            clean_cancel,
+            clean_execute,
+            clean_history,
+            clean_undo,
+            local_net_status,
+            local_net_egress,
+            local_proxy_delay,
+            local_proxy_select,
+            local_tailscale_probe,
+            local_tailscale_heal
+        ])
+        .setup(|app| {
+            let dirty = Dirty::new(app.handle().clone());
+            let handle = app.handle().clone();
+            let state_dirty = dirty.clone();
+            let output_handle = app.handle().clone();
+            let terminals = Arc::new(
+                Terminals::new(move |status| {
+                    let _ = handle.emit("terminal-state", status);
+                    state_dirty.emit();
+                })
+                .with_output(move |chunk| {
+                    let _ = output_handle.emit("terminal-output", chunk);
+                }),
+            );
+            let loopback = Loopback::bind()?;
+            let user_dir = app.path().app_local_data_dir()?;
+            let state_dir = std::env::var_os("BRIDGE_DESKTOP_STATE_DIR")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(|| user_dir.clone());
+            let guard = Arc::new(LocalGuard::open(&state_dir).map_err(std::io::Error::other)?);
+            let recall = Arc::new(LocalRecall::open(&state_dir).map_err(std::io::Error::other)?);
+            let cleaner = Arc::new(
+                Cleaner::open_with_guard(state_dir.join("clean"), guard.clone())
+                    .map_err(std::io::Error::other)?,
+            );
+            let vessel = Arc::new(Vessel::default());
+            let notice = app.handle().clone();
+            let notice_dirty = dirty.clone();
+            let desk = Arc::new(
+                Desk::open(
+                    state_dir,
+                    &user_dir.join("prison"),
+                    terminals.clone(),
+                    loopback.info.address.clone(),
+                    move |message| {
+                        let _ = notice.emit("desk-notice", message);
+                        notice_dirty.emit();
+                        let _ = notice
+                            .notification()
+                            .builder()
+                            .title("舰桥 · 人工确认")
+                            .body(message)
+                            .show();
+                    },
+                )
+                .map_err(std::io::Error::other)?,
+            );
+            app.manage(Desktop {
+                control: loopback.info.clone(),
+                desk: desk.clone(),
+                vessel: vessel.clone(),
+                cleaner: cleaner.clone(),
+                guard: guard.clone(),
+                recall: recall.clone(),
+                brain: Brain::default(),
+                dirty: dirty.clone(),
+            });
+            background(desk.clone(), dirty.clone());
+            let extra = cell_link::router(
+                loopback.info.address.clone(),
+                desk.prison.clone(),
+                desk.orca.clone(),
+            );
+            let handle = app.handle().clone();
+            let stop_dirty = dirty.clone();
+            tauri::async_runtime::spawn(async move {
+                if loopback
+                    .serve_with(terminals, extra, move |id| {
+                        let desk = desk.clone();
+                        let dirty = stop_dirty.clone();
+                        desk.signal_stop(id);
+                        tauri::async_runtime::spawn(async move {
+                            desk.stop(id, false).await;
+                            dirty.emit();
+                        });
+                    })
+                    .await
+                    .is_err()
+                {
+                    let _ = handle
+                        .notification()
+                        .builder()
+                        .title("舰桥")
+                        .body("本机控制端点已停止")
+                        .show();
+                }
+            });
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &tauri::menu::MenuItem::with_id(app, "show", "打开舰桥", true, None::<&str>)?,
+                    &tauri::menu::MenuItem::with_id(app, "quit", "退出舰桥", true, None::<&str>)?,
+                ],
+            )?;
+            let mut tray = TrayIconBuilder::with_id("bridge")
+                .menu(&menu)
+                .tooltip("舰桥");
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.on_menu_event(|app, event| match event.id().as_ref() {
+                "show" => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+                "quit" => {
+                    let desk = app.state::<Desktop>().desk.clone();
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(75), desk.stop(None, false))
+                                .await;
+                        handle.exit(0);
+                    });
+                }
+                _ => {}
+            })
+            .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to initialize Bridge desktop")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Desktop>().desk.signal_stop(None);
+            }
+        });
+}

@@ -1,0 +1,13 @@
+# 计划 4.3「值守」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "llm"
+name = "模型出口"
+suite = "值守"
+pages = []
+
+# 阶段 5（rust/kernel/src/remote.rs，经 agent-kit 工具的那几页）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/llm/usage"
+who = "trusted"
+handler = "llm_usage"

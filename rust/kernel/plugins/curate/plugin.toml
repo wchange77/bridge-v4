@@ -1,0 +1,20 @@
+# 计划 4.3「文件」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "curate"
+name = "去留"
+suite = "文件"
+pages = ["curate"]
+
+# 阶段 4 最后一批（文件索引 files.rs、待定页 curate.rs）。
+
+[[route]]
+method = "GET"
+path = "/api/curate/"
+who = "trusted"
+handler = "curate_get"
+
+[[route]]
+method = "POST"
+path = "/api/curate"
+who = "four"
+handler = "curate_post"
+deny = "待定页的选择只能在四台机器上改（口令登录的设备只能看）"

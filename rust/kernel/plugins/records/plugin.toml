@@ -1,0 +1,20 @@
+# 计划 4.3「协作」套件。工作记录库迁移见 ADR-066。
+id = "records"
+name = "工作记录"
+suite = "协作"
+pages = []
+
+[[route]]
+method = "GET"
+path = "/api/records*"
+who = "trusted"
+handler = "records"
+module = "records"
+
+[[route]]
+method = "POST"
+path = "/api/records/build"
+who = "four"
+deny = "重建只能在四台机器上操作"
+handler = "records_build"
+module = "records"

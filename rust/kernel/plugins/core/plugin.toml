@@ -1,0 +1,87 @@
+# 内核自带的那几样（计划 4.1「运维接口」「页面」）。不可关。
+id = "core"
+name = "内核"
+suite = "基础"
+pages = ["plugins"]   # 「插件」页：套件的开关（阶段 2）
+required = true
+
+# who：trusted = 白名单、allow_all、口令 cookie 之一（原版的 allowed()）；login = 设了口令时不要求已登录（登录接口本身）
+[[route]]
+method = "GET"
+path = "/api/health"
+who = "trusted"
+handler = "health"
+
+[[route]]
+method = "GET"
+path = "/api/whoami"
+who = "trusted"
+handler = "whoami"
+
+[[route]]
+method = "GET"
+path = "/api/ui"
+who = "trusted"
+handler = "ui"
+
+[[route]]
+method = "POST"
+path = "/api/login"
+who = "login"
+handler = "login"
+
+[[route]]
+method = "POST"
+path = "/api/logout"
+who = "trusted"
+handler = "logout"
+
+[[route]]
+method = "GET"
+path = "/api/plugins"
+who = "trusted"
+handler = "plugins"
+
+[[route]]
+method = "POST"
+path = "/api/plugins"
+who = "four"
+deny = "插件开关只能在四台机器上改（口令登录的设备只能看）"
+audit = "plugins_audit.jsonl"
+handler = "plugins_set"
+
+[[route]]
+method = "GET"
+path = "/api/busy"
+who = "trusted"
+handler = "busy"
+module = "busy"
+
+[[route]]
+method = "POST"
+path = "/api/pair"
+who = "four"
+deny = "扫码登录的码只能在四台机器上发"
+handler = "pair_new"
+
+[[route]]
+method = "GET"
+path = "/pair"
+who = "public"
+handler = "pair_login"
+
+[[route]]
+method = "GET"
+path = "/api/visibility/salt"
+who = "trusted"
+handler = "visibility_salt"
+
+[[route]]
+method = "GET"
+path = "/api/shutdown"
+who = "trusted"
+handler = "shutdown"
+
+# 页面文件走静态目录。
+[static]
+dir = "static"

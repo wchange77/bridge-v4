@@ -1,0 +1,55 @@
+# 计划 4.3「基础」套件。页面在阶段 2 登记；路由在阶段 6 整簇切换时搬进内核（下面 cluster = true 的）。
+id = "cards"
+name = "审批卡"
+suite = "基础"
+pages = []
+
+# 阶段 6 整簇切换（rust/CUTOVER-PLAN.md、cluster_http.rs）：cluster = true 的由内核接；config kernel_cluster 写 false、成员模式时照旧转给原版。
+
+[[route]]
+method = "GET"
+path = "/api/cards"
+who = "trusted"
+handler = "cards"
+cluster = true
+
+[[route]]
+method = "POST"
+path = "/api/cards/ask"
+who = "four"
+handler = "cards_ask"
+cluster = true
+deny = "待你决定卡只能由四台机器上的 agent 开"
+audit = "cards_audit.jsonl"
+
+[[route]]
+method = "POST"
+path = "/api/cards/ask_close"
+who = "four"
+handler = "cards_ask_close"
+cluster = true
+deny = "待你决定卡只能在四台机器上撤回"
+audit = "cards_audit.jsonl"
+
+[[route]]
+method = "POST"
+path = "/api/cards/decide"
+who = "phone"
+handler = "cards_decide"
+cluster = true
+deny = "审批卡只能在四台机器上处理（config 的 cards_allow_login 可以放开给口令登录的手机）"
+audit = "cards_audit.jsonl"
+
+[[route]]
+method = "POST"
+path = "/api/cards/decide_many"
+who = "trusted"
+handler = "cards_many"
+cluster = true
+
+[[route]]
+method = "POST"
+path = "/api/cards/decide_rec"
+who = "trusted"
+handler = "cards_rec"
+cluster = true

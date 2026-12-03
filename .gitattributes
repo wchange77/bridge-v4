@@ -1,0 +1,7 @@
+*.ps1 text eol=crlf
+*.sh  text eol=lf
+*.py  text eol=lf
+*.ico binary
+tools/cage/** text eol=lf
+tools/company/** text eol=lf
+docs/log.tsv merge=union text eol=lf

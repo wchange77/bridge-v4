@@ -1,0 +1,33 @@
+# 舰艇 Git 门卫的专用 sshd 模板。
+[Unit]
+Description=公司舰桥 git 门卫的 sshd（只听 Tailscale 地址 2222，只许 bridge-vessel）
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 防火墙规则（bridge-co 不许主动往外连）：两个服务谁先起谁装，装不上就不起
+ExecStartPre=+/usr/sbin/nft -f /etc/bridge-co/bridge-co.nft
+# 特权分离目录：只建不删。不要写 RuntimeDirectory=sshd——这个服务一停，systemd 会把 /run/sshd 删掉，系统自带的 sshd 就接不了新连接
+ExecStartPre=/bin/mkdir -p -m 0755 /run/sshd
+ExecStartPre=/usr/sbin/sshd -t -f /etc/bridge-co/sshd_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/bridge-co/sshd_config
+ExecReload=/usr/sbin/sshd -t -f /etc/bridge-co/sshd_config
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+Restart=on-failure
+RestartSec=10
+
+# ---- 沙箱：门卫（以 bridge-vessel 身份跑在这个 sshd 底下）看不到个人的东西 ----
+ProtectHome=tmpfs
+BindReadOnlyPaths=/var/lib/bridge-vessel/bridge /var/lib/bridge-vessel/.ssh
+BindPaths=/var/lib/bridge-vessel/state /var/lib/bridge-vessel/git
+InaccessiblePaths=-/srv/git -/srv/git-priv -/srv/vault -/srv/releases -/media -/mnt
+PrivateTmp=yes
+
+# ---- 网络：只和 Tailscale 网段收发 ----
+IPAddressDeny=any
+IPAddressAllow=100.64.0.0/10
+
+[Install]
+WantedBy=multi-user.target

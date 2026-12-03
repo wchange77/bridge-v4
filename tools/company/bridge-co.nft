@@ -1,0 +1,15 @@
+#!/usr/sbin/nft -f
+# 公司舰桥的账户 bridge-vessel：不许主动往外连任何地方（本机回环、局域网、Tailscale、外网都算）。
+# 为什么要这条：个人舰桥把本机（127.0.0.1）和 ubuntu 自己的地址当「四台」放行——能看全部、能改项目状态、能给个人的 agent 发任务卡。
+# bridge-vessel 的进程（公司舰桥、git 门卫）万一被人拿下，这条挡住它去连个人舰桥 8790、Samba、各台的 ssh、kev 8009。
+# 公司舰桥要的连接都是别人连进来的（员工的浏览器 → 8791、员工的 git → 2222），回包属于已建立的连接，不受影响。
+# 由 bridge-co.service / sshd-bridge-co.service 的 ExecStartPre=+ 加载：装不上，服务就不起。
+# 可重复加载：先建（已有就不动）、再删、再整份建。
+table inet bridge_co
+delete table inet bridge_co
+table inet bridge_co {
+	chain output {
+		type filter hook output priority 0; policy accept;
+		meta skuid "bridge-vessel" ct state new counter reject comment "bridge-vessel 不许主动连出去"
+	}
+}

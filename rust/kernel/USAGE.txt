@@ -1,0 +1,17 @@
+bridge —— 舰桥的 Rust 内核（rust/HANDOFF.md）
+
+  bridge --app <舰桥目录> [--profile bridge|vessel] [--state <目录>] [--port N] [--python python3]
+      默认 bridge。共享舰艇须显式选择 vessel。监听地址与端口来自 config.json
+  bridge --app <目录> --upstream 127.0.0.1:<端口> [--port N]
+      原版已经由别人起好（rust/front.py 搭测试环境用）；签名密钥从环境变量 BRIDGE_KERNEL_KEY 来
+
+  bridge selftest
+      检查个人和舰艇两组隔离实例
+  bridge ops --help
+      口令、界面词表、图标与更新辅助命令
+  bridge members --help
+  bridge git-gate --help
+      管理公司成员和 Git SSH 强制命令
+
+  kernel_off 和 kernel_cluster 仅在显式提供 --upstream 时可用。
+  vessel 只用原生后端，共享数据库默认落 /var/lib/bridge-vessel/state/vessel.db。

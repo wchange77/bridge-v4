@@ -1,0 +1,21 @@
+# 计划 4.3「机器」套件。定时任务迁移见 ADR-068。
+id = "cron"
+name = "定时任务"
+suite = "机器"
+pages = []
+
+[[route]]
+method = "GET"
+path = "/api/cron"
+who = "trusted"
+handler = "cron"
+module = "cron"
+
+[[route]]
+method = "POST"
+path = "/api/cron/rerun"
+who = "four"
+deny = "重跑只能在四台机器上操作"
+handler = "cron_rerun"
+module = "cron"
+audit = "cron_audit.jsonl"

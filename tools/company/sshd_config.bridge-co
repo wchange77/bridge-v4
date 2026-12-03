@@ -1,0 +1,46 @@
+# 舰艇专用 SSH 入口。部署时填写 Tailscale 地址。
+Port 2222
+ListenAddress 100.x.y.z
+AddressFamily inet
+HostKey /etc/bridge-co/ssh_host_ed25519_key
+PidFile /run/sshd-bridge-co.pid
+
+# ---- 谁能进、怎么认 ----
+AllowUsers bridge-vessel
+AuthorizedKeysFile /var/lib/bridge-vessel/.ssh/authorized_keys
+AuthorizedPrincipalsFile none
+AuthorizedKeysCommand none
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+HostbasedAuthentication no
+PermitRootLogin no
+PermitEmptyPasswords no
+# Ubuntu 默认 UsePAM yes：账户 bridge-vessel 没有密码（锁着）也能用钥匙进，这是要的
+UsePAM yes
+StrictModes yes
+MaxAuthTries 3
+MaxSessions 2
+MaxStartups 10:30:60
+LoginGraceTime 20
+
+# ---- 进来以后什么都不给：没有终端、没有转发、没有隧道、不跑 ~/.ssh/rc、不认客户端带来的环境变量 ----
+DisableForwarding yes
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+GatewayPorts no
+PermitTunnel no
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+PermitListen none
+PermitOpen none
+PrintMotd no
+PrintLastLog no
+# 不写 Subsystem：没有 sftp
+
+LogLevel VERBOSE
+SyslogFacility AUTH

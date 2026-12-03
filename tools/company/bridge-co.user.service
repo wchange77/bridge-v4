@@ -1,0 +1,7 @@
+# v4 的 B 档需由系统服务安装 mount namespace 与出站规则。
+[Unit]
+Description=已停用的舰艇用户服务模板
+RefuseManualStart=yes
+
+[Service]
+ExecStart=/usr/bin/false

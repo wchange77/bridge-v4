@@ -1,0 +1,261 @@
+/* ---------- 实时页（live.js）：调度观测台 + 长任务、GPU、机器明细。只用 app.css 的设计 token ----------
+   v11 · Astryx 第 5 批（11-17）：字号一律用 --fs-*（标题 heading-3 / label、正文 body、说明和时间 supporting、编号和小标签 xs），圆角用 --r-*，
+   表单和对话框跟 app.css 的输入框 / Dialog 走。画布（星图、频谱、负载流、告警观察）照旧在 live.js 里读 :root 变量，样子不动。 */
+.lv { display: grid; gap: 20px; counter-reset: part 4; }   /* 观测台占了 01–04，下面的分区从 05 接着编 */
+.lv .part > .body > * { min-width: 0; }
+.grow { flex: 1; }
+
+/* 观测台：一块大面板，里面的格子之间是细线（网格间隙露出底色） */
+.obs { overflow: hidden; background: var(--panel-2); border: 1px solid var(--rule); border-radius: var(--r-panel); }
+.obs-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 12px 20px; border-bottom: 1px solid var(--rule); }
+.obs-title { font: 700 var(--fs-headline)/var(--lh-h3) var(--font-display); }
+.obs-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sub); color: var(--ink-2); }
+.obs-steps span { margin-right: 6px; font: 400 var(--fs-cap) var(--font-mono); color: var(--faint); }
+.obs-steps .arr { color: var(--faint); }
+.lv-conn, .lv-conn.ok, .lv-conn.run, .lv-conn.crit { font-size: var(--fs-sub); color: var(--ink-2); }
+.lv-conn::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--idle); vertical-align: 0; }
+.lv-conn.ok::before { background: var(--hot); }   /* 像 aisafetyhot 的"● 收录回放"：在推送就是一颗红点 */
+.lv-conn.run::before { background: var(--sys); animation: blink 1.2s infinite; }
+.lv-conn.crit { color: var(--crit); } .lv-conn.crit::before { background: var(--crit); }
+
+.obs-grid { display: grid; gap: 1px; background: var(--rule-soft); grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas: "scan star star" "scan legs spec" "flow flow flow" "watch watch watch" "tick tick tick"; }
+.obs-cell { display: grid; gap: 10px; align-content: start; min-width: 0; padding: 14px 20px 16px; background: var(--panel-2); }
+.c-scan { grid-area: scan; } .c-star { grid-area: star; padding-inline: 14px 16px; } .c-legs { grid-area: legs; } .c-spec { grid-area: spec; }
+.c-flow { grid-area: flow; } .c-tick { grid-area: tick; }
+.c-watch { grid-area: watch; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 0; padding: 0; }
+.obs-cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.obs-cap .no { font: 400 var(--fs-sub) var(--font-mono); color: var(--faint); }
+.obs-cap h3 { font: 600 var(--fs-callout)/var(--lh-body) var(--font-body); }
+.obs-hint { font-size: var(--fs-sub); color: var(--muted); }
+/* 上一台 / 下一台：Astryx 的小号图标按钮（次按钮底、圆角 10、悬停叠灰） */
+.obs-nav { display: inline-grid; place-items: center; width: var(--el-h-sm); height: var(--el-h-sm); padding: 0; border: 0; border-radius: var(--r-el); background: var(--muted-bg); color: var(--ink);
+  font-size: var(--fs-headline); line-height: 1; cursor: pointer; transition: background-color var(--dur) var(--ease-std); }
+.obs-nav:hover { background-image: linear-gradient(var(--hover) 0 0); }
+.obs-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-top: 4px; }
+.obs-sub h4 { font: 600 var(--fs-sub)/var(--lh-sup) var(--font-body); color: var(--ink-2); }
+
+/* 01 机器：扫描卡（边框用这台的识别色），换台时标题从左到右"扫"出来。Astryx 的卡片不浮起：去掉了识别色的光晕 */
+.scan { display: grid; gap: 8px; min-height: 236px; padding: var(--s3) 14px; background: var(--panel); border: 1.5px solid color-mix(in srgb, var(--hc, var(--ink)) 70%, transparent);
+  border-radius: var(--r-card); align-content: start; }
+.scan-top { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sub); }
+.scan-tag { padding: 0 6px; border-radius: var(--r-mark); background: color-mix(in srgb, var(--hc, var(--ink)) 14%, transparent); color: var(--hc, var(--ink)); font-size: var(--fs-sub); font-weight: 600; }
+.scan-name { font: 600 var(--fs-sub) var(--font-mono); }
+.scan-top time { font-size: var(--fs-sub); color: var(--muted); }
+.scan-title { position: relative; font: 700 var(--fs-title)/var(--lh-h1) var(--font-display); }
+.scan-title .muted { font-weight: 600; font-size: var(--fs-headline); }
+.scan-title.sweep { animation: lv-sweep 0.9s cubic-bezier(0.25, 1, 0.5, 1); }
+.scan-title.sweep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--hot); opacity: 0; animation: lv-scanline 0.9s cubic-bezier(0.25, 1, 0.5, 1); }
+@keyframes lv-sweep { from { clip-path: inset(0 100% 0 0); filter: blur(3px); } 70% { filter: blur(0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes lv-scanline { from { left: 0; opacity: 1; } to { left: 100%; opacity: 0; } }
+.scan-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.scan-nums dt { font-size: var(--fs-cap); color: var(--muted); }
+.scan-nums dd { margin: 0; font: 600 var(--fs-headline)/1.25 var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.scan-nums dd.warn { color: var(--warn); } .scan-nums dd.crit { color: var(--crit); }
+.scan-jobs { display: grid; gap: 4px; margin: 0; padding: 8px 0 0; border-top: 1px dashed var(--rule); list-style: none; font-size: var(--fs-body); }
+.scan-jobs li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scan-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px dashed var(--rule); font-size: var(--fs-sub); color: var(--muted); }
+
+/* 事件流：一行一条，圆点是机器的识别色 */
+.lv-events { max-height: 252px; margin: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+.lv-ev { display: grid; grid-template-columns: 8px 62px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 4px 2px; font-size: var(--fs-body); line-height: var(--lh-body); }
+.lv-ev .hdot { width: 8px; height: 8px; align-self: center; }
+.lv-ev time { font: var(--fs-sub) var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.lv-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-ev[data-level="crit"] .lv-text { color: var(--crit); }
+.lv-ev[data-level="warn"] .lv-text { color: var(--warn); }
+.lv-ev.new { animation: lv-flash 2.4s ease-out; }
+.lv-ev.empty { display: block; padding: 8px 2px; color: var(--muted); }
+.lv-tag { margin-right: 6px; padding: 0 4px; border: 1px solid var(--rule-strong); border-radius: var(--r-mark); font-size: var(--fs-cap); color: var(--muted); }
+@keyframes lv-flash { from { background: var(--hot-soft); } to { background: transparent; } }
+.lv-err { max-width: 36ch; overflow-wrap: anywhere; }
+
+/* 02 运行星图 */
+.star { position: relative; min-height: 300px; }
+.star canvas { display: block; touch-action: pan-y; }   /* 横着拖是旋转，竖着滑仍然滚页面 */
+.star-calls { position: absolute; left: 0; top: 8px; display: grid; gap: 10px; width: min(230px, 30%); }
+.star.narrow .star-calls { display: none; }
+.call, .star-tip { display: grid; gap: 2px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--rule); border-left: 3px solid var(--hc, var(--ink)); border-radius: var(--r-mark); font-size: var(--fs-sub); }
+.call-k { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-cap); color: var(--hc, var(--muted)); }
+.call-k .mono { color: var(--faint); }
+.call b, .star-tip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); }
+.star-tip { position: absolute; z-index: 2; max-width: 260px; background: var(--popover); box-shadow: var(--shadow-pop); }
+.star-tip .link { justify-self: start; margin-top: 2px; }
+
+/* 八条腿 · 八个任务 */
+.legs { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.leg { display: grid; grid-template-columns: 14px 22px minmax(0, 1fr) auto auto 52px; gap: 8px; align-items: center; min-height: 26px; padding: 2px 6px; border-radius: var(--r-mark); font-size: var(--fs-sub); }
+.leg.running, .leg.stuck { background: color-mix(in srgb, var(--lc, var(--ink)) 7%, transparent); }
+/* 空闲的腿：只把剪影调淡，编号和「空闲」用灰字。原来整行 0.6 透明，编号只剩 3.17（亮）/ 2.97（暗）:1 */
+.leg.none .legglyph { opacity: 0.6; }
+.leg.none .leg-name { color: var(--muted); }
+.leg-no { font-size: var(--fs-cap); color: var(--faint); }
+.legglyph { width: 22px; height: 22px; color: var(--faint); }
+.leg-main { display: grid; min-width: 0; line-height: 1.25; }
+.leg-main .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.leg.stuck .leg-name, .leg.failed .leg-name { color: var(--hot); }
+.leg-ago { text-align: right; font-variant-numeric: tabular-nums; }
+.leg .pill { font-size: var(--fs-cap); }
+
+/* 频谱、负载流 */
+.c-spec canvas, .c-flow canvas { display: block; }
+
+/* 04 告警观察 */
+.watch-l { display: grid; gap: 10px; align-content: start; padding: 14px 20px 18px; border-right: 1px solid var(--rule-soft); }
+.watch { display: grid; gap: 6px; }
+.watch-k { font-size: var(--fs-sub); color: var(--muted); }
+.watch-k .mono { margin-left: 4px; color: var(--hot); }
+.watch-k.ok { color: var(--ok); }
+.watch-title { font: 700 var(--fs-headline)/var(--lh-h3) var(--font-display); overflow-wrap: anywhere; }
+.watch-go { justify-self: start; margin-top: 6px; }
+.watch-r { position: relative; min-width: 0; }
+.watch-r canvas { display: block; }
+.watch-legend { position: absolute; top: 12px; left: 16px; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-sub); color: var(--muted); }
+.ring { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: -1px; }
+.ring.crit { color: var(--crit); } .ring.warn { color: var(--warn); }
+.c-tick { display: flex; align-items: center; gap: 16px; padding: 10px 20px; overflow: hidden; }
+.c-tick > b { flex: none; font-size: var(--fs-sub); }
+.tickrow { display: flex; gap: 28px; margin: 0; padding: 0; overflow-x: auto; list-style: none; white-space: nowrap; font-size: var(--fs-sub); color: var(--ink-2); scrollbar-width: none; }
+.tickrow li { display: flex; align-items: baseline; gap: 8px; }
+.tickrow .mono { font-weight: 600; color: var(--faint); }
+.tickrow li[data-level="crit"] .mono { color: var(--hot); }
+
+@media (prefers-reduced-motion: reduce) {
+  .lv-ev.new, .lv-conn.run::before, .scan-title.sweep, .scan-title.sweep::after { animation: none; }
+}
+.motion-off .lv-ev.new, .motion-off .lv-conn.run::before, .motion-off .scan-title.sweep, .motion-off .scan-title.sweep::after { animation: none; }
+
+/* GPU */
+.lv-gpus { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.lv-gpus > .empty { grid-column: 1 / -1; }   /* 没有卡时空状态占满一行居中（原来只在第一栏里居中） */
+.lv-gpu.dim { opacity: 0.6; }
+.lv-gnum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.lv-gnum b { font: 600 var(--fs-large)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.lv-sparkbox { position: relative; height: 40px; cursor: crosshair; touch-action: pan-y; }
+.lv-readout { position: absolute; top: 0; right: 0; padding: 0 4px; background: var(--panel); color: var(--ink); font-variant-numeric: tabular-nums; pointer-events: none; }
+.lv-readout:empty { display: none; }
+.lv-readout.left { right: auto; left: 0; }
+.lv-spark { display: block; width: 100%; height: 40px; overflow: visible; }
+.lv-spark .lv-line { fill: none; stroke: var(--ink-2); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.lv-spark .lv-area { fill: var(--ink); opacity: 0.07; }
+.lv-spark .lv-axis, .lv-spark .lv-grid { stroke: var(--rule-soft); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lv-spark .lv-cross { stroke: var(--hot); stroke-width: 1; opacity: 0; vector-effect: non-scaling-stroke; }
+.lv-spark .lv-cross.on { opacity: 0.7; }
+.lv-who { display: grid; gap: 2px; }
+
+/* 长任务 */
+/* 马上启动的表单：一张卡（内边距 12 / 16）；输入框的边、圆角、悬停、聚焦都跟 app.css 的输入框（Astryx TextInput），这里只管宽度 */
+.lv-form { display: grid; grid-template-columns: minmax(150px, 190px) minmax(180px, 1fr) minmax(0, 1.4fr); gap: 8px 12px; align-items: end;
+  padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-card); }
+.lv-form label { display: grid; gap: 3px; min-width: 0; font-size: var(--fs-sub); color: var(--muted); }
+.lv-form input, .lv-form select { width: 100%; min-width: 0; }
+#lv-cwd, #lv-cmd { font-family: var(--font-mono); font-size: var(--fs-body); }
+.lv-form .full { grid-column: 1 / -1; }
+.lv-go { display: flex; align-items: end; }
+.lv-go .btn { padding-inline: var(--s5); }
+.lv-prog { min-width: 120px; }
+.lv-prog .meter { margin: 5px 0 3px; }
+.lv-lastline .path, .lv-cmd { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-lastline .path { max-width: 300px; }
+.lv-task { max-width: 280px; }
+.lv-jobs-at { margin-top: 8px; }
+#lv-jobs .warn, #lv-jobs .muted.small { margin-top: 4px; }
+
+.lv-log { overflow: hidden; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--panel); }
+.lv-log header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--rule-soft); }
+.lv-log h3 { font: 600 var(--fs-callout)/var(--lh-body) var(--font-body); }
+.lv-log .grow { flex: 1; }
+.lv-log .banner { margin: 8px 12px; }
+.lv-log pre { max-height: 420px; margin: 0; padding: 12px 14px; overflow: auto; background: var(--sunk); font: var(--fs-sub)/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 排队提交、完成提醒（live.js 的 runDialog / renderNotify） */
+.lv-jobbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.lv-jobbar .btn { padding: var(--s1) var(--s4); max-width: 100%; white-space: normal; }   /* v11 按钮字号 14：手机上那句长的「排队提交（…）」放不下就折行，不伸出屏幕 */
+.lv-notify { font-size: var(--fs-sub); overflow-wrap: anywhere; }
+.lv-ntfy { user-select: all; }
+.lv-spec { margin-top: 4px; }
+.lv-spec .chip { max-width: 100%; font-size: var(--fs-cap); overflow-wrap: anywhere; }
+.lv-post { max-width: 260px; margin-top: 3px; overflow-wrap: anywhere; }
+
+/* 「排队提交」对话框（Astryx Dialog）：surface 底、圆角 12、shadow-high、overlay 遮罩，标题 heading-3；输入框跟 app.css */
+.lv-dlg { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; border-radius: var(--r-card);
+  background: var(--panel-2); color: var(--ink); box-shadow: var(--shadow-high); }
+.lv-dlg::backdrop { background: var(--overlay); }
+.lv-dlg-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 36px); }
+.lv-dlg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--rule-soft); }
+.lv-dlg-head h2 { font: 700 var(--fs-headline)/var(--lh-h3) var(--font-display); overflow-wrap: anywhere; }
+.lv-dlg-head h2 span { color: var(--muted); }
+.lv-dlg-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 16px; align-items: start; padding: 16px 18px; overflow-y: auto; }
+.lv-dlg-body .full { grid-column: 1 / -1; }
+.lv-dlg-body label { display: grid; gap: 3px; min-width: 0; font-size: var(--fs-sub); color: var(--muted); }
+.lv-dlg-body input, .lv-dlg-body select { width: 100%; min-width: 0; }
+.lv-dlg-body input:disabled { border-style: dashed; background: var(--paper); color: var(--idle); }
+#rd-cwd, #rd-cmd, #rd-in-path, #rd-out-path { font-family: var(--font-mono); font-size: var(--fs-body); }
+.lv-cwd { display: grid; gap: 4px; margin-top: -8px; }
+.lv-cwd .chipbtn { max-width: 100%; font-family: var(--font-mono); font-size: var(--fs-sub); text-align: left; overflow-wrap: anywhere; border-radius: var(--r-mark); }
+.lv-gpupick { display: grid; gap: 3px; font-size: var(--fs-sub); color: var(--muted); }
+.lv-gpupick .seg { width: max-content; }
+.lv-gpupick .seg button { min-width: 44px; padding: 0 12px; font: 600 var(--fs-callout)/1.2 var(--font-mono); color: var(--ink); }
+.lv-gpupick .seg button[aria-checked="true"] { background: var(--primary); color: var(--primary-fg); }
+#rd-gpu-hint { margin-top: -8px; }
+.lv-dlg-hint { margin: -8px 0 0; }
+.lv-sync { display: grid; grid-template-columns: minmax(120px, 160px) minmax(0, 1fr); gap: 8px; min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); }
+.lv-sync legend { padding: 0 4px; font-size: var(--fs-sub); color: var(--muted); }
+.lv-dlg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 18px; border-top: 1px solid var(--rule-soft); background: var(--panel-2); }
+.lv-dlg-foot .btn { padding-inline: var(--s4); }
+#rd-status { min-height: 1.4em; overflow-wrap: anywhere; }
+.lv-dlg-done { display: grid; gap: 2px; max-width: 100%; overflow-wrap: anywhere; }
+.lv-dlg-done.ok b { color: var(--ok); } .lv-dlg-done.crit b { color: var(--crit); }
+
+@media (max-width: 1180px) {
+  .obs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "star star" "scan legs" "scan spec" "flow flow" "watch watch" "tick tick"; }
+}
+@media (max-width: 760px) {
+  .obs-head { padding: 10px 14px; }
+  .obs-steps { display: none; }
+  .obs-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "scan" "star" "legs" "spec" "flow" "watch" "tick"; }
+  .obs-cell { padding: 12px 14px 14px; }
+  .c-star { padding-inline: 8px; }
+  .c-watch { grid-template-columns: minmax(0, 1fr); }
+  .watch-l { border-right: 0; border-bottom: 1px solid var(--rule-soft); padding: 12px 14px; }
+  .c-tick { padding: 10px 14px; }
+  .scan { min-height: 0; }
+  .lv-events { max-height: 220px; }
+  .lv-ev { grid-template-columns: 8px 56px minmax(0, 1fr); }
+  .lv-text { white-space: normal; }
+  .leg { grid-template-columns: 14px 22px minmax(0, 1fr) auto; }
+  .leg .host-chip, .leg-ago { display: none; }
+}
+@media (max-width: 720px) {
+  .lv-form { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  /* 窄屏：任务表每行变成一张卡片，机器、进度、操作都不用横向滚动去找 */
+  .lv-jobtable thead { display: none; }
+  .lv-jobtable, .lv-jobtable tbody { display: block; }
+  .lv-jobtable tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; align-items: center;
+    grid-template-areas: "state host act" "task task task" "prog prog prog" "rt rt eta" "last last last"; padding: 8px 12px; border-bottom: 1px solid var(--rule-soft); }
+  .lv-jobtable tr:last-child { border-bottom: 0; }
+  .lv-jobtable td, .lv-jobtable td.r { display: block; padding: 0; border: 0; text-align: left; }
+  .lv-jobtable td.lv-c-eta { text-align: right; }
+  .lv-jobtable .lv-c-state { grid-area: state; } .lv-jobtable .lv-c-host { grid-area: host; } .lv-jobtable .lv-c-act { grid-area: act; }
+  .lv-jobtable .lv-task { grid-area: task; max-width: none; } .lv-jobtable .lv-prog { grid-area: prog; }
+  .lv-jobtable .lv-c-rt { grid-area: rt; } .lv-jobtable .lv-c-eta { grid-area: eta; }
+  .lv-jobtable .lv-lastline { grid-area: last; } .lv-jobtable .lv-lastline .path { max-width: none; }
+  .lv-jobtable .lv-c-rt::before, .lv-jobtable .lv-c-eta::before { content: attr(data-label) " "; color: var(--muted); font-size: var(--fs-sub); }
+  .lv-jobtable .lv-c-state .small { display: inline; margin-left: 6px; }
+  .lv-lastline .path { max-width: 180px; }
+  .lv-jobtable .lv-spec { margin-top: 2px; }
+  .lv-post { max-width: none; }
+  .lv-jobtable .lv-wait { display: none; }   /* 窄屏用 data-label 显示"已等" */
+  .lv-notify { flex: 1 1 100%; }
+}
+@media (max-width: 560px) {
+  /* 手机：对话框占满屏幕，一列 */
+  .lv-dlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .lv-dlg-form { height: 100%; max-height: none; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .lv-dlg-body { grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
+  .lv-sync { grid-template-columns: minmax(0, 1fr); }
+  .lv-dlg-foot .btn { flex: 1; }
+  .lv-dlg-foot .grow { display: none; }
+  #rd-status, .lv-dlg-done { flex: 1 1 100%; }
+}

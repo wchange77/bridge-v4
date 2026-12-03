@@ -1,0 +1,11 @@
+{
+  "_说明": "舰艇 B 档样例。部署时填写本机 Tailscale 地址，见 README.md。",
+  "profile": "vessel",
+  "port": 8791,
+  "bind": "100.x.y.z",
+  "members_session_hours": 12,
+  "members_token_days": 30,
+  "members_cookie_secure": false,
+  "members_git_root": "/var/lib/bridge-vessel/git",
+  "vessel_shared_root": "/var/lib/bridge-vessel/shared"
+}

@@ -1,0 +1,342 @@
+/* 舰艇项目舱 · 与桌面端 Pecan 工作台同一套极暗黑曜石语义色。
+   对比度护栏：含文字的元素只用纯色底、不设 opacity；动效只动 transform、颜色和不含文字的伪元素。 */
+.vessel-pod {
+  --vs-dark: #000;
+  --vs-well: #08080a;
+  --vs-ground: #09090b;
+  --vs-side: #09090b;
+  --vs-panel: #111115;
+  --vs-raised: #18171e;
+  --vs-lifted: #1f1e27;
+  --vs-text: #efedf4;
+  --vs-light: #c9c4d2;
+  --vs-muted: #a29eae;
+  --vs-dim: #8b8698;
+  --vs-line: #ffffff1a;
+  --vs-line-strong: #ffffff29;
+  --vs-line-hover: #ffffff3d;
+  --vs-indigo: #6366f1;
+  --vs-active: #8b5cf6;
+  --vs-violet: #c2b4ff;
+  --vs-gold: #d9cebe;
+  --vs-green: #a7c2ac;
+  --vs-coral: #f28a85;
+  --vs-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --vs-ease: cubic-bezier(.2, .8, .2, 1);
+  --vs-quick: 120ms;
+  --vs-smooth: 150ms;
+  --vs-settle: 180ms;
+  background: var(--vs-ground);
+  color: var(--vs-text);
+  color-scheme: dark;
+  min-height: 100dvh;
+  font: 0.9375rem/1.55 system-ui, -apple-system, 'Noto Sans CJK SC', sans-serif;
+  overflow-wrap: anywhere;
+  accent-color: var(--vs-active);
+  scrollbar-color: #4a4558 var(--vs-ground);
+}
+
+.vessel-pod *, .vessel-pod *::before, .vessel-pod *::after { box-sizing: border-box; }
+.vessel-pod [hidden] { display: none !important; }
+.vessel-pod :is(h1, h2, h3, p, dl, dd, ul) { margin: 0; }
+.vessel-pod :is(button, input, select, dialog) { font: inherit; color: inherit; }
+.vessel-pod :is(button, input, select) {
+  min-height: 2.5rem;
+  max-width: 100%;
+  border: 1px solid var(--vs-line-strong);
+  border-radius: .5rem;
+  background: var(--vs-panel);
+  padding: .45rem .8rem;
+  transition: background-color var(--vs-smooth) var(--vs-ease), border-color var(--vs-smooth) var(--vs-ease), color var(--vs-smooth) var(--vs-ease),
+    box-shadow var(--vs-smooth) var(--vs-ease), text-decoration-color var(--vs-smooth) var(--vs-ease), transform var(--vs-quick) var(--vs-ease);
+}
+.vessel-pod :is(button, select, summary) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.vessel-pod :is(button, a, select, input, summary):focus-visible { outline: 2px solid var(--vs-violet); outline-offset: 2px; }
+.vessel-pod button { font-weight: 550; box-shadow: inset 0 1px 0 #ffffff0a; }
+.vessel-pod button:hover:not(:disabled) { background: var(--vs-lifted); border-color: var(--vs-line-hover); }
+.vessel-pod button:active:not(:disabled) { background: #141319; box-shadow: none; transform: translateY(1px); }
+.vessel-pod button:disabled { color: var(--vs-dim); background: #141318; border-color: var(--vs-line); box-shadow: none; cursor: not-allowed; }
+.vessel-pod :is(input, select) { background: var(--vs-well); }
+.vessel-pod :is(input, select):hover { border-color: var(--vs-line-hover); }
+.vessel-pod :is(input, select):focus-visible { border-color: var(--vs-violet); }
+.vessel-pod input::placeholder { color: var(--vs-muted); opacity: 1; }
+.vessel-pod input[type='checkbox'] { flex: none; width: 1.05rem; height: 1.05rem; min-height: 0; margin: 0; padding: 0; }
+.vessel-pod a { color: var(--vs-violet); text-underline-offset: .18em; text-decoration-color: #c2b4ff66; transition: color var(--vs-smooth) var(--vs-ease), text-decoration-color var(--vs-smooth) var(--vs-ease); }
+.vessel-pod a:hover { color: #ded6ff; text-decoration-color: currentColor; }
+.vessel-pod ::selection { background: #513e9c; color: #fff; }
+.vessel-pod :is(code, .vs-pill, .vs-connection) { font-family: var(--vs-mono); font-size: .79rem; font-variant-numeric: tabular-nums; }
+.vessel-pod :is(small, .vs-muted) { color: var(--vs-muted); font-size: .84rem; }
+.vessel-pod .vs-copy { max-width: 70ch; white-space: pre-wrap; }
+/* 空态：虚线框里的一句话，不留一片空白 */
+.vessel-pod .vs-empty { padding: .85rem 1rem; border: 1px dashed var(--vs-line-strong); border-radius: .6rem; text-align: center; }
+/* 加载态：文字前一个小转圈，只画在伪元素上 */
+.vessel-pod [aria-busy='true']::before {
+  content: '';
+  display: inline-block;
+  width: .7rem;
+  height: .7rem;
+  margin-inline-end: .5rem;
+  border: 1.5px solid #c2b4ff40;
+  border-top-color: var(--vs-violet);
+  border-radius: 50%;
+  vertical-align: -.06rem;
+  animation: vs-spin .8s linear infinite;
+}
+.vessel-pod summary { display: flex; align-items: baseline; gap: .5rem; list-style: none; border-radius: .35rem; color: var(--vs-text); }
+.vessel-pod summary::-webkit-details-marker { display: none; }
+.vessel-pod summary::before { content: '›'; flex: none; display: inline-block; color: var(--vs-violet); transition: transform var(--vs-settle) var(--vs-ease); }
+.vessel-pod details[open] > summary::before { transform: rotate(90deg); }
+.vessel-pod summary:hover { color: #fff; }
+
+.vessel-pod .vs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 3.25rem;
+  padding: 0 2.6rem;
+  background: var(--vs-dark);
+  border-bottom: 1px solid var(--vs-line);
+}
+.vessel-pod .vs-brand { display: inline-flex; align-items: center; gap: .63rem; font-size: 1rem; font-weight: 700; white-space: nowrap; }
+.vessel-pod .vs-brand::before {
+  content: '';
+  width: .77rem;
+  height: .77rem;
+  transform: rotate(45deg);
+  border: 1px solid var(--vs-violet);
+  box-shadow: inset 0 0 0 2px var(--vs-dark);
+  background: var(--vs-indigo);
+}
+.vessel-pod .vs-connection {
+  color: var(--vs-light); display: flex; align-items: center; gap: .55rem; min-width: 0;
+  border: 1px solid var(--vs-line-strong); border-radius: 2rem; padding: .24rem .65rem; background: var(--vs-panel);
+}
+.vessel-pod .vs-connection::before {
+  content: '';
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: #696476;
+  box-shadow: 0 0 0 0 #0000;
+}
+.vessel-pod .vs-connection[data-online='true']::before { background: var(--vs-green); box-shadow: 0 0 0 3px #a7c2ac24; }
+.vessel-pod .vs-connection[data-online='false'] { color: var(--vs-coral); }
+.vessel-pod .vs-connection[data-online='false']::before { background: var(--vs-coral); }
+.vessel-pod .vs-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  min-height: calc(100dvh - 3.25rem);
+  max-width: 96rem;
+  margin-inline: auto;
+}
+/* 侧栏底色和分隔线跟着整页拉到底；长页面滚动时只让项目列表吸顶 */
+.vessel-pod .vs-rail {
+  min-width: 0;
+  padding: 1.75rem .85rem 1.5rem;
+  border-inline-end: 1px solid var(--vs-line);
+  background: var(--vs-side);
+}
+.vessel-pod .vs-rail h2 { margin: 0 .7rem .75rem; font: 600 .7rem/1.4 var(--vs-mono); letter-spacing: .1em; color: var(--vs-muted); }
+.vessel-pod .vs-rail select { display: none; }
+.vessel-pod .vs-projects { position: sticky; top: 1.25rem; display: grid; gap: .2rem; max-height: calc(100dvh - 2.5rem); overflow-y: auto; scrollbar-width: thin; }
+/* 竖向留白用透明边框：两行截断时第三行不会从内边距里露头 */
+.vessel-pod .vs-projects a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding: 0 .7rem 0 .55rem;
+  border-block: .5rem solid #0000;
+  border-inline-start: 1px solid #0000;
+  color: var(--vs-muted);
+  text-decoration: none;
+  border-radius: .5rem;
+  font-size: .88rem;
+  line-height: 1.45;
+  transition: background-color var(--vs-smooth) var(--vs-ease), color var(--vs-smooth) var(--vs-ease), border-color var(--vs-smooth) var(--vs-ease);
+}
+.vessel-pod .vs-projects a:hover { background: var(--vs-raised); color: var(--vs-text); }
+.vessel-pod .vs-projects a:active { background: #141319; }
+.vessel-pod .vs-projects a[aria-current='page'] { background: #1b1630; color: #e6deff; font-weight: 600; border-inline-start-color: var(--vs-active); }
+.vessel-pod .vs-main { min-width: 0; padding: 1.75rem clamp(1.1rem, 3.6vw, 3.5rem) 3rem; }
+.vessel-pod .vs-main > [role='status'] { padding-block: 1rem; }
+.vessel-pod .vs-heading { display: flex; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; }
+.vessel-pod h1 { min-width: 0; font-size: clamp(1.4rem, 2.4vw, 1.9rem); line-height: 1.2; font-weight: 680; letter-spacing: -.03em; text-wrap: balance; }
+.vessel-pod .vs-pill {
+  border: 1px solid #d9cebe48;
+  border-radius: 2rem;
+  background: #261f19;
+  color: var(--vs-gold);
+  padding: .14rem .65rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.vessel-pod .vs-tabs { display: flex; flex-wrap: wrap; gap: .15rem; margin-top: 1rem; border-bottom: 1px solid var(--vs-line); }
+.vessel-pod .vs-tabs button {
+  position: relative;
+  min-height: 2.75rem;
+  padding-inline: .85rem;
+  border: 0;
+  border-radius: .5rem .5rem 0 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--vs-muted);
+}
+.vessel-pod .vs-tabs button::after {
+  content: '';
+  position: absolute;
+  inset: auto .85rem -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--vs-active);
+  transform: scaleX(0);
+  transition: transform var(--vs-settle) var(--vs-ease);
+}
+.vessel-pod .vs-tabs button:hover:not(:disabled) { color: var(--vs-light); background: #ffffff0a; }
+.vessel-pod .vs-tabs button:active:not(:disabled) { color: var(--vs-violet); background: #ffffff0f; transform: none; }
+.vessel-pod .vs-tabs button[aria-selected='true'] { color: var(--vs-text); font-weight: 650; }
+.vessel-pod .vs-tabs button[aria-selected='true']::after { transform: scaleX(1); }
+.vessel-pod .vs-tabs button:focus-visible { outline-offset: -3px; }
+/* 切标签：新面板从切换方向滑入 8px（pod_shell.js 写 data-from） */
+.vessel-pod .vs-tabpanel { --vs-shift: 8px; padding-block: 1.25rem; animation: vs-panel-in var(--vs-settle) var(--vs-ease); }
+.vessel-pod .vs-tabpanel[data-from='left'] { --vs-shift: -8px; }
+.vessel-pod .vs-tabpanel:focus-visible { outline: 1px solid var(--vs-line-hover); outline-offset: .3rem; border-radius: .5rem; }
+.vessel-pod .vs-grid { display: grid; gap: 1rem; align-items: start; }
+.vessel-pod .vs-card {
+  min-width: 0;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--vs-line-strong);
+  background: var(--vs-panel);
+  border-radius: .75rem;
+  box-shadow: inset 0 1px 0 #ffffff08, 0 1px 2px #00000080;
+}
+.vessel-pod .vs-card h2 { font-size: 1rem; font-weight: 650; letter-spacing: -.01em; }
+.vessel-pod .vs-card > :not(:first-child, dialog) { margin-top: .75rem; }
+.vessel-pod .vs-card h3 { font-size: .95rem; font-weight: 650; }
+.vessel-pod .vs-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.1rem), 1fr)); gap: .6rem 1rem; }
+.vessel-pod .vs-facts div { min-width: 0; border-top: 1px solid var(--vs-line); padding-top: .6rem; }
+.vessel-pod .vs-facts dt { font-size: .78rem; color: var(--vs-muted); }
+.vessel-pod .vs-facts dd { font-variant-numeric: tabular-nums; padding-top: .16rem; font-weight: 550; }
+.vessel-pod .vs-totals dd { font: 600 1.4rem/1.25 var(--vs-mono); letter-spacing: -.02em; }
+.vessel-pod .vs-list { list-style: none; padding: 0; }
+.vessel-pod .vs-list > li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .85rem; padding: .6rem 0; }
+.vessel-pod .vs-list > li + li { border-top: 1px solid var(--vs-line); }
+.vessel-pod .vs-list > li > * { min-width: 0; }
+.vessel-pod .vs-list code { color: var(--vs-muted); }
+.vessel-pod .vs-list .vs-size { flex: none; white-space: nowrap; }
+.vessel-pod .vs-list details { min-width: 0; flex: 1 1 100%; }
+.vessel-pod .vs-list details > :not(summary) { margin: .3rem 0 0 1.05rem; }
+.vessel-pod .vs-list details > code { display: block; }
+.vessel-pod .vs-list .vs-task { width: 100%; }
+.vessel-pod .vs-task code { display: block; margin-top: .1rem; }
+/* PoW 四项：和桌面端证据灯同一种方灯 */
+.vessel-pod .vs-checks { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+.vessel-pod .vs-checks span {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .18rem .65rem .18rem .55rem;
+  border: 1px solid var(--vs-line);
+  border-radius: 2rem;
+  color: var(--vs-muted);
+  font-size: .78rem;
+}
+.vessel-pod .vs-checks span::before { content: ''; flex: none; width: .5rem; height: .5rem; border: 1px solid #787288; border-radius: 3px; }
+.vessel-pod .vs-checks .vs-pass { color: var(--vs-green); border-color: #a7c2ac40; background: #a7c2ac0f; }
+.vessel-pod .vs-checks .vs-pass::before { border-color: var(--vs-green); background: var(--vs-green); box-shadow: 0 0 0 3px #a7c2ac29; }
+.vessel-pod .vs-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.vessel-pod .vs-toolbar input { flex: 1 1 12rem; min-width: 0; }
+.vessel-pod .vs-toolbar label { display: grid; flex: 1 1 12rem; gap: .3rem; min-width: 0; color: var(--vs-muted); font-size: .84rem; }
+.vessel-pod .vs-toolbar label input { width: 100%; color: var(--vs-text); font-size: .9375rem; }
+.vessel-pod .vs-toolbar code { margin-inline-end: auto; }
+.vessel-pod .vs-toolbar + .vs-list, .vessel-pod .vs-toolbar + .vs-empty { margin-top: .5rem; }
+.vessel-pod .vs-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  box-shadow: none;
+  color: var(--vs-violet);
+  font-weight: 550;
+  text-align: start;
+  text-decoration: underline #c2b4ff00;
+  text-underline-offset: .18em;
+}
+.vessel-pod .vs-link:hover:not(:disabled), .vessel-pod .vs-link:active:not(:disabled) { background: transparent; color: #ded6ff; text-decoration-color: currentColor; }
+.vessel-pod .vs-file-choice { display: flex; flex: 1 1 100%; align-items: center; gap: .6rem; min-width: 0; min-height: 1.75rem; cursor: pointer; }
+.vessel-pod .vs-file-choice span { flex: 1 1 auto; min-width: 0; }
+/* 金色实心按钮停用时明暗反转：不过渡底色和字色，悬停 / 按下只叠一层内阴影 */
+.vessel-pod .vs-card .vs-gold { background: var(--vs-gold); border-color: var(--vs-gold); color: #1a1612; font-weight: 650; transition-property: box-shadow, transform; box-shadow: inset 0 1px 0 #ffffff59, inset 0 0 0 2rem #ffffff00; }
+.vessel-pod .vs-card .vs-gold:hover:not(:disabled) { background: var(--vs-gold); border-color: var(--vs-gold); box-shadow: inset 0 1px 0 #ffffff59, inset 0 0 0 2rem #ffffff38; }
+.vessel-pod .vs-card .vs-gold:active:not(:disabled) { background: var(--vs-gold); box-shadow: inset 0 1px 2px #00000059, inset 0 0 0 2rem #0000001f; }
+.vessel-pod .vs-card .vs-gold:disabled { background: #2a2622; border-color: #d9cebe26; color: #a39b8e; box-shadow: none; }
+.vessel-pod .vs-card button + button { margin-inline-start: .4rem; }
+/* 确认弹窗：居中（卡片的子元素间距不再把它顶到页面上沿），入场只动 transform 和遮罩 */
+.vessel-pod .vs-card > dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid #d9cebe73;
+  border-radius: .875rem;
+  background: #1a1714;
+  box-shadow: 0 24px 64px #000000cc, 0 2px 8px #00000080, inset 0 1px 0 #ffffff0d;
+  overscroll-behavior: contain;
+  transform: translateY(6px) scale(.985);
+  transition: transform var(--vs-quick) cubic-bezier(.4, 0, 1, 1), overlay var(--vs-quick) allow-discrete, display var(--vs-quick) allow-discrete;
+}
+.vessel-pod .vs-card > dialog[open] { transform: none; transition-duration: var(--vs-settle); transition-timing-function: var(--vs-ease); }
+.vessel-pod .vs-card > dialog::backdrop { background: #00000000; transition: background-color var(--vs-quick) ease, overlay var(--vs-quick) allow-discrete, display var(--vs-quick) allow-discrete; }
+.vessel-pod .vs-card > dialog[open]::backdrop { background: #000000b8; transition-duration: var(--vs-settle); }
+@starting-style {
+  .vessel-pod .vs-card > dialog[open] { transform: translateY(12px) scale(.97); }
+  .vessel-pod .vs-card > dialog[open]::backdrop { background: #00000000; }
+}
+.vessel-pod .vs-card dialog form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; }
+.vessel-pod .vs-card dialog form > :is(h3, p, ul) { flex: 1 0 100%; min-width: 0; }
+.vessel-pod .vs-card dialog h3 { color: var(--vs-gold); font-size: 1.1rem; }
+.vessel-pod .vs-card dialog p { color: var(--vs-coral); }
+.vessel-pod .vs-card dialog ul { max-height: 42dvh; overflow-y: auto; scrollbar-width: thin; }
+.vessel-pod .vs-card dialog button { min-width: 4.5rem; margin: .4rem 0 0; }
+.vessel-pod .vs-intelligence { display: grid; gap: .85rem; }
+.vessel-pod .vs-intelligence > * { min-width: 0; }
+.vessel-pod .vs-intel-tabs button[aria-pressed='true'] { border-color: var(--vs-active); color: #e6deff; background: #1b1530; }
+.vessel-pod .vs-archive > summary { font-weight: 650; }
+.vessel-pod .vs-archive details { margin: .6rem 0 0 .95rem; }
+
+@keyframes vs-panel-in { from { transform: translateX(var(--vs-shift)); } }
+@keyframes vs-spin { to { transform: rotate(1turn); } }
+
+@media (min-width: 1024px) {
+  .vessel-pod .vs-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .vessel-pod .vs-overview-archive { grid-column: 1 / -1; }
+}
+
+@media (max-width: 720px) {
+  .vessel-pod .vs-header { min-height: 3rem; padding-inline: .95rem; }
+  .vessel-pod .vs-layout { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .vessel-pod .vs-rail { padding: .7rem .95rem; border-inline-end: 0; border-bottom: 1px solid var(--vs-line); }
+  .vessel-pod .vs-rail h2, .vessel-pod .vs-projects { display: none; }
+  .vessel-pod .vs-rail select { display: block; width: 100%; min-height: 2.75rem; }
+  .vessel-pod .vs-main { padding: 1.1rem .95rem 2rem; }
+  /* 五个标签等宽排成一行，全部看得见；极窄屏允许标签内换行 */
+  .vessel-pod .vs-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
+  .vessel-pod .vs-tabs button { min-height: 2.9rem; padding-inline: .1rem; font-size: .75rem; line-height: 1.25; }
+  .vessel-pod .vs-tabs button::after { inset-inline: .35rem; }
+  .vessel-pod .vs-card { padding: .95rem; }
+  .vessel-pod .vs-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vessel-pod :is(button, input, select) { min-height: 2.75rem; }
+  .vessel-pod :is(.vs-link, input[type='checkbox']) { min-height: 0; }
+  .vessel-pod .vs-list > li { padding: .7rem 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vessel-pod, .vessel-pod *, .vessel-pod *::before, .vessel-pod *::after, .vessel-pod *::backdrop { transition: none !important; animation: none !important; }
+}
+.vessel-pod .vs-missing {
+  color: var(--vs-gold, #d9cebe);
+  overflow-wrap: anywhere;
+}

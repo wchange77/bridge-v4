@@ -1,0 +1,653 @@
+{
+ "files": {
+  "hosts.conf": "donebox 10.0.0.8 test\nother 10.0.0.9 other\n",
+  "kitenv.conf": "donebox python3 ~/work/agent-kit/bin/kit-env\n"
+ },
+ "hosts": [
+  "ubuntu",
+  "mac"
+ ],
+ "known": [
+  "ubuntu",
+  "mac",
+  "offline"
+ ],
+ "hub": "ubuntu",
+ "guests": [
+  "100.80.90.0/24"
+ ],
+ "roster": [
+  "mac·codex"
+ ],
+ "status": {
+  "agents": {
+   "mac": {
+    "agents": {
+     "codex": {
+      "installed": true,
+      "version": "1.0"
+     }
+    }
+   }
+  }
+ },
+ "nodes": {
+  "nodes": [
+   {
+    "id": "sample",
+    "name": "样本节点",
+    "ip": "10.0.0.8",
+    "hello": {
+     "os": "darwin"
+    }
+   },
+   {
+    "id": "win",
+    "name": "样本电脑",
+    "paired_ip": "10.0.0.21",
+    "hello": {
+     "os": "windows"
+    }
+   },
+   {
+    "id": "guest",
+    "ip": "100.80.90.50",
+    "hello": {
+     "os": "linux"
+    }
+   },
+   {
+    "id": "old",
+    "expired": true,
+    "ip": "10.0.0.44",
+    "hello": {
+     "os": "linux"
+    }
+   }
+  ]
+ },
+ "stage1": [
+  "donebox"
+ ],
+ "steps": [
+  [
+   "add-agent",
+   {
+    "host": "ubuntu",
+    "agent": "codex"
+   },
+   {
+    "plan": {
+     "action": "add-agent",
+     "params": {
+      "host": "ubuntu",
+      "agent": "codex"
+     },
+     "title": "给 ubuntu 加 codex",
+     "steps": [
+      {
+       "kind": "job",
+       "where": "ubuntu",
+       "title": "装 codex",
+       "cmd": "npm install -g @openai/codex",
+       "name": "onboard-codex"
+      },
+      {
+       "kind": "tool",
+       "where": "ubuntu",
+       "title": "同步自带技能（kit-skills own，含合规隔离过滤）",
+       "cmd": "kit-skills own",
+       "tool": "kit-skills",
+       "args": [
+        "own"
+       ]
+      },
+      {
+       "kind": "tool",
+       "where": "ubuntu",
+       "title": "同步规则（AGENTS-global.md 生成各 agent 的规则文件）",
+       "cmd": "kit-skills rules",
+       "tool": "kit-skills",
+       "args": [
+        "rules"
+       ]
+      },
+      {
+       "kind": "collect",
+       "where": "ubuntu",
+       "title": "重采这台的 agent 信息（环境页跟着变，供入册前复核）",
+       "cmd": "kit-collect kit-agents ubuntu",
+       "collector": "kit-agents"
+      },
+      {
+       "kind": "tool",
+       "where": "ubuntu",
+       "title": "网络与出口准入预检（kit-net-verify --gate，不通则不进名单）",
+       "cmd": "kit-net-verify --gate",
+       "tool": "kit-net-verify",
+       "args": [
+        "--gate"
+       ]
+      },
+      {
+       "kind": "roster",
+       "where": "舰桥",
+       "title": "把 ubuntu·codex 加进协作室名单",
+       "cmd": "",
+       "pid": "ubuntu·codex"
+      },
+      {
+       "kind": "note",
+       "where": "ubuntu",
+       "title": "四台走 kit-agent-turn，不用 ACP 适配器（那是新电脑接活用的）",
+       "cmd": ""
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "登录 codex（凭证留在那台，不经舰桥）",
+       "cmd": "在那台终端执行 codex login --device-auth，按屏幕上的码在手机或浏览器确认"
+      }
+     ],
+     "sha": "8a8b9c72a867aa67",
+     "rec_why": "只装 CLI、同步规则、过网络闸门后加名单，不删东西；登录要你在那台点"
+    },
+    "reason": "会做这几步（现在什么都还没做，点「照做」才开始）：\n1. [ubuntu] 装 codex：npm install -g @openai/codex\n2. [ubuntu] 同步自带技能（kit-skills own，含合规隔离过滤）：kit-skills own\n3. [ubuntu] 同步规则（AGENTS-global.md 生成各 agent 的规则文件）：kit-skills rules\n4. [ubuntu] 重采这台的 agent 信息（环境页跟着变，供入册前复核）：kit-collect kit-agents ubuntu\n5. [ubuntu] 网络与出口准入预检（kit-net-verify --gate，不通则不进名单）：kit-net-verify --gate\n6. [舰桥] 把 ubuntu·codex 加进协作室名单\n7. [ubuntu] 四台走 kit-agent-turn，不用 ACP 适配器（那是新电脑接活用的）\n8. [ubuntu] 登录 codex（凭证留在那台，不经舰桥）：在那台终端执行 codex login --device-auth，按屏幕上的码在手机或浏览器确认（要人做）"
+   }
+  ],
+  [
+   "add-agent",
+   {
+    "host": "mac",
+    "agent": "codex"
+   },
+   {
+    "plan": {
+     "action": "add-agent",
+     "params": {
+      "host": "mac",
+      "agent": "codex"
+     },
+     "title": "给 mac 加 codex",
+     "steps": [
+      {
+       "kind": "note",
+       "where": "mac",
+       "title": "codex 已经装了（1.0），不重装",
+       "cmd": ""
+      },
+      {
+       "kind": "tool",
+       "where": "mac",
+       "title": "同步自带技能（kit-skills own，含合规隔离过滤）",
+       "cmd": "kit-skills own",
+       "tool": "kit-skills",
+       "args": [
+        "own"
+       ]
+      },
+      {
+       "kind": "tool",
+       "where": "mac",
+       "title": "同步规则（AGENTS-global.md 生成各 agent 的规则文件）",
+       "cmd": "kit-skills rules",
+       "tool": "kit-skills",
+       "args": [
+        "rules"
+       ]
+      },
+      {
+       "kind": "collect",
+       "where": "mac",
+       "title": "重采这台的 agent 信息（环境页跟着变，供入册前复核）",
+       "cmd": "kit-collect kit-agents mac",
+       "collector": "kit-agents"
+      },
+      {
+       "kind": "tool",
+       "where": "mac",
+       "title": "网络与出口准入预检（kit-net-verify --gate，不通则不进名单）",
+       "cmd": "kit-net-verify --gate",
+       "tool": "kit-net-verify",
+       "args": [
+        "--gate"
+       ]
+      },
+      {
+       "kind": "note",
+       "where": "舰桥",
+       "title": "mac·codex 已经在协作室名单里",
+       "cmd": ""
+      },
+      {
+       "kind": "note",
+       "where": "mac",
+       "title": "四台走 kit-agent-turn，不用 ACP 适配器（那是新电脑接活用的）",
+       "cmd": ""
+      },
+      {
+       "kind": "human",
+       "where": "mac",
+       "title": "登录 codex（凭证留在那台，不经舰桥）",
+       "cmd": "在那台终端执行 codex login --device-auth，按屏幕上的码在手机或浏览器确认"
+      }
+     ],
+     "sha": "3fceb603aca8156b",
+     "rec_why": "只装 CLI、同步规则、过网络闸门后加名单，不删东西；登录要你在那台点"
+    },
+    "reason": "会做这几步（现在什么都还没做，点「照做」才开始）：\n1. [mac] codex 已经装了（1.0），不重装\n2. [mac] 同步自带技能（kit-skills own，含合规隔离过滤）：kit-skills own\n3. [mac] 同步规则（AGENTS-global.md 生成各 agent 的规则文件）：kit-skills rules\n4. [mac] 重采这台的 agent 信息（环境页跟着变，供入册前复核）：kit-collect kit-agents mac\n5. [mac] 网络与出口准入预检（kit-net-verify --gate，不通则不进名单）：kit-net-verify --gate\n6. [舰桥] mac·codex 已经在协作室名单里\n7. [mac] 四台走 kit-agent-turn，不用 ACP 适配器（那是新电脑接活用的）\n8. [mac] 登录 codex（凭证留在那台，不经舰桥）：在那台终端执行 codex login --device-auth，按屏幕上的码在手机或浏览器确认（要人做）"
+   }
+  ],
+  [
+   "add-agent",
+   {
+    "host": "mac",
+    "agent": "agy"
+   },
+   {
+    "plan": {
+     "action": "add-agent",
+     "params": {
+      "host": "mac",
+      "agent": "agy"
+     },
+     "title": "给 mac 准备 agy（先装 CLI）",
+     "steps": [
+      {
+       "kind": "human",
+       "where": "mac",
+       "title": "先在那台装好 agy 命令行（~/.local/bin/agy）并完成登录",
+       "cmd": "agy --version"
+      },
+      {
+       "kind": "collect",
+       "where": "mac",
+       "title": "重采这台的 agent 信息（装好后环境页更新，再出卡进名单）",
+       "cmd": "kit-collect kit-agents mac",
+       "collector": "kit-agents"
+      },
+      {
+       "kind": "note",
+       "where": "舰桥",
+       "title": "agy 为桌面独立安装器：未检测到 CLI 就绪前暂不进协作室名单",
+       "cmd": ""
+      }
+     ],
+     "sha": "14bf0cb53969065a",
+     "rec_why": "agy 尚未安装：先提示安装并重采，确认就绪后再出卡进名单"
+    },
+    "reason": "会做这几步（现在什么都还没做，点「照做」才开始）：\n1. [mac] 先在那台装好 agy 命令行（~/.local/bin/agy）并完成登录：agy --version（要人做）\n2. [mac] 重采这台的 agent 信息（装好后环境页更新，再出卡进名单）：kit-collect kit-agents mac\n3. [舰桥] agy 为桌面独立安装器：未检测到 CLI 就绪前暂不进协作室名单"
+   }
+  ],
+  [
+   "add-agent",
+   {
+    "host": "offline",
+    "agent": "codex"
+   },
+   {
+    "error": "只能给四台加：ubuntu、mac"
+   }
+  ],
+  [
+   "add-agent",
+   {
+    "host": "ubuntu",
+    "agent": "unsupported"
+   },
+   {
+    "error": "只能加 codex、claude、agy（新电脑只接 codex，在节点页接入）"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "sample",
+    "name": "samplebox",
+    "user": "test"
+   },
+   {
+    "plan": {
+     "action": "upgrade-node",
+     "params": {
+      "node": "sample",
+      "name": "samplebox",
+      "user": "test",
+      "os": "mac",
+      "ip": "10.0.0.8"
+     },
+     "title": "把节点「样本节点」升为正式成员 samplebox",
+     "steps": [
+      {
+       "kind": "human",
+       "where": "samplebox",
+       "title": "在那台生成钥匙，把公钥填回来再出一次卡",
+       "cmd": "ssh-keygen -t ed25519 -N \"\" -f ~/.ssh/id_ed25519 && cat ~/.ssh/id_ed25519.pub"
+      },
+      {
+       "kind": "kitconf",
+       "where": "ubuntu",
+       "title": "登记机器（net/hosts.conf）",
+       "cmd": "samplebox 10.0.0.8 test",
+       "file": "net/hosts.conf"
+      },
+      {
+       "kind": "kitconf",
+       "where": "ubuntu",
+       "title": "登记采集命令（net/kitenv.conf）",
+       "cmd": "samplebox\tpython3 ~/work/agent-kit/bin/kit-env",
+       "file": "net/kitenv.conf"
+      },
+      {
+       "kind": "kitconf",
+       "where": "ubuntu",
+       "title": "登记要扫的目录（net/scan.conf）",
+       "cmd": "samplebox\t~",
+       "file": "net/scan.conf"
+      },
+      {
+       "kind": "tool",
+       "where": "ubuntu",
+       "title": "中枢按新的机器表重写 ssh 设置",
+       "cmd": "kit-net apply",
+       "tool": "kit-net",
+       "args": [
+        "apply"
+       ]
+      },
+      {
+       "kind": "job",
+       "where": "mac",
+       "title": "拉最新的 agent-kit，按新的机器表重写 ssh 设置",
+       "cmd": "cd ~/work/agent-kit && git pull --ff-only && kit-net apply",
+       "name": "onboard-kit-net"
+      },
+      {
+       "kind": "human",
+       "where": "samplebox",
+       "title": "在那台装 agent-kit",
+       "cmd": "git clone ubuntu:/srv/git/agent-kit.git ~/work/agent-kit && ~/work/agent-kit/install.sh --host samplebox"
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "管理员把那台的公钥加进 authorized_keys（要人确认）",
+       "cmd": ""
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "那台装好并配通钥匙后，再点一次「升为正式成员」出准入验收卡（舰桥真跑 --gate 闸门并做首次采集；中枢手动等价命令如下）",
+       "cmd": "kit-net test && ssh samplebox '~/work/agent-kit/bin/kit-net-verify --gate' && kit-collect kit-net-verify samplebox && kit-collect kit-env samplebox && kit-collect kit-projects samplebox && kit-collect kit-scan samplebox"
+      },
+      {
+       "kind": "human",
+       "where": "samplebox",
+       "title": "要同步文件的话把那台加进 Syncthing",
+       "cmd": ""
+      },
+      {
+       "kind": "note",
+       "where": "舰桥",
+       "title": "节点「样本节点」留着；正式接好后可以在节点页停用它",
+       "cmd": ""
+      }
+     ],
+     "sha": "387334bec368320e",
+     "rec_why": "只往 agent-kit 加几行配置、重写 ssh 设置，不删东西"
+    },
+    "reason": "会做这几步（现在什么都还没做，点「照做」才开始）：\n1. [samplebox] 在那台生成钥匙，把公钥填回来再出一次卡：ssh-keygen -t ed25519 -N \"\" -f ~/.ssh/id_ed25519 && cat ~/.ssh/id_ed25519.pub（要人做）\n2. [ubuntu] 登记机器（net/hosts.conf）：写入 samplebox 10.0.0.8 test\n3. [ubuntu] 登记采集命令（net/kitenv.conf）：写入 samplebox\tpython3 ~/work/agent-kit/bin/kit-env\n4. [ubuntu] 登记要扫的目录（net/scan.conf）：写入 samplebox\t~\n5. [ubuntu] 中枢按新的机器表重写 ssh 设置：kit-net apply\n6. [mac] 拉最新的 agent-kit，按新的机器表重写 ssh 设置：cd ~/work/agent-kit && git pull --ff-only && kit-net apply\n7. [samplebox] 在那台装 agent-kit：git clone ubuntu:/srv/git/agent-kit.git ~/work/agent-kit && ~/work/agent-kit/install.sh --host samplebox（要人做）\n8. [ubuntu] 管理员把那台的公钥加进 authorized_keys（要人确认）（要人做）\n9. [ubuntu] 那台装好并配通钥匙后，再点一次「升为正式成员」出准入验收卡（舰桥真跑 --gate 闸门并做首次采集；中枢手动等价命令如下）：kit-net test && ssh samplebox '~/work/agent-kit/bin/kit-net-verify --gate' && kit-collect kit-net-verify samplebox && kit-collect kit-env samplebox && kit-collect kit-projects samplebox && kit-collect kit-scan samplebox（要人做）\n10. [samplebox] 要同步文件的话把那台加进 Syncthing（要人做）\n11. [舰桥] 节点「样本节点」留着；正式接好后可以在节点页停用它"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "sample",
+    "name": "donebox",
+    "user": "test"
+   },
+   {
+    "plan": {
+     "action": "upgrade-node",
+     "params": {
+      "node": "sample",
+      "name": "donebox",
+      "user": "test",
+      "os": "mac",
+      "ip": "10.0.0.8"
+     },
+     "title": "验收正式成员 donebox（准入闸门与首次采集）",
+     "steps": [
+      {
+       "kind": "tool",
+       "where": "donebox",
+       "title": "目标机网络与出口准入硬闸门（kit-net-verify --gate，不通则中止）",
+       "cmd": "kit-net-verify --gate",
+       "tool": "kit-net-verify",
+       "args": [
+        "--gate"
+       ]
+      },
+      {
+       "kind": "collect",
+       "where": "donebox",
+       "title": "中枢采集网络准入凭证（kit-collect kit-net-verify）",
+       "cmd": "kit-collect kit-net-verify donebox",
+       "collector": "kit-net-verify"
+      },
+      {
+       "kind": "collect",
+       "where": "donebox",
+       "title": "中枢第一次采集环境（kit-collect kit-env）",
+       "cmd": "kit-collect kit-env donebox",
+       "collector": "kit-env"
+      },
+      {
+       "kind": "collect",
+       "where": "donebox",
+       "title": "中枢第一次采集项目（kit-collect kit-projects）",
+       "cmd": "kit-collect kit-projects donebox",
+       "collector": "kit-projects"
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "首次全盘索引与文件同步（较慢，按需跑）",
+       "cmd": "kit-collect kit-scan donebox；要同步文件就把那台加进 Syncthing"
+      },
+      {
+       "kind": "note",
+       "where": "舰桥",
+       "title": "donebox 过闸门并采完后，可在环境页点「添加」把 donebox·codex 加进协作室名单；节点「样本节点」可在节点页停用",
+       "cmd": ""
+      }
+     ],
+     "sha": "5a2469e2f5892f6c",
+     "rec_why": "先在目标机真跑 kit-net-verify --gate 硬闸门，通过才做首次采集"
+    },
+    "reason": "会做这几步（现在什么都还没做，点「照做」才开始）：\n1. [donebox] 目标机网络与出口准入硬闸门（kit-net-verify --gate，不通则中止）：kit-net-verify --gate\n2. [donebox] 中枢采集网络准入凭证（kit-collect kit-net-verify）：kit-collect kit-net-verify donebox\n3. [donebox] 中枢第一次采集环境（kit-collect kit-env）：kit-collect kit-env donebox\n4. [donebox] 中枢第一次采集项目（kit-collect kit-projects）：kit-collect kit-projects donebox\n5. [ubuntu] 首次全盘索引与文件同步（较慢，按需跑）：kit-collect kit-scan donebox；要同步文件就把那台加进 Syncthing（要人做）\n6. [舰桥] donebox 过闸门并采完后，可在环境页点「添加」把 donebox·codex 加进协作室名单；节点「样本节点」可在节点页停用"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "sample",
+    "name": "other",
+    "user": "test"
+   },
+   {
+    "error": "已经有叫 other 的机器了，换个名字"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "win",
+    "name": "samplebox",
+    "user": "test",
+    "pubkey": "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA fixture"
+   },
+   {
+    "plan": {
+     "action": "upgrade-node",
+     "params": {
+      "node": "win",
+      "name": "samplebox",
+      "user": "test",
+      "os": "windows",
+      "ip": "10.0.0.21",
+      "pubkey": "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA fixture"
+     },
+     "title": "把节点「样本电脑」升为正式成员 samplebox",
+     "steps": [
+      {
+       "kind": "kitconf",
+       "where": "ubuntu",
+       "title": "登记机器（net/hosts.conf）",
+       "cmd": "samplebox 10.0.0.21 test shell=cmd",
+       "file": "net/hosts.conf"
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "登记采集命令（net/kitenv.conf）：Windows 要写那台 python 的完整路径",
+       "cmd": "samplebox\t<那台 python.exe 的完整路径> C:/Users/test/work/agent-kit/bin/kit-env"
+      },
+      {
+       "kind": "kitconf",
+       "where": "ubuntu",
+       "title": "登记要扫的目录（net/scan.conf）",
+       "cmd": "samplebox\tC:/Users/test|D:/",
+       "file": "net/scan.conf"
+      },
+      {
+       "kind": "kitconf",
+       "where": "ubuntu",
+       "title": "登记公钥（net/keys/samplebox.pub）",
+       "cmd": "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA fixture",
+       "file": "net/keys/samplebox.pub"
+      },
+      {
+       "kind": "tool",
+       "where": "ubuntu",
+       "title": "中枢按新的机器表重写 ssh 设置",
+       "cmd": "kit-net apply",
+       "tool": "kit-net",
+       "args": [
+        "apply"
+       ]
+      },
+      {
+       "kind": "job",
+       "where": "mac",
+       "title": "拉最新的 agent-kit，按新的机器表重写 ssh 设置",
+       "cmd": "cd ~/work/agent-kit && git pull --ff-only && kit-net apply",
+       "name": "onboard-kit-net"
+      },
+      {
+       "kind": "human",
+       "where": "samplebox",
+       "title": "在那台装 agent-kit",
+       "cmd": "git clone ubuntu:/srv/git/agent-kit.git ~/work/agent-kit && ~/work/agent-kit/install.sh --host samplebox"
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "管理员把那台的公钥加进 authorized_keys（要人确认）",
+       "cmd": ""
+      },
+      {
+       "kind": "human",
+       "where": "ubuntu",
+       "title": "那台装好并配通钥匙后，再点一次「升为正式成员」出准入验收卡（舰桥真跑 --gate 闸门并做首次采集；中枢手动等价命令如下）",
+       "cmd": "kit-net test && ssh samplebox \"python C:/Users/test/work/agent-kit/bin/kit-net-verify --gate\" && kit-collect kit-net-verify samplebox && kit-collect kit-env samplebox && kit-collect kit-projects samplebox && kit-collect kit-scan samplebox"
+      },
+      {
+       "kind": "human",
+       "where": "samplebox",
+       "title": "要同步文件的话把那台加进 Syncthing",
+       "cmd": ""
+      },
+      {
+       "kind": "note",
+       "where": "舰桥",
+       "title": "节点「样本电脑」留着；正式接好后可以在节点页停用它",
+       "cmd": ""
+      }
+     ],
+     "sha": "ceaaa97530849e66",
+     "rec_why": "只往 agent-kit 加几行配置、重写 ssh 设置，不删东西"
+    },
+    "reason": "会做这几步（现在什么都还没做，点「照做」才开始）：\n1. [ubuntu] 登记机器（net/hosts.conf）：写入 samplebox 10.0.0.21 test shell=cmd\n2. [ubuntu] 登记采集命令（net/kitenv.conf）：Windows 要写那台 python 的完整路径：samplebox\t<那台 python.exe 的完整路径> C:/Users/test/work/agent-kit/bin/kit-env（要人做）\n3. [ubuntu] 登记要扫的目录（net/scan.conf）：写入 samplebox\tC:/Users/test|D:/\n4. [ubuntu] 登记公钥（net/keys/samplebox.pub）：写入 ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA fixture\n5. [ubuntu] 中枢按新的机器表重写 ssh 设置：kit-net apply\n6. [mac] 拉最新的 agent-kit，按新的机器表重写 ssh 设置：cd ~/work/agent-kit && git pull --ff-only && kit-net apply\n7. [samplebox] 在那台装 agent-kit：git clone ubuntu:/srv/git/agent-kit.git ~/work/agent-kit && ~/work/agent-kit/install.sh --host samplebox（要人做）\n8. [ubuntu] 管理员把那台的公钥加进 authorized_keys（要人确认）（要人做）\n9. [ubuntu] 那台装好并配通钥匙后，再点一次「升为正式成员」出准入验收卡（舰桥真跑 --gate 闸门并做首次采集；中枢手动等价命令如下）：kit-net test && ssh samplebox \"python C:/Users/test/work/agent-kit/bin/kit-net-verify --gate\" && kit-collect kit-net-verify samplebox && kit-collect kit-env samplebox && kit-collect kit-projects samplebox && kit-collect kit-scan samplebox（要人做）\n10. [samplebox] 要同步文件的话把那台加进 Syncthing（要人做）\n11. [舰桥] 节点「样本电脑」留着；正式接好后可以在节点页停用它"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "guest",
+    "name": "samplebox",
+    "user": "test"
+   },
+   {
+    "error": "这台是访客（朋友的机器，地址在 guest_cidrs 里）：访客只能接节点、只能有时效，不能升为正式成员。真要把它当自己的机器，先在 Tailscale 给它换成成员标签、从 guest_cidrs 去掉，再重新接入"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "old",
+    "name": "samplebox",
+    "user": "test"
+   },
+   {
+    "error": "这台的有效期到了：先在节点页「有效期」里续期，再升为正式成员"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "sample",
+    "name": "samplebox",
+    "user": "test",
+    "ip": "999.1.1.1"
+   },
+   {
+    "error": "要那台的 IPv4 地址（节点连着时自动带上）"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "sample",
+    "name": "samplebox",
+    "user": "name;other"
+   },
+   {
+    "error": "那台的登录用户名只能是字母、数字、. _ -"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "sample",
+    "name": "samplebox",
+    "user": "test",
+    "pubkey": "malformed"
+   },
+   {
+    "error": "公钥要是一行 ssh-ed25519 AAAA… 注释（那台 ~/.ssh/id_ed25519.pub 的内容，不是私钥）"
+   }
+  ],
+  [
+   "upgrade-node",
+   {
+    "node": "missing",
+    "name": "samplebox",
+    "user": "test"
+   },
+   {
+    "error": "没有这个节点"
+   }
+  ]
+ ]
+}

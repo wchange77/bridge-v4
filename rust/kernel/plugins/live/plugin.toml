@@ -1,0 +1,73 @@
+# 计划 4.3「机器」套件。实时采样和长任务通过 live 开关一起回退。
+id = "live"
+name = "实时"
+suite = "机器"
+pages = ["live", "monitor"]
+
+# 阶段 4（数据面，rust/kernel/src/data.rs）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/tailscale"
+who = "trusted"
+handler = "tailscale"
+
+[[route]]
+method = "POST"
+path = "/api/tailscale/netcheck"
+who = "four"
+handler = "tailscale_post"
+deny = "Tailscale 只能在四台机器上操作"
+audit = "tailscale_audit.jsonl"
+
+[[route]]
+method = "POST"
+path = "/api/tailscale/ping"
+who = "four"
+handler = "tailscale_post"
+deny = "Tailscale 只能在四台机器上操作"
+audit = "tailscale_audit.jsonl"
+
+[[route]]
+method = "POST"
+path = "/api/tailscale/clear-exit"
+who = "four"
+handler = "tailscale_post"
+deny = "Tailscale 只能在四台机器上操作"
+audit = "tailscale_audit.jsonl"
+
+[[route]]
+method = "POST"
+path = "/api/tailscale/up"
+who = "four"
+handler = "tailscale_post"
+deny = "Tailscale 只能在四台机器上操作"
+audit = "tailscale_audit.jsonl"
+
+[[route]]
+method = "GET"
+path = "/api/live*"
+who = "trusted"
+handler = "live"
+module = "live"
+
+[[route]]
+method = "GET"
+path = "/api/jobs*"
+who = "trusted"
+handler = "live"
+module = "live"
+
+[[route]]
+method = "POST"
+path = "/api/jobs"
+who = "trusted"
+handler = "live"
+module = "live"
+
+[[route]]
+method = "POST"
+path = "/api/jobs/"
+who = "trusted"
+handler = "live"
+module = "live"

@@ -1,0 +1,362 @@
+{
+ "time": 1700000100.25,
+ "ip": "192.0.2.4",
+ "initial": {
+  "name:公开项目": {
+   "n": 12,
+   "at": 1699999800.25,
+   "callers": [
+    "agent-0",
+    "agent-1",
+    "agent-2",
+    "agent-3",
+    "agent-4",
+    "agent-5",
+    "agent-6",
+    "agent-7",
+    "agent-8",
+    "agent-9",
+    "agent-10",
+    "agent-11"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "op": "context",
+   "body": {
+    "project": " name:公开项目 ",
+    "goal": ""
+   },
+   "result": "记录中的背景",
+   "projects": {
+    "name:公开项目": {
+     "n": 12,
+     "at": 1699999800.25,
+     "callers": [
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-5",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9",
+      "agent-10",
+      "agent-11"
+     ]
+    }
+   },
+   "call": {
+    "host": "hub1",
+    "tool": "kit-memory",
+    "args": [
+     "json",
+     {
+      "op": "context",
+      "project": "name:公开项目",
+      "query": " name:公开项目 ",
+      "chars": 1500,
+      "limit": 12
+     }
+    ],
+    "timeout": 120
+   }
+  },
+  {
+   "op": "add",
+   "body": {
+    "project": "name:公开项目",
+    "text": ""
+   },
+   "result": {
+    "error": "要 text"
+   },
+   "projects": {
+    "name:公开项目": {
+     "n": 12,
+     "at": 1699999800.25,
+     "callers": [
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-5",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9",
+      "agent-10",
+      "agent-11"
+     ]
+    }
+   },
+   "call": null
+  },
+  {
+   "op": "add",
+   "body": {
+    "project": "",
+    "text": "无项目"
+   },
+   "result": {
+    "error": "要 project（项目键）"
+   },
+   "projects": {
+    "name:公开项目": {
+     "n": 12,
+     "at": 1699999800.25,
+     "callers": [
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-5",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9",
+      "agent-10",
+      "agent-11"
+     ]
+    }
+   },
+   "call": null
+  },
+  {
+   "op": "add",
+   "body": {
+    "project": " name:公开项目 ",
+    "text": "  新的一条  "
+   },
+   "result": {
+    "ok": true
+   },
+   "projects": {
+    "name:公开项目": {
+     "n": 13,
+     "at": 1700000101.25,
+     "callers": [
+      "192.0.2.4",
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-5",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9",
+      "agent-10"
+     ]
+    }
+   },
+   "call": {
+    "host": "hub1",
+    "tool": "kit-memory",
+    "args": [
+     "json",
+     {
+      "op": "add",
+      "project": "name:公开项目",
+      "caller": "192.0.2.4",
+      "text": "新的一条"
+     }
+    ],
+    "timeout": 900
+   }
+  },
+  {
+   "op": "write",
+   "body": {
+    "project": "name:公开项目",
+    "caller": "调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用",
+    "text": [
+     "内容",
+     4001
+    ]
+   },
+   "result": null,
+   "projects": {
+    "name:公开项目": {
+     "n": 14,
+     "at": 1700000101.5,
+     "callers": [
+      "调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用",
+      "192.0.2.4",
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-5",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9"
+     ]
+    }
+   },
+   "call": {
+    "host": "hub1",
+    "tool": "kit-memory",
+    "args": [
+     "json",
+     {
+      "op": "add",
+      "project": "name:公开项目",
+      "caller": "调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用",
+      "text": {
+       "chars": 8000,
+       "sha256": "dfdd7389dea1f5f2abac0f68edd366715b244b7cc4622d2630d7ddb6f3e7b292"
+      }
+     }
+    ],
+    "timeout": 900
+   }
+  },
+  {
+   "op": "add",
+   "body": {
+    "project": "name:公开项目",
+    "caller": "agent-5",
+    "text": "最近写的人排前面"
+   },
+   "result": {
+    "ok": true
+   },
+   "projects": {
+    "name:公开项目": {
+     "n": 15,
+     "at": 1700000101.75,
+     "callers": [
+      "agent-5",
+      "调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用",
+      "192.0.2.4",
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9"
+     ]
+    }
+   },
+   "call": {
+    "host": "hub1",
+    "tool": "kit-memory",
+    "args": [
+     "json",
+     {
+      "op": "add",
+      "project": "name:公开项目",
+      "caller": "agent-5",
+      "text": "最近写的人排前面"
+     }
+    ],
+    "timeout": 900
+   }
+  },
+  {
+   "op": "add",
+   "body": {
+    "project": "name:公开项目",
+    "text": "已拒绝"
+   },
+   "result": {
+    "error": "中枢拒绝"
+   },
+   "projects": {
+    "name:公开项目": {
+     "n": 15,
+     "at": 1700000101.75,
+     "callers": [
+      "agent-5",
+      "调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用",
+      "192.0.2.4",
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9"
+     ]
+    }
+   },
+   "call": {
+    "host": "hub1",
+    "tool": "kit-memory",
+    "args": [
+     "json",
+     {
+      "op": "add",
+      "project": "name:公开项目",
+      "caller": "192.0.2.4",
+      "text": "已拒绝"
+     }
+    ],
+    "timeout": 900
+   }
+  },
+  {
+   "op": "context",
+   "body": {
+    "project": "name:公开项目",
+    "goal": [
+     "测",
+     2002
+    ]
+   },
+   "result": "记录中的背景",
+   "projects": {
+    "name:公开项目": {
+     "n": 15,
+     "at": 1700000101.75,
+     "callers": [
+      "agent-5",
+      "调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用调用",
+      "192.0.2.4",
+      "agent-0",
+      "agent-1",
+      "agent-2",
+      "agent-3",
+      "agent-4",
+      "agent-6",
+      "agent-7",
+      "agent-8",
+      "agent-9"
+     ]
+    }
+   },
+   "call": {
+    "host": "hub1",
+    "tool": "kit-memory",
+    "args": [
+     "json",
+     {
+      "op": "context",
+      "project": "name:公开项目",
+      "query": {
+       "chars": 2000,
+       "sha256": "04d0521dc40bd516bb651ccf27cd78a9dcabbf1e6b1727b341882f319bbd539c"
+      },
+      "chars": 1500,
+      "limit": 12
+     }
+    ],
+    "timeout": 120
+   }
+  }
+ ]
+}

@@ -1,0 +1,50 @@
+# 现状（计划 4.3「基础」套件）：/api/status。状态缓存在内核里（ADR-024），这里按身份过滤、缓存过滤结果。
+id = "status"
+name = "现状"
+suite = "基础"
+pages = ["overview"]
+depends = ["core"]
+
+[[route]]
+method = "GET"
+path = "/api/status"
+who = "trusted"
+handler = "status"
+
+[[route]]
+method = "GET"
+path = "/api/fleet"
+who = "trusted"
+handler = "fleet"
+
+[caps]
+exec = ["kit-status"]
+state = ["visibility_audit.jsonl"]
+
+# 阶段 4（数据面，rust/kernel/src/data.rs）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/acks"
+who = "trusted"
+handler = "acks"
+
+[[route]]
+method = "POST"
+path = "/api/ack"
+who = "member"
+handler = "ack"
+deny = "告警的「知道了 / 忽略」只能在四台机器上点（口令登录的设备只能看）"
+
+[[route]]
+method = "POST"
+path = "/api/ingest"
+who = "trusted"
+handler = "ingest"
+
+[[route]]
+method = "GET"
+path = "/api/wins"
+who = "trusted"
+handler = "wins"
+module = "wins"

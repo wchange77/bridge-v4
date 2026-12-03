@@ -1,0 +1,66 @@
+# 计划 4.3「协作」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "memory"
+name = "记忆"
+suite = "协作"
+pages = ["memory"]
+
+# 阶段 5 先搬读、删与整理，阶段 6B 接管 add（ADR-070）。
+
+[[route]]
+method = "GET"
+path = "/api/memory"
+who = "trusted"
+handler = "memory_get"
+
+[[route]]
+method = "GET"
+path = "/api/memory/"
+who = "trusted"
+handler = "memory_get"
+
+[[route]]
+method = "POST"
+path = "/api/memory/add"
+who = "four"
+handler = "memory_add"
+module = "memory"
+deny = "项目记忆只能在四台机器上写"
+audit = "memory_audit.jsonl"
+audit_what = "memory"
+
+[[route]]
+method = "POST"
+path = "/api/memory/delete"
+who = "four"
+handler = "memory_post"
+deny = "项目记忆只能在四台机器上写"
+audit = "memory_audit.jsonl"
+audit_what = "memory"
+
+[[route]]
+method = "POST"
+path = "/api/memory/"
+who = "four"
+handler = "memory_post"
+module = "memory"
+deny = "项目记忆只能在四台机器上写"
+audit = "memory_audit.jsonl"
+audit_what = "memory"
+
+[[route]]
+method = "POST"
+path = "/api/memory/tidy_plan"
+who = "four"
+handler = "memory_post"
+deny = "项目记忆只能在四台机器上写"
+audit = "memory_audit.jsonl"
+audit_what = "memory"
+
+[[route]]
+method = "POST"
+path = "/api/memory/tidy_apply"
+who = "four"
+handler = "memory_post"
+deny = "项目记忆只能在四台机器上写"
+audit = "memory_audit.jsonl"
+audit_what = "memory"

@@ -1,0 +1,3 @@
+# 出口白名单：ssh 只放行公司 git。写 ubuntu 的 Tailscale 地址（和 ssh_config、known_hosts 一致；squid.conf 里这份按 IP 比对）。
+# 不换占位就连不上公司 git（squid 会把占位当主机名去解析；解析不了是报错还是只警告、看 squid 版本，没实跑过）。
+100.x.y.z

@@ -1,0 +1,382 @@
+//! Project-scoped task board and Git handback evidence.
+use std::{collections::HashMap, path::Path};
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::members::registry::{Level, level, map, project_key, repo_of, valid_id, valid_project};
+use crate::pow::{self, Evidence, MergeError, Policy, Repo, ReviewRecord, Reviewer, TestRecord, Verification};
+use super::{db, files};
+
+#[cfg(test)]
+mod properties;
+
+#[derive(Debug)]
+pub(crate) enum Error { Denied, Invalid, Missing, Conflict, Unavailable }
+
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self { Self::Unavailable }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Draft {
+    title: String,
+    worker: String,
+    tester: String,
+    command: Vec<String>,
+    paths: Vec<String>,
+    max_files: u32,
+    reviewers: [Reviewer; 2],
+}
+
+impl Draft {
+    fn validate(&self) -> Result<(), Error> {
+        let title = self.title.trim();
+        if title.is_empty() || title.chars().count() > 160 || title.chars().any(char::is_control)
+            || !valid_id(&self.worker) || !valid_id(&self.tester) || self.worker == self.tester
+            || !(1..=1000).contains(&self.max_files) || !pow::safe_prefixes(&self.paths)
+            || !(1..=64).contains(&self.command.len()) || self.command.iter().any(|a| a.is_empty() || a.len() > 256 || a.chars().any(char::is_control))
+            || !pow::independent_reviewers(&self.reviewers)
+            || self.reviewers.iter().any(|r| !valid_id(&r.member) || r.member == self.worker || r.member == self.tester)
+        { return Err(Error::Invalid); }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Submission {
+    Handback { head_sha: String },
+    Test { head_sha: String, command_sha256: String, exit_code: i32, output_sha256: String },
+    Review { head_sha: String, verdict: String, report_sha256: String },
+}
+
+#[derive(Deserialize, Serialize)]
+struct Task {
+    work_id: String,
+    title: String,
+    worker: String,
+    command: Vec<String>,
+    policy: Policy,
+    evidence: Evidence,
+    verification: Verification,
+}
+
+impl Task {
+    fn has_members(&self, data: &Value, project: &str) -> bool {
+        level(data, &self.worker, project).is_some_and(|l| l != Level::Read)
+            && level(data, &self.policy.tester, project).is_some()
+            && self.policy.reviewers.iter().all(|r| level(data, &r.member, project).is_some())
+    }
+
+    fn view(&self, id: &str, ready: bool) -> Value {
+        let mut row = json!({"work_id":self.work_id,"title":self.title,"head_sha":self.evidence.head_sha,
+            "pow":{"ready":ready,"checks":self.verification}});
+        if self.policy.tester == id {
+            row["acceptance"] = json!({"command":self.command,"command_sha256":self.policy.command_sha256});
+        }
+        row
+    }
+
+    fn submit(&mut self, id: &str, submission: Submission, current_source: impl FnOnce(&str) -> Option<String>) -> Result<(&'static str, String), Error> {
+        let policy = &self.policy;
+        match submission {
+            Submission::Handback { head_sha } if id == self.worker => {
+                if !pow::oid(&head_sha) || current_source(&policy.source_ref).as_deref() != Some(&head_sha) { return Err(Error::Conflict); }
+                let target = head_sha.clone();
+                if self.evidence.head_sha != head_sha { self.evidence = Evidence { head_sha, ..Evidence::default() }; }
+                Ok(("evidence_handback", target))
+            }
+            Submission::Test { head_sha, command_sha256, exit_code, output_sha256 } if id == policy.tester => {
+                if !pow::oid(&head_sha) || self.evidence.head_sha != head_sha || policy.command_sha256 != command_sha256
+                    || !pow::sha256(&output_sha256) { return Err(Error::Conflict); }
+                let target = head_sha.clone();
+                self.evidence.test = Some(TestRecord { actor:id.to_string(), head_sha, command_sha256, exit_code, output_sha256 });
+                Ok(("evidence_test", target))
+            }
+            Submission::Review { head_sha, verdict, report_sha256 } if policy.reviewers.iter().any(|r| r.member == id) => {
+                if !pow::oid(&head_sha) || self.evidence.head_sha != head_sha || !matches!(verdict.as_str(), "pass" | "fail")
+                    || !pow::sha256(&report_sha256) { return Err(Error::Conflict); }
+                let target = head_sha.clone();
+                self.evidence.reviews.insert(id.to_string(), ReviewRecord { head_sha, verdict, report_sha256 });
+                Ok(("evidence_review", target))
+            }
+            _ => Err(Error::Denied),
+        }
+    }
+}
+
+pub(super) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
+    db::open(path)?.execute_batch("CREATE TABLE IF NOT EXISTS vessel_pod_tasks (
+        project TEXT NOT NULL, work_id TEXT NOT NULL, document TEXT NOT NULL,
+        PRIMARY KEY(project,work_id)
+    )")
+}
+
+pub(crate) struct Pod<'a> {
+    pub db: &'a Path,
+    pub shared_root: &'a Path,
+    pub git_root: &'a Path,
+}
+
+fn scope<'a>(data: &'a Value, id: &str, project: &str) -> Result<(&'a str, Level), Error> {
+    let key = project_key(data, project).filter(|k| valid_project(k) && !super::paths::sensitive_component(k)).ok_or(Error::Denied)?;
+    let access = level(data, id, key).ok_or(Error::Denied)?;
+    Ok((key, access))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(doc: &str) -> Result<T, Error> {
+    serde_json::from_str(doc).map_err(|_| Error::Unavailable)
+}
+
+fn encode(task: &Task) -> Result<String, Error> {
+    serde_json::to_string(task).map_err(|_| Error::Unavailable)
+}
+
+fn get(conn: &Connection, project: &str, work: &str) -> Result<Task, Error> {
+    if !pow::valid_work_id(work) { return Err(Error::Invalid); }
+    let doc: Option<String> = conn.query_row("SELECT document FROM vessel_pod_tasks WHERE project=?1 AND work_id=?2",
+        params![project, work], |r| r.get(0)).optional()?;
+    decode(&doc.ok_or(Error::Missing)?)
+}
+
+impl Pod<'_> {
+    fn repo(&self, data: &Value, project: &str) -> Option<Repo> {
+        let name = repo_of(data, project);
+        if !valid_project(name) || super::paths::sensitive_component(name) { return None; }
+        Repo::open(&self.git_root.join(format!("{name}.git")))
+    }
+
+    pub(crate) fn projects(&self, data: &Value, id: &str) -> Value {
+        let projects: Vec<_> = map(&data["projects"]).filter_map(|(key, _)| {
+            let (_, access) = scope(data, id, key).ok()?;
+            Some(json!({"project_id":key,"access":access.name()}))
+        }).collect();
+        json!({"ok":true, "owner":data["members"][id]["role"] == "owner", "projects":projects})
+    }
+
+    pub(crate) fn view(&self, data: &Value, id: &str, requested: &str) -> Result<Value, Error> {
+        let (project, access) = scope(data, id, requested)?;
+        let repo = self.repo(data, project);
+        let target = repo.as_ref().and_then(Repo::default_ref);
+        let mut branches = repo.as_ref().and_then(|g| g.stdout(&["for-each-ref", "--count=201", "--sort=-committerdate",
+            "--format=%(refname)%09%(objectname)%09%(committerdate:unix)", "refs/heads"])).unwrap_or_default()
+            .lines().filter_map(|row| {
+                let mut parts = row.split('\t');
+                let (reference, head, at) = (parts.next()?, parts.next()?, parts.next()?.parse::<u64>().ok()?);
+                pow::oid(head).then(|| json!({"ref":reference,"head_sha":head,"at":at}))
+            }).collect::<Vec<_>>();
+        let truncated = branches.len() > 200;
+        branches.truncate(200);
+        let handbacks: Vec<_> = branches.iter().filter_map(|b| {
+            let branch = b["ref"].as_str()?.strip_prefix("refs/heads/handback/")?;
+            let (member, work) = branch.split_once('/')?;
+            Some(json!({"member":member,"ref":b["ref"],"head_sha":b["head_sha"],"at":b["at"],
+                "work_id":pow::valid_work_id(work).then_some(work)}))
+        }).collect();
+        let meta = files::metadata(self.shared_root, project, "");
+        let files = match meta {
+            Ok(v) => {
+                let entries = v["entries"].as_array().ok_or(Error::Unavailable)?;
+                let bytes = entries.iter().filter_map(|v| v["size"].as_u64())
+                    .try_fold(0_u64, u64::checked_add).ok_or(Error::Unavailable)?;
+                json!({"status":"ok","entries":entries.len(),"bytes":bytes})
+            }
+            Err(files::Error::Missing) => json!({"status":"missing","entries":0,"bytes":0}),
+            Err(_) => json!({"status":"unknown","entries":null,"bytes":null}),
+        };
+        let db = db::open(self.db)?;
+        let mut list = db.prepare("SELECT document FROM vessel_pod_tasks WHERE project=?1 ORDER BY work_id DESC LIMIT 100")?;
+        let docs = list.query_map([project], |r| r.get::<_, String>(0))?;
+        let branch_heads: HashMap<_, _> = branches.iter().filter_map(|b| Some((b["ref"].as_str()?, b["head_sha"].as_str()?))).collect();
+        let mut omitted_heads = HashMap::new();
+        let mut head_matches = |reference: &str, accepted: &[&str]| {
+            let head = if let Some(&known) = branch_heads.get(reference) {
+                Some(known)
+            } else if truncated {
+                // Cache misses as well as hits. Many tasks share the same target.
+                omitted_heads.entry(reference.to_owned())
+                    .or_insert_with(|| repo.as_ref().and_then(|repo| repo.head(reference))).as_deref()
+            } else {
+                None
+            };
+            head.is_some_and(|head| accepted.contains(&head))
+        };
+        let mut tasks = Vec::new();
+        for doc in docs {
+            let task: Task = decode(&doc?)?;
+            let ready = task.verification.pass() && task.has_members(data, project)
+                && head_matches(&task.policy.target_ref, &[&task.policy.base_sha, &task.evidence.head_sha])
+                && head_matches(&task.policy.source_ref, &[&task.evidence.head_sha]);
+            tasks.push(task.view(id, ready));
+        }
+        Ok(json!({"ok":true,"project":{"project_id":project,"access":access.name(),"default_ref":target,"git_missing":repo.is_none()},
+            "branches":branches,"branches_truncated":truncated,"handbacks":handbacks,"files":files,"tasks":tasks}))
+    }
+
+    pub(crate) fn create(&self, data: &Value, id: &str, requested: &str, body: Value) -> Result<Value, Error> {
+        let (project, access) = scope(data, id, requested)?;
+        if !matches!(access, Level::Merge | Level::Owner) { return Err(Error::Denied); }
+        let draft: Draft = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
+        draft.validate()?;
+        let repo = self.repo(data, project).ok_or(Error::Missing)?;
+        let target_ref = repo.default_ref().ok_or(Error::Missing)?;
+        let base_sha = repo.head(&target_ref).ok_or(Error::Missing)?;
+        let mut task = Task { work_id:String::new(), title:draft.title.trim().to_string(), worker:draft.worker,
+            evidence:Evidence::default(), verification:Verification::default(),
+            policy:Policy { base_sha, source_ref:String::new(), target_ref, tester:draft.tester,
+                command_sha256:pow::command_digest(&draft.command), paths:draft.paths, max_files:draft.max_files, reviewers:draft.reviewers },
+            command:draft.command };
+        if !task.has_members(data, project) { return Err(Error::Denied); }
+        let db = db::open(self.db)?;
+        for _ in 0..16 {
+            task.work_id = pow::fresh_work_id();
+            task.policy.source_ref = format!("refs/heads/handback/{}/{}", task.worker, task.work_id);
+            let inserted = db.execute("INSERT INTO vessel_pod_tasks(project,work_id,document) VALUES (?1,?2,?3)
+                ON CONFLICT(project,work_id) DO NOTHING", params![project, task.work_id, encode(&task)?])?;
+            if inserted == 1 {
+                let _ = vessel_intel::guard::record_pod_event(
+                    self.db,
+                    project,
+                    id,
+                    &task.work_id,
+                    "task_create",
+                    &task.policy.source_ref,
+                );
+                return Ok(json!({"ok":true,"work_id":task.work_id,"source_ref":task.policy.source_ref,
+                    "target_ref":task.policy.target_ref,"base_sha":task.policy.base_sha}));
+            }
+        }
+        Err(Error::Conflict)
+    }
+
+    pub(crate) fn evidence(&self, data: &Value, id: &str, requested: &str, work: &str, body: Value) -> Result<Value, Error> {
+        let (project, _) = scope(data, id, requested)?;
+        let mut db = db::open(self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut task = get(&tx, project, work)?;
+        if !task.has_members(data, project) { return Err(Error::Denied); }
+        let submission: Submission = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
+        let repo = self.repo(data, project).ok_or(Error::Missing)?;
+        if pow::merged(&repo, project, work).is_some() { return Err(Error::Conflict); }
+        let (audit_action, audit_target) = task.submit(id, submission, |reference| repo.head(reference))?;
+        task.verification = pow::verify(&repo, &task.policy, &task.evidence);
+        tx.execute("UPDATE vessel_pod_tasks SET document=?1 WHERE project=?2 AND work_id=?3", params![encode(&task)?, project, work])?;
+        tx.commit()?;
+        let _ = vessel_intel::guard::record_pod_event(self.db, project, id, work, audit_action, &audit_target);
+        Ok(json!({"ok":true,"work_id":work}))
+    }
+
+    pub(crate) fn merge(&self, data: &Value, id: &str, requested: &str, work: &str, expected_head: &str) -> Result<Value, Error> {
+        let (project, access) = scope(data, id, requested)?;
+        if !matches!(access, Level::Merge | Level::Owner) { return Err(Error::Denied); }
+        let task = get(&db::open(self.db)?, project, work)?;
+        if !task.has_members(data, project) { return Err(Error::Denied); }
+        let decision = vessel_intel::guard::check_pod_merge(self.db, project, id, work, expected_head)
+            .map_err(|_| Error::Unavailable)?;
+        if decision.verdict != vessel_intel::guard::Verdict::Allow {
+            return Err(Error::Denied);
+        }
+        let repo = self.repo(data, project).ok_or(Error::Missing)?;
+        let merged = pow::merge(&repo, project, work, &task.policy, &task.evidence, expected_head).map_err(|e| match e {
+            MergeError::HeadChanged | MergeError::Unverified => Error::Conflict,
+            MergeError::Git => Error::Unavailable,
+        })?;
+        Ok(json!({"ok":true,"work_id":work,"head_sha":merged,"merged_sha":merged}))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::{git_gate::receive::server_git, proc, sign};
+
+    #[test]
+    fn ready_tasks_use_refs_outside_the_200_branch_projection() {
+        let root = crate::platform::preferred_tmp_dir().join(format!("pod-refs-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir(&root).unwrap();
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+        let repo = root.join("alpha.git");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str], data: &[u8], second: u8| {
+            let at = format!("2001-01-01T00:00:{second:02}+00:00");
+            let result = proc::run_input(server_git().current_dir(&repo)
+                .env("GIT_AUTHOR_DATE", &at).env("GIT_COMMITTER_DATE", &at)
+                .args(["-c","user.name=Fixture","-c","user.email=fixture@example.invalid"]).args(args), data, 8)
+                .unwrap().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.err));
+            String::from_utf8(result.out).unwrap().trim().to_owned()
+        };
+        git(&["init", "--bare", "-b", "main"], b"", 0);
+        let tree = git(&["mktree"], b"", 0);
+        let base = git(&["commit-tree", &tree, "-m", "base"], b"", 1);
+        let blob = git(&["hash-object", "-w", "--stdin"], b"fix", 2);
+        let changed_tree = git(&["mktree"], format!("100644 blob {blob}\tfile\n").as_bytes(), 2);
+        let head = git(&["commit-tree", &changed_tree, "-p", &base, "-m", "handback"], b"", 2);
+        let later = git(&["commit-tree", &changed_tree, "-p", &head, "-m", "later"], b"", 3);
+        let work_id = "wk-20261201-2059-acde";
+        let source_ref = format!("refs/heads/handback/alice/{work_id}");
+        let target_ref = "refs/heads/main";
+        let mut updates = format!("create {target_ref} {base}\ncreate {source_ref} {head}\n");
+        for n in 0..248 {
+            use std::fmt::Write;
+            writeln!(updates, "create refs/heads/later-{n:03} {later}").unwrap();
+        }
+        git(&["update-ref", "--stdin"], updates.as_bytes(), 3);
+        assert_eq!(git(&["for-each-ref", "refs/heads"], b"", 3).lines().count(), 250);
+
+        let db = root.join("vessel.db");
+        initialize(&db).unwrap();
+        let command = vec!["check".into()];
+        let command_sha256 = pow::command_digest(&command);
+        let mut task = Task {
+            work_id: work_id.into(),
+            title: "Verified task".into(),
+            command,
+            worker: "alice".into(),
+            policy: Policy {
+                base_sha: base, source_ref: source_ref.clone(), target_ref: target_ref.into(),
+                tester: "tester".into(), command_sha256: command_sha256.clone(), paths: vec!["file".into()],
+                max_files: 1, reviewers: [
+                    Reviewer { member: "review-a".into(), provider: "openai".into() },
+                    Reviewer { member: "review-b".into(), provider: "anthropic".into() },
+                ],
+            },
+            evidence: Evidence {
+                head_sha: head.clone(),
+                test: Some(TestRecord { actor:"tester".into(), head_sha:head.clone(), command_sha256,
+                    exit_code:0, output_sha256:"a".repeat(64) }),
+                reviews: ["review-a", "review-b"].into_iter().map(|id| (id.into(), ReviewRecord {
+                    head_sha:head.clone(), verdict:"pass".into(), report_sha256:"b".repeat(64),
+                })).collect(),
+            },
+            verification: Verification::default(),
+        };
+        task.verification = pow::verify(&Repo::open(&repo).unwrap(), &task.policy, &task.evidence);
+        assert!(task.verification.pass());
+        Connection::open(&db).unwrap().execute("INSERT INTO vessel_pod_tasks VALUES ('alpha',?1,?2)",
+            params![work_id, encode(&task).unwrap()]).unwrap();
+        let active = json!({"role":"member","status":"active"});
+        let registry = json!({"projects":{"alpha":{}}, "members":{
+            "alice":{"role":"owner","status":"active"}, "tester":active, "review-a":active, "review-b":active
+        }, "grants":{"tester":{"alpha":"ro"}, "review-a":{"alpha":"ro"}, "review-b":{"alpha":"ro"}}});
+        let pod = Pod { db:&db, shared_root:&root, git_root:&root };
+        let view = pod.view(&registry, "alice", "alpha").unwrap();
+        let branches = view["branches"].as_array().unwrap();
+        assert_eq!(branches.len(), 200);
+        assert_eq!(view["branches_truncated"], true);
+        assert!(branches.iter().all(|row| row["ref"] != source_ref && row["ref"] != target_ref));
+        assert_eq!(view["tasks"][0]["pow"]["ready"], true);
+
+        git(&["update-ref", target_ref, &later], b"", 3);
+        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
+        git(&["update-ref", target_ref, &head], b"", 3);
+        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], true);
+        git(&["update-ref", "-d", &source_ref], b"", 3);
+        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
+    }
+}

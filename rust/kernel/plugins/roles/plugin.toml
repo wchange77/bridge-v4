@@ -1,0 +1,21 @@
+# 计划 4.3「协作」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "roles"
+name = "角色"
+suite = "协作"
+pages = ["roles"]
+
+# 阶段 5（rust/kernel/src/remote.rs，经 agent-kit 工具的那几页）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/roles"
+who = "trusted"
+handler = "roles"
+
+[[route]]
+method = "POST"
+path = "/api/roles/"
+who = "four"
+handler = "roles_post"
+deny = "角色只能在四台机器上装卸"
+audit = "roles_audit.jsonl"

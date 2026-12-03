@@ -1,0 +1,13 @@
+{
+  "name": "项目笼",
+  "dockerComposeFile": ["compose.yaml"],
+  "service": "agent",
+  "runServices": ["agent", "egress"],
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "agent",
+  "remoteEnv": {
+    "SSH_AUTH_SOCK": ""
+  },
+  "postStartCommand": "cage-check"
+}

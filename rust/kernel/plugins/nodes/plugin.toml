@@ -1,0 +1,36 @@
+# 管理入口先过舰桥门。设备协议单独验 LAN/Tailscale 和配对码或令牌。
+id = "nodes"
+name = "节点"
+suite = "接入"
+pages = ["nodes"]
+
+[[route]]
+method = "GET"
+path = "/api/nodes"
+handler = "nodes"
+who = "trusted"
+module = "nodes"
+
+[[route]]
+method = "GET"
+path = "/api/onboard"
+handler = "onboard"
+who = "trusted"
+module = "onboard"
+
+[[route]]
+method = "POST"
+path = "/api/onboard/*"
+handler = "onboard"
+who = "four"
+deny = "接入中心只能在四台机器上用"
+audit = "onboard_audit.jsonl"
+module = "onboard"
+
+[[route]]
+method = "POST"
+path = "/api/nodes/"
+handler = "nodes"
+who = "four"
+deny = "节点只能在四台机器上管理"
+module = "nodes"

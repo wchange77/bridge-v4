@@ -1,0 +1,47 @@
+# 计划 4.3「流程」套件。页面在阶段 2 登记；路由在阶段 6 整簇切换时搬进内核（下面 cluster = true 的）。
+id = "work"
+name = "任务与开工"
+suite = "流程"
+pages = ["tasks", "flow"]
+
+# 阶段 4（数据面，rust/kernel/src/data.rs）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/tasks"
+who = "trusted"
+handler = "tasks"
+
+[[route]]
+method = "POST"
+path = "/api/tasks"
+who = "member"
+handler = "tasks_post"
+deny = "任务卡只能在四台机器上发（口令登录的设备只能看）"
+
+[[route]]
+method = "GET"
+path = "/api/work"
+who = "trusted"
+handler = "work"
+
+[[route]]
+method = "GET"
+path = "/api/workflow"
+who = "trusted"
+handler = "workflow"
+
+[[route]]
+method = "GET"
+path = "/api/local/flow"
+who = "trusted"
+handler = "local_flow"
+
+# 阶段 6 整簇切换（rust/CUTOVER-PLAN.md、cluster_http.rs）：cluster = true 的由内核接；config kernel_cluster 写 false、成员模式时照旧转给原版。
+
+[[route]]
+method = "POST"
+path = "/api/work"
+who = "trusted"
+handler = "work_post"
+cluster = true

@@ -1,0 +1,26 @@
+# 成员模式启用时由总门处理。这里登记模块所有权，供 kernel_off 选择。
+id = "members"
+name = "成员"
+suite = "成员"
+pages = []
+
+[[route]]
+method = "GET"
+path = "/api/members"
+handler = "members"
+who = "trusted"
+module = "members"
+
+[[route]]
+method = "GET"
+path = "/api/members/"
+handler = "members"
+who = "trusted"
+module = "members"
+
+[[route]]
+method = "POST"
+path = "/api/members/"
+handler = "members"
+who = "trusted"
+module = "members"

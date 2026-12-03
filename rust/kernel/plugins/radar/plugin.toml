@@ -1,0 +1,5 @@
+# 计划 4.3「风向」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "radar"
+name = "风向"
+suite = "风向"
+pages = ["radar"]

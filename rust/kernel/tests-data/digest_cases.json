@@ -1,0 +1,410 @@
+{
+ "time": 1795000000.0,
+ "tz": "EST-0500",
+ "git": {
+  "ls-tree -r -l -z HEAD": "100644 blob aaa 40\tREADME.MD\u0000100644 blob bbb 75\tdocs/HANDOFF.md\u0000100644 blob ccc 15\tsrc/check.py\u0000100644 blob ddd 12\tsettings_secret.toml\u0000100644 blob eee 40\tdata/cache.md\u0000100644 blob fff 80001\tlong.rs\u0000100644 blob 111 10\tfavicon.ico\u0000",
+  "log -n 300 --name-only --format=@%ct HEAD": "@1794999999\nsrc/check.py\n\n@1794999980\ndocs/HANDOFF.md\n",
+  "cat-file blob aaa": "说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明",
+  "cat-file blob bbb": "# 交接\n已迁移记录库。",
+  "cat-file blob ccc": "print('测试')\nprint('测试')\nprint('测试')\nprint('测试')\n",
+  "show HEAD:docs/HANDOFF.md": "# 交接\n已迁移记录库。"
+ },
+ "cases": [
+  {
+   "scenario": {
+    "name": "normal",
+    "left": 100.0,
+    "model": "ok",
+    "twice": true
+   },
+   "before": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": null,
+    "left_usd": null,
+    "cycle_end": null,
+    "runs_from": null,
+    "due": false,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": null
+   },
+   "plan": {
+    "ok": true,
+    "cycle": "1792667200",
+    "plan": [
+     {
+      "repo": "alpha",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     },
+     {
+      "repo": "beta",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     }
+    ],
+    "est_usd": 0.6
+   },
+   "not_due": null,
+   "ran": true,
+   "view": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": "K3",
+    "left_usd": 100.0,
+    "cycle_end": 1795086400.0,
+    "runs_from": 1794827200.0,
+    "due": true,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": {
+     "done": [
+      "alpha",
+      "beta"
+     ],
+     "spent_est": 0.6,
+     "started": 1795000000.0,
+     "why": "手动",
+     "tokens": 440,
+     "ended": 1795000000.0
+    }
+   },
+   "saved": {
+    "1792667200": {
+     "done": [
+      "alpha",
+      "beta"
+     ],
+     "spent_est": 0.6,
+     "started": 1795000000.0,
+     "why": "手动",
+     "tokens": 440,
+     "ended": 1795000000.0
+    }
+   },
+   "reports": {
+    "2026-10-22/alpha.md": "# 整仓审查 · alpha（2026-11-18，月底消化，cloud-max）\n\n## 概况\n概况甲\n\n## 问题和修法\n- 【中】src/check.py:2：问题甲\n  - 改：修法甲\n\n## 该补的文档\n- 文档甲\n\n## 该补的测试\n- 测试甲\n",
+    "2026-10-22/beta.md": "# 整仓审查 · beta（2026-11-18，月底消化，cloud-max）\n\n## 概况\n概况甲\n\n## 问题和修法\n- 【中】src/check.py:2：问题甲\n  - 改：修法甲\n\n## 该补的文档\n- 文档甲\n\n## 该补的测试\n- 测试甲\n"
+   },
+   "reviews": [
+    {
+     "repo": "alpha",
+     "files": [
+      "src/check.py",
+      "docs/HANDOFF.md",
+      "README.MD"
+     ],
+     "handoff": "# 交接\n已迁移记录库。",
+     "content": "===== src/check.py =====\nprint('测试')\nprint('测试')\nprint('测试')\nprint('测试')\n\n===== docs/HANDOFF.md =====\n# 交接\n已迁移记录库。\n===== README.MD =====\n说明说明说明说明说"
+    },
+    {
+     "repo": "beta",
+     "files": [
+      "src/check.py",
+      "docs/HANDOFF.md",
+      "README.MD"
+     ],
+     "handoff": "# 交接\n已迁移记录库。",
+     "content": "===== src/check.py =====\nprint('测试')\nprint('测试')\nprint('测试')\nprint('测试')\n\n===== docs/HANDOFF.md =====\n# 交接\n已迁移记录库。\n===== README.MD =====\n说明说明说明说明说"
+    }
+   ],
+   "rebuilds": [
+    "月底消化",
+    "月底消化"
+   ]
+  },
+  {
+   "scenario": {
+    "name": "reserve",
+    "left": 10.1,
+    "model": "ok"
+   },
+   "before": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": null,
+    "left_usd": null,
+    "cycle_end": null,
+    "runs_from": null,
+    "due": false,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": null
+   },
+   "plan": {
+    "ok": true,
+    "cycle": "1792667200",
+    "plan": [
+     {
+      "repo": "alpha",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     },
+     {
+      "repo": "beta",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     }
+    ],
+    "est_usd": 0.6
+   },
+   "not_due": "还没到月底消化的时候（离续费日 ≤ 3 天、还剩 ≥ $30 才跑）；要马上跑传 force",
+   "ran": true,
+   "view": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": "K3",
+    "left_usd": 10.1,
+    "cycle_end": 1795086400.0,
+    "runs_from": 1794827200.0,
+    "due": false,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": {
+     "done": [],
+     "spent_est": 0.0,
+     "started": 1795000000.0,
+     "why": "手动",
+     "stopped": "剩 $10.10，审 alpha 估 $0.3 后会低于留底 $10，停了",
+     "ended": 1795000000.0
+    }
+   },
+   "saved": {
+    "1792667200": {
+     "done": [],
+     "spent_est": 0.0,
+     "started": 1795000000.0,
+     "why": "手动",
+     "stopped": "剩 $10.10，审 alpha 估 $0.3 后会低于留底 $10，停了",
+     "ended": 1795000000.0
+    }
+   },
+   "reports": {},
+   "reviews": [],
+   "rebuilds": []
+  },
+  {
+   "scenario": {
+    "name": "retry",
+    "left": 100.0,
+    "model": "transient"
+   },
+   "before": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": null,
+    "left_usd": null,
+    "cycle_end": null,
+    "runs_from": null,
+    "due": false,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": null
+   },
+   "plan": {
+    "ok": true,
+    "cycle": "1792667200",
+    "plan": [
+     {
+      "repo": "alpha",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     },
+     {
+      "repo": "beta",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     }
+    ],
+    "est_usd": 0.6
+   },
+   "not_due": null,
+   "ran": true,
+   "view": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": "K3",
+    "left_usd": 100.0,
+    "cycle_end": 1795086400.0,
+    "runs_from": 1794827200.0,
+    "due": true,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": {
+     "done": [
+      "beta"
+     ],
+     "spent_est": 0.3,
+     "started": 1795000000.0,
+     "why": "手动",
+     "error": "alpha：RuntimeError: 模拟错误",
+     "tokens": 220,
+     "ended": 1795000000.0
+    }
+   },
+   "saved": {
+    "1792667200": {
+     "done": [
+      "beta"
+     ],
+     "spent_est": 0.3,
+     "started": 1795000000.0,
+     "why": "手动",
+     "error": "alpha：RuntimeError: 模拟错误",
+     "tokens": 220,
+     "ended": 1795000000.0
+    }
+   },
+   "reports": {
+    "2026-10-22/beta.md": "# 整仓审查 · beta（2026-11-18，月底消化，cloud-max）\n\n## 概况\n概况甲\n\n## 问题和修法\n- 【中】src/check.py:2：问题甲\n  - 改：修法甲\n\n## 该补的文档\n- 文档甲\n\n## 该补的测试\n- 测试甲\n"
+   },
+   "reviews": [
+    {
+     "repo": "alpha",
+     "files": [
+      "src/check.py",
+      "docs/HANDOFF.md",
+      "README.MD"
+     ],
+     "handoff": "# 交接\n已迁移记录库。",
+     "content": "===== src/check.py =====\nprint('测试')\nprint('测试')\nprint('测试')\nprint('测试')\n\n===== docs/HANDOFF.md =====\n# 交接\n已迁移记录库。\n===== README.MD =====\n说明说明说明说明说"
+    },
+    {
+     "repo": "beta",
+     "files": [
+      "src/check.py",
+      "docs/HANDOFF.md",
+      "README.MD"
+     ],
+     "handoff": "# 交接\n已迁移记录库。",
+     "content": "===== src/check.py =====\nprint('测试')\nprint('测试')\nprint('测试')\nprint('测试')\n\n===== docs/HANDOFF.md =====\n# 交接\n已迁移记录库。\n===== README.MD =====\n说明说明说明说明说"
+    }
+   ],
+   "rebuilds": [
+    "月底消化"
+   ]
+  },
+  {
+   "scenario": {
+    "name": "limit",
+    "left": 100.0,
+    "model": "limit"
+   },
+   "before": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": null,
+    "left_usd": null,
+    "cycle_end": null,
+    "runs_from": null,
+    "due": false,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": null
+   },
+   "plan": {
+    "ok": true,
+    "cycle": "1792667200",
+    "plan": [
+     {
+      "repo": "alpha",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     },
+     {
+      "repo": "beta",
+      "files": 3,
+      "chars": 158,
+      "est_usd": 0.3,
+      "done": false
+     }
+    ],
+    "est_usd": 0.6
+   },
+   "not_due": null,
+   "ran": true,
+   "view": {
+    "ok": true,
+    "on": false,
+    "running": false,
+    "step": "",
+    "model": "cloud-max",
+    "key": "K3",
+    "left_usd": 100.0,
+    "cycle_end": 1795086400.0,
+    "runs_from": 1794827200.0,
+    "due": true,
+    "min_left_usd": 30.0,
+    "reserve_usd": 10.0,
+    "this_cycle": {
+     "done": [],
+     "spent_est": 0.0,
+     "started": 1795000000.0,
+     "why": "手动",
+     "error": "alpha：RuntimeError: 已达上限",
+     "ended": 1795000000.0
+    }
+   },
+   "saved": {
+    "1792667200": {
+     "done": [],
+     "spent_est": 0.0,
+     "started": 1795000000.0,
+     "why": "手动",
+     "error": "alpha：RuntimeError: 已达上限",
+     "ended": 1795000000.0
+    }
+   },
+   "reports": {},
+   "reviews": [
+    {
+     "repo": "alpha",
+     "files": [
+      "src/check.py",
+      "docs/HANDOFF.md",
+      "README.MD"
+     ],
+     "handoff": "# 交接\n已迁移记录库。",
+     "content": "===== src/check.py =====\nprint('测试')\nprint('测试')\nprint('测试')\nprint('测试')\n\n===== docs/HANDOFF.md =====\n# 交接\n已迁移记录库。\n===== README.MD =====\n说明说明说明说明说"
+    }
+   ],
+   "rebuilds": []
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+# 项目笼（模板）：员工电脑上一个项目一个笼。说明见同目录 README.md，决定见 docs/decisions/2026-11-16-成员与项目隔离.md。
+# 用法：把整个 tools/cage/ 拷到项目根目录下改名 .devcontainer/，改好 egress/allowlist.txt、egress/git_ssh.txt、known_hosts、
+#       managed-settings.json 里的占位，然后在项目根目录：
+#         CLAUDE_CODE_VERSION=<公司验过的版本> docker compose -f .devcontainer/compose.yaml run --rm agent
+# 结构：agent 只在 internal 网络（没有到外面的路由），唯一的出口是 egress 代理（按白名单放行）。
+#       egress 停了 / 起不来，agent 就没有网——不会退回直连。
+name: cage
+
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CLAUDE_CODE_VERSION: "${CLAUDE_CODE_VERSION:?要设 CLAUDE_CODE_VERSION（公司验过的 Claude Code 版本）}"
+    init: true
+    networks: [cage]
+    depends_on: [egress]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HTTPS_PROXY: "http://egress:3128"
+      HTTP_PROXY: "http://egress:3128"
+      SSH_AUTH_SOCK: ""          # 不用主机的 ssh-agent
+    volumes:
+      - "..:/workspace"                                                   # 只挂这一个项目（.devcontainer 的上一层）
+      - ".:/workspace/.devcontainer:ro"                                   # 笼自己的定义：笼里改不了
+      - "./managed-settings.json:/etc/claude-code/managed-settings.json:ro"   # 公司策略（只读）
+      - "./rules/CLAUDE.md:/home/agent/.claude/CLAUDE.md:ro"              # 公司规矩（只读）
+      - "./known_hosts:/etc/ssh/ssh_known_hosts:ro"                       # 公司 git 的主机指纹（只读）
+      - "cage-home:/home/agent"                                           # 笼自己的家目录：笼里的登录、笼钥匙都在这，不和主机共用
+    # 不挂：~/.ssh、~/.claude、~/.gitconfig、浏览器配置、/var/run/docker.sock、别的项目目录
+
+  egress:
+    build:
+      context: ./egress
+    networks: [cage, out]
+    restart: "no"               # 出口挂了就挂着：agent 断网，不自动换路
+
+networks:
+  cage:
+    internal: true              # 这张网没有到外面的路由
+  out: {}
+
+volumes:
+  cage-home: {}

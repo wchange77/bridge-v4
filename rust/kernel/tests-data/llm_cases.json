@@ -1,0 +1,682 @@
+{
+"calls": [
+[
+"json_call",
+{
+"api": "chat",
+"model": "cloud-mini"
+},
+{
+"system": "系统",
+"user": {
+"问": "secretrepo 在 /secret/x",
+"n": 1
+},
+"name": "duty_triage",
+"who": "值班员排紧急程度"
+},
+[
+{
+"status": 200,
+"body": "{\"choices\": [{\"message\": {\"content\": \"```json\\n{\\\"a\\\": 1, \\\"说\\\": \\\"好\\\"}\\n```\"}}], \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 3}, \"model\": \"m-x\"}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "responses",
+"model": "cloud-gpt"
+},
+{
+"system": "诊断",
+"user": "直接一句 secretrepo",
+"name": "duty_diag",
+"who": "值班员诊断",
+"tools": [
+{
+"type": "code_interpreter",
+"container": {
+"type": "auto"
+}
+}
+]
+},
+[
+{
+"status": 200,
+"body": "{\"output\": [{\"type\": \"reasoning\"}, {\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \"{\\\"b\\\": \"}, {\"type\": \"refusal\"}, {\"type\": \"output_text\", \"text\": \"2}\"}]}], \"usage\": {\"input_tokens\": 7, \"output_tokens\": \"4\"}}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "responses",
+"effort": ""
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": ""
+},
+[
+{
+"status": 200,
+"body": "{\"output\": [], \"model\": \"x\"}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "responses",
+"effort": "high",
+"model": "gpt-5"
+},
+{
+"system": "s",
+"user": [
+1,
+"secretrepo"
+],
+"name": "n",
+"who": "协作室规划"
+},
+[
+{
+"status": 200,
+"body": "{\"output\": [{\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \"  {\\\"ok\\\": true}  \"}]}], \"usage\": {}}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "chat",
+"model": "local-qwen",
+"api_base": "http://localhost:{PORT}/v1/"
+},
+{
+"system": "s",
+"user": {
+"x": 1
+},
+"name": "n",
+"who": "本机"
+},
+[
+{
+"status": 200,
+"body": "{\"choices\": [{\"message\": {\"content\": \"{\\\"c\\\": 3}\"}}], \"usage\": {\"prompt_tokens\": 1.9}}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "chat"
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": "坏"
+},
+[
+{
+"status": 500,
+"body": "坏了错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错"
+}
+]
+],
+[
+"json_call",
+{
+"api": "chat"
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": "坏"
+},
+[
+{
+"status": 200,
+"body": "不是 JSON"
+}
+]
+],
+[
+"json_call",
+{
+"api": "chat"
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": "内容坏"
+},
+[
+{
+"status": 200,
+"body": "{\"choices\": [{\"message\": {\"content\": \"不是 JSON\"}}]}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "chat"
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": "空"
+},
+[
+{
+"status": 200,
+"body": "{\"choices\": []}"
+}
+]
+],
+[
+"json_call",
+{
+"api": "chat",
+"key_var": "BRIDGE_TEST_NOKEY",
+"key_file": "{D}/nope.env"
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": ""
+},
+[]
+],
+[
+"json_call",
+{
+"api": "chat",
+"api_base": "http://127.0.0.1:{DEAD}/v1"
+},
+{
+"system": "s",
+"user": {},
+"name": "n",
+"who": ""
+},
+[]
+],
+[
+"chat",
+{
+"model": "local-x"
+},
+{
+"messages": [
+{
+"role": "user",
+"content": "你好 secretrepo"
+}
+],
+"tools": [
+{
+"type": "function",
+"name": "f"
+}
+],
+"who": "问舰桥"
+},
+[
+{
+"status": 200,
+"body": "{\"choices\": [{\"message\": {\"role\": \"assistant\", \"content\": \"嗯\"}}], \"usage\": {\"prompt_tokens\": 2, \"completion_tokens\": 2}, \"model\": \"lx\"}"
+}
+]
+],
+[
+"chat",
+{},
+{
+"messages": [],
+"tools": null,
+"who": ""
+},
+[
+{
+"status": 200,
+"body": "{}"
+}
+]
+],
+[
+"web",
+{
+"model": "cloud-mini"
+},
+{
+"q": "查一下 secretrepo",
+"who": "问舰桥搜索"
+},
+[
+{
+"status": 200,
+"body": "{\"output\": [{\"type\": \"message\", \"content\": [{\"type\": \"output_text\", \"text\": \"答案一\", \"annotations\": [{\"type\": \"url_citation\", \"url\": \"http://a\", \"title\": \"A\"}, {\"type\": \"url_citation\", \"url\": \"http://b\"}, {\"type\": \"file\", \"url\": \"http://c\"}]}, {\"type\": \"output_text\", \"text\": \"二\", \"annotations\": [{\"type\": \"url_citation\", \"url\": \"http://a\", \"title\": \"A2\"}]}]}], \"usage\": {\"input_tokens\": 1, \"output_tokens\": 2}, \"model\": \"w-1\"}"
+}
+]
+]
+],
+"keyfile": "# 注释\nOTHER=x\nBRIDGE_TEST_KEY=  \"filekey\"  \nBRIDGE_TEST_KEY=second\n",
+"confs": [
+[
+null,
+null
+],
+[
+{
+"model": "m",
+"api": "responses",
+"junk": 1,
+"effort": "high"
+},
+"room-sol"
+],
+[
+{},
+"ask-sol"
+],
+[
+null,
+""
+]
+],
+"bases": [
+{
+"api_base": "http://127.0.0.1:4000/v1"
+},
+{
+"api_base": "http://LOCALHOST/v1"
+},
+{
+"api_base": "http://[::1]:9/v1"
+},
+{
+"api_base": "https://api.openai.com/v1"
+},
+{},
+{
+"api_base": "http://10.0.0.1:4000",
+"model": "local-q"
+},
+{
+"api_base": "http://localhost:4000",
+"model": "local-q"
+}
+],
+"ops": [
+{
+"want": {
+"ret": [
+{
+"a": 1,
+"说": "好"
+},
+{
+"model": "m-x",
+"tokens": 8
+}
+],
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"cloud-mini\", \"messages\": [{\"role\": \"system\", \"content\": \"系统\"}, {\"role\": \"user\", \"content\": \"{\\\"问\\\": \\\"■■ 在 /■■/x\\\", \\\"n\\\": 1}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"duty_triage\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": [
+{
+"b": 2
+},
+{
+"model": "cloud-gpt",
+"tokens": 11
+}
+],
+"got": [
+{
+"path": "/v1/responses",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"cloud-gpt\", \"store\": false, \"input\": [{\"role\": \"system\", \"content\": \"诊断\"}, {\"role\": \"user\", \"content\": \"直接一句 ■■\"}], \"text\": {\"format\": {\"type\": \"json_schema\", \"name\": \"duty_diag\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}, \"reasoning\": {\"effort\": \"low\"}, \"tools\": [{\"type\": \"code_interpreter\", \"container\": {\"type\": \"auto\"}}]}"
+}
+]
+}
+},
+{
+"want": {
+"ret": {
+"err": "JSONDecodeError",
+"msg": "Expecting value: line 1 column 1 (char 0)"
+},
+"got": [
+{
+"path": "/v1/responses",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"gpt-5.4-mini\", \"store\": false, \"input\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"{}\"}], \"text\": {\"format\": {\"type\": \"json_schema\", \"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": [
+{
+"ok": true
+},
+{
+"model": "gpt-5",
+"tokens": 0
+}
+],
+"got": [
+{
+"path": "/v1/responses",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"gpt-5\", \"store\": false, \"input\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"[1, \\\"■■\\\"]\"}], \"text\": {\"format\": {\"type\": \"json_schema\", \"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}, \"reasoning\": {\"effort\": \"high\"}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": [
+{
+"c": 3
+},
+{
+"model": "local-qwen",
+"tokens": 1
+}
+],
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"local-qwen\", \"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"{\\\"x\\\": 1}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}, \"chat_template_kwargs\": {\"enable_thinking\": false}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": {
+"err": "RuntimeError",
+"msg": "HTTP 500：坏了错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错错"
+},
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"gpt-5.4-mini\", \"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"{}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": {
+"err": "JSONDecodeError",
+"msg": "Expecting value: line 1 column 1 (char 0)"
+},
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"gpt-5.4-mini\", \"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"{}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": {
+"err": "JSONDecodeError",
+"msg": "Expecting value: line 1 column 1 (char 0)"
+},
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"gpt-5.4-mini\", \"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"{}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": {
+"err": "JSONDecodeError",
+"msg": "Expecting value: line 1 column 1 (char 0)"
+},
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"gpt-5.4-mini\", \"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"{}\"}], \"response_format\": {\"type\": \"json_schema\", \"json_schema\": {\"name\": \"n\", \"schema\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}}}, \"strict\": true}}}"
+}
+]
+}
+},
+{
+"want": {
+"ret": {
+"err": "LookupError",
+"msg": "没有 key（{D}/nope.env 的 BRIDGE_TEST_NOKEY）"
+},
+"got": []
+}
+},
+{
+"want": {
+"ret": {
+"err": "URLError",
+"msg": "<urlopen error [Errno 111] Connection refused>"
+},
+"got": []
+}
+},
+{
+"want": {
+"ret": [
+{
+"role": "assistant",
+"content": "嗯"
+},
+4
+],
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"local-x\", \"messages\": [{\"role\": \"user\", \"content\": \"你好 ■■\"}], \"chat_template_kwargs\": {\"enable_thinking\": false}, \"tools\": [{\"type\": \"function\", \"name\": \"f\"}]}"
+}
+]
+}
+},
+{
+"want": {
+"ret": [
+{},
+0
+],
+"got": [
+{
+"path": "/v1/chat/completions",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"cloud-mini\", \"messages\": []}"
+}
+]
+}
+},
+{
+"want": {
+"ret": [
+{
+"answer": "答案一二",
+"sources": [
+{
+"title": "A2",
+"url": "http://a"
+},
+{
+"title": "",
+"url": "http://b"
+}
+]
+},
+3
+],
+"got": [
+{
+"path": "/v1/responses",
+"auth": "Bearer filekey",
+"ctype": "application/json",
+"body": "{\"model\": \"cloud-mini\", \"input\": \"查一下 ■■\", \"tools\": [{\"type\": \"web_search\"}], \"store\": false}"
+}
+]
+}
+}
+],
+"fn": {
+"usage": [
+{
+"who": "值班员排紧急程度",
+"model": "m-x",
+"tokens": 8
+},
+{
+"who": "值班员诊断",
+"model": "cloud-gpt",
+"tokens": 11
+},
+{
+"who": "协作室规划",
+"model": "gpt-5",
+"tokens": 0
+},
+{
+"who": "本机",
+"model": "local-qwen",
+"tokens": 1
+},
+{
+"who": "内容坏",
+"model": "gpt-5.4-mini",
+"tokens": 0
+},
+{
+"who": "空",
+"model": "gpt-5.4-mini",
+"tokens": 0
+},
+{
+"who": "问舰桥",
+"model": "lx",
+"tokens": 4
+},
+{
+"who": "问舰桥搜索",
+"model": "w-1",
+"tokens": 3
+}
+],
+"key": [
+"filekey",
+"envkey",
+"x",
+""
+],
+"conf": [
+{
+"api": "chat",
+"api_base": "http://127.0.0.1:4000/v1",
+"key_file": "~/.config/agent-kit/llm.env",
+"key_var": "LITELLM_KEY",
+"model": "cloud-mini"
+},
+{
+"api": "responses",
+"api_base": "http://127.0.0.1:4000/v1",
+"key_file": "~/.config/agent-kit/llm.env",
+"key_var": "LITELLM_KEY",
+"model": "m",
+"effort": "high"
+},
+{
+"api": "chat",
+"api_base": "http://127.0.0.1:4000/v1",
+"key_file": "~/.config/agent-kit/llm.env",
+"key_var": "LITELLM_KEY",
+"model": "ask-sol"
+},
+{
+"api": "chat",
+"api_base": "http://127.0.0.1:4000/v1",
+"key_file": "~/.config/agent-kit/llm.env",
+"key_var": "LITELLM_KEY",
+"model": "cloud-mini"
+}
+],
+"bases": [
+[
+true,
+false
+],
+[
+true,
+false
+],
+[
+true,
+false
+],
+[
+false,
+false
+],
+[
+false,
+false
+],
+[
+false,
+false
+],
+[
+true,
+true
+]
+]
+}
+}

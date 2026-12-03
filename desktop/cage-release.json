@@ -1,0 +1,26 @@
+{
+  "version": "0.2.3",
+  "release": "https://github.com/Lee-xeo/Claude-Cage/releases/tag/v0.2.3",
+  "assets": {
+    "linux-x64": {
+      "name": "Cage-0.2.3-linux-amd64.deb",
+      "bytes": 129668064,
+      "sha256": "81ce870856b9581deb28b83219b8c86dbfc629b739305923b75078d7bd3df7cf"
+    },
+    "darwin-x64": {
+      "name": "Cage-0.2.3-macos-amd64.dmg",
+      "bytes": 340713354,
+      "sha256": "29dd1cdd9f3e61d9fdfb5322b96e19e104e899e7ef8ab7a041428e8269599a6e"
+    },
+    "darwin-arm64": {
+      "name": "Cage-0.2.3-macos-arm64.dmg",
+      "bytes": 143151433,
+      "sha256": "8aa93bbd3ea65100310cfe5047cf4b504fcfd9acb5639ceb3acd5d2df8ce1b84"
+    },
+    "win32-x64": {
+      "name": "Cage-0.2.3-windows-amd64-setup.exe",
+      "bytes": 424916424,
+      "sha256": "2cf85589d1b2056ee6c2c8bf7867a5c43d4b9bd3577eb0bc918f9fb577b5a366"
+    }
+  }
+}

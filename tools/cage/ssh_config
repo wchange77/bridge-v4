@@ -1,0 +1,19 @@
+# 项目笼里的 ssh（模板）：只连公司 git，经出口代理；只用笼钥匙（~/.cage/git_key，只能拉 / 推这一个项目的仓）；不用 ssh-agent。
+# 按用户 11-16 定的部署写：公司舰桥和 git 门卫在 ubuntu 上（账户 bridge-co），只走 Tailscale，门卫的 sshd 在 2222（见 tools/company/）。
+# 把 100.x.y.z 换成 ubuntu 的 Tailscale 地址（和 egress/git_ssh.txt、known_hosts 一致）。员工电脑要先用 tag:staff 的 key 入 Tailscale。
+# 用法：git clone company-git:<仓名>.git
+Host company-git
+    HostName 100.x.y.z
+    User bridge-co
+    Port 2222
+    IdentityFile ~/.cage/git_key
+    IdentitiesOnly yes
+    IdentityAgent none
+    ForwardAgent no
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /etc/ssh/ssh_known_hosts
+    ProxyCommand nc -X connect -x egress:3128 %h %p
+
+Host *
+    IdentityAgent none
+    ForwardAgent no

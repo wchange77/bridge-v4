@@ -1,0 +1,20 @@
+# 计划 4.3「基础」套件。路由还在原版（server.py）里，这份清单先只登记页面（阶段 2）；搬过来时在这里补 [[route]]。
+id = "settings"
+name = "阈值"
+suite = "基础"
+pages = ["settings"]
+
+# 阶段 4（数据面，rust/kernel/src/data.rs）搬进内核的接口；其余的还在原版。
+
+[[route]]
+method = "GET"
+path = "/api/settings"
+who = "trusted"
+handler = "settings"
+
+[[route]]
+method = "POST"
+path = "/api/settings"
+who = "member"
+handler = "settings_post"
+deny = "告警阈值只能在四台机器上改（口令登录的设备只能看）"

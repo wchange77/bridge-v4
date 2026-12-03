@@ -1,0 +1,58 @@
+/* 待定页（curate.js）：只用 app.css 的 :root 变量，不另起一套。
+   v11 · Astryx 第 5 批（11-17）：v9 和 v10.1 两段并成这一份；类别块照今天页的统计块（Astryx：卡片、label 字号灰字、数字 3xl、能点的悬停叠一层灰），
+   类别色只在名字前的 8px 圆点（StatusDot）；勾上的行浅灰（宽屏、手机一样） */
+.cu-lead { margin: 0; max-width: 110ch; }
+.filters .cu-check input { min-width: 0; flex: none; padding: 0; vertical-align: -2px; }   /* .filters input 会把复选框拉宽 */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* 类别块：点了只看这一类 */
+.cu-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s2); }
+.cu-tile { display: grid; gap: 6px; align-content: start; padding: 14px var(--s4); text-align: left; cursor: pointer; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-card); box-shadow: none; transition: background-color var(--dur) var(--ease-std); }
+.cu-tile:hover { background-image: linear-gradient(var(--hover) 0 0); }
+.cu-tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }   /* 正按这一类筛选：描一圈墨色（同项目页的统计块） */
+.cu-tile .lbl { display: flex; align-items: center; gap: 6px; font: 500 var(--fs-callout)/var(--lh-body) var(--font-body); color: var(--muted); }
+.cu-tile .lbl::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--icon-2); }
+.cu-tile.run .lbl::before { background: var(--info); } .cu-tile.ok .lbl::before { background: var(--ok); } .cu-tile.warn .lbl::before { background: var(--warn); } .cu-tile.idle .lbl::before { background: var(--icon-2); }
+.cu-tile b { font: 600 var(--fs-large)/1.1 var(--font-display); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* 已勾的汇总和"确认这批"：一张卡 */
+.cu-confirm { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-card); }
+.cu-risk { padding-left: var(--s3); box-shadow: inset 3px 0 0 currentColor; font-size: var(--fs-body); }
+
+/* 表：勾选 · 目录 · 类别 · 大小 · 处理 · 处理后还剩 */
+.cu-table td.cb { width: 30px; }
+.cu-table td.dir { min-width: 300px; }
+.cu-table td.dir .path { margin-left: 4px; }
+.cu-table td.choice select { min-height: var(--el-h-sm); max-width: 100%; padding: 2px 6px; font-size: var(--fs-sub); }   /* 小号下拉框（同项目页的 .decide select）；边、底、聚焦跟 app.css 的输入框 */
+.cu-table td.left { min-width: 120px; }
+.cu-table tr.risk-lost > td:first-child { box-shadow: inset 4px 0 0 var(--crit); }
+.cu-table tr.risk-redo > td:first-child { box-shadow: inset 4px 0 0 var(--warn); }
+.cu-table tr.picked > td { background: color-mix(in srgb, var(--muted-bg) 55%, transparent); }
+.cu-why { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+
+@media (max-width: 720px) {
+  /* 窄屏：每一处一张小卡片——目录一行，类别和大小一行，处理一行，还剩一行；不用横向滚动 */
+  .cu-table { border: 0; background: none; overflow: visible; }
+  .cu-table table, .cu-table tbody { display: block; }
+  .cu-table thead { display: none; }
+  .cu-table tbody tr { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 6px var(--s2);
+    grid-template-areas: "cb dir dir" "cb cat size" "cb choice choice" "cb left left";
+    padding: 10px var(--s3) 10px 8px; background: var(--panel); border: 1px solid var(--rule); border-bottom: 0; }
+  .cu-table tbody tr:last-child { border-bottom: 1px solid var(--rule); }
+  .cu-table tbody td { border: 0; padding: 0; min-width: 0; background: none !important; }
+  .cu-table td.cb { grid-area: cb; width: auto; padding-top: 2px; }
+  .cu-table td.dir { grid-area: dir; min-width: 0; overflow-wrap: anywhere; }   /* 长路径不带空格：不断开会把整页撑宽 */
+  .cu-table td.cat { grid-area: cat; }
+  .cu-table td.size { grid-area: size; }
+  .cu-table td.choice { grid-area: choice; }
+  .cu-table td.choice select { width: 100%; }
+  .cu-table td.left { grid-area: left; min-width: 0; }
+  .cu-table td.left:empty { display: none; }
+  .cu-table tbody tr.picked { background-image: linear-gradient(color-mix(in srgb, var(--muted-bg) 55%, transparent) 0 0); }   /* 和宽屏一样浅灰（原来手机上是浅蓝） */
+  .cu-table tr.risk-lost { box-shadow: inset 4px 0 0 var(--crit); }
+  .cu-table tr.risk-redo { box-shadow: inset 4px 0 0 var(--warn); }
+  .cu-table tr.risk-lost > td:first-child, .cu-table tr.risk-redo > td:first-child { box-shadow: none; }
+  .cu-tile { padding: var(--s3); }
+  .cu-tile b { font-size: var(--fs-title); }
+}

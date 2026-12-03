@@ -1,0 +1,51 @@
+# 舰艇 B 档模板。服务和 SSH 门卫的安装路径见 README.md。
+[Unit]
+Description=舰艇 B 档（bridge-vessel，只听 Tailscale 地址）
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=bridge-vessel
+Group=bridge-vessel
+WorkingDirectory=/var/lib/bridge-vessel/bridge
+# 先装防火墙规则（bridge-co 不许主动往外连，见 bridge-co.nft）；装不上就不起服务（fail closed）。行首的「+」= 这一步用 root 跑。
+ExecStartPre=+/usr/sbin/nft -f /etc/bridge-co/bridge-co.nft
+ExecStart=/var/lib/bridge-vessel/bridge/bin/bridge --app /var/lib/bridge-vessel/bridge --profile vessel --state /var/lib/bridge-vessel/state
+# Tailscale 地址还没起来时 bind 会失败：隔 10 秒再试
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+# ---- 沙箱：这个进程看不到个人的东西 ----
+ProtectHome=tmpfs
+BindReadOnlyPaths=/var/lib/bridge-vessel/bridge
+BindPaths=/var/lib/bridge-vessel/state /var/lib/bridge-vessel/git /var/lib/bridge-vessel/shared
+ProtectSystem=strict
+# 个人的 git 正本、密钥库、发版包、外接盘挂载点：连看都看不到（「-」= 这台上没有这个路径也不报错）
+# Samba 共享的目录如果不在 /home 下，也加在这里（`testparm -s` 里的 path）
+InaccessiblePaths=-/srv/git -/srv/git-priv -/srv/vault -/srv/releases -/media -/mnt
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# ---- 网络：只和 Tailscale 网段收发（bind 已经只听 Tailscale 地址，这里再挡一层；本机回环也不通）----
+# 以后改用 tailscale serve（https）时，bind 改 127.0.0.1，这里加一行 IPAddressAllow=localhost
+IPAddressDeny=any
+IPAddressAllow=100.64.0.0/10
+
+[Install]
+WantedBy=multi-user.target

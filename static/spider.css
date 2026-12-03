@@ -1,0 +1,47 @@
+/* 舰桥的蜘蛛（spider.js）：一张覆盖整个视口的画布，加上脚踩到的元素短暂"变异"。
+   变异只动颜色、描边、阴影、下划线、滤镜，不动排版（字号、间距、尺寸、display 一律不碰），所以页面不会跳。
+   用 animation 而不是直接改属性：动画层压得过页面自己的样式，结束后自然退回原样（不写 100% 的属性回到元素本来的值）。
+   颜色只用 app.css 的 :root 变量（v11 第 5 批去掉了 v9 留下的十六进制后备值：这份样式只跟 app.css 一起加载，变量总在）。 */
+.sp-overlay { position: fixed; inset: 0; display: block; pointer-events: none; z-index: 40; contain: strict; }
+@media print { .sp-overlay { display: none; } }
+
+/* a：黑框 + 浅红底（运行节点常用） */
+.sp-g-a { animation: sp-a 1000ms ease-out; }
+@keyframes sp-a {
+  0%, 30% { outline: 1px solid var(--ink); outline-offset: 2px; background-color: var(--hot-soft); }
+  100% { outline: 1px solid transparent; outline-offset: 2px; }
+}
+/* b：蓝色荧光笔 */
+.sp-g-b { animation: sp-b 900ms ease-out; }
+@keyframes sp-b {
+  0%, 35% { background-color: var(--sys-soft); color: var(--sys); box-shadow: inset 0 -2px 0 var(--sys); }
+}
+/* c：红蓝错位的残影 */
+.sp-g-c { animation: sp-c 800ms ease-out; }
+@keyframes sp-c {
+  0%, 30% { text-shadow: 2px 0 var(--hot), -2px 0 var(--sys); }
+  100% { text-shadow: 0 0 transparent, 0 0 transparent; }
+}
+/* d：红色波浪下划线 */
+.sp-g-d { animation: sp-d 1100ms ease-out; }
+@keyframes sp-d {
+  0%, 45% { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: var(--hot); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  100% { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+}
+/* e：小块（胶囊、标签、数字）短暂反色 */
+.sp-g-e { animation: sp-e 600ms ease-out; }
+@keyframes sp-e {
+  0%, 40% { filter: invert(1) hue-rotate(180deg); }
+  100% { filter: invert(0) hue-rotate(0deg); }
+}
+/* f：大块（卡片、任务行、告警行）只描一圈细框 */
+.sp-g-f { animation: sp-f 900ms ease-out; }
+@keyframes sp-f {
+  0%, 30% { outline: 1px solid var(--ink); outline-offset: 3px; }
+  100% { outline: 1px solid transparent; outline-offset: 3px; }
+}
+/* g：大块的运行节点：底色闪一下浅红，不动字 */
+.sp-g-g { animation: sp-gg 900ms ease-out; }
+@keyframes sp-gg {
+  0%, 30% { background-color: var(--hot-soft); }
+}

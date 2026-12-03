@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  desktop-frontend-and-preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install frontend deps
+        working-directory: desktop
+        run: npm ci
+      - name: Run frontend unit tests & build
+        working-directory: desktop
+        run: |
+          npm test
+          npm run build
+      - name: Run zero-GPL SBOM preflight & script tests
+        working-directory: desktop
+        run: |
+          node scripts/release-preflight.mjs --offline
+          node --test scripts/*.test.mjs
+      - name: Syntax-check Vessel Pod views
+        run: node --check static/views/pod.js static/views/pod_chat.js static/views/pod_shell.js
+
+  desktop-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Desktop Rust unit & contract tests
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --test vessel_contract
+
+  server-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Run Vessel & Kernel workspace tests
+        run: cargo test --locked --manifest-path rust/Cargo.toml --workspace
+      - name: Verify release build compiles cleanly
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml --bin bridge --bin vessel-intel

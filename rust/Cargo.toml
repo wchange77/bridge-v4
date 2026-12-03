@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["kernel", "vessel-intel"]
+exclude = ["codex-route-rs", "room-contract-rs"]   # 试点单元：rust-anything 自己建、自己编（PyO3），不进内核的二进制
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+
+[profile.release]
+codegen-units = 4
+lto = "thin"

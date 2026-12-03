@@ -1,0 +1,3303 @@
+{
+ "tz": "EST-0500",
+ "cases": [
+  {
+   "name": "全套",
+   "files": {
+    "kit-speed-scan/ubuntu.json": "{\"agents\": {\"codex\": {\"gpt-5\": {\"hours\": {\"2026-11-29T12\": [3, 1000, 200, 12.5, 2.0, 1], \"2026-11-26T13\": [2, 500, 120, 6.0, 1.0, 2], \"2026-11-09T13\": [7, 9000, 900, 40, 3, 3], \"2026-09-30T13\": [1, 1, 1, 1, 1, 1]}}, \"gpt-5-mini\": {\"hours\": {\"2026-11-29T11\": [5, 300, 2.5, 0.5, 1]}}}, \"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T13\": [4, 4000, 410, 20.0, 4.0, 4], \"\\u574f\\u952e\": [1, 1, 1, 1, 1, 1]}}}, \"claude\": {\"sonnet\": {\"hours\": {\"2026-11-27T13\": [6, 7000, 650, 30, 0, 0], \"2026-11-29T08\": [1, 10, 0, 0, 0, 0]}}}, \"zcode\": null}}",
+    "kit-speed-scan/win-desktop.json": "{\"agents\": {\"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T09\": [2, 2500, 333, 11.1, 0.4, 1]}}}, \"dsh\": {\"deepseek\": {\"hours\": {\"2026-11-28T01\": [9, 123, 456, 7.7, 1.1, 2]}}}}}",
+    "kit-speed-scan/broken.json": "{oops",
+    "agent-speed/sandbox.json": "{\"label\": \"sandbox\", \"agents\": {\"claude\": {\"opus\": {\"hours\": {\"2026-11-29T13\": [1, 300, 77, 0.0, 0, 0]}}}}}",
+    "agent-speed/x.json": "{\"agents\": {\"agy\": {\"gemini\": {\"hours\": {\"2026-11-29T13\": [2, 50, 60, 3, 0, 0]}}}}}",
+    "litellm-usage.jsonl": "{\"t\": 1795959900.0, \"group\": \"cloud-mini\", \"key\": \"OPENAI_API_KEY_3\", \"in\": 111, \"out\": 22, \"secs\": 1.5, \"ttft\": 0.25}\n{\"t\": 1795959800.0, \"model\": \"local-q\", \"in\": 5, \"out\": 6, \"secs\": 0.5}\n{\"t\": 1795959700.0, \"ok\": false, \"group\": \"x\", \"in\": 99999, \"out\": 99999}\n{\"t\": 1792504000.0, \"group\": \"old\", \"in\": 1, \"out\": 1}\n{\"t\": null, \"group\": \"null-t\", \"in\": 2, \"out\": 3}\nnot json\n\n",
+    "llm-budget.json": "{\"keys\": {\"OPENAI_API_KEY_3\": {\"left_usd\": 12.5, \"limit\": 50}}, \"at\": 1795959940.0}"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 20,
+      "input": 7976,
+      "output": 1408,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 15,
+        "input": 5126,
+        "output": 938
+       },
+       {
+        "name": "win-desktop",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 8,
+        "input": 1000,
+        "output": 500
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 1,
+        "input": 10,
+        "output": 0
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 9,
+        "input": 7500,
+        "output": 943
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       },
+       {
+        "name": "sonnet",
+        "requests": 1,
+        "input": 10,
+        "output": 0
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "week": {
+      "requests": 37,
+      "input": 15599,
+      "output": 2634,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 23,
+        "input": 12626,
+        "output": 1708
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 10,
+        "input": 1500,
+        "output": 620
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 11,
+        "input": 8000,
+        "output": 1063
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "month": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     }
+    },
+    "speeds": [
+     {
+      "machine": "sandbox",
+      "agent": "claude",
+      "model": "opus",
+      "requests": 1,
+      "output": 77,
+      "tps": null,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "claude",
+      "model": "sonnet",
+      "requests": 7,
+      "output": 650,
+      "tps": 21.7,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5",
+      "requests": 5,
+      "output": 320,
+      "tps": 17.3,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5-mini",
+      "requests": 5,
+      "output": 300,
+      "tps": 120.0,
+      "ttft": 0.5
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 4,
+      "output": 410,
+      "tps": 20.5,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "cloud-mini",
+      "requests": 1,
+      "output": 22,
+      "tps": 14.7,
+      "ttft": 0.2
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "local-q",
+      "requests": 1,
+      "output": 6,
+      "tps": 12.0,
+      "ttft": null
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "DeepSeek（dsh）",
+      "model": "deepseek",
+      "requests": 9,
+      "output": 456,
+      "tps": 59.2,
+      "ttft": 0.6
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 2,
+      "output": 333,
+      "tps": 30.0,
+      "ttft": 0.4
+     },
+     {
+      "machine": "x",
+      "agent": "agy",
+      "model": "gemini",
+      "requests": 2,
+      "output": 60,
+      "tps": 20.0,
+      "ttft": null
+     }
+    ],
+    "updated": [
+     "broken",
+     "sandbox",
+     "ubuntu",
+     "win-desktop",
+     "x"
+    ],
+    "budget": {
+     "keys": {
+      "OPENAI_API_KEY_3": {
+       "left_usd": 12.5,
+       "limit": 50
+      }
+     },
+     "at": 1795959940.0
+    },
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  },
+  {
+   "name": "自己写的 key 表",
+   "files": {
+    "kit-speed-scan/ubuntu.json": "{\"agents\": {\"codex\": {\"gpt-5\": {\"hours\": {\"2026-11-29T12\": [3, 1000, 200, 12.5, 2.0, 1], \"2026-11-26T13\": [2, 500, 120, 6.0, 1.0, 2], \"2026-11-09T13\": [7, 9000, 900, 40, 3, 3], \"2026-09-30T13\": [1, 1, 1, 1, 1, 1]}}, \"gpt-5-mini\": {\"hours\": {\"2026-11-29T11\": [5, 300, 2.5, 0.5, 1]}}}, \"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T13\": [4, 4000, 410, 20.0, 4.0, 4], \"\\u574f\\u952e\": [1, 1, 1, 1, 1, 1]}}}, \"claude\": {\"sonnet\": {\"hours\": {\"2026-11-27T13\": [6, 7000, 650, 30, 0, 0], \"2026-11-29T08\": [1, 10, 0, 0, 0, 0]}}}, \"zcode\": null}}",
+    "kit-speed-scan/win-desktop.json": "{\"agents\": {\"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T09\": [2, 2500, 333, 11.1, 0.4, 1]}}}, \"dsh\": {\"deepseek\": {\"hours\": {\"2026-11-28T01\": [9, 123, 456, 7.7, 1.1, 2]}}}}}",
+    "kit-speed-scan/broken.json": "{oops",
+    "agent-speed/sandbox.json": "{\"label\": \"sandbox\", \"agents\": {\"claude\": {\"opus\": {\"hours\": {\"2026-11-29T13\": [1, 300, 77, 0.0, 0, 0]}}}}}",
+    "agent-speed/x.json": "{\"agents\": {\"agy\": {\"gemini\": {\"hours\": {\"2026-11-29T13\": [2, 50, 60, 3, 0, 0]}}}}}",
+    "litellm-usage.jsonl": "{\"t\": 1795959900.0, \"group\": \"cloud-mini\", \"key\": \"OPENAI_API_KEY_3\", \"in\": 111, \"out\": 22, \"secs\": 1.5, \"ttft\": 0.25}\n{\"t\": 1795959800.0, \"model\": \"local-q\", \"in\": 5, \"out\": 6, \"secs\": 0.5}\n{\"t\": 1795959700.0, \"ok\": false, \"group\": \"x\", \"in\": 99999, \"out\": 99999}\n{\"t\": 1792504000.0, \"group\": \"old\", \"in\": 1, \"out\": 1}\n{\"t\": null, \"group\": \"null-t\", \"in\": 2, \"out\": 3}\nnot json\n\n",
+    "llm-budget.json": "{\"keys\": {\"OPENAI_API_KEY_3\": {\"left_usd\": 12.5, \"limit\": 50}}, \"at\": 1795959940.0}"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 20,
+      "input": 7976,
+      "output": 1408,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 15,
+        "input": 5126,
+        "output": 938
+       },
+       {
+        "name": "win-desktop",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 8,
+        "input": 1000,
+        "output": 500
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 1,
+        "input": 10,
+        "output": 0
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 9,
+        "input": 7500,
+        "output": 943
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       },
+       {
+        "name": "sonnet",
+        "requests": 1,
+        "input": 10,
+        "output": 0
+       }
+      ],
+      "by_key": [
+       {
+        "name": "MY_KEY",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "week": {
+      "requests": 37,
+      "input": 15599,
+      "output": 2634,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 23,
+        "input": 12626,
+        "output": 1708
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 10,
+        "input": 1500,
+        "output": 620
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 11,
+        "input": 8000,
+        "output": 1063
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "MY_KEY",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "month": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "MY_KEY",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     }
+    },
+    "speeds": [
+     {
+      "machine": "sandbox",
+      "agent": "claude",
+      "model": "opus",
+      "requests": 1,
+      "output": 77,
+      "tps": null,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "claude",
+      "model": "sonnet",
+      "requests": 7,
+      "output": 650,
+      "tps": 21.7,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5",
+      "requests": 5,
+      "output": 320,
+      "tps": 17.3,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5-mini",
+      "requests": 5,
+      "output": 300,
+      "tps": 120.0,
+      "ttft": 0.5
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 4,
+      "output": 410,
+      "tps": 20.5,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "cloud-mini",
+      "requests": 1,
+      "output": 22,
+      "tps": 14.7,
+      "ttft": 0.2
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "local-q",
+      "requests": 1,
+      "output": 6,
+      "tps": 12.0,
+      "ttft": null
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "DeepSeek（dsh）",
+      "model": "deepseek",
+      "requests": 9,
+      "output": 456,
+      "tps": 59.2,
+      "ttft": 0.6
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 2,
+      "output": 333,
+      "tps": 30.0,
+      "ttft": 0.4
+     },
+     {
+      "machine": "x",
+      "agent": "agy",
+      "model": "gemini",
+      "requests": 2,
+      "output": 60,
+      "tps": 20.0,
+      "ttft": null
+     }
+    ],
+    "updated": [
+     "broken",
+     "sandbox",
+     "ubuntu",
+     "win-desktop",
+     "x"
+    ],
+    "budget": {
+     "keys": {
+      "OPENAI_API_KEY_3": {
+       "left_usd": 12.5,
+       "limit": 50
+      }
+     },
+     "at": 1795959940.0
+    },
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   },
+   "keys": {
+    "win-desktop": "MY_KEY"
+   }
+  },
+  {
+   "name": "空的",
+   "files": {},
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 0,
+      "input": 0,
+      "output": 0,
+      "by_machine": [],
+      "by_agent": [],
+      "by_model": [],
+      "by_key": []
+     },
+     "week": {
+      "requests": 0,
+      "input": 0,
+      "output": 0,
+      "by_machine": [],
+      "by_agent": [],
+      "by_model": [],
+      "by_key": []
+     },
+     "month": {
+      "requests": 0,
+      "input": 0,
+      "output": 0,
+      "by_machine": [],
+      "by_agent": [],
+      "by_model": [],
+      "by_key": []
+     }
+    },
+    "speeds": [],
+    "updated": [],
+    "budget": null,
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  },
+  {
+   "name": "只有统一入口",
+   "files": {
+    "litellm-usage.jsonl": "{\"t\": 1795959900.0, \"group\": \"cloud-mini\", \"key\": \"OPENAI_API_KEY_3\", \"in\": 111, \"out\": 22, \"secs\": 1.5, \"ttft\": 0.25}\n{\"t\": 1795959800.0, \"model\": \"local-q\", \"in\": 5, \"out\": 6, \"secs\": 0.5}\n{\"t\": 1795959700.0, \"ok\": false, \"group\": \"x\", \"in\": 99999, \"out\": 99999}\n{\"t\": 1792504000.0, \"group\": \"old\", \"in\": 1, \"out\": 1}\n{\"t\": null, \"group\": \"null-t\", \"in\": 2, \"out\": 3}\nnot json\n\n"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 2,
+      "input": 116,
+      "output": 28,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       }
+      ],
+      "by_model": [
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "week": {
+      "requests": 2,
+      "input": 116,
+      "output": 28,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       }
+      ],
+      "by_model": [
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "month": {
+      "requests": 2,
+      "input": 116,
+      "output": 28,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       }
+      ],
+      "by_model": [
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     }
+    },
+    "speeds": [
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "cloud-mini",
+      "requests": 1,
+      "output": 22,
+      "tps": 14.7,
+      "ttft": 0.2
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "local-q",
+      "requests": 1,
+      "output": 6,
+      "tps": 12.0,
+      "ttft": null
+     }
+    ],
+    "updated": [],
+    "budget": null,
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  },
+  {
+   "name": "月初",
+   "files": {
+    "kit-speed-scan/ubuntu.json": "{\"agents\": {\"codex\": {\"gpt-5\": {\"hours\": {\"2026-11-29T12\": [3, 1000, 200, 12.5, 2.0, 1], \"2026-11-26T13\": [2, 500, 120, 6.0, 1.0, 2], \"2026-11-09T13\": [7, 9000, 900, 40, 3, 3], \"2026-09-30T13\": [1, 1, 1, 1, 1, 1]}}, \"gpt-5-mini\": {\"hours\": {\"2026-11-29T11\": [5, 300, 2.5, 0.5, 1]}}}, \"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T13\": [4, 4000, 410, 20.0, 4.0, 4], \"\\u574f\\u952e\": [1, 1, 1, 1, 1, 1]}}}, \"claude\": {\"sonnet\": {\"hours\": {\"2026-11-27T13\": [6, 7000, 650, 30, 0, 0], \"2026-11-29T08\": [1, 10, 0, 0, 0, 0]}}}, \"zcode\": null}}",
+    "kit-speed-scan/win-desktop.json": "{\"agents\": {\"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T09\": [2, 2500, 333, 11.1, 0.4, 1]}}}, \"dsh\": {\"deepseek\": {\"hours\": {\"2026-11-28T01\": [9, 123, 456, 7.7, 1.1, 2]}}}}}",
+    "kit-speed-scan/broken.json": "{oops",
+    "agent-speed/sandbox.json": "{\"label\": \"sandbox\", \"agents\": {\"claude\": {\"opus\": {\"hours\": {\"2026-11-29T13\": [1, 300, 77, 0.0, 0, 0]}}}}}",
+    "agent-speed/x.json": "{\"agents\": {\"agy\": {\"gemini\": {\"hours\": {\"2026-11-29T13\": [2, 50, 60, 3, 0, 0]}}}}}",
+    "litellm-usage.jsonl": "{\"t\": 1795959900.0, \"group\": \"cloud-mini\", \"key\": \"OPENAI_API_KEY_3\", \"in\": 111, \"out\": 22, \"secs\": 1.5, \"ttft\": 0.25}\n{\"t\": 1795959800.0, \"model\": \"local-q\", \"in\": 5, \"out\": 6, \"secs\": 0.5}\n{\"t\": 1795959700.0, \"ok\": false, \"group\": \"x\", \"in\": 99999, \"out\": 99999}\n{\"t\": 1792504000.0, \"group\": \"old\", \"in\": 1, \"out\": 1}\n{\"t\": null, \"group\": \"null-t\", \"in\": 2, \"out\": 3}\nnot json\n\n",
+    "llm-budget.json": "{\"keys\": {\"OPENAI_API_KEY_3\": {\"left_usd\": 12.5, \"limit\": 50}}, \"at\": 1795959940.0}"
+   },
+   "now": 1793540800.0,
+   "starts": {
+    "today": 1793505600.0,
+    "week": 1792987200.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "week": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "month": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     }
+    },
+    "speeds": [
+     {
+      "machine": "sandbox",
+      "agent": "claude",
+      "model": "opus",
+      "requests": 1,
+      "output": 77,
+      "tps": null,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "claude",
+      "model": "sonnet",
+      "requests": 7,
+      "output": 650,
+      "tps": 21.7,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5",
+      "requests": 12,
+      "output": 1220,
+      "tps": 20.9,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5-mini",
+      "requests": 5,
+      "output": 300,
+      "tps": 120.0,
+      "ttft": 0.5
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 4,
+      "output": 410,
+      "tps": 20.5,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "cloud-mini",
+      "requests": 1,
+      "output": 22,
+      "tps": 14.7,
+      "ttft": 0.2
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "local-q",
+      "requests": 1,
+      "output": 6,
+      "tps": 12.0,
+      "ttft": null
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "DeepSeek（dsh）",
+      "model": "deepseek",
+      "requests": 9,
+      "output": 456,
+      "tps": 59.2,
+      "ttft": 0.6
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 2,
+      "output": 333,
+      "tps": 30.0,
+      "ttft": 0.4
+     },
+     {
+      "machine": "x",
+      "agent": "agy",
+      "model": "gemini",
+      "requests": 2,
+      "output": 60,
+      "tps": 20.0,
+      "ttft": null
+     }
+    ],
+    "updated": [
+     "broken",
+     "sandbox",
+     "ubuntu",
+     "win-desktop",
+     "x"
+    ],
+    "budget": {
+     "keys": {
+      "OPENAI_API_KEY_3": {
+       "left_usd": 12.5,
+       "limit": 50
+      }
+     },
+     "at": 1795959940.0
+    },
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  },
+  {
+   "name": "周一",
+   "files": {
+    "kit-speed-scan/ubuntu.json": "{\"agents\": {\"codex\": {\"gpt-5\": {\"hours\": {\"2026-11-29T12\": [3, 1000, 200, 12.5, 2.0, 1], \"2026-11-26T13\": [2, 500, 120, 6.0, 1.0, 2], \"2026-11-09T13\": [7, 9000, 900, 40, 3, 3], \"2026-09-30T13\": [1, 1, 1, 1, 1, 1]}}, \"gpt-5-mini\": {\"hours\": {\"2026-11-29T11\": [5, 300, 2.5, 0.5, 1]}}}, \"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T13\": [4, 4000, 410, 20.0, 4.0, 4], \"\\u574f\\u952e\": [1, 1, 1, 1, 1, 1]}}}, \"claude\": {\"sonnet\": {\"hours\": {\"2026-11-27T13\": [6, 7000, 650, 30, 0, 0], \"2026-11-29T08\": [1, 10, 0, 0, 0, 0]}}}, \"zcode\": null}}",
+    "kit-speed-scan/win-desktop.json": "{\"agents\": {\"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T09\": [2, 2500, 333, 11.1, 0.4, 1]}}}, \"dsh\": {\"deepseek\": {\"hours\": {\"2026-11-28T01\": [9, 123, 456, 7.7, 1.1, 2]}}}}}",
+    "kit-speed-scan/broken.json": "{oops",
+    "agent-speed/sandbox.json": "{\"label\": \"sandbox\", \"agents\": {\"claude\": {\"opus\": {\"hours\": {\"2026-11-29T13\": [1, 300, 77, 0.0, 0, 0]}}}}}",
+    "agent-speed/x.json": "{\"agents\": {\"agy\": {\"gemini\": {\"hours\": {\"2026-11-29T13\": [2, 50, 60, 3, 0, 0]}}}}}",
+    "litellm-usage.jsonl": "{\"t\": 1795959900.0, \"group\": \"cloud-mini\", \"key\": \"OPENAI_API_KEY_3\", \"in\": 111, \"out\": 22, \"secs\": 1.5, \"ttft\": 0.25}\n{\"t\": 1795959800.0, \"model\": \"local-q\", \"in\": 5, \"out\": 6, \"secs\": 0.5}\n{\"t\": 1795959700.0, \"ok\": false, \"group\": \"x\", \"in\": 99999, \"out\": 99999}\n{\"t\": 1792504000.0, \"group\": \"old\", \"in\": 1, \"out\": 1}\n{\"t\": null, \"group\": \"null-t\", \"in\": 2, \"out\": 3}\nnot json\n\n",
+    "llm-budget.json": "{\"keys\": {\"OPENAI_API_KEY_3\": {\"left_usd\": 12.5, \"limit\": 50}}, \"at\": 1795959940.0}"
+   },
+   "now": 1795441600.0,
+   "starts": {
+    "today": 1795410000.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 37,
+      "input": 15599,
+      "output": 2634,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 23,
+        "input": 12626,
+        "output": 1708
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 10,
+        "input": 1500,
+        "output": 620
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 11,
+        "input": 8000,
+        "output": 1063
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "week": {
+      "requests": 37,
+      "input": 15599,
+      "output": 2634,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 23,
+        "input": 12626,
+        "output": 1708
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 10,
+        "input": 1500,
+        "output": 620
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 11,
+        "input": 8000,
+        "output": 1063
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "month": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     }
+    },
+    "speeds": [
+     {
+      "machine": "sandbox",
+      "agent": "claude",
+      "model": "opus",
+      "requests": 1,
+      "output": 77,
+      "tps": null,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "claude",
+      "model": "sonnet",
+      "requests": 7,
+      "output": 650,
+      "tps": 21.7,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5",
+      "requests": 5,
+      "output": 320,
+      "tps": 17.3,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5-mini",
+      "requests": 5,
+      "output": 300,
+      "tps": 120.0,
+      "ttft": 0.5
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 4,
+      "output": 410,
+      "tps": 20.5,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "cloud-mini",
+      "requests": 1,
+      "output": 22,
+      "tps": 14.7,
+      "ttft": 0.2
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "local-q",
+      "requests": 1,
+      "output": 6,
+      "tps": 12.0,
+      "ttft": null
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "DeepSeek（dsh）",
+      "model": "deepseek",
+      "requests": 9,
+      "output": 456,
+      "tps": 59.2,
+      "ttft": 0.6
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 2,
+      "output": 333,
+      "tps": 30.0,
+      "ttft": 0.4
+     },
+     {
+      "machine": "x",
+      "agent": "agy",
+      "model": "gemini",
+      "requests": 2,
+      "output": 60,
+      "tps": 20.0,
+      "ttft": null
+     }
+    ],
+    "updated": [
+     "broken",
+     "sandbox",
+     "ubuntu",
+     "win-desktop",
+     "x"
+    ],
+    "budget": {
+     "keys": {
+      "OPENAI_API_KEY_3": {
+       "left_usd": 12.5,
+       "limit": 50
+      }
+     },
+     "at": 1795959940.0
+    },
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  },
+  {
+   "name": "坏的旧数不碰",
+   "files": {
+    "kit-speed-scan/old.json": "{\"agents\": {\"codex\": {\"m\": {\"hours\": {\"2026-08-31T13\": [1, \"x\", 1, 1, 1, 1]}}}}}"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 0,
+      "input": 0,
+      "output": 0,
+      "by_machine": [],
+      "by_agent": [],
+      "by_model": [],
+      "by_key": []
+     },
+     "week": {
+      "requests": 0,
+      "input": 0,
+      "output": 0,
+      "by_machine": [],
+      "by_agent": [],
+      "by_model": [],
+      "by_key": []
+     },
+     "month": {
+      "requests": 0,
+      "input": 0,
+      "output": 0,
+      "by_machine": [],
+      "by_agent": [],
+      "by_model": [],
+      "by_key": []
+     }
+    },
+    "speeds": [],
+    "updated": [
+     "old"
+    ],
+    "budget": null,
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  },
+  {
+   "name": "近的坏数出错",
+   "files": {
+    "kit-speed-scan/new.json": "{\"agents\": {\"codex\": {\"m\": {\"hours\": {\"2026-11-29T13\": [1, null, 1, 1, 1, 1]}}}}}"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "error": "TypeError"
+   }
+  },
+  {
+   "name": "空行出错",
+   "files": {
+    "kit-speed-scan/e.json": "{\"agents\": {\"codex\": {\"m\": {\"hours\": {\"2026-11-29T13\": []}}}}}"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "error": "IndexError"
+   }
+  },
+  {
+   "name": "太短出错",
+   "files": {
+    "kit-speed-scan/s.json": "{\"agents\": {\"codex\": {\"m\": {\"hours\": {\"2026-11-29T13\": [1, 2, 3]}}}}}"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "error": "ValueError"
+   }
+  },
+  {
+   "name": "统一入口一行不是对象",
+   "files": {
+    "litellm-usage.jsonl": "[1, 2]\n"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "error": "AttributeError"
+   }
+  },
+  {
+   "name": "预算文件坏的",
+   "files": {
+    "kit-speed-scan/ubuntu.json": "{\"agents\": {\"codex\": {\"gpt-5\": {\"hours\": {\"2026-11-29T12\": [3, 1000, 200, 12.5, 2.0, 1], \"2026-11-26T13\": [2, 500, 120, 6.0, 1.0, 2], \"2026-11-09T13\": [7, 9000, 900, 40, 3, 3], \"2026-09-30T13\": [1, 1, 1, 1, 1, 1]}}, \"gpt-5-mini\": {\"hours\": {\"2026-11-29T11\": [5, 300, 2.5, 0.5, 1]}}}, \"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T13\": [4, 4000, 410, 20.0, 4.0, 4], \"\\u574f\\u952e\": [1, 1, 1, 1, 1, 1]}}}, \"claude\": {\"sonnet\": {\"hours\": {\"2026-11-27T13\": [6, 7000, 650, 30, 0, 0], \"2026-11-29T08\": [1, 10, 0, 0, 0, 0]}}}, \"zcode\": null}}",
+    "kit-speed-scan/win-desktop.json": "{\"agents\": {\"codex-api\": {\"gpt-5\": {\"hours\": {\"2026-11-29T09\": [2, 2500, 333, 11.1, 0.4, 1]}}}, \"dsh\": {\"deepseek\": {\"hours\": {\"2026-11-28T01\": [9, 123, 456, 7.7, 1.1, 2]}}}}}",
+    "kit-speed-scan/broken.json": "{oops",
+    "agent-speed/sandbox.json": "{\"label\": \"sandbox\", \"agents\": {\"claude\": {\"opus\": {\"hours\": {\"2026-11-29T13\": [1, 300, 77, 0.0, 0, 0]}}}}}",
+    "agent-speed/x.json": "{\"agents\": {\"agy\": {\"gemini\": {\"hours\": {\"2026-11-29T13\": [2, 50, 60, 3, 0, 0]}}}}}",
+    "litellm-usage.jsonl": "{\"t\": 1795959900.0, \"group\": \"cloud-mini\", \"key\": \"OPENAI_API_KEY_3\", \"in\": 111, \"out\": 22, \"secs\": 1.5, \"ttft\": 0.25}\n{\"t\": 1795959800.0, \"model\": \"local-q\", \"in\": 5, \"out\": 6, \"secs\": 0.5}\n{\"t\": 1795959700.0, \"ok\": false, \"group\": \"x\", \"in\": 99999, \"out\": 99999}\n{\"t\": 1792504000.0, \"group\": \"old\", \"in\": 1, \"out\": 1}\n{\"t\": null, \"group\": \"null-t\", \"in\": 2, \"out\": 3}\nnot json\n\n",
+    "llm-budget.json": "{"
+   },
+   "now": 1795960000.0,
+   "starts": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   },
+   "want": {
+    "ok": true,
+    "at": "T",
+    "periods": {
+     "today": {
+      "requests": 20,
+      "input": 7976,
+      "output": 1408,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 15,
+        "input": 5126,
+        "output": 938
+       },
+       {
+        "name": "win-desktop",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 8,
+        "input": 1000,
+        "output": 500
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 1,
+        "input": 10,
+        "output": 0
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 9,
+        "input": 7500,
+        "output": 943
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       },
+       {
+        "name": "sonnet",
+        "requests": 1,
+        "input": 10,
+        "output": 0
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "week": {
+      "requests": 37,
+      "input": 15599,
+      "output": 2634,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 23,
+        "input": 12626,
+        "output": 1708
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "ubuntu·codex",
+        "requests": 10,
+        "input": 1500,
+        "output": 620
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 11,
+        "input": 8000,
+        "output": 1063
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     },
+     "month": {
+      "requests": 44,
+      "input": 24599,
+      "output": 3534,
+      "by_machine": [
+       {
+        "name": "ubuntu",
+        "requests": 30,
+        "input": 21626,
+        "output": 2608
+       },
+       {
+        "name": "win-desktop",
+        "requests": 11,
+        "input": 2623,
+        "output": 789
+       },
+       {
+        "name": "sandbox",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "x",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_agent": [
+       {
+        "name": "ubuntu·codex",
+        "requests": 17,
+        "input": 10500,
+        "output": 1520
+       },
+       {
+        "name": "ubuntu·claude",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "ubuntu·codex（API key）",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "win-desktop·codex（API key）",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "win-desktop·DeepSeek（dsh）",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "sandbox·claude",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "ubuntu·统一入口（LiteLLM）",
+        "requests": 2,
+        "input": 116,
+        "output": 28
+       },
+       {
+        "name": "x·agy",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       }
+      ],
+      "by_model": [
+       {
+        "name": "gpt-5",
+        "requests": 18,
+        "input": 17000,
+        "output": 1963
+       },
+       {
+        "name": "sonnet",
+        "requests": 7,
+        "input": 7010,
+        "output": 650
+       },
+       {
+        "name": "deepseek",
+        "requests": 9,
+        "input": 123,
+        "output": 456
+       },
+       {
+        "name": "opus",
+        "requests": 1,
+        "input": 300,
+        "output": 77
+       },
+       {
+        "name": "gpt-5-mini",
+        "requests": 5,
+        "input": 0,
+        "output": 300
+       },
+       {
+        "name": "cloud-mini",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       },
+       {
+        "name": "gemini",
+        "requests": 2,
+        "input": 50,
+        "output": 60
+       },
+       {
+        "name": "local-q",
+        "requests": 1,
+        "input": 5,
+        "output": 6
+       }
+      ],
+      "by_key": [
+       {
+        "name": "OPENAI_API_KEY",
+        "requests": 4,
+        "input": 4000,
+        "output": 410
+       },
+       {
+        "name": "OPENAI_API_KEY_2",
+        "requests": 2,
+        "input": 2500,
+        "output": 333
+       },
+       {
+        "name": "OPENAI_API_KEY_3",
+        "requests": 1,
+        "input": 111,
+        "output": 22
+       }
+      ]
+     }
+    },
+    "speeds": [
+     {
+      "machine": "sandbox",
+      "agent": "claude",
+      "model": "opus",
+      "requests": 1,
+      "output": 77,
+      "tps": null,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "claude",
+      "model": "sonnet",
+      "requests": 7,
+      "output": 650,
+      "tps": 21.7,
+      "ttft": null
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5",
+      "requests": 5,
+      "output": 320,
+      "tps": 17.3,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex",
+      "model": "gpt-5-mini",
+      "requests": 5,
+      "output": 300,
+      "tps": 120.0,
+      "ttft": 0.5
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 4,
+      "output": 410,
+      "tps": 20.5,
+      "ttft": 1.0
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "cloud-mini",
+      "requests": 1,
+      "output": 22,
+      "tps": 14.7,
+      "ttft": 0.2
+     },
+     {
+      "machine": "ubuntu",
+      "agent": "统一入口（LiteLLM）",
+      "model": "local-q",
+      "requests": 1,
+      "output": 6,
+      "tps": 12.0,
+      "ttft": null
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "DeepSeek（dsh）",
+      "model": "deepseek",
+      "requests": 9,
+      "output": 456,
+      "tps": 59.2,
+      "ttft": 0.6
+     },
+     {
+      "machine": "win-desktop",
+      "agent": "codex（API key）",
+      "model": "gpt-5",
+      "requests": 2,
+      "output": 333,
+      "tps": 30.0,
+      "ttft": 0.4
+     },
+     {
+      "machine": "x",
+      "agent": "agy",
+      "model": "gemini",
+      "requests": 2,
+      "output": 60,
+      "tps": 20.0,
+      "ttft": null
+     }
+    ],
+    "updated": [
+     "broken",
+     "sandbox",
+     "ubuntu",
+     "win-desktop",
+     "x"
+    ],
+    "budget": null,
+    "note": "各台会话日志 + 沙箱推上来的 + 统一入口；协作室的调用已经在各台日志里，不另加。key 只出名字。"
+   }
+  }
+ ],
+ "starts": [
+  {
+   "now": 1795960000.0,
+   "want": {
+    "today": 1795928400.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   }
+  },
+  {
+   "now": 1795441600.0,
+   "want": {
+    "today": 1795410000.0,
+    "week": 1795410000.0,
+    "month": 1793505600.0
+   }
+  },
+  {
+   "now": 1793540800.0,
+   "want": {
+    "today": 1793505600.0,
+    "week": 1792987200.0,
+    "month": 1793505600.0
+   }
+  },
+  {
+   "now": 1772337600.0,
+   "want": {
+    "today": 1772254800.0,
+    "week": 1771822800.0,
+    "month": 1769922000.0
+   }
+  },
+  {
+   "now": 1773550800.0,
+   "want": {
+    "today": 1773547200.0,
+    "week": 1773028800.0,
+    "month": 1772341200.0
+   }
+  },
+  {
+   "now": 1773554400.0,
+   "want": {
+    "today": 1773547200.0,
+    "week": 1773028800.0,
+    "month": 1772341200.0
+   }
+  },
+  {
+   "now": 1793520000.0,
+   "want": {
+    "today": 1793505600.0,
+    "week": 1792987200.0,
+    "month": 1793505600.0
+   }
+  },
+  {
+   "now": 1793592000.0,
+   "want": {
+    "today": 1793505600.0,
+    "week": 1792987200.0,
+    "month": 1793505600.0
+   }
+  },
+  {
+   "now": 1767225599.0,
+   "want": {
+    "today": 1767157200.0,
+    "week": 1766984400.0,
+    "month": 1764565200.0
+   }
+  },
+  {
+   "now": 1767225600.0,
+   "want": {
+    "today": 1767157200.0,
+    "week": 1766984400.0,
+    "month": 1764565200.0
+   }
+  }
+ ],
+ "hours": {
+  "2026-11-29T05": 1795928400.0,
+  "2026-1-5T3": 1767582000.0,
+  "2026-02-29T00": null,
+  "2028-02-29T23": 1835478000.0,
+  "2026-13-01T00": null,
+  "2026-00-01T00": null,
+  "2026-01-00T00": null,
+  "2026-01-01T24": null,
+  "2026-01-01T5x": null,
+  "26-01-01T00": null,
+  "2026-01-01": null,
+  "0000-01-01T00": null,
+  "2026-001-01T00": null,
+  "2026-12-31T23": 1798758000.0,
+  "1970-01-01T00": 0.0
+ }
+}

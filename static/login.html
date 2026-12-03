@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>舰桥 · 登录</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f1f1">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1b">
+<script>try { const t = localStorage.getItem("bridge.theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<!-- 白名单以外的地址（手机、外出时）看到的登录页：server.py 在设了 password_sha256 时返回它。
+     成员模式（公司舰桥，members_enabled）：members.py 返回它时 body 带 data-login="member"，多一个「账号」、口令叫「密码」 -->
+<main class="login">
+  <form class="loginbox" id="login">
+    <div class="brand"><h1>舰桥</h1><span class="en">Bridge</span></div>
+    <p class="muted small" id="hint">这台设备不在四台机器的白名单里。输入口令后，这个浏览器 30 天内不用再输。</p>
+    <label class="small" for="acct" hidden>账号</label>
+    <input id="acct" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" hidden>
+    <label class="small" for="pw" id="pw-label">口令</label>
+    <input id="pw" type="password" autocomplete="current-password" required autofocus>
+    <button class="btn primary" type="submit">进入</button>
+    <p id="err" class="crit small" role="alert" hidden></p>
+  </form>
+</main>
+<script>
+const MEMBER = document.body.dataset.login === "member";
+if (MEMBER) {   // 成员登录：账号 + 密码；会话 12 小时（管理员可以在 config 里改）
+  document.getElementById("hint").textContent = "用管理员给你的账号和密码登录。只看得到给你开了的项目。";
+  document.getElementById("pw-label").textContent = "密码";
+  const a = document.getElementById("acct"); a.hidden = false; a.required = true; a.previousElementSibling.hidden = false; a.focus();
+}
+document.getElementById("login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = document.getElementById("err"); const btn = e.target.querySelector("button");
+  btn.disabled = true; err.hidden = true;
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json", "X-Bridge": "1" },
+      body: JSON.stringify(MEMBER ? { member: document.getElementById("acct").value.trim(), password: document.getElementById("pw").value }
+        : { password: document.getElementById("pw").value }) });
+    const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    if (j.ok) { if (location.pathname.endsWith("/login.html")) location.href = "/"; else location.reload(); return; }   // 白名单里的地址是从「解锁私有仓」点进来的
+    err.textContent = j.error || `HTTP ${r.status}`;
+  } catch (x) { err.textContent = "连不上舰桥：" + x.message; }
+  err.hidden = false; btn.disabled = false; document.getElementById("pw").select();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# 公司 git 的主机指纹（模板）：门卫专用 sshd 的主机钥匙，在 ubuntu 上取 /etc/bridge-co/ssh_host_ed25519_key.pub（tools/company/ 第 8 步生成），
+# 端口不是 22，所以写成一行：
+# [100.x.y.z]:2222 ssh-ed25519 AAAA...
+# 不要用 ssh-keyscan 从网上现取（会信任中间人）；也不要拷员工自己 ~/.ssh/known_hosts。

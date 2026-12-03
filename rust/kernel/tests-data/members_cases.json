@@ -1,0 +1,479 @@
+{
+ "now": 1800.0,
+ "password": "fixture password 01",
+ "members": {
+  "grants": {
+   "alice": {
+    "Core": "ro",
+    "Core-API": "rw"
+   },
+   "guest": {
+    "Core": "rw"
+   }
+  },
+  "members": {
+   "alice": {
+    "created": 1800.0,
+    "keys": [
+     {
+      "added": 1800.0,
+      "comment": "fixture",
+      "id": "ba31b89f9486",
+      "key": "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "project": "Core",
+      "type": "ssh-ed25519"
+     }
+    ],
+    "name": "alice 账号",
+    "pw": {
+     "algo": "scrypt",
+     "hash": "40815d9214b3e8ab0b1468888983f197c36c786de0e06d7a1440676df659dabe",
+     "n": 16384,
+     "p": 1,
+     "r": 8,
+     "salt": "2143658709abcdef2143658709abcdef"
+    },
+    "revoked_at": 0,
+    "role": "member",
+    "status": "active"
+   },
+   "boss": {
+    "created": 1800.0,
+    "keys": [],
+    "name": "boss 账号",
+    "pw": {
+     "algo": "scrypt",
+     "hash": "40815d9214b3e8ab0b1468888983f197c36c786de0e06d7a1440676df659dabe",
+     "n": 16384,
+     "p": 1,
+     "r": 8,
+     "salt": "2143658709abcdef2143658709abcdef"
+    },
+    "revoked_at": 0,
+    "role": "owner",
+    "status": "active"
+   },
+   "guest": {
+    "created": 1800.0,
+    "keys": [],
+    "name": "guest 账号",
+    "pw": {
+     "algo": "scrypt",
+     "hash": "40815d9214b3e8ab0b1468888983f197c36c786de0e06d7a1440676df659dabe",
+     "n": 16384,
+     "p": 1,
+     "r": 8,
+     "salt": "2143658709abcdef2143658709abcdef"
+    },
+    "revoked_at": 0,
+    "role": "guest",
+    "status": "active"
+   },
+   "old": {
+    "created": 1800.0,
+    "keys": [],
+    "name": "old 账号",
+    "pw": {
+     "algo": "pbkdf2_sha256",
+     "hash": "51a4c1914d18449e3c4a6a2bfc7fadddbacc6c3569bc77137cf80d463a793093",
+     "iter": 600000,
+     "salt": "2143658709abcdef2143658709abcdef"
+    },
+    "revoked_at": 0,
+    "role": "member",
+    "status": "active"
+   }
+  },
+  "projects": {
+   "Core": {
+    "added": 1800.0,
+    "repo": "core-repo"
+   },
+   "Core-API": {
+    "added": 1800.0,
+    "repo": "API-repo"
+   },
+   "hidden": {
+    "added": 1800.0,
+    "repo": "hidden"
+   }
+  },
+  "version": 1
+ },
+ "sessions": {
+  "sessions": {
+   "1ce614e32f40357f9cb41b13ef46cb7b61295d65f55da897332faa50920d6559": {
+    "created": 1800.0,
+    "exp": 45000.0,
+    "ip": "192.0.2.6",
+    "member": "old"
+   },
+   "81993a1e6ebb2eb959851ed9e7e279fa07cb4651da745a1b459ea26c7483358e": {
+    "created": 1800.0,
+    "exp": 45000.0,
+    "ip": "192.0.2.5",
+    "member": "guest"
+   },
+   "c1e99797df45f3986ce3b69b839d5d53504378b7672d383c12bceef1d27b93d5": {
+    "created": 1800.0,
+    "exp": 45000.0,
+    "ip": "192.0.2.4",
+    "member": "alice"
+   }
+  },
+  "tokens": {
+   "36d426d1917a2b7d18fa06f3f4f7e700940dbc4cc8a78614a28efb009dc48d00": {
+    "created": 1800.0,
+    "exp": 2593800.0,
+    "id": "36d426d1917a",
+    "label": "fixture",
+    "member": "alice"
+   }
+  }
+ },
+ "view": {
+  "members": [
+   {
+    "id": "alice",
+    "name": "alice 账号",
+    "role": "member",
+    "role_name": "成员",
+    "status": "active",
+    "created": 1800.0,
+    "sessions": 1,
+    "grants": {
+     "Core": "ro",
+     "Core-API": "rw"
+    },
+    "keys": [
+     {
+      "added": 1800.0,
+      "comment": "fixture",
+      "id": "ba31b89f9486",
+      "project": "Core",
+      "type": "ssh-ed25519"
+     }
+    ]
+   },
+   {
+    "id": "boss",
+    "name": "boss 账号",
+    "role": "owner",
+    "role_name": "管理员",
+    "status": "active",
+    "created": 1800.0,
+    "sessions": 0,
+    "grants": {},
+    "keys": []
+   },
+   {
+    "id": "guest",
+    "name": "guest 账号",
+    "role": "guest",
+    "role_name": "访客",
+    "status": "active",
+    "created": 1800.0,
+    "sessions": 1,
+    "grants": {
+     "Core": "rw"
+    },
+    "keys": []
+   },
+   {
+    "id": "old",
+    "name": "old 账号",
+    "role": "member",
+    "role_name": "成员",
+    "status": "active",
+    "created": 1800.0,
+    "sessions": 1,
+    "grants": {},
+    "keys": []
+   }
+  ],
+  "projects": [
+   {
+    "name": "Core",
+    "repo": "core-repo"
+   },
+   {
+    "name": "Core-API",
+    "repo": "API-repo"
+   },
+   {
+    "name": "hidden",
+    "repo": "hidden"
+   }
+  ],
+  "tokens": [
+   {
+    "id": "36d426d1917a",
+    "member": "alice",
+    "label": "fixture",
+    "created": 1800.0,
+    "exp": 2593800.0
+   }
+  ],
+  "roles": {
+   "owner": "管理员",
+   "member": "成员",
+   "guest": "访客"
+  },
+  "levels": {
+   "ro": "只读",
+   "rw": "读写"
+  }
+ },
+ "grants": {
+  "alice": {
+   "core": "ro",
+   "core-api": "rw"
+  },
+  "guest": {
+   "core": "ro"
+  },
+  "boss": null,
+  "unknown": {}
+ },
+ "tokens": [
+  [
+   "s1.fixture_session_a",
+   false,
+   "alice"
+  ],
+  [
+   "bm_fixture_token_a",
+   true,
+   "alice"
+  ],
+  [
+   "s1.fixture_session_guest",
+   false,
+   "guest"
+  ],
+  [
+   "s1.fixture_session_old",
+   false,
+   "old"
+  ],
+  [
+   "bm_fixture_token_a",
+   false,
+   null
+  ],
+  [
+   "s1.fixture_session_a",
+   true,
+   null
+  ],
+  [
+   "fixture_bad",
+   true,
+   null
+  ]
+ ],
+ "root": "/fixture/git",
+ "git": [
+  [
+   "alice",
+   "git-upload-pack 'core-repo.git'",
+   "",
+   {
+    "ok": true,
+    "op": "git-upload-pack",
+    "project": "Core",
+    "argv": [
+     "git-upload-pack",
+     "/fixture/git/core-repo.git"
+    ]
+   }
+  ],
+  [
+   "alice",
+   "git-receive-pack core-repo.git",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "alice",
+   "git-receive-pack api-REPO.git",
+   "",
+   {
+    "ok": true,
+    "op": "git-receive-pack",
+    "project": "Core-API",
+    "argv": [
+     "git-receive-pack",
+     "/fixture/git/API-repo.git"
+    ]
+   }
+  ],
+  [
+   "alice",
+   "git upload-pack '~/core-repo.git'",
+   "ba31b89f9486",
+   {
+    "ok": true,
+    "op": "git-upload-pack",
+    "project": "Core",
+    "argv": [
+     "git-upload-pack",
+     "/fixture/git/core-repo.git"
+    ]
+   }
+  ],
+  [
+   "alice",
+   "git upload-pack '/fixture/git/core-repo.git'",
+   "",
+   {
+    "ok": true,
+    "op": "git-upload-pack",
+    "project": "Core",
+    "argv": [
+     "git-upload-pack",
+     "/fixture/git/core-repo.git"
+    ]
+   }
+  ],
+  [
+   "alice",
+   "git upload-pack '/core-repo.git/'",
+   "",
+   {
+    "ok": true,
+    "op": "git-upload-pack",
+    "project": "Core",
+    "argv": [
+     "git-upload-pack",
+     "/fixture/git/core-repo.git"
+    ]
+   }
+  ],
+  [
+   "alice",
+   "git upload-pack 'API-repo.git'",
+   "ba31b89f9486",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "alice",
+   "git upload-pack hidden.git",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "alice",
+   "git upload-pack nonexistent.git",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "boss",
+   "git-receive-pack hidden.git",
+   "",
+   {
+    "ok": true,
+    "op": "git-receive-pack",
+    "project": "hidden",
+    "argv": [
+     "git-receive-pack",
+     "/fixture/git/hidden.git"
+    ]
+   }
+  ],
+  [
+   "guest",
+   "git-upload-pack core-repo.git",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "unknown",
+   "git-upload-pack core-repo.git",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "alice",
+   "git-upload-pack core-repo.git",
+   "000000000000",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "alice",
+   "",
+   "",
+   {
+    "ok": false,
+    "error": "不给交互登录，只能用 git 拉 / 推"
+   }
+  ],
+  [
+   "alice",
+   "scp core-repo.git",
+   "",
+   {
+    "ok": false,
+    "error": "只能用 git 拉 / 推"
+   }
+  ],
+  [
+   "alice",
+   "git-upload-pack '../core-repo.git'",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ],
+  [
+   "alice",
+   "git-upload-pack core-repo.git extra",
+   "",
+   {
+    "ok": false,
+    "error": "只能用 git 拉 / 推"
+   }
+  ],
+  [
+   "alice",
+   "git-upload-pack 'core-repo.git",
+   "",
+   {
+    "ok": false,
+    "error": "命令看不懂"
+   }
+  ],
+  [
+   "alice",
+   "git-upload-pack core-repo.git.git",
+   "",
+   {
+    "ok": false,
+    "error": "没有这个仓库或无权访问"
+   }
+  ]
+ ]
+}

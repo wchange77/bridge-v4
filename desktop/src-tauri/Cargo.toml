@@ -1,0 +1,50 @@
+[package]
+name = "bridge-v4-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+default-run = "bridge-v4-desktop"
+
+[features]
+default = []
+native-ui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-notification"]
+
+[[bin]]
+name = "bridge-v4-desktop"
+path = "src/main.rs"
+required-features = ["native-ui"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", optional = true , features = [] }
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+blake2 = "0.10"
+cap-fs-ext = "=4.0.3"
+cap-std = "=4.0.3"
+getrandom = "0.3"
+hex = "0.4"
+parking_lot = "0.12"
+portable-pty = "0.9"
+crossterm = { version = "0.29", default-features = false, features = ["windows"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tempfile = "3"
+time = "0.3"
+tauri = { version = "=2.13.0", features = ["tray-icon"], optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+tokio = { version = "1", features = ["io-util", "net", "process", "rt-multi-thread", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell"] }

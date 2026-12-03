@@ -1,0 +1,786 @@
+{
+ "start": 1700000000.25,
+ "ip": "192.0.2.3",
+ "schedule": "每日自动归档 job\nWindows 每周整理",
+ "tasks": [
+  {
+   "id": "own",
+   "name": "同步",
+   "agent_kit": true,
+   "last": "ok"
+  },
+  {
+   "id": "registered",
+   "name": "自动归档"
+  },
+  {
+   "id": "label",
+   "name": "系统标签",
+   "label": "Windows 每周整理"
+  },
+  {
+   "id": "other",
+   "name": "系统任务",
+   "label": ""
+  },
+  {
+   "id": "error",
+   "name": "错误",
+   "agent_kit": true
+  },
+  {
+   "id": "false",
+   "name": "返回失败",
+   "agent_kit": true
+  }
+ ],
+ "hosts": [
+  "hub1",
+  "m2",
+  "w3"
+ ],
+ "steps": [
+  {
+   "input": {
+    "op": "view"
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000000.25,
+    "now": 1700000000.25,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "m2",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "w3",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "view",
+    "add": 300
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000000.25,
+    "now": 1700000300.25,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "view",
+    "add": 0.125
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000300.375,
+    "now": 1700000300.375,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "m2",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "w3",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "view",
+    "force": true
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000300.375,
+    "now": 1700000300.375,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "m2",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "w3",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "off",
+    "id": "own"
+   },
+   "result": {
+    "error": "没有这台机器"
+   },
+   "calls": [],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "hub1",
+    "id": "missing"
+   },
+   "result": {
+    "error": "那台没有这个定时任务（刷新一下列表）"
+   },
+   "calls": [],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "hub1",
+    "id": "other"
+   },
+   "result": {
+    "error": "只能重跑 agent-kit 的、或 ops/schedule.md 里登记过的定时任务"
+   },
+   "calls": [],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "hub1",
+    "id": "error"
+   },
+   "result": {
+    "error": "重跑没成：拒绝执行"
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "rerun",
+      "error",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "view"
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000300.375,
+    "now": 1700000300.375,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "hub1",
+    "id": "registered"
+   },
+   "result": {
+    "ok": true,
+    "id": "registered",
+    "extra": "保留"
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "rerun",
+      "registered",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": [
+    [
+     "hub1",
+     "info",
+     "192.0.2.3 在舰桥上重跑了定时任务 自动归档",
+     "job",
+     "192.0.2.3"
+    ]
+   ]
+  },
+  {
+   "input": {
+    "op": "view"
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000300.375,
+    "now": 1700000300.375,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "m2",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "w3",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "hub1",
+    "id": "false"
+   },
+   "result": {
+    "ok": false,
+    "id": "false",
+    "extra": "保留"
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "rerun",
+      "false",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": [
+    [
+     "hub1",
+     "info",
+     "192.0.2.3 在舰桥上重跑了定时任务 返回失败",
+     "job",
+     "192.0.2.3"
+    ]
+   ]
+  },
+  {
+   "input": {
+    "op": "view"
+   },
+   "result": {
+    "ok": true,
+    "at": 1700000300.375,
+    "now": 1700000300.375,
+    "hosts": {
+     "hub1": {
+      "ok": true,
+      "tasks": [
+       {
+        "id": "own",
+        "name": "同步",
+        "agent_kit": true,
+        "last": "ok",
+        "rerun": true
+       },
+       {
+        "id": "registered",
+        "name": "自动归档",
+        "rerun": true
+       },
+       {
+        "id": "label",
+        "name": "系统标签",
+        "label": "Windows 每周整理",
+        "rerun": true
+       },
+       {
+        "id": "other",
+        "name": "系统任务",
+        "label": "",
+        "rerun": false
+       },
+       {
+        "id": "error",
+        "name": "错误",
+        "agent_kit": true,
+        "rerun": true
+       },
+       {
+        "id": "false",
+        "name": "返回失败",
+        "agent_kit": true,
+        "rerun": true
+       }
+      ]
+     },
+     "m2": {
+      "ok": true,
+      "tasks": null
+     },
+     "w3": {
+      "ok": false,
+      "error": "离线"
+     }
+    }
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "m2",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ],
+    [
+     "w3",
+     "kit-cron",
+     [
+      "list",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": []
+  },
+  {
+   "input": {
+    "op": "rerun",
+    "host": "hub1",
+    "id": "label"
+   },
+   "result": {
+    "ok": true,
+    "id": "label",
+    "extra": "保留"
+   },
+   "calls": [
+    [
+     "hub1",
+     "kit-cron",
+     [
+      "rerun",
+      "label",
+      "--json"
+     ],
+     120
+    ]
+   ],
+   "events": [
+    [
+     "hub1",
+     "info",
+     "192.0.2.3 在舰桥上重跑了定时任务 系统标签",
+     "job",
+     "192.0.2.3"
+    ]
+   ]
+  }
+ ]
+}
