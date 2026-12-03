@@ -1,0 +1,6 @@
+{
+  "ignoreRules": [
+    "slop-gradient"
+  ],
+  "ignorePaths": []
+}

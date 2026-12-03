@@ -8,6 +8,7 @@
 
 # Local runtime config & state (never commit)
 config.json
+!.unslop-anything/config.json
 *.db
 *.db-wal
 *.db-shm
