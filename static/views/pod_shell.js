@@ -95,10 +95,11 @@ function status(message, loading = false) {
 }
 
 function readFailure(cause, source) {
-  if (!navigator.onLine) return '网络已断开。恢复连接后重试。';
+  if (!navigator.onLine) return '网络已断开，暂时无法加载，请重试。';
   if (cause?.status === 401 || cause?.status === 403) return failed(cause);
-  return cause instanceof TypeError ? `暂时连不上舰艇，未能读取${source}。请检查网络后重试。`
-    : `舰艇暂时无法提供${source}。请重试。`;
+  return cause instanceof TypeError
+    ? `未能连接舰艇以读取${source}，暂时无法加载，请重试。`
+    : `舰艇未能提供${source}，暂时无法加载，请重试。`;
 }
 
 function podState(message, { loading = false, retry } = {}) {
@@ -764,13 +765,17 @@ function joinGuide(ctx) {
   const publishKey = fact('清理公钥', '正在读取…');
   publishKey('');
   let joinPayload = null;
-  const quickStatus = status('正在准备入舰配置。');
-  const copyConfig = (feedback) => {
+  let inflight = null;
+  const quickStatus = status('');
+  const copyConfig = async (feedback) => {
+    if (!joinPayload) await prepare();
     if (joinPayload) void copy(JSON.stringify(joinPayload, null, 2), '入舰配置', feedback);
   };
-  const quick = button('复制入舰配置', () => copyConfig(quickStatus), 'vs-join-quick');
-  const pack = button('复制入舰配置 JSON', () => copyConfig(copyStatus));
-  const retry = button('重试入舰配置', () => { void prepare(); });
+  const quick = button('复制入舰配置', () => { void copyConfig(quickStatus); }, 'vs-join-quick');
+  const pack = button('复制入舰配置 JSON', () => { void copyConfig(copyStatus); });
+  pack.disabled = true;
+  const retry = button('重试入舰配置', () => { void prepare(true); });
+  retry.hidden = true;
   const actions = el('div', null, 'vs-join-actions');
   actions.append(quick, retry, quickStatus);
 
@@ -779,58 +784,63 @@ function joinGuide(ctx) {
     facts, pack, copyStatus, manual);
   guide.append(title, body);
 
-  async function prepare() {
-    retry.hidden = true;
-    quick.disabled = pack.disabled = true;
-    quickStatus.textContent = '正在准备入舰配置。';
-    const serverJoin = await ctx.request('/api/vessel/join-info').catch(() => null);
-    if (ctx.signal.aborted) return;
-    const serverEndpoint = serverJoin?.schema === 'bridge-vessel-join-v1' && usableOrigin(serverJoin.vessel_url)
-      ? new URL(serverJoin.vessel_url).origin : '';
-    const vesselUrl = endpoint || serverEndpoint;
-    let publicKey, repo = '';
-    if (serverEndpoint) {
-      publicKey = serverJoin.clean_signing_key;
-      const matched = items(serverJoin.projects).find((row) => row?.project_id === project);
-      const repoParts = typeof matched?.repo === 'string' ? matched.repo.split('/') : [];
-      if (repoParts.length && repoParts.length <= 2 && repoParts.every(publicName)) repo = matched.repo;
-    } else {
-      const [result, git] = await Promise.all([
-        ctx.request('/api/vessel/clean/public-key').catch(() => null),
-        endpoint && project ? ctx.request('/api/status').catch(() => null) : null,
-      ]);
+  function prepare(force = false) {
+    if (inflight && !force) return inflight;
+    if (joinPayload && !force) return Promise.resolve();
+    inflight = (async () => {
+      retry.hidden = true;
+      quick.disabled = pack.disabled = true;
+      quickStatus.textContent = '正在准备入舰配置。';
+      const serverJoin = await ctx.request('/api/vessel/join-info').catch(() => null);
       if (ctx.signal.aborted) return;
-      publicKey = result?.public_key;
-      const name = items(git?.data?.projects_live?.git?.repos).find((row) => row?.name === project)?.gitmeta?.repo;
-      if (publicName(name)) repo = name;
-    }
-    const key = typeof publicKey === 'string' && /^[0-9a-f]{64}$/i.test(publicKey) ? publicKey.toLowerCase() : '';
-    publishEndpoint(vesselUrl);
-    publishKey(key, '公钥暂不可用。请向管理员确认。');
-    if (!vesselUrl || !project || !repo) {
-      quickStatus.textContent = !vesselUrl
-        ? '当前地址不可用于桌面入舰，请改用受信任的 HTTPS、局域网或 Tailscale 地址。'
-        : '入舰配置暂不可用。重试或向管理员核对舰艇地址与仓库标识。';
-      retry.hidden = false;
-      return;
-    }
-    const serverIntel = serverEndpoint && typeof serverJoin.intel_url === 'string' && usableOrigin(serverJoin.intel_url)
-      ? new URL(serverJoin.intel_url).origin : null;
-    const model = typeof serverJoin?.local_llm_model === 'string' ? serverJoin.local_llm_model.trim() : '';
-    joinPayload = {
-      schema: 'bridge-vessel-join-v1',
-      vessel_url: vesselUrl,
-      intel_url: serverIntel,
-      local_llm_url: serverEndpoint ? usableModelUrl(serverJoin.local_llm_url) : null,
-      local_llm_model: serverEndpoint && model && model.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(model) &&
-        !ORIGIN_CREDENTIAL.test(model) && !ORIGIN_PRIVATE_REF.test(model) ? model : null,
-      clean_signing_key: key || null,
-      projects: [{ project_id: project, repo }],
-    };
-    quick.disabled = pack.disabled = false;
-    quickStatus.textContent = '';
+      const serverEndpoint = serverJoin?.schema === 'bridge-vessel-join-v1' && usableOrigin(serverJoin.vessel_url)
+        ? new URL(serverJoin.vessel_url).origin : '';
+      const vesselUrl = endpoint || serverEndpoint;
+      let publicKey, repo = '';
+      if (serverEndpoint) {
+        publicKey = serverJoin.clean_signing_key;
+        const matched = items(serverJoin.projects).find((row) => row?.project_id === project);
+        const repoParts = typeof matched?.repo === 'string' ? matched.repo.split('/') : [];
+        if (repoParts.length && repoParts.length <= 2 && repoParts.every(publicName)) repo = matched.repo;
+      } else {
+        const [result, git] = await Promise.all([
+          ctx.request('/api/vessel/clean/public-key').catch(() => null),
+          endpoint && project ? ctx.request('/api/status').catch(() => null) : null,
+        ]);
+        if (ctx.signal.aborted) return;
+        publicKey = result?.public_key;
+        const name = items(git?.data?.projects_live?.git?.repos).find((row) => row?.name === project)?.gitmeta?.repo;
+        if (publicName(name)) repo = name;
+      }
+      const key = typeof publicKey === 'string' && /^[0-9a-f]{64}$/i.test(publicKey) ? publicKey.toLowerCase() : '';
+      publishEndpoint(vesselUrl);
+      publishKey(key, '公钥暂不可用。请向管理员确认。');
+      if (!vesselUrl || !project || !repo) {
+        quickStatus.textContent = !vesselUrl
+          ? '当前地址不可用于桌面入舰，请改用受信任的 HTTPS、局域网或 Tailscale 地址。'
+          : '入舰配置暂不可用。重试或向管理员核对舰艇地址与仓库标识。';
+        retry.hidden = false;
+        return;
+      }
+      const serverIntel = serverEndpoint && typeof serverJoin.intel_url === 'string' && usableOrigin(serverJoin.intel_url)
+        ? new URL(serverJoin.intel_url).origin : null;
+      const model = typeof serverJoin?.local_llm_model === 'string' ? serverJoin.local_llm_model.trim() : '';
+      joinPayload = {
+        schema: 'bridge-vessel-join-v1',
+        vessel_url: vesselUrl,
+        intel_url: serverIntel,
+        local_llm_url: serverEndpoint ? usableModelUrl(serverJoin.local_llm_url) : null,
+        local_llm_model: serverEndpoint && model && model.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(model) &&
+          !ORIGIN_CREDENTIAL.test(model) && !ORIGIN_PRIVATE_REF.test(model) ? model : null,
+        clean_signing_key: key || null,
+        projects: [{ project_id: project, repo }],
+      };
+      quick.disabled = pack.disabled = false;
+      quickStatus.textContent = '';
+    })().finally(() => { inflight = null; });
+    return inflight;
   }
-  void prepare();
+  guide.addEventListener('toggle', () => { if (guide.open) void prepare(); });
   return { guide, actions };
 }
 
