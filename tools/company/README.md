@@ -48,6 +48,13 @@ IPAddressAllow=192.0.2.0/24
 
 同机 HTTPS 代理需要同时允许 `localhost`。自定义根目录时，通过 drop-in 同步调整 `TemporaryFileSystem`、`BindPaths` 与 `BindReadOnlyPaths`。替换列表前先用空行清除原值。网页服务的 `BRIDGE_VESSEL_STATE` 应指向向导生成配置的状态目录。发布目录改变时同步替换 `WorkingDirectory` 与 `ExecStart`，SSH 仍从专用 `sshd_config` 读取监听地址和 `AuthorizedKeysFile`。网页进程的挂载只包括发布、状态、Git 和共享目录。SSH 门卫挂载发布、状态、Git 和 SSH 目录。
 
+完成配置后重读服务定义并启动。
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now bridge-co.service sshd-bridge-co.service
+```
+
 用 `sudo sh tools/company/perm-check.sh --lan-cidr "$LAN_CIDR"` 核对专户、挂载、监听、防火墙和密钥元数据。自定义安装可传 `--root`、`--state`、`--git-root`、`--shared-root`、`--app`、`--ssh-dir` 及端口。`--layout-only` 只校验初始化产物。`--signing-key FILE OWNER` 单独检查密钥权限。
 
 隔离演练需要 Linux、bubblewrap（支持独立用户和网络命名空间）、systemd-analyze、nft、OpenSSH、OpenSSL、Git 和 Python 3。它会在临时挂载和独立网络内执行向导，检查专户出站拒绝、冷启动、SIGKILL 后恢复及鉴权。可选的 `--source FROZEN_DB` 以只读方式复制冻结库。自定义路径映射到演练临时目录。

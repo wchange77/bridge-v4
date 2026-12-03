@@ -17,7 +17,7 @@ KbdInteractiveAuthentication no
 HostbasedAuthentication no
 PermitRootLogin no
 PermitEmptyPasswords no
-# Ubuntu 默认 UsePAM yes：账户 bridge-vessel 没有密码（锁着）也能用钥匙进，这是要的
+# 交给 PAM 处理账户状态，随后仍要求 SSH 公钥认证。
 UsePAM yes
 StrictModes yes
 MaxAuthTries 3
