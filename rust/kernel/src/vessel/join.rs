@@ -16,6 +16,7 @@ use crate::{
 pub(super) struct Metadata {
     pub(super) vessel_url: Option<String>,
     pub(super) local_llm_url: Option<String>,
+    pub(super) local_llm_model: Option<String>,
     pub(super) privacy: Privacy,
 }
 
@@ -30,21 +31,24 @@ impl Metadata {
             None if address.ip().is_unspecified() => None,
             None => Some(origin(&format!("http://{address}"))?),
         };
-        let local_llm_url = local_model(
-            text(&cfg.raw, "local_llm_url")?,
-            text(&cfg.raw, "local_llm_model")?,
-        )?;
+        let model = text(&cfg.raw, "local_llm_model")?;
+        let local_llm_url = local_model(text(&cfg.raw, "local_llm_url")?, model)?;
+        let local_llm_model = local_llm_url
+            .as_ref()
+            .and_then(|_| model.map(str::to_owned));
         Ok(Self {
             vessel_url,
             local_llm_url,
+            local_llm_model,
             privacy,
         })
     }
 
     pub(super) fn for_member(&self, data: &Value, member: &str, key: Option<&str>) -> Value {
-        let projects = project_ids(data, member, &self.privacy);
+        let projects = project_entries(data, member, &self.privacy);
+        let allowed_ids: Vec<&str> = projects.iter().map(|(id, _)| id.as_str()).collect();
         let foreign: Vec<_> = map(&data["projects"])
-            .filter(|(id, _)| projects.binary_search(id).is_err())
+            .filter(|(id, _)| allowed_ids.binary_search(&id.as_str()).is_err())
             .flat_map(|(id, _)| [id.clone(), repo_of(data, id).to_owned()])
             .chain(
                 map(&data["members"])
@@ -53,10 +57,17 @@ impl Metadata {
             )
             .filter(|label| !label.is_empty())
             .collect();
-        let allowed = |url: &'_ str| self.privacy.check(url, &foreign).is_ok();
+        let allowed = |text: &'_ str| self.privacy.check(text, &foreign).is_ok();
+        let llm_url = self.local_llm_url.as_deref().filter(|url| allowed(url));
+        let llm_model = llm_url.and_then(|_| {
+            self.local_llm_model
+                .as_deref()
+                .filter(|name| allowed(name))
+        });
         document(
             self.vessel_url.as_deref().filter(|url| allowed(url)),
-            self.local_llm_url.as_deref().filter(|url| allowed(url)),
+            llm_url,
+            llm_model,
             key,
             projects,
         )
@@ -169,28 +180,35 @@ pub(super) fn public_project_name(name: &str, privacy: &Privacy) -> bool {
     name.len() <= 80 && public_name(name, privacy)
 }
 
-fn project_ids(data: &Value, member: &str, privacy: &Privacy) -> Vec<String> {
+fn project_entries(data: &Value, member: &str, privacy: &Privacy) -> Vec<(String, String)> {
     let mut projects: Vec<_> = map(&data["projects"])
-        .filter(|(id, _)| {
-            public_repo(data, id, privacy).is_some() && level(data, member, id).is_some()
+        .filter_map(|(id, _)| {
+            let repo = public_repo(data, id, privacy)?;
+            level(data, member, id)?;
+            Some((id.clone(), repo.to_owned()))
         })
-        .map(|(id, _)| id.clone())
         .collect();
-    projects.sort_unstable();
+    projects.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     projects
 }
 
 fn document(
     vessel_url: Option<&str>,
     local_llm_url: Option<&str>,
+    local_llm_model: Option<&str>,
     signing_key: Option<&str>,
-    projects: Vec<String>,
+    projects: Vec<(String, String)>,
 ) -> Value {
+    let projects: Vec<Value> = projects
+        .into_iter()
+        .map(|(project_id, repo)| json!({ "project_id": project_id, "repo": repo }))
+        .collect();
     json!({
         "schema": "bridge-vessel-join-v1",
         "vessel_url": vessel_url,
         "intel_url": vessel_url,
         "local_llm_url": local_llm_url,
+        "local_llm_model": local_llm_model,
         "clean_signing_key": signing_key,
         "projects": projects,
     })
@@ -205,6 +223,7 @@ mod tests {
         let metadata = Metadata {
             vessel_url: Some("https://vessel.example".into()),
             local_llm_url: Some("https://models.example/locked-project/reply".into()),
+            local_llm_model: Some("example/model".into()),
             privacy: Privacy::new(vec![vessel_intel::digest("restricted-fixture")]),
         };
         let data = json!({
@@ -218,8 +237,12 @@ mod tests {
             "grants":{"fixture-member":{"shared-project":"ro","masked-project":"ro","private-project":"ro"}}
         });
         let view = metadata.for_member(&data, "fixture-member", None);
-        assert_eq!(view["projects"], json!(["shared-project"]));
+        assert_eq!(
+            view["projects"],
+            json!([{"project_id": "shared-project", "repo": "example"}])
+        );
         assert_eq!(view["local_llm_url"], Value::Null);
+        assert_eq!(view["local_llm_model"], Value::Null);
         assert_eq!(view["vessel_url"], "https://vessel.example");
         assert!(
             local_model(

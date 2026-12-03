@@ -29,9 +29,10 @@ Run the Vessel on a dedicated Ubuntu/Linux account. Serve HTTPS and Git to a tru
    sudo install -d -m 0755 "$base/bridge/bin" "$base/bridge/static" /etc/bridge-co
    sudo install -m 0755 rust/target/release/bridge "$base/bridge/bin/bridge"
    sudo cp -R static/. "$base/bridge/static/"
-   sudo install -m 0600 -o bridge-vessel -g bridge-vessel \
-     tools/company/config.company.example.json "$base/bridge/config.json"
-   sudo -u bridge-vessel "$base/bridge/bin/bridge" members --state "$base/state" add-owner fleet-owner 'Vessel owner'
+   sudo -u bridge-vessel "$base/bridge/bin/bridge" ops init-vessel \
+     --state "$base/state" --git-root "$base/git" --shared-root "$base/shared" \
+     --bind 127.0.0.1:8791 --vessel-url https://vessel.example.test \
+     --owner fleet-owner --project demo
    ```
 
 3. In `config.json`, keep `profile` as `vessel`, bind to `127.0.0.1` on port `8791`, enable `members_cookie_secure` and add your LAN HTTPS origin to `vessel_intel_origins`. Keep the Git and shared paths on the dedicated account. The embedded Intelligence Hub serves `/v1/` and `/mcp` on the same origin. Provide a separate `intel_endpoint` only if your team operates a compatible standalone service with its own matching access policy.
@@ -153,15 +154,18 @@ sudo -u bridge-vessel "$base/bridge/bin/bridge" ops clean-public-key --state "$b
 
 ## Optional Diff model / 可选 Diff 模型
 
-Leave the model field blank for the default offline report. To add model analysis, expose a SystemOne-compatible service on `127.0.0.1:8009` on the desktop host. It must accept `POST /v1/systemone` and return `answers` with `risk_level`, `change_kind` and `review_focus`, each as an object holding a `choice`. A chat-completions endpoint uses a different protocol. The bundled Tauri build calls the fixed loopback service from Rust and keeps the WebView's restrictive CSP. [SystemOne request and response](../desktop/src-tauri/src/brain.rs)
+Leave the model fields blank for the default 100% offline static report. To enable team model assistance, configure any SystemOne-compatible service (loopback, RFC 1918 LAN, Tailscale CGNAT HTTP, or non-credentialed HTTPS) via:
 
-模型留空时用离线报告。要增强，桌面本机需能在 `127.0.0.1:8009` 访问兼容 SystemOne 的服务。接口 POST 到 `/v1/systemone`，返回 `answers`，含风险等级、改动类别、复核重点三项 `choice`。桌面沿用现有 Rust 回环传输与 WebView 的 CSP。
+1. **Vessel initialization**: pass `--local-llm-url` and `--local-llm-model` to `bridge ops init-vessel` (advertised automatically via `GET /api/vessel/join-info`); or
+2. **Desktop join dialog**: fill in `local_llm_url` and optional `local_llm_model` directly in **连接舰艇** (persisted in `vessel-config.json` without tokens); or
+3. **Host override**: set `local_llm_url` / `local_llm_model` in `desktop-config.json` or environment variables `BRIDGE_BRAIN_URL` / `BRIDGE_BRAIN_MODEL`.
 
-For a LAN model host, use an authorized SSH account separate from the Git gate. Bind the forward on loopback and keep it running while using the model. Enter `http://127.0.0.1:8009/v1/systemone` in **连接舰艇**. The join pack may carry a LAN address for setup reference. When given a direct LAN address, this baseline keeps Diff analysis offline until the local forward is configured. Diff samples are subject to the native redaction rules before transport.
+The endpoint must accept `POST` and return `answers` with `risk_level`, `change_kind` and `review_focus` choice objects. All diff samples are redacted and bounded before transport, and link-local addresses (`169.254.0.0/16`, `fe80::/10`) are blocked. [SystemOne request and response](../desktop/src-tauri/src/brain.rs)
 
-局域网模型可通过专用 SSH 账号转发。使用下例建立回环转发，并在 **连接舰艇** 填 `http://127.0.0.1:8009/v1/systemone`。入舰包里的直接 LAN 地址可供部署参考，原版桌面需要配置回环后才启用增强。原生命令传送前会按既有规则检查差异样本。
+模型字段留空时完全离线运行。如需团队模型增强，可通过以下任一方式动态配置兼容 SystemOne 的局域网/回环 HTTP 或无凭证 HTTPS 端点：在 `bridge ops init-vessel` 传入 `--local-llm-url` 与 `--local-llm-model`（由 `/api/vessel/join-info` 自动通告）、在桌面 **连接舰艇** 弹窗手动填写，或在 `desktop-config.json` / `BRIDGE_BRAIN_URL` / `BRIDGE_BRAIN_MODEL` 中指定。原生传输前强制执行脱敏与长度上限，并拦截链路本地地址（`169.254.0.0/16`、`fe80::/10`）。
 
 ```sh
+# Optional loopback SSH forward if the team model host is reachable only via SSH:
 ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8009:127.0.0.1:8009 model-user@model.example.test
 ```
 

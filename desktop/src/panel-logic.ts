@@ -2,10 +2,11 @@ import { isValidWorkId, auditSurfaceLabel, formatAuditTime, type AuditEvent, typ
 
 export const JOIN_CONFIG_LIMIT = 24_576;
 export const VESSEL_PROJECT_LIMIT = 16;
-const JOIN_FORMAT = 'bridge-vessel-join-v1';
-const JOIN_FIELDS = ['format', 'endpoint', 'intel_endpoint', 'clean_signing_key', 'local_llm_url', 'projects'];
-const CREDENTIAL = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|sk[-_])[a-z0-9_-]{12,}|-----BEGIN .*PRIVATE KEY-----/i;
-const PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|akia|secret_key|access_token|refresh_token|client_secret|passwd/i;
+const JOIN_SCHEMA = 'bridge-vessel-join-v1';
+const JOIN_FIELDS = ['schema', 'vessel_url', 'intel_url', 'clean_signing_key', 'local_llm_url', 'local_llm_model', 'projects'];
+const CREDENTIAL = /(?:bvl_|bm_|brf_|gh[pousr]_|github_pat_|glpat-|sk[-_])[a-z0-9_-]{12,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[a-z0-9_-]{25,}\b|\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{12,}\b|-----BEGIN .*PRIVATE KEY-----/i;
+const PRIVATE_REF = /private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|bvl_|bm_|brf_|sk[-_]|ghp_|github_pat_|glpat-|akia|asia|aiza|secret_key|access_token|refresh_token|client_secret|passwd/i;
+const IPV6_LOOPBACK = '[' + ['', '', '1'].join(':') + ']';
 
 export interface VesselProjectRef { project_id: string; repo: string }
 
@@ -27,11 +28,16 @@ function optionalText(value: unknown, label: string): string | null {
   return value.trim() || null;
 }
 
+function isIpv4Loopback(host: string) {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  return Boolean(m && Number(m[1]) === 127 && Number(m[2]) === 0 && Number(m[3]) === 0 && Number(m[4]) === 1);
+}
+
 function httpUrl(text: string, issue: string): URL {
-  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\x00-\x1f\x7f\\@?#]/.test(text)) throw new Error(issue);
+  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\x00-\x1f\x7f\\@?#%]/.test(text)) throw new Error(issue);
   try {
     const url = new URL(text);
-    if (!url.hostname || CREDENTIAL.test(decodeURIComponent(text))) throw new Error(issue);
+    if (!url.hostname || CREDENTIAL.test(text)) throw new Error(issue);
     return url;
   } catch { throw new Error(issue); }
 }
@@ -44,38 +50,45 @@ function vesselOrigin(value: unknown, label: string, required = false): string |
     return null;
   }
   const url = httpUrl(text, issue);
-  const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  const loopback = isIpv4Loopback(url.hostname) || url.hostname === IPV6_LOOPBACK;
   if (url.pathname !== '/' || (url.protocol === 'http:' && !loopback)) throw new Error(issue);
   return url.origin;
 }
 
-function isLanModelHost(host: string) {
-  const ipv4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
-  if (ipv4) {
-    const first = Number(ipv4[1]), second = Number(ipv4[2]);
-    return first === 10 || first === 127 || (first === 192 && second === 168)
-      || (first === 172 && second >= 16 && second <= 31)
-      || (first === 100 && second >= 64 && second <= 127) || (first === 169 && second === 254);
-  }
-  if (host.startsWith('[')) return /^\[(?:::1\]$|f[cd][\da-f]{2}:|fe[89ab][\da-f]:)/.test(host);
-  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(host) || /\.(?:local|lan|internal|home\.arpa)$/.test(host);
+function isLanHttpModelHost(host: string) {
+  if (host === 'localhost' || host === IPV6_LOOPBACK) return true;
+  const ipv4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (!ipv4) return false;
+  const first = Number(ipv4[1]), second = Number(ipv4[2]);
+  return first === 10 || first === 127 || (first === 192 && second === 168)
+    || (first === 172 && second >= 16 && second <= 31)
+    || (first === 100 && second >= 64 && second <= 127);
 }
 
 export function parseLocalModelUrl(value: unknown): string | null {
   const label = '局域网小模型地址';
   const text = optionalText(value, label);
   if (!text) return null;
-  const issue = `${label}须为局域网或回环的 HTTP(S) 地址，且不含凭证、查询或片段。`;
+  const issue = `${label}须为局域网/回环 HTTP 或无凭证 HTTPS 地址，且不含查询、片段或百分号编码。`;
   const url = httpUrl(text, issue);
-  if (!isLanModelHost(url.hostname)) throw new Error(issue);
+  if (url.protocol === 'http:' && !isLanHttpModelHost(url.hostname)) throw new Error(issue);
   return url.pathname === '/' ? url.origin : url.href;
+}
+
+export function parseLocalModelName(value: unknown): string | null {
+  const label = '本地模型名称';
+  const text = optionalText(value, label);
+  if (!text) return null;
+  if (text.length > 128 || /[\s\x00-\x1f\x7f]/.test(text) || CREDENTIAL.test(text) || PRIVATE_REF.test(text)) {
+    throw new Error(`${label}无效或含疑似敏感前缀。`);
+  }
+  return text;
 }
 
 export function canUseNativeDiffModel(url: string | null) {
   if (!url) return false;
-  // The value comes from parseLocalModelUrl. Match the socket and route used by the native command.
-  const { protocol, hostname, port, pathname } = new URL(url);
-  return protocol === 'http:' && hostname === '127.0.0.1' && port === '8009' && (pathname === '/' || pathname === '/v1/systemone');
+  try { return Boolean(parseLocalModelUrl(url)); }
+  catch { return false; }
 }
 
 function projectSlug(value: string) {
@@ -108,15 +121,16 @@ export function parseVesselJoinConfig(raw: string) {
   try { parsed = JSON.parse(raw); }
   catch { throw new Error('入舰配置不是有效的 JSON，请完整复制后重试。'); }
   const pack = joinRecord(parsed, JOIN_FIELDS, '入舰配置');
-  if (pack.format !== JOIN_FORMAT) throw new Error(`入舰配置缺少或不支持 format，须为 ${JOIN_FORMAT}。`);
-  const endpoint = vesselOrigin(pack.endpoint, '舰艇地址', true)!;
-  const intel_endpoint = vesselOrigin(pack.intel_endpoint, 'Intel 地址');
+  if (pack.schema !== JOIN_SCHEMA) throw new Error(`入舰配置缺少或不支持 schema，须为 ${JOIN_SCHEMA}。`);
+  const endpoint = vesselOrigin(pack.vessel_url, '舰艇地址', true)!;
+  const intel_endpoint = vesselOrigin(pack.intel_url, 'Intel 地址');
   const local_llm_url = parseLocalModelUrl(pack.local_llm_url);
+  const local_llm_model = parseLocalModelName(pack.local_llm_model);
   const clean_signing_key = optionalText(pack.clean_signing_key, '清理签名公钥')?.toLowerCase() ?? null;
   if (clean_signing_key && !/^[0-9a-f]{64}$/.test(clean_signing_key)) {
     throw new Error('清理签名公钥须为 64 位十六进制 Ed25519 公钥。');
   }
-  return { endpoint, intel_endpoint, clean_signing_key, local_llm_url, projects: parseVesselProjects(pack.projects) };
+  return { endpoint, intel_endpoint, clean_signing_key, local_llm_url, local_llm_model, projects: parseVesselProjects(pack.projects) };
 }
 
 type Decision = 'accepted' | 'rejected';

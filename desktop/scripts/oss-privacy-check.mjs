@@ -10,15 +10,25 @@ const sensitiveFile = /(?:^|\/)(?:\.env(?:\.(?!(?:example|sample|template)$)[^/]
 const cageInstaller = /(?:^|\/)cage[-_][^/]+\.(?:appimage|deb|dmg|exe|msi|pkg|rpm|zip)$/i;
 const maxFileBytes = 4 * 1024 * 1024;
 
+function isDocIpv4(host) {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (!m) return false;
+  const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return (a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113);
+}
+
 function declaredLink(url) {
   const host = url.hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost') || networkAddress(host)) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || networkAddress(host) || isDocIpv4(host)) return true;
   if (host === 'example' || /\.(?:example|invalid|test)$/.test(host) ||
       /(?:^|\.)example\.(?:com|net|org)$/.test(host)) return true;
   if (url.protocol !== 'https:' || url.port) return false;
   return host === 'registry.npmjs.org' && /^\/(?:@[\w.-]+\/)?[\w.-]+\/-\/[\w.-]+\.tgz$/.test(url.pathname) ||
     host === 'github.com' && (/^\/rust-lang\/crates\.io-index\/?$/.test(url.pathname) ||
-      /^\/Lee-xeo\/Claude-Cage\/releases\/tag\/v\d+\.\d+\.\d+$/.test(url.pathname)) ||
+      /^\/Lee-xeo\/Claude-Cage\/releases(?:\/tag\/v\d+\.\d+\.\d+)?\/?$/.test(url.pathname) ||
+      /^\/stablyai\/orca\/releases\/?$/.test(url.pathname) ||
+      /^\/wchange77\/bridge-v4(?:\/.*)?$/.test(url.pathname)) ||
+    host === 'api-docs.deepseek.com' ||
     host === 'schema.tauri.app' && /^\/(?:config|capability)\/2$/.test(url.pathname) ||
     host === 'api.ip.sb' && url.pathname === '/geoip';
 }

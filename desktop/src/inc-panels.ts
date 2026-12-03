@@ -405,6 +405,7 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
   let explainTicket = 0;
   let explainTarget = '';
   let modelUrl: string | null = null;
+  let modelName: string | null = null;
   let summaryTarget = '';
   let summaryTicket = 0;
 
@@ -421,14 +422,14 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
     explainButton.focus();
   };
 
-  function setModelUrl(url: string | null) {
-    if (url === modelUrl) return;
+  function setModelUrl(url: string | null, model: string | null = null) {
+    if (url === modelUrl && model === modelName) return;
     modelUrl = url;
+    modelName = model;
     const onlineAnalysis = canUseNativeDiffModel(url);
     explainButton.textContent = onlineAnalysis ? '局域网小模型增强' : '离线静态规则分析';
     analysisHint.textContent = onlineAnalysis ? '先显示离线报告，再补充团队模型结果。'
-      : url ? '当前桌面端通过本机回环使用团队模型。请在连接舰艇中配置回环转发地址。'
-        : '可在连接舰艇中配置局域网小模型增强。';
+      : '可在连接舰艇中配置局域网小模型增强。';
     explainTicket += 1;
     explainCard.hidden = true;
     explainButton.disabled = false;
@@ -512,7 +513,9 @@ export function setupDiffAndToolSummary(opts: DiffAndSummaryOptions) {
         if (modelEnabled && (offline.files || offline.insertions || offline.deletions)) {
           paintExplanation(offline, '正在请求局域网小模型，已显示离线报告。');
           detail = '局域网小模型暂不可用，已显示离线报告。';
-          const result = await invoke<DiffExplain>('explain_local_diff', { repo, id });
+          const result = await invoke<DiffExplain>('explain_local_diff', {
+            repo, id, local_llm_url: modelUrl, local_llm_model: modelName,
+          });
           if (ticket === explainTicket) paintExplanation(result, result.source === 'karpo' ? '' : detail);
         }
       } catch {

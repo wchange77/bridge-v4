@@ -670,10 +670,19 @@ function joinGuide(ctx) {
   fact('项目 ID', '项目 ID 不可用于桌面入舰。')(project);
   const publishKey = fact('清理公钥', '正在读取…');
   publishKey('');
-  const pack = button('复制入舰配置 JSON', () => { void copy(JSON.stringify({
-    format: 'bridge-vessel-join-v1', endpoint, clean_signing_key: key || null,
-    projects: [{ project_id: project, repo }],
-  }, null, 2), '入舰配置'); }, 'vs-gold');
+  let joinPayload = null;
+  const pack = button('复制入舰配置 JSON', () => {
+    const out = joinPayload ?? {
+      schema: 'bridge-vessel-join-v1',
+      vessel_url: endpoint,
+      intel_url: null,
+      local_llm_url: null,
+      local_llm_model: null,
+      clean_signing_key: key || null,
+      projects: [{ project_id: project, repo }],
+    };
+    void copy(JSON.stringify(out, null, 2), '入舰配置');
+  }, 'vs-gold');
   pack.disabled = true;
 
   const body = el('div', null, 'vs-join-body');
@@ -684,6 +693,31 @@ function joinGuide(ctx) {
   guide.addEventListener('toggle', async () => {
     if (!guide.open || loaded) return;
     loaded = true;
+    const serverJoin = await ctx.request('/api/vessel/join-info').catch(() => null);
+    if (ctx.signal.aborted) return;
+    if (serverJoin && serverJoin.schema === 'bridge-vessel-join-v1' && typeof serverJoin.vessel_url === 'string') {
+      if (typeof serverJoin.clean_signing_key === 'string' && /^[0-9a-f]{64}$/i.test(serverJoin.clean_signing_key)) {
+        key = serverJoin.clean_signing_key.toLowerCase();
+      }
+      publishKey(key, '公钥暂不可用。请向管理员确认。');
+      const serverProjects = Array.isArray(serverJoin.projects)
+        ? serverJoin.projects.filter((row) => row && typeof row.project_id === 'string' && typeof row.repo === 'string')
+        : [];
+      const matched = serverProjects.find((row) => row.project_id === project);
+      const scopedProjects = matched ? [matched] : serverProjects;
+      joinPayload = {
+        schema: 'bridge-vessel-join-v1',
+        vessel_url: endpoint || serverJoin.vessel_url,
+        intel_url: typeof serverJoin.intel_url === 'string' ? serverJoin.intel_url : null,
+        local_llm_url: typeof serverJoin.local_llm_url === 'string' ? serverJoin.local_llm_url : null,
+        local_llm_model: typeof serverJoin.local_llm_model === 'string' ? serverJoin.local_llm_model : null,
+        clean_signing_key: key || null,
+        projects: scopedProjects,
+      };
+      pack.disabled = !joinPayload.vessel_url || scopedProjects.length === 0;
+      if (pack.disabled && project) copyStatus.textContent = '仓库标识暂不可用，请向管理员确认后在桌面手工填写。';
+      return;
+    }
     const [result, git] = await Promise.all([
       ctx.request('/api/vessel/clean/public-key').catch(() => null),
       endpoint && project ? ctx.request('/api/status').catch(() => null) : null,

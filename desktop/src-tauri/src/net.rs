@@ -297,11 +297,12 @@ pub async fn local_net_status(agentd: Option<&Url>) -> LocalNetStatus {
 }
 
 fn agentd_fallback(mut status: LocalNetStatus, agentd: Option<&Url>) -> LocalNetStatus {
-    status.warnings.push(if agentd.is_none() {
-        OPTIONAL_AGENTD.into()
-    } else {
-        "本机网络代理未响应，已改用本机工具".into()
-    });
+    // Only warn when an explicitly configured agentd failed to respond; leaving agentd unconfigured is normal.
+    if agentd.is_some() {
+        status
+            .warnings
+            .push("本机网络代理未响应，已改用本机工具".into());
+    }
     status
 }
 
@@ -1735,9 +1736,11 @@ mod tests {
             .unwrap();
         assert!(result.is_none());
         assert_eq!(remaining, budget);
+        assert!(agentd_fallback(LocalNetStatus::default(), None).warnings.is_empty());
+        let configured = parse_agentd_url(&url("http", "localhost")).unwrap();
         assert_eq!(
-            agentd_fallback(LocalNetStatus::default(), None).warnings,
-            [OPTIONAL_AGENTD]
+            agentd_fallback(LocalNetStatus::default(), Some(&configured)).warnings,
+            ["本机网络代理未响应，已改用本机工具"]
         );
         assert!(proxy_on_path(None).is_none());
     }

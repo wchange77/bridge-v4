@@ -74,6 +74,8 @@ pub struct Brain {
     active: Mutex<(u64, Option<oneshot::Sender<()>>)>,
 }
 
+const DEFAULT_MODEL: &str = "local-model";
+
 impl Brain {
     pub async fn classify(
         &self,
@@ -81,7 +83,18 @@ impl Brain {
         text: &str,
         local_llm_url: Option<&Url>,
     ) -> Option<Intent> {
-        self.run(ticket, classify(text, local_llm_url)).await
+        self.classify_for_model(ticket, text, local_llm_url, None).await
+    }
+
+    pub async fn classify_for_model(
+        &self,
+        ticket: u64,
+        text: &str,
+        local_llm_url: Option<&Url>,
+        local_llm_model: Option<&str>,
+    ) -> Option<Intent> {
+        self.run(ticket, classify_for_model(text, local_llm_url, local_llm_model))
+            .await
     }
 
     async fn run(&self, ticket: u64, work: impl Future<Output = Option<Intent>>) -> Option<Intent> {
@@ -262,16 +275,26 @@ pub async fn explain_diff(
     sample_lines: &[String],
     local_llm_url: Option<&Url>,
 ) -> DiffExplain {
+    explain_diff_for_model(summary, sample_lines, local_llm_url, None).await
+}
+
+pub async fn explain_diff_for_model(
+    summary: &DiffSummary,
+    sample_lines: &[String],
+    local_llm_url: Option<&Url>,
+    local_llm_model: Option<&str>,
+) -> DiffExplain {
     let Some(url) = local_llm_url.filter(|url| model_scheme_allowed(url)) else {
         return local_fallback_explain_with_samples(summary, sample_lines);
     };
     let Ok(client) = local_client(COLD_START) else {
         return local_fallback_explain_with_samples(summary, sample_lines);
     };
-    explain_diff_with_cache(
+    explain_diff_with_model(
         &DIFF_EXPLAIN_CACHE,
         &client,
         url.as_str(),
+        local_llm_model,
         summary,
         sample_lines,
         EXPLAIN_CACHE_TTL,
@@ -287,10 +310,11 @@ pub(crate) async fn explain_diff_with(
     sample_lines: &[String],
 ) -> DiffExplain {
     let local_cache = Mutex::new(DiffExplainCache::default());
-    explain_diff_with_cache(
+    explain_diff_with_model(
         &local_cache,
         client,
         url,
+        None,
         summary,
         sample_lines,
         EXPLAIN_CACHE_TTL,
@@ -298,6 +322,7 @@ pub(crate) async fn explain_diff_with(
     .await
 }
 
+#[cfg(test)]
 pub(crate) async fn explain_diff_with_cache(
     cache: &Mutex<DiffExplainCache>,
     client: &Client,
@@ -306,19 +331,35 @@ pub(crate) async fn explain_diff_with_cache(
     sample_lines: &[String],
     ttl: Duration,
 ) -> DiffExplain {
+    explain_diff_with_model(cache, client, url, None, summary, sample_lines, ttl).await
+}
+
+pub(crate) async fn explain_diff_with_model(
+    cache: &Mutex<DiffExplainCache>,
+    client: &Client,
+    url: &str,
+    model: Option<&str>,
+    summary: &DiffSummary,
+    sample_lines: &[String],
+    ttl: Duration,
+) -> DiffExplain {
     // Always run redaction/sanitization BEFORE cache lookup so a secret-tainted
-    // payload can never reuse a cached Karpo classification.
+    // payload can never reuse a cached model classification.
     let Some(state) = sanitized_diff_state(summary, sample_lines) else {
         return local_fallback_explain_with_samples(summary, sample_lines);
     };
-    let cache_key = diff_explain_cache_key(url, summary, sample_lines);
+    let model_name = model
+        .and_then(|m| parse_model_name(m).ok())
+        .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+    let cache_scope = format!("{url}#{model_name}");
+    let cache_key = diff_explain_cache_key(&cache_scope, summary, sample_lines);
     if !ttl.is_zero()
         && let Some(hit) = cache.lock().get(&cache_key, ttl)
     {
         return hit;
     }
     let body = serde_json::json!({
-        "model": "kev-latest",
+        "model": model_name,
         "state": state,
         "questions": {
             "risk_level": {
@@ -375,7 +416,7 @@ pub(crate) async fn explain_diff_with_cache(
 
     let signals = analyze_static_diff(summary, sample_lines);
     let human = format!(
-        "本次共改动 {} 个文件（+{} / -{} 行），Karpo 4B 判定为「{} · {}」，建议重点复核{}。",
+        "本次共改动 {} 个文件（+{} / -{} 行），本地模型判定为「{} · {}」，建议重点复核{}。",
         summary.files,
         summary.insertions,
         summary.deletions,
@@ -1105,12 +1146,48 @@ fn host_ip(url: &Url) -> Option<IpAddr> {
     url.host_str()?.trim_matches(['[', ']']).parse().ok()
 }
 
+pub(crate) fn parse_model_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    let lower = name.to_ascii_lowercase();
+    if name.is_empty()
+        || name.len() > 128
+        || name.chars().any(|c| c.is_control() || c.is_whitespace())
+        || [
+            "bvl_",
+            "bm_",
+            "brf_",
+            "sk-",
+            "sk_",
+            "ghp_",
+            "github_pat_",
+            "glpat-",
+            "akia",
+            "asia",
+            "aiza",
+            "eyj",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
+        return Err("本地模型名称无效或包含敏感前缀".into());
+    }
+    Ok(name.to_owned())
+}
+
 pub(crate) fn resolve_model_url(
     explicit: Option<&str>,
     saved: Option<&str>,
     environment: Option<&str>,
 ) -> Option<Url> {
     parse_model_url(explicit.or(saved).or(environment)?).ok()
+}
+
+pub(crate) fn resolve_model_name(
+    explicit: Option<&str>,
+    saved: Option<&str>,
+    environment: Option<&str>,
+) -> Option<String> {
+    parse_model_name(explicit.or(saved).or(environment)?).ok()
 }
 
 fn offline_intent(text: &str) -> Intent {
@@ -1129,6 +1206,14 @@ fn offline_intent(text: &str) -> Intent {
 }
 
 pub async fn classify(text: &str, local_llm_url: Option<&Url>) -> Option<Intent> {
+    classify_for_model(text, local_llm_url, None).await
+}
+
+pub async fn classify_for_model(
+    text: &str,
+    local_llm_url: Option<&Url>,
+    local_llm_model: Option<&str>,
+) -> Option<Intent> {
     let text = text.trim();
     if text.is_empty() || text.len() > 2048 {
         return None;
@@ -1136,7 +1221,8 @@ pub async fn classify(text: &str, local_llm_url: Option<&Url>) -> Option<Intent>
     if let Some(url) = local_llm_url.filter(|url| model_scheme_allowed(url))
         && shareable_hint(text)
         && let Ok(client) = local_client(COLD_START)
-        && let Some(intent) = classify_with(&client, url.as_str(), text).await
+        && let Some(intent) =
+            classify_with_model(&client, url.as_str(), local_llm_model, text).await
     {
         return Some(intent);
     }
@@ -1182,13 +1268,26 @@ pub(crate) async fn read_json_checked<T: DeserializeOwned>(
     serde_json::from_slice(&body).map_err(|_| JsonError::Invalid)
 }
 
+#[cfg(test)]
 async fn classify_with(client: &Client, url: &str, text: &str) -> Option<Intent> {
+    classify_with_model(client, url, None, text).await
+}
+
+async fn classify_with_model(
+    client: &Client,
+    url: &str,
+    model: Option<&str>,
+    text: &str,
+) -> Option<Intent> {
     let text = text.trim();
     if text.is_empty() || text.len() > 2048 || !shareable_hint(text) {
         return None;
     }
+    let model_name = model
+        .and_then(|m| parse_model_name(m).ok())
+        .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
     let body = serde_json::json!({
-        "model": "kev-latest",
+        "model": model_name,
         "state": text,
         "questions": {"action": {
             "type": "choice",

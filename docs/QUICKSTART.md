@@ -20,9 +20,9 @@ This walkthrough starts after the Linux host has a trusted HTTPS origin, a regis
 
 以下步骤从舰艇已有受信任的 HTTPS 地址、已登记并含初始提交的 Git 仓库，以及同事已安装桌面端开始。首次装机参照部署指南。
 
-1. **Start the Vessel / 启动舰艇.** The public baseline exposes `bridge --profile vessel`, `bridge members … add-owner` and the deployment units. Use those entry points for the setup sometimes called `bridge ops init-vessel`. Confirm `bridge-co.service` is active and sign in on the Vessel as the owner.
+1. **Initialize & start the Vessel / 初始化并启动舰艇.** Run `bridge ops init-vessel --state <dir> --git-root <dir> --shared-root <dir> --bind 127.0.0.1:8791 --vessel-url https://vessel.example.test --owner <id> --project <name>` to create the owner account, Ed25519 cleanup signing key, `state/config.json`, and print a ready-to-share `bridge-vessel-join-v1` JSON bundle. Start `bridge --profile vessel --state <dir>` (or `bridge-co.service`) and sign in as the owner.
 
-   当前公开基线通过 `bridge --profile vessel`、`bridge members … add-owner` 和部署服务完成初始化。启动 `bridge-co.service` 后，用管理员账号登录舰艇。
+   运行 `bridge ops init-vessel` 一键生成管理员账号、清理验签密钥、`state/config.json` 与可直接分发的 `bridge-vessel-join-v1` 入舰配置包；随后启动 `bridge --profile vessel --state <dir>`（或 `bridge-co.service`）并以管理员身份登录。
 
 2. **Invite a member / 添加成员.** In **成员管理**, create a member and grant the project. Grant `handback` to a worker through the grant API when they should write only their own handback branches. Issue a separate `bvl_` per device and share it privately. Issue the member's own `bm_` as well for desktop Pod evidence on the embedded server. [Member and device setup](LAN-DEPLOYMENT.md#projects-and-tokens--项目与令牌)
 
@@ -38,24 +38,25 @@ This walkthrough starts after the Linux host has a trusted HTTPS origin, a regis
 
 ## Join configuration / 入舰配置
 
-`format`, `endpoint` and `projects` are required. For each project, copy the registered ID and repository name. The list can hold up to 16 projects. An empty list connects the device without a project mapping.
+`schema`, `vessel_url` and `projects` are required. For each project, copy the registered ID and repository name (from `bridge ops init-vessel` stdout or `GET /api/vessel/join-info` via the Web Pod). The list can hold up to 16 projects. An empty list connects the device without a project mapping.
 
-`format`、`endpoint` 和 `projects` 必填。每个项目要填已登记的项目 ID 与仓库标识，最多 16 项。空列表可连接设备，项目可稍后补填。
+`schema`、`vessel_url` 和 `projects` 必填（由 `bridge ops init-vessel` 直接输出，或通过网页项目舱自动调用 `GET /api/vessel/join-info` 获取）。每个项目填已登记的项目 ID 与仓库标识，最多 16 项。空列表可连接设备，项目可稍后补填。
 
 ```json
 {
-  "format": "bridge-vessel-join-v1",
-  "endpoint": "https://vessel.example.test",
-  "intel_endpoint": null,
-  "clean_signing_key": null,
+  "schema": "bridge-vessel-join-v1",
+  "vessel_url": "https://vessel.example.test",
+  "intel_url": null,
   "local_llm_url": null,
+  "local_llm_model": null,
+  "clean_signing_key": null,
   "projects": [{ "project_id": "demo", "repo": "demo-repo" }]
 }
 ```
 
-The Vessel and Intel fields take HTTPS origins. Loopback HTTP is available for local testing. The Intel field defaults to the Vessel origin. The optional Ed25519 key takes 64 hex characters. Verify it through a trusted channel before enabling cleanup. The optional model field can be omitted or `null` for offline analysis. Only the public fields above belong in a join pack. Enter tokens and local absolute paths in the desktop dialog.
+The Vessel and Intel fields take HTTPS origins (loopback HTTP is allowed for local testing). The Intel field defaults to the Vessel origin. The optional Ed25519 key takes 64 hex characters; verify it through a trusted channel before enabling cleanup. `local_llm_url` accepts any loopback/RFC 1918/Tailscale CGNAT HTTP or non-credentialed HTTPS SystemOne endpoint, and `local_llm_model` sets the optional model ID; omit or leave `null` for 100% offline diff analysis. Only public fields belong in a join pack—enter personal `bvl_`/`bm_` tokens and local paths in the desktop dialog.
 
-舰艇及 Intel 字段填写 HTTPS 源地址，本机联调可用回环 HTTP。Intel 留空时复用舰艇地址。清理公钥可选，填写 64 位十六进制值，开启清理前应通过可信渠道核对。模型字段省略或填 `null` 时离线运行。令牌和本机绝对路径只在桌面弹窗中输入。
+舰艇及 Intel 字段填写 HTTPS 源地址（本机联调可用回环 HTTP），Intel 留空时复用舰艇地址。清理公钥可选（64 位十六进制），开启清理前应经可信渠道核对。`local_llm_url` 支持局域网/回环 HTTP 或无凭证 HTTPS 模型地址，`local_llm_model` 指定可选模型名，留空则完全离线分析。入舰包严禁夹带令牌和本机路径，两者只在桌面弹窗内填写。
 
 ## First gold card and merge / 第一张金卡与合并
 

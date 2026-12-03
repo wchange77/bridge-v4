@@ -193,10 +193,12 @@ impl VesselClient {
         Ok(who)
     }
 
-    pub(crate) async fn advertised_model_url(&self) -> Result<Option<Url>, String> {
+    pub(crate) async fn advertised_model(&self) -> Result<(Option<Url>, Option<String>), String> {
         #[derive(Deserialize)]
         struct JoinInfo {
             local_llm_url: Option<String>,
+            #[serde(default)]
+            local_llm_model: Option<String>,
         }
 
         let response = self
@@ -206,17 +208,23 @@ impl VesselClient {
             .await
             .map_err(|_| "舰艇入舰通告不可用")?;
         if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
+            return Ok((None, None));
         }
         let info: JoinInfo = read_json_checked(response, 16_384)
             .await
             .map_err(|_| "舰艇入舰通告无效")?;
         let Some(raw) = info.local_llm_url else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let url = brain::parse_model_url(&raw)?;
-        // An announcement may name a LAN address, not an arbitrary HTTPS recipient.
-        Ok((brain::lan_host(&url) && portable_bundle_url(&raw, &url)).then_some(url))
+        if !portable_bundle_url(&raw, &url) {
+            return Ok((None, None));
+        }
+        let model = info
+            .local_llm_model
+            .as_deref()
+            .and_then(|name| brain::parse_model_name(name).ok());
+        Ok((Some(url), model))
     }
 
     pub async fn catalog(

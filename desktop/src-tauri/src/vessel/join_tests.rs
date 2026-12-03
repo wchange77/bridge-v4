@@ -11,6 +11,7 @@ fn parses_only_portable_join_bundles() {
         "vessel_url": url("https", "vessel.example.invalid"),
         "intel_url": format!("http://[{}]", std::net::Ipv6Addr::LOCALHOST),
         "local_llm_url": url("http", "localhost/decide"),
+        "local_llm_model": "example/model:v2",
         "clean_signing_key": "aB".repeat(32),
         "projects": [{"project_id": "demo", "repo": "example/demo"}]
     });
@@ -19,6 +20,8 @@ fn parses_only_portable_join_bundles() {
     let mut minimal = bundle.clone();
     minimal.as_object_mut().unwrap().remove("intel_url");
     minimal.as_object_mut().unwrap().remove("local_llm_url");
+    minimal.as_object_mut().unwrap().remove("local_llm_model");
+    minimal["clean_signing_key"] = json!(null);
     minimal["projects"] = json!([]);
     assert!(parse_join_bundle(&minimal.to_string()).is_ok());
 
@@ -128,7 +131,7 @@ async fn join_info_is_optional_authenticated_and_only_model_settings_are_saved()
                     assert_eq!(headers["authorization"].to_str().unwrap(), expected_auth);
                     requests.fetch_add(1, Ordering::SeqCst);
                     if announce.load(Ordering::SeqCst) {
-                        Json(json!({"local_llm_url": advertised})).into_response()
+                        Json(json!({"local_llm_url": advertised, "local_llm_model": "example/decision:v1"})).into_response()
                     } else {
                         StatusCode::NOT_FOUND.into_response()
                     }
@@ -163,6 +166,10 @@ async fn join_info_is_optional_authenticated_and_only_model_settings_are_saved()
         Some(advertised_model.as_str())
     );
     assert_eq!(
+        vessel.local_llm_model().as_deref(),
+        Some("example/decision:v1")
+    );
+    assert_eq!(
         Vessel::open(temp.path()).local_llm_url(),
         vessel.local_llm_url()
     );
@@ -177,6 +184,16 @@ async fn join_info_is_optional_authenticated_and_only_model_settings_are_saved()
     );
     assert!(
         vessel
+            .connect(
+                connect(Some(format!("{endpoint}/?auth=bvl_fixture"))),
+                cleaner.clone(),
+                || {}
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        vessel
             .connect(connect(Some("not a URL".into())), cleaner, || {})
             .await
             .is_err()
@@ -186,5 +203,7 @@ async fn join_info_is_optional_authenticated_and_only_model_settings_are_saved()
     let saved = std::fs::read_to_string(temp.path().join("vessel-config.json")).unwrap();
     assert!(!saved.contains(&token));
     vessel.disconnect();
+    assert_eq!(vessel.local_llm_url(), None);
+    assert_eq!(Vessel::open(temp.path()).local_llm_url(), None);
     server.abort();
 }

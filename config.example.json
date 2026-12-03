@@ -10,7 +10,7 @@
     "identity": "",
     "known_hosts": "",
     "ssh_config": "",
-    "kit": "~/work/agent-kit"
+    "kit": ""
   },
   "ssh": "ssh",
   "git": "git",
@@ -22,9 +22,9 @@
   "members_cookie_secure": false,
   "members_git_root": "",
   "nodes_enabled": false,
-  "node_kit_dir": "~/work/data/bridge/node-kit",
-  "node_proxy": "http://192.0.2.10:7897",
-  "node_npm_registry": "https://registry.npmmirror.com",
+  "node_kit_dir": "",
+  "node_proxy": "",
+  "node_npm_registry": "",
   "bridge_urls": [],
   "guest_cidrs": [],
   "node_rtt": false,

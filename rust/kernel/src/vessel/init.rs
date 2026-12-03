@@ -1,9 +1,10 @@
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{
     collections::BTreeMap,
     fs,
     io::{self, BufRead, IsTerminal, Read, Write},
     net::{IpAddr, SocketAddr},
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -232,6 +233,7 @@ fn private_directory(path: &Path, label: &str, create: bool) -> Result<()> {
     {
         return Err(bad());
     }
+    #[cfg(unix)]
     let uid = unsafe { libc::geteuid() };
     let normalized: PathBuf = path.components().collect();
     for dir in normalized.ancestors().collect::<Vec<_>>().into_iter().rev() {
@@ -240,8 +242,11 @@ fn private_directory(path: &Path, label: &str, create: bool) -> Result<()> {
             Err(e) if e.kind() == io::ErrorKind::NotFound && !create => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 match platform::create_dir_0700(dir, false) {
-                    Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-                        .map_err(|e| format!("设置 {label} 的权限失败：{e}"))?,
+                    Ok(()) => {
+                        #[cfg(unix)]
+                        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+                            .map_err(|e| format!("设置 {label} 的权限失败：{e}"))?;
+                    }
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(format!("创建 {label} 目录失败：{e}")),
                 }
@@ -252,6 +257,7 @@ fn private_directory(path: &Path, label: &str, create: bool) -> Result<()> {
         if !meta.is_dir() {
             return Err(bad());
         }
+        #[cfg(unix)]
         if dir == path {
             if meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
                 return Err(format!("{label} 须由当前账号持有且权限为 0700"));
@@ -344,6 +350,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     let metadata = join::Metadata {
         vessel_url: Some(settings.vessel_url),
         local_llm_url: settings.local_llm_url,
+        local_llm_model: settings.local_llm_model,
         privacy,
     };
     let info = metadata.for_member(&data, &owner, Some(signer.public_key()));

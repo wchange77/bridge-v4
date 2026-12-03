@@ -243,7 +243,7 @@ export function setupNetPanel(api: NetPanelApi) {
     }
 
     const usingAgent = data.source === 'agentd';
-    el('net-meta').textContent = `${data.host} · ${usingAgent ? '数据源 kit-agentd :8791' : '本机 CLI 直采 · 可选守护进程未启用'}`;
+    el('net-meta').textContent = `${data.host} · ${usingAgent ? '数据源 kit-agentd（本机代理）' : '本机 CLI 直采 · 可选守护进程未启用'}`;
 
     const warningsBox = el('net-warnings');
     if (data.warnings.length) {

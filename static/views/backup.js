@@ -37,7 +37,7 @@ export function copies(d) {   // [[组名, [[数据, 大小, 几份, 在哪（ch
       gitRows.length > 12 ? html`<button type="button" class="link small" data-bk-all="1">${cut ? `显示全部 ${gitRows.length} 个仓库（现在只列份数最少的 12 个）` : "只列份数最少的 12 个"}</button>` : ""],
     ["其他", [["release 暂存区 /srv/releases", rel ? (rel.items || []).reduce((a, r) => a + r.size, 0) : null, 1 + (dir("releases")?.ok ? 1 : 0),
       [chip("", "ubuntu /srv/releases"), mirror(dir("releases")), chip("miss", "外置盘：还没有")]],
-      ["同步盘 /home/ssd/sync", dir("sync")?.bytes, 1 + (dir("sync")?.ok ? 1 : 0), [chip("", "ubuntu SSD"), mirror(dir("sync"))]]]]];
+      ["同步盘 /srv/sync", dir("sync")?.bytes, 1 + (dir("sync")?.ok ? 1 : 0), [chip("", "hub SSD"), mirror(dir("sync"))]]]]];
 }
 
 function copyTable(d) {

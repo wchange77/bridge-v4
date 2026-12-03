@@ -40,6 +40,8 @@ pub struct Connect {
     pub projects: Vec<Project>,
     #[serde(default)]
     pub local_llm_url: Option<String>,
+    #[serde(default)]
+    pub local_llm_model: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -55,9 +57,14 @@ pub struct Project {
 pub struct JoinBundle {
     pub schema: String,
     pub vessel_url: String,
+    #[serde(default)]
     pub intel_url: Option<String>,
+    #[serde(default)]
     pub local_llm_url: Option<String>,
-    pub clean_signing_key: String,
+    #[serde(default)]
+    pub local_llm_model: Option<String>,
+    #[serde(default)]
+    pub clean_signing_key: Option<String>,
     pub projects: Vec<JoinProject>,
 }
 
@@ -76,11 +83,8 @@ pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
     if bundle.schema != "bridge-vessel-join-v1" {
         return Err("不支持的入舰配置包版本".into());
     }
-    if bundle.clean_signing_key.len() != 64
-        || !bundle
-            .clean_signing_key
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
+    if let Some(key) = &bundle.clean_signing_key
+        && (key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {
         return Err("舰艇清理公钥须为 64 位十六进制 Ed25519 公钥".into());
     }
@@ -93,6 +97,9 @@ pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
         && !wire::portable_bundle_url(raw, &brain::parse_model_url(raw)?)
     {
         return Err("入舰配置包模型地址不得包含查询、片段或凭证".into());
+    }
+    if let Some(name) = &bundle.local_llm_model {
+        brain::parse_model_name(name)?;
     }
     if bundle.projects.len() > 16 {
         return Err("最多登记 16 个公开项目".into());
@@ -127,6 +134,8 @@ pub struct View {
     projects: Vec<String>,
     help: Vec<Help>,
     cleanup: Vec<Offer>,
+    pub local_llm_url: Option<String>,
+    pub local_llm_model: Option<String>,
 }
 
 #[derive(Default)]
@@ -180,6 +189,7 @@ const VESSEL_CONFIG: &str = "vessel-config.json";
 struct VesselConfig {
     endpoint: Option<String>,
     local_llm_url: Option<String>,
+    local_llm_model: Option<String>,
 }
 
 struct LocalApproval {
@@ -202,6 +212,10 @@ impl Vessel {
         self.config.lock().local_llm_url.clone()
     }
 
+    pub fn local_llm_model(&self) -> Option<String> {
+        self.config.lock().local_llm_model.clone()
+    }
+
     pub async fn connect(
         &self,
         input: Connect,
@@ -212,10 +226,20 @@ impl Vessel {
         if input.projects.len() > 16 {
             return Err("最多登记 16 个公开项目".into());
         }
-        let mut model = input
-            .local_llm_url
+        let mut model = match input.local_llm_url.as_deref() {
+            Some(raw) => {
+                let parsed = brain::parse_model_url(raw)?;
+                if !wire::portable_bundle_url(raw, &parsed) {
+                    return Err("本地模型地址不得包含查询、片段或凭证".into());
+                }
+                Some(parsed)
+            }
+            None => None,
+        };
+        let mut model_name = input
+            .local_llm_model
             .as_deref()
-            .map(brain::parse_model_url)
+            .map(brain::parse_model_name)
             .transpose()?;
         let endpoint = wire::origin(&input.endpoint)?.to_string();
         let client = VesselClient::with_intel(
@@ -244,6 +268,12 @@ impl Vessel {
                     .local_llm_url
                     .as_deref()
                     .and_then(|url| brain::parse_model_url(url).ok());
+                if model_name.is_none() {
+                    model_name = config
+                        .local_llm_model
+                        .as_deref()
+                        .and_then(|name| brain::parse_model_name(name).ok());
+                }
             }
         }
         if model.is_none()
@@ -253,11 +283,17 @@ impl Vessel {
                 .and_then(desktop_model_url)
                 .is_none()
         {
-            model = client.advertised_model_url().await.ok().flatten();
+            if let Ok((advertised_url, advertised_name)) = client.advertised_model().await {
+                model = advertised_url;
+                if model_name.is_none() {
+                    model_name = advertised_name;
+                }
+            }
         }
         self.save_config(VesselConfig {
             endpoint: Some(endpoint),
             local_llm_url: model.map(|url| url.to_string()),
+            local_llm_model: model_name,
         })?;
         let session = Arc::new(Session {
             member,
@@ -300,11 +336,18 @@ impl Vessel {
         if let Some((_, task)) = self.runtime.lock().take() {
             task.abort();
         }
+        let _ = self.save_config(VesselConfig::default());
     }
 
     pub fn view(&self) -> View {
+        let local_llm_url = self.local_llm_url();
+        let local_llm_model = self.local_llm_model();
         let Ok(session) = self.session() else {
-            return View::default();
+            return View {
+                local_llm_url,
+                local_llm_model,
+                ..View::default()
+            };
         };
         let approved = self.launched.lock();
         let inbox = session.inbox.lock();
@@ -327,6 +370,8 @@ impl Vessel {
                 .values()
                 .map(|card| card.offer.clone())
                 .collect(),
+            local_llm_url,
+            local_llm_model,
         }
     }
 

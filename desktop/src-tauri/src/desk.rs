@@ -114,6 +114,7 @@ pub struct Desk {
 #[serde(default, deny_unknown_fields)]
 struct DesktopConfig {
     local_llm_url: Option<String>,
+    local_llm_model: Option<String>,
     agentd_url: Option<String>,
 }
 
@@ -133,6 +134,10 @@ pub(crate) fn read_config<T: for<'de> Deserialize<'de>>(dir: &Path, name: &str) 
 
 pub(crate) fn desktop_model_url(dir: &Path) -> Option<String> {
     read_config::<DesktopConfig>(dir, "desktop-config.json")?.local_llm_url
+}
+
+pub(crate) fn desktop_model_name(dir: &Path) -> Option<String> {
+    read_config::<DesktopConfig>(dir, "desktop-config.json")?.local_llm_model
 }
 
 impl Desk {
@@ -199,6 +204,14 @@ impl Desk {
             vessel,
             desktop_model_url(&self.dir).as_deref(),
             std::env::var("BRIDGE_BRAIN_URL").ok().as_deref(),
+        )
+    }
+
+    pub fn local_llm_model(&self, vessel: Option<&str>) -> Option<String> {
+        brain::resolve_model_name(
+            vessel,
+            desktop_model_name(&self.dir).as_deref(),
+            std::env::var("BRIDGE_BRAIN_MODEL").ok().as_deref(),
         )
     }
 

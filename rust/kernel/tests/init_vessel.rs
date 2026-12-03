@@ -115,8 +115,9 @@ fn bootstraps_a_shareable_join_document_and_reuses_existing_state() {
             "vessel_url": "http://127.0.0.1:18791",
             "intel_url": "http://127.0.0.1:18791",
             "local_llm_url": "http://127.0.0.1:18080/reply",
+            "local_llm_model": "example/model:v2",
             "clean_signing_key": key,
-            "projects": ["example-project"],
+            "projects": [{"project_id": "example-project", "repo": "example-project"}],
         })
     );
 
@@ -493,9 +494,15 @@ fn join_info_authenticates_devices_and_sessions_and_scopes_projects() {
     let owner = vessel.session("fixture-owner");
     let editor = vessel.session("fixture-editor");
     for (auth, projects) in [
-        (&device, json!(["example-first"])),
-        (&editor, json!(["example-second"])),
-        (&owner, json!(["example-first", "example-second"])),
+        (&device, json!([{"project_id": "example-first", "repo": "example-first"}])),
+        (&editor, json!([{"project_id": "example-second", "repo": "example-repo"}])),
+        (
+            &owner,
+            json!([
+                {"project_id": "example-first", "repo": "example-first"},
+                {"project_id": "example-second", "repo": "example-repo"}
+            ]),
+        ),
     ] {
         let (code, headers, got) = vessel.request("GET", path, auth, "");
         let mut expected = info.clone();

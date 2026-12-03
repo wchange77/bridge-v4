@@ -7,7 +7,7 @@ import { JOIN_CONFIG_LIMIT, VESSEL_PROJECT_LIMIT, parseVesselJoinConfig } from '
 interface Help { project_id: string; work_id: string; repo: string; branch: string; goal: string; criteria: string[]; prompt: string; to_member: string }
 interface Target { path: string; blake2b: string }
 interface Offer { id: string; targets: Target[] }
-interface View { connected: boolean; configured: boolean; projects: string[]; help: Help[]; cleanup: Offer[] }
+interface View { connected: boolean; configured: boolean; projects: string[]; help: Help[]; cleanup: Offer[]; local_llm_url?: string | null; local_llm_model?: string | null }
 interface CleanSettings { enabled: boolean; roots: string[] }
 interface UndoItem { id: string; key: string; paths: string[] }
 interface Preview {
@@ -47,7 +47,7 @@ interface Api {
   onInbox(count: number): void;
   onWork(launch: { terminal: number; worktrees: Worktree[] }): void;
   onProof(id: number, result: TestView, allowed: boolean): void;
-  onModelChange(url: string | null): void;
+  onModelChange(url: string | null, model?: string | null): void;
   onVesselState?(state: { connected: boolean; projects: string[] }): void;
 }
 
@@ -107,6 +107,7 @@ export function setupVessel(api: Api) {
     el('vessel-mode-hint').textContent = view.configured ? '正在等待团队项目上线。可继续在本机工作，或检查连接设置。'
       : '拿到管理员的入舰配置和设备令牌后，点击下方加入团队。';
     button('catalog').disabled = !view.connected || !view.projects.length;
+    api.onModelChange(view.local_llm_url ?? null, view.local_llm_model ?? null);
     api.onVesselState?.({ connected: view.connected, projects: [...view.projects] });
     const cards = el('cards');
     const focused = (document.activeElement as HTMLElement | null)?.dataset.card;
@@ -251,6 +252,7 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
   const token = field('vessel-token');
   const memberToken = field('vessel-member-token');
   const model = field('vessel-local-model');
+  const modelName = field('vessel-local-model-name');
   const inputs = new Map<HTMLFieldSetElement, { id: HTMLInputElement; repo: HTMLInputElement; path: HTMLInputElement }>();
 
   button('unlink').onclick = () => dialog.close('disconnect');
@@ -321,6 +323,7 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
       field('vessel-intel-origin').value = config.intel_endpoint ?? '';
       field('vessel-clean-key').value = config.clean_signing_key ?? '';
       model.value = config.local_llm_url ?? '';
+      modelName.value = config.local_llm_model ?? '';
       rows.replaceChildren();
       inputs.clear();
       for (const { project_id, repo } of config.projects) {
@@ -347,9 +350,10 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
   function connectArgs() {
     const projects = readProjects();
     const config = parseVesselJoinConfig(JSON.stringify({
-      format: 'bridge-vessel-join-v1', endpoint: field('vessel-origin').value,
-      intel_endpoint: field('vessel-intel-origin').value, clean_signing_key: field('vessel-clean-key').value,
-      local_llm_url: model.value, projects: projects.map(({ project_id, repo }) => ({ project_id, repo })),
+      schema: 'bridge-vessel-join-v1', vessel_url: field('vessel-origin').value,
+      intel_url: field('vessel-intel-origin').value, clean_signing_key: field('vessel-clean-key').value,
+      local_llm_url: model.value, local_llm_model: modelName.value,
+      projects: projects.map(({ project_id, repo }) => ({ project_id, repo })),
     }));
     const device = token.value.trim();
     const member = memberToken.value.trim();
@@ -359,10 +363,10 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
     return {
       request: {
         endpoint: config.endpoint, intel_endpoint: config.intel_endpoint, clean_signing_key: config.clean_signing_key,
-        token: device, member_token: member || null, projects: config.projects.map((entry, i) => ({ ...entry, path: projects[i].path })),
+        token: device, member_token: member || null,
+        local_llm_url: config.local_llm_url, local_llm_model: config.local_llm_model,
+        projects: config.projects.map((entry, i) => ({ ...entry, path: projects[i].path })),
       },
-      // The baseline deserializes the named Connect argument strictly. Keep the optional hint at IPC envelope level.
-      local_llm_url: config.local_llm_url,
     };
   }
 
@@ -397,7 +401,10 @@ function setupVesselJoin(api: Api, configured: () => boolean, refresh: () => Pro
     try {
       if (disconnect) await invoke('vessel_disconnect');
       else if (args) await invoke('vessel_connect', args);
-      api.onModelChange(disconnect ? null : args?.local_llm_url ?? null);
+      api.onModelChange(
+        disconnect ? null : args?.request.local_llm_url ?? null,
+        disconnect ? null : args?.request.local_llm_model ?? null,
+      );
       await refresh();
     } catch (error) { api.report(error); }
     finally {

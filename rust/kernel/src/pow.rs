@@ -277,6 +277,16 @@ pub(crate) fn merge(repo: &Repo, project: &str, work: &str, policy: &Policy, evi
     let mut git = server_git();
     git.current_dir(cwd).args(["update-ref", "--no-deref", "--stdin"]);
     if !proc::run_input(&mut git, input.as_bytes(), 8).ok().flatten().is_some_and(|r| r.status.success()) {
+        for wait_ms in [5_u64, 10, 20, 30, 50, 80] {
+            if let Ok(sha) = recorded_merge(repo, &marker, &policy.target_ref, head) {
+                return Ok(sha);
+            }
+            let current = repo.head(&policy.target_ref);
+            if current.as_deref() != Some(target.as_str()) && current.as_deref() != Some(head) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+        }
         return recorded_merge(repo, &marker, &policy.target_ref, head);
     }
     Ok(head.to_owned())

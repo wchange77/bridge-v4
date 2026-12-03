@@ -276,8 +276,9 @@
           <label>项目舱成员令牌（可选）<input id="vessel-member-token" type="password" autocomplete="off" placeholder="bm_"></label>
           <label>独立智力中枢地址（可选）<input id="vessel-intel-origin" autocomplete="off" placeholder="默认使用舰艇地址"></label>
           <label>清理 Ed25519 公钥（可选）<input id="vessel-clean-key" autocomplete="off" placeholder="从管理员处核对的 64 位十六进制公钥"></label>
-          <label>局域网本地小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="回环地址 · 127.0.0.1:8009" aria-describedby="vessel-local-model-hint"></label>
-          <p id="vessel-local-model-hint" class="muted">留空时，Diff 使用免费的离线静态规则，无需网络请求。使用团队模型时，先通过本机回环转发接入。</p>
+          <label>局域网或 HTTPS 小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="留空离线；支持局域网 HTTP 或无凭证 HTTPS 模型接口" aria-describedby="vessel-local-model-hint"></label>
+          <label>本地模型名称（可选）<input id="vessel-local-model-name" autocomplete="off" placeholder="留空使用服务端或默认模型"></label>
+          <p id="vessel-local-model-hint" class="muted">留空时，Diff 使用免费的离线静态规则，无需网络请求。支持局域网/回环 HTTP 或无凭证 HTTPS 模型地址。</p>
           <div id="vessel-projects" class="vessel-projects"></div>
           <div><button id="vessel-project-add" class="button quiet" type="button">添加项目</button></div>
           <p id="vessel-config-error" class="vessel-form-status" role="alert"></p>

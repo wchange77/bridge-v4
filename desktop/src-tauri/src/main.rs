@@ -110,9 +110,14 @@ async fn classify_intent(
     ticket: u64,
     text: String,
     local_llm_url: Option<String>,
+    local_llm_model: Option<String>,
 ) -> Result<Option<Intent>, String> {
     let url = model_url(&state, local_llm_url.as_deref())?;
-    Ok(state.brain.classify(ticket, &text, url.as_ref()).await)
+    let model = model_name(&state, local_llm_model.as_deref());
+    Ok(state
+        .brain
+        .classify_for_model(ticket, &text, url.as_ref(), model.as_deref())
+        .await)
 }
 
 fn model_url(state: &Desktop, explicit: Option<&str>) -> Result<Option<reqwest::Url>, String> {
@@ -121,6 +126,15 @@ fn model_url(state: &Desktop, explicit: Option<&str>) -> Result<Option<reqwest::
         None => Ok(state
             .desk
             .local_llm_url(state.vessel.local_llm_url().as_deref())),
+    }
+}
+
+fn model_name(state: &Desktop, explicit: Option<&str>) -> Option<String> {
+    match explicit {
+        Some(name) => Some(name.to_owned()),
+        None => state
+            .desk
+            .local_llm_model(state.vessel.local_llm_model().as_deref()),
     }
 }
 
@@ -162,13 +176,15 @@ async fn explain_local_diff(
     repo: String,
     id: Option<u32>,
     local_llm_url: Option<String>,
+    local_llm_model: Option<String>,
 ) -> Result<DiffExplain, String> {
     let url = model_url(&state, local_llm_url.as_deref())?;
+    let model = model_name(&state, local_llm_model.as_deref());
     let dir = id
         .and_then(|id| state.desk.work_path(id))
         .unwrap_or_else(|| PathBuf::from(repo));
     let (summary, samples) = bridge_v4_desktop::git::working_diff_with_summary(&dir).await?;
-    Ok(brain::explain_diff(&summary, &samples, url.as_ref()).await)
+    Ok(brain::explain_diff_for_model(&summary, &samples, url.as_ref(), model.as_deref()).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -434,7 +450,15 @@ fn vessel_parse_join_bundle(raw_json: String) -> Result<JoinBundle, String> {
 
 #[tauri::command]
 fn vessel_snapshot(state: State<Desktop>) -> VesselView {
-    state.vessel.view()
+    let mut view = state.vessel.view();
+    view.local_llm_url = state
+        .desk
+        .local_llm_url(state.vessel.local_llm_url().as_deref())
+        .map(|url| url.to_string());
+    view.local_llm_model = state
+        .desk
+        .local_llm_model(state.vessel.local_llm_model().as_deref());
+    view
 }
 
 #[tauri::command]

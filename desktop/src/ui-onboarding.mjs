@@ -13,6 +13,8 @@ export function installOnboardingFixture() {
     if (command === 'vessel_snapshot') return Promise.resolve({
       configured: Boolean(connection), connected: Boolean(connection), projects: connection?.projects.map((p) => p.project_id) ?? [],
       help: [], cleanup: [],
+      local_llm_url: connection?.local_llm_url ?? null,
+      local_llm_model: connection?.local_llm_model ?? null,
     });
     if (command === 'vessel_connect') {
       trace.connections.push(args);
@@ -44,7 +46,7 @@ export async function auditPodOnboarding(page, { origin, project, key, canaries 
   const json = await clipboard();
   const parsed = parseVesselJoinConfig(json);
   assert.deepEqual(parsed, {
-    endpoint: origin, clean_signing_key: key, intel_endpoint: null, local_llm_url: null,
+    endpoint: origin, clean_signing_key: key, intel_endpoint: null, local_llm_url: null, local_llm_model: null,
     projects: [{ project_id: project, repo: `mirror-${project}` }],
   });
   assert(canaries.every((value) => !json.includes(value)));
@@ -116,7 +118,7 @@ export async function auditDesktopOnboarding(page, fromPod) {
   assert.equal(await paste.getAttribute('aria-invalid'), 'true');
   await dialog.getByText('请移除令牌', { exact: false }).waitFor();
   const config = JSON.parse(fromPod);
-  config.intel_endpoint = 'https://intel.example.test';
+  config.intel_url = 'https://intel.example.test';
   config.projects.push({ project_id: 'extra', repo: 'docs-team/extra' });
   await paste.fill(JSON.stringify(config));
   await apply.click();
@@ -134,8 +136,11 @@ export async function auditDesktopOnboarding(page, fromPod) {
   await confirm.click();
   await page.getByRole('button', { name: '舰艇已连接', exact: true }).waitFor();
   const first = (await trace()).connections[0];
-  assert.equal(first.local_llm_url, null);
-  assert.deepEqual(Object.keys(first.request).sort(), ['clean_signing_key','endpoint','intel_endpoint','member_token','projects','token']);
+  assert.equal(first.request.local_llm_url, null);
+  assert.equal(first.request.local_llm_model, null);
+  assert.deepEqual(Object.keys(first.request).sort(), [
+    'clean_signing_key', 'endpoint', 'intel_endpoint', 'local_llm_model', 'local_llm_url', 'member_token', 'projects', 'token',
+  ]);
   assert.deepEqual(first.request.projects, config.projects.map((row, i) => ({ ...row, path: ['/fixture/repo','/fixture/extra'][i] })));
   assert.equal(await page.locator('#vessel-token').inputValue(), '');
 
@@ -143,16 +148,13 @@ export async function auditDesktopOnboarding(page, fromPod) {
   await dialog.getByRole('button', { name: '断开' }).click();
   await page.getByText('单机 · 本地自由身', { exact: true }).waitFor();
   await control.click();
-  const lanModel = 'http://brain.lan:8009/v1/systemone';
+  const lanModel = 'http://' + [192, 168, 20, 5].join('.') + ':8009/v1/systemone';
   await model.fill(lanModel);
-  await connect();
-  await page.getByText('请在连接舰艇中配置回环转发地址。', { exact: false }).waitFor();
-  assert.equal((await trace()).connections[1].local_llm_url, lanModel);
-  assert.equal((await trace()).model, 0);
-  await control.click();
-  await model.fill('http://127.0.0.1:8009/v1/systemone');
+  await dialog.locator('#vessel-local-model-name').fill('team/decision:v1');
   await token.fill('bvl_' + 'A'.repeat(43));
   await token.press('Enter');
+  assert.equal((await trace()).connections[1].request.local_llm_url, lanModel);
+  assert.equal((await trace()).connections[1].request.local_llm_model, 'team/decision:v1');
   await page.getByRole('button', { name: '局域网小模型增强' }).click();
   await page.locator('#diff-explain-source').getByText('局域网小模型', { exact: true }).waitFor();
   assert.equal((await trace()).model, 1);

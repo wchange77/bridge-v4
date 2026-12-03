@@ -95,6 +95,7 @@ let rows = '';
 let pendingLocal = 0;
 let pendingVessel = 0;
 let localModelUrl: string | null = null;
+let localModelName: string | null = null;
 let vesselState: { connected: boolean; projects: string[] } = { connected: false, projects: [] };
 let syncToolSummary: () => Promise<void> = async () => {};
 let syncToolSummaryExpanded: (isExpanded: boolean) => void = () => {};
@@ -904,7 +905,9 @@ el<HTMLFormElement>('compose').onsubmit = async (event) => {
   pendingIntent = ticket;
   brain('正在准备建议 · 可直接点快捷动作', true);
   const action = native && canUseNativeDiffModel(localModelUrl)
-    ? await resolveIntent(prompt.value, (text) => invoke('classify_intent', { text, ticket }))
+    ? await resolveIntent(prompt.value, (text) => invoke('classify_intent', {
+      text, ticket, local_llm_url: localModelUrl, local_llm_model: localModelName,
+    }))
     : 'manual';
   if (ticket !== pendingIntent) return;
   pendingIntent = undefined;
@@ -1160,10 +1163,11 @@ if (native) {
   }, 15000);
   vesselCatalog = setupVessel({
     present, confirm, report, project: () => project, active: () => active,
-    onModelChange: (url) => {
-      if (url !== localModelUrl) cancelSuggestion();
+    onModelChange: (url, model = null) => {
+      if (url !== localModelUrl || model !== localModelName) cancelSuggestion();
       localModelUrl = url;
-      diffAndSummary.setModelUrl(url);
+      localModelName = model ?? null;
+      diffAndSummary.setModelUrl(url, localModelName);
     },
     onInbox: (count) => { pendingVessel = count; render(); },
     onVesselState: (next) => {
