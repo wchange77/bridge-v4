@@ -169,7 +169,7 @@ button.agent[aria-pressed=true] { border-color: #8b5cf68c; background: #171427; 
 .portrait.human::before { content: ""; width: 10px; height: 10px; margin: 0 auto 2px; border-radius: 50%; background: var(--gold) }
 .portrait.human::after { content: ""; width: 20px; height: 9px; border-radius: 10px 10px 0 0; background: var(--gold) }
 .rail-action { margin: 10px 14px 0 0 }
-a.rail-action { display: inline-block }
+.rail-install { margin-top: 8px; font-size: 11.5px; overflow-wrap: anywhere }
 .vessel-onboarding { display: grid; gap: 12px }
 #vessel-mode-guide, #vessel-mode-guide p { display: grid; gap: 4px }
 #vessel-mode-guide { gap: 10px }

@@ -35,7 +35,7 @@
             <div id="worktrees" class="agent-list">
               <div class="agent"><span class="portrait pixel" aria-hidden="true"></span><span><strong>Orca</strong><small>自由身 · Git Worktree</small></span><i class="seat-light" aria-label="待机"></i></div>
             </div>
-            <a class="text-button rail-action" href="https://github.com/stablyai/orca/releases" target="_blank" rel="noopener noreferrer">Orca 官方安装（独立应用）</a>
+            <p class="muted rail-install">独立安装 Orca · GitHub 的 stablyai/orca 发布页</p>
           </section>
           <section class="rail-group">
             <div class="rail-label"><h3>Claude 监区</h3><span class="mono gold-text" id="slot-count">0 / 1</span></div>
@@ -276,7 +276,7 @@
           <label>项目舱成员令牌（可选）<input id="vessel-member-token" type="password" autocomplete="off" placeholder="bm_"></label>
           <label>独立智力中枢地址（可选）<input id="vessel-intel-origin" autocomplete="off" placeholder="默认使用舰艇地址"></label>
           <label>清理 Ed25519 公钥（可选）<input id="vessel-clean-key" autocomplete="off" placeholder="从管理员处核对的 64 位十六进制公钥"></label>
-          <label>局域网本地小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="http://127.0.0.1:8009/v1/systemone" aria-describedby="vessel-local-model-hint"></label>
+          <label>局域网本地小模型地址（可选）<input id="vessel-local-model" autocomplete="off" placeholder="回环地址 · 127.0.0.1:8009" aria-describedby="vessel-local-model-hint"></label>
           <p id="vessel-local-model-hint" class="muted">留空时，Diff 使用免费的离线静态规则，无需网络请求。使用团队模型时，先通过本机回环转发接入。</p>
           <div id="vessel-projects" class="vessel-projects"></div>
           <div><button id="vessel-project-add" class="button quiet" type="button">添加项目</button></div>

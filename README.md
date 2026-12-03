@@ -89,11 +89,17 @@ scripts/build-release.sh --verify ./out-release
 ```powershell
 # Windows (PowerShell 5.1+ / 7+)
 cd desktop
-.\scriptsuild-release.ps1 -Offline -OutputDirectory .\out-release
-.\scriptsuild-release.ps1 -VerifyDirectory .\out-release
+.\scripts\build-release.ps1 -Offline -OutputDirectory .\out-release
+.\scripts\build-release.ps1 -VerifyDirectory .\out-release
 ```
 
 ---
+
+## Automated release / 自动发布
+
+Pushing a `v*` tag or selecting an existing tag in the **Desktop release** workflow builds and verifies installers on Linux, macOS and Windows. After all three jobs pass, the workflow uploads the installers, SBOMs and `SHA256SUMS` to a draft release for review.
+
+推送 `v*` 标签或在 **Desktop release** 工作流手动选择已有标签，会在三端构建并校验安装包。三端都通过后，工作流把安装包、SBOM 和 `SHA256SUMS` 上传到发布草稿。
 
 ## Repository Structure / 目录结构
 
