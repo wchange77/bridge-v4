@@ -9,7 +9,7 @@ fn parses_only_portable_join_bundles() {
     let bundle = json!({
         "schema": "bridge-vessel-join-v1",
         "vessel_url": url("https", "vessel.example.invalid"),
-        "intel_url": url("http", "[::1]"),
+        "intel_url": format!("http://[{}]", std::net::Ipv6Addr::LOCALHOST),
         "local_llm_url": url("http", "localhost/decide"),
         "clean_signing_key": "aB".repeat(32),
         "projects": [{"project_id": "demo", "repo": "example/demo"}]

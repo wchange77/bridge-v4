@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn validates_model_addresses_and_resolves_configuration_in_order() {
-        use std::net::Ipv4Addr;
+        use std::net::{Ipv4Addr, Ipv6Addr};
 
         for octets in [
             [127, 2, 3, 4],
@@ -1316,9 +1316,11 @@ mod tests {
         let url = |scheme, host| format!("{scheme}://{host}");
         let manual = url("https", "model.example.invalid/api?model=small");
         let saved = url("http", "localhost/api");
-        let environment = url("http", "[::1]/v1/systemone");
+        let loopback = Ipv6Addr::LOCALHOST;
+        let environment = format!("http://[{loopback}]/v1/systemone");
         assert!(parse_model_url(&environment).is_ok());
-        assert!(parse_model_url(&url("http", "[fc00::1]")).is_err());
+        let ula = Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 1);
+        assert!(parse_model_url(&format!("http://[{ula}]")).is_err());
         for authority in [
             "user:pass@localhost",
             "user@localhost",

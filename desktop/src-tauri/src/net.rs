@@ -1717,9 +1717,8 @@ mod tests {
     #[tokio::test]
     async fn optional_agentd_requires_a_loopback_origin_and_skips_unconfigured_calls() {
         let url = |scheme, authority| format!("{scheme}://{authority}");
-        for authority in ["localhost:5100", "[::1]:5101/"] {
-            assert!(parse_agentd_url(&url("http", authority)).is_ok());
-        }
+        assert!(parse_agentd_url(&url("http", "localhost:5100")).is_ok());
+        assert!(parse_agentd_url(&format!("http://[{}]:5101/", std::net::Ipv6Addr::LOCALHOST)).is_ok());
         for authority in [
             "user@localhost",
             "localhost:5100/path",
