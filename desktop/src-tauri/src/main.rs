@@ -19,7 +19,10 @@ use bridge_v4_desktop::{
     pow::Suite,
     prisoner::{Provider, UPDATE_INTERVAL},
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
-    vessel::{Connect, HealthView, HelpLaunch, HelpRunner, Vessel, View as VesselView},
+    vessel::{
+        Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle, Vessel, View as VesselView,
+        parse_join_bundle,
+    },
     vessel_client::{
         Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
     },
@@ -108,14 +111,16 @@ async fn classify_intent(
     text: String,
     local_llm_url: Option<String>,
 ) -> Result<Option<Intent>, String> {
-    let url = model_url(&state.desk, local_llm_url.as_deref())?;
+    let url = model_url(&state, local_llm_url.as_deref())?;
     Ok(state.brain.classify(ticket, &text, url.as_ref()).await)
 }
 
-fn model_url(desk: &Desk, explicit: Option<&str>) -> Result<Option<reqwest::Url>, String> {
+fn model_url(state: &Desktop, explicit: Option<&str>) -> Result<Option<reqwest::Url>, String> {
     match explicit {
         Some(url) => Ok(Some(brain::parse_model_url(url)?)),
-        None => Ok(desk.local_llm_url(None)),
+        None => Ok(state
+            .desk
+            .local_llm_url(state.vessel.local_llm_url().as_deref())),
     }
 }
 
@@ -158,7 +163,7 @@ async fn explain_local_diff(
     id: Option<u32>,
     local_llm_url: Option<String>,
 ) -> Result<DiffExplain, String> {
-    let url = model_url(&state.desk, local_llm_url.as_deref())?;
+    let url = model_url(&state, local_llm_url.as_deref())?;
     let dir = id
         .and_then(|id| state.desk.work_path(id))
         .unwrap_or_else(|| PathBuf::from(repo));
@@ -420,6 +425,11 @@ async fn vessel_connect(
 fn vessel_disconnect(state: State<Desktop>) {
     state.vessel.disconnect();
     state.dirty.emit();
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn vessel_parse_join_bundle(raw_json: String) -> Result<JoinBundle, String> {
+    parse_join_bundle(&raw_json)
 }
 
 #[tauri::command]
@@ -867,6 +877,7 @@ fn main() {
             verify_work,
             cage_release,
             vessel_connect,
+            vessel_parse_join_bundle,
             vessel_disconnect,
             vessel_snapshot,
             vessel_accept,
@@ -925,7 +936,7 @@ fn main() {
                 Cleaner::open_with_guard(state_dir.join("clean"), guard.clone())
                     .map_err(std::io::Error::other)?,
             );
-            let vessel = Arc::new(Vessel::default());
+            let vessel = Arc::new(Vessel::open(&state_dir));
             let notice = app.handle().clone();
             let notice_dirty = dirty.clone();
             let desk = Arc::new(

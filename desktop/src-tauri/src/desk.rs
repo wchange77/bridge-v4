@@ -116,7 +116,7 @@ struct DesktopConfig {
     local_llm_url: Option<String>,
 }
 
-fn read_config<T: for<'de> Deserialize<'de>>(dir: &Path, name: &str) -> Option<T> {
+pub(crate) fn read_config<T: for<'de> Deserialize<'de>>(dir: &Path, name: &str) -> Option<T> {
     let mut data = Vec::new();
     let path = dir.join(name);
     if !path.symlink_metadata().ok()?.is_file() {
@@ -128,6 +128,10 @@ fn read_config<T: for<'de> Deserialize<'de>>(dir: &Path, name: &str) -> Option<T
         .read_to_end(&mut data)
         .ok()?;
     (data.len() <= 16_384).then(|| serde_json::from_slice(&data).ok())?
+}
+
+pub(crate) fn desktop_model_url(dir: &Path) -> Option<String> {
+    read_config::<DesktopConfig>(dir, "desktop-config.json")?.local_llm_url
 }
 
 impl Desk {
@@ -189,12 +193,10 @@ impl Desk {
         &self.dir
     }
 
-    pub fn local_llm_url(&self, explicit: Option<&str>) -> Option<reqwest::Url> {
-        let config: DesktopConfig =
-            read_config(&self.dir, "desktop-config.json").unwrap_or_default();
+    pub fn local_llm_url(&self, vessel: Option<&str>) -> Option<reqwest::Url> {
         brain::resolve_model_url(
-            explicit,
-            config.local_llm_url.as_deref(),
+            vessel,
+            desktop_model_url(&self.dir).as_deref(),
             std::env::var("BRIDGE_BRAIN_URL").ok().as_deref(),
         )
     }

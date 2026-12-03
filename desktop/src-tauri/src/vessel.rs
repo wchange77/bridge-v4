@@ -1,7 +1,11 @@
 mod launch;
 
+#[cfg(test)]
+mod join_tests;
+
 use crate::{
-    desk::{CageRequest, Desk, TestView},
+    brain,
+    desk::{CageRequest, Desk, TestView, desktop_model_url, read_config},
     egress::Egress,
     git,
     health::{HealthSummary, LocalVitals},
@@ -34,6 +38,8 @@ pub struct Connect {
     pub member_token: Option<String>,
     pub clean_signing_key: Option<String>,
     pub projects: Vec<Project>,
+    #[serde(default)]
+    pub local_llm_url: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -42,6 +48,63 @@ pub struct Project {
     pub project_id: String,
     pub repo: String,
     pub path: PathBuf,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinBundle {
+    pub schema: String,
+    pub vessel_url: String,
+    pub intel_url: Option<String>,
+    pub local_llm_url: Option<String>,
+    pub clean_signing_key: String,
+    pub projects: Vec<JoinProject>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinProject {
+    pub project_id: String,
+    pub repo: String,
+}
+
+pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
+    if raw.len() > 65_536 {
+        return Err("入舰配置包太大".into());
+    }
+    let bundle: JoinBundle = serde_json::from_str(raw).map_err(|_| "入舰配置包字段无效或未知")?;
+    if bundle.schema != "bridge-vessel-join-v1" {
+        return Err("不支持的入舰配置包版本".into());
+    }
+    if bundle.clean_signing_key.len() != 64
+        || !bundle
+            .clean_signing_key
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("舰艇清理公钥须为 64 位十六进制 Ed25519 公钥".into());
+    }
+    for raw in std::iter::once(bundle.vessel_url.as_str()).chain(bundle.intel_url.as_deref()) {
+        if !wire::portable_bundle_url(raw, &wire::origin(raw)?) {
+            return Err("入舰配置包地址不得包含凭证".into());
+        }
+    }
+    if let Some(raw) = &bundle.local_llm_url
+        && !wire::portable_bundle_url(raw, &brain::parse_model_url(raw)?)
+    {
+        return Err("入舰配置包模型地址不得包含查询、片段或凭证".into());
+    }
+    if bundle.projects.len() > 16 {
+        return Err("最多登记 16 个公开项目".into());
+    }
+    let mut ids = BTreeSet::new();
+    for project in &bundle.projects {
+        wire::project_id(&project.project_id)?;
+        if !wire::repo_id(&project.repo) || !ids.insert(&project.project_id) {
+            return Err("舰艇项目授权无效或重复".into());
+        }
+    }
+    Ok(bundle)
 }
 
 #[derive(Deserialize)]
@@ -106,6 +169,17 @@ pub struct Vessel {
     runtime: Mutex<Option<(Arc<Session>, JoinHandle<()>)>>,
     accepting: tokio::sync::Mutex<()>,
     launched: Mutex<BTreeMap<String, LocalApproval>>,
+    config_dir: Option<PathBuf>,
+    config: Mutex<VesselConfig>,
+}
+
+const VESSEL_CONFIG: &str = "vessel-config.json";
+
+#[derive(Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+struct VesselConfig {
+    endpoint: Option<String>,
+    local_llm_url: Option<String>,
 }
 
 struct LocalApproval {
@@ -117,6 +191,17 @@ struct LocalApproval {
 }
 
 impl Vessel {
+    pub fn open(dir: &Path) -> Self {
+        let mut vessel = Self::default();
+        vessel.config_dir = Some(dir.to_owned());
+        *vessel.config.get_mut() = read_config(dir, VESSEL_CONFIG).unwrap_or_default();
+        vessel
+    }
+
+    pub fn local_llm_url(&self) -> Option<String> {
+        self.config.lock().local_llm_url.clone()
+    }
+
     pub async fn connect(
         &self,
         input: Connect,
@@ -127,6 +212,12 @@ impl Vessel {
         if input.projects.len() > 16 {
             return Err("最多登记 16 个公开项目".into());
         }
+        let mut model = input
+            .local_llm_url
+            .as_deref()
+            .map(brain::parse_model_url)
+            .transpose()?;
+        let endpoint = wire::origin(&input.endpoint)?.to_string();
         let client = VesselClient::with_intel(
             &input.endpoint,
             input.intel_endpoint.as_deref(),
@@ -143,10 +234,35 @@ impl Vessel {
             let root = git::project_root(&project.path).await?;
             projects.insert(project.project_id, (project.repo, root));
         }
+        let member = who.member.clone();
+        let launch_binding = client.help_binding(&who);
+        let clean = CleanLink::new(client.clone(), who, input.clean_signing_key.as_deref())?;
+        if model.is_none() {
+            let config = self.config.lock();
+            if config.endpoint.as_deref() == Some(endpoint.as_str()) {
+                model = config
+                    .local_llm_url
+                    .as_deref()
+                    .and_then(|url| brain::parse_model_url(url).ok());
+            }
+        }
+        if model.is_none()
+            && self
+                .config_dir
+                .as_deref()
+                .and_then(desktop_model_url)
+                .is_none()
+        {
+            model = client.advertised_model_url().await.ok().flatten();
+        }
+        self.save_config(VesselConfig {
+            endpoint: Some(endpoint),
+            local_llm_url: model.map(|url| url.to_string()),
+        })?;
         let session = Arc::new(Session {
-            member: who.member.clone(),
-            launch_binding: client.help_binding(&who),
-            clean: CleanLink::new(client.clone(), who, input.clean_signing_key.as_deref())?,
+            member,
+            launch_binding,
+            clean,
             client,
             projects,
             clean_ops: Default::default(),
@@ -161,6 +277,22 @@ impl Vessel {
         }
         let task = tokio::spawn(async move { worker.run(cleaner, Arc::new(notify)).await });
         *runtime = Some((session, task));
+        Ok(())
+    }
+
+    fn save_config(&self, next: VesselConfig) -> Result<(), String> {
+        let mut config = self.config.lock();
+        if *config == next {
+            return Ok(());
+        }
+        if let Some(dir) = &self.config_dir {
+            let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| "舰艇配置无法创建")?;
+            serde_json::to_writer(&mut temp, &next).map_err(|_| "舰艇配置无法编码")?;
+            temp.as_file().sync_all().map_err(|_| "舰艇配置无法写入")?;
+            temp.persist(dir.join(VESSEL_CONFIG))
+                .map_err(|_| "舰艇配置无法保存")?;
+        }
+        *config = next;
         Ok(())
     }
 
