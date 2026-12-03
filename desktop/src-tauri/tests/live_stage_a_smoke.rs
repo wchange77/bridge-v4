@@ -7,7 +7,7 @@ use bridge_v4_desktop::{
     brain::{self, Brain},
     git::{DiffSummary, FileStat},
 };
-use std::{path::Path, process::Command, time::Instant};
+use std::{process::Command, time::Instant};
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -22,12 +22,7 @@ async fn live_agy_probe_and_delegate_smoke() {
     );
     assert!(probe.acp_supported, "expected `agy acp --help` supported");
 
-    let base = if std::env::temp_dir().as_path().is_dir() {
-        std::env::temp_dir().as_path()
-    } else {
-        Path::new(".")
-    };
-    let scratch = TempDir::new_in(base).expect("create scratch dir");
+    let scratch = TempDir::new().expect("create scratch dir");
     let repo = scratch.path().join("public-demo-repo");
     let state = scratch.path().join("state");
     std::fs::create_dir_all(&repo).unwrap();
@@ -135,12 +130,7 @@ async fn live_agy_acp_stdio_startup_and_clean_eof_smoke() {
     use tokio::io::AsyncWriteExt;
 
     let program = agy::agy_program();
-    let base = if std::env::temp_dir().as_path().is_dir() {
-        std::env::temp_dir().as_path()
-    } else {
-        Path::new(".")
-    };
-    let scratch = TempDir::new_in(base).expect("create scratch dir");
+    let scratch = TempDir::new().expect("create scratch dir");
     let repo = scratch.path().join("public-acp-repo");
     std::fs::create_dir_all(&repo).unwrap();
     assert!(
