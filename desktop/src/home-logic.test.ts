@@ -295,6 +295,10 @@ test('the given tab says how far each card got', () => {
     ['在交回', '给 bob', null, ''],
     ['在审查', '给 bob', null, ''],
   ]);
+  // 你点「要改」时补的一句在报告最前面：这一行就写这一句。
+  const said = givenRows([card('y', 'rework', { review: { reviewer: 'me', head_sha: '1'.repeat(40), verdict: 'fail',
+    text: '审查人说：空字符串的情况单独写一条测试\n\n看了 diff，未发现问题。\n结论：通过\n\n（智能体建议通过，审查人定的是要改）', at: NOW } })], [], NOW)[0].sub;
+  assert.equal(said, '给 bob · 你说要改：空字符串的情况单独写一条测试');
   const long = givenRows([card('x', 'doing', { progress: { text: '长'.repeat(60), at: NOW } })], [], NOW)[0].sub;
   assert.equal(long, `给 bob · ${'长'.repeat(40)}… · 刚刚`);
 });

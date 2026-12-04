@@ -640,7 +640,8 @@ export function givenRows(given: readonly GivenCard[], asks: readonly TeamAsk[],
     // 能合的才写「可以合并」；在本机审着的写「你在审」。
     const state = card.state === 'merge' && ask?.kind !== 'merge' ? { label: '等合并', tone: 'blue' as const }
       : card.state === 'review' && ask?.kind !== 'review' ? { label: '你在审', tone: 'blue' as const } : GIVEN[card.state];
-    const latest = card.state === 'rework' && card.review ? `你说要改：${firstLine(card.review.text)}`
+    // 你点「要改」时补的一句在报告最前面（「审查人说：……」）：这一行就写这一句。
+    const latest = card.state === 'rework' && card.review ? `你说要改：${firstLine(card.review.text).replace(/^审查人说：/, '')}`
       : card.progress ? `${firstLine(card.progress.text)} · ${ago(card.progress.at, now)}` : '';
     return {
       key: 'given:' + card.work_id,

@@ -333,6 +333,7 @@
 .home-field > label, .home-field-label { font-size: 14px; font-weight: 600; color: var(--h-ink) }
 .home-field .home-input { width: 100% }
 .home-field-hint { font-size: 13px; color: var(--h-muted) }
+#home-review-note-box { margin-top: 6px }
 textarea.home-input { min-height: 0; padding: 10px 14px; resize: vertical }
 .home-code { font: 12.5px/1.5 var(--h-mono); overflow-wrap: anywhere }
 .home-code::placeholder { font-family: var(--h-font) }

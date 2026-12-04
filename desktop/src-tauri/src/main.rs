@@ -983,13 +983,14 @@ async fn card_review_start(
     result
 }
 
-/// 交审查：通过或要改；`brief` 只交结论（舰艇不收报告时）。
+/// 交审查：通过或要改；`brief` 只交结论（舰艇不收报告时）；`note` 是点「要改」时你补的一句。
 #[tauri::command(rename_all = "snake_case")]
 async fn card_review_submit(
     state: State<'_, Desktop>,
     work_id: String,
     verdict: String,
     brief: Option<bool>,
+    note: Option<String>,
 ) -> Result<CardView, String> {
     let verdict = match verdict.as_str() {
         "pass" => Verdict::Pass,
@@ -998,7 +999,7 @@ async fn card_review_submit(
     };
     let result = state
         .cards
-        .submit_review(&state.vessel, &work_id, verdict, brief.unwrap_or(false))
+        .submit_review(&state.vessel, &work_id, verdict, brief.unwrap_or(false), note.as_deref())
         .await;
     state.dirty.emit();
     result

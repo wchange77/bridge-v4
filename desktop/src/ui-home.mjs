@@ -300,6 +300,14 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.equal(await page.locator('#home-review-meta').textContent(), '它建议：通过 · 50 分钟前');
   assert.equal(await page.locator('#home-check-box').isHidden(), true);
   assert.deepEqual(await page.locator('#home-drawer-acts button').allTextContents(), ['通过', '要改', '在 Orca 里打开']);
+  // 点「要改」时可以补一句改哪里（第 4 步真机）：放在报告最前面。这里先撤销，真交在量时延的那个窗口大小上。
+  const remark = page.locator('#home-review-note');
+  assert.equal(await remark.isVisible(), true);
+  await remark.fill('空字符串的情况单独写一条测试');
+  await page.locator('#home-drawer-acts').getByRole('button', { name: '要改', exact: true }).click();
+  await page.locator('#home-toast-text', { hasText: '5 秒后交审查：要改（带上你补的一句）' }).waitFor();
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '已撤销，没有交审查' }).waitFor();
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
   await drafted.getByRole('button', { name: /^通过/ }).click();
@@ -413,6 +421,18 @@ export async function auditHome(page, { timed = false } = {}) {
     await page.locator('#home-toast-text', { hasText: '清理了 2 棵工作树；1 棵没动：「清理日志目录」有没提交的改动' }).waitFor({ timeout: 9000 });
     assert.deepEqual(await called(page, 'card_tidy'), [['card_tidy']]);
     await worktrees.getByText('1 棵留着：有没提交的改动').waitFor();
+    // 点「要改」时补的那一句，跟着交审查一起交。
+    await page.locator('.home-nav[data-page=today]').click();
+    await drafted.getByRole('button', { name: '看报告' }).click();
+    await drawer.waitFor();
+    assert.equal(await page.locator('#home-review-note').inputValue(), '空字符串的情况单独写一条测试');
+    await page.locator('#home-drawer-acts').getByRole('button', { name: '要改', exact: true }).click();
+    await page.locator('#home-toast-text', { hasText: '审查交了：要改' }).waitFor({ timeout: 9000 });
+    assert.deepEqual((await called(page, 'card_review_submit')).map((item) => item.slice(2)), [['fail', false, '空字符串的情况单独写一条测试']]);
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+    await page.locator('.home-nav[data-page=local]').click();
+    await worktrees.waitFor();
   }
   const local = await auditA11y(page);
   const count = await gates.count();

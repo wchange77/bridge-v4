@@ -250,9 +250,12 @@ export function setupHome(api: HomeApi) {
       case 'pass':
       case 'rework': {
         const brief = Boolean(cards.find((card) => card.work_id === workId)?.review?.refused);
-        const args = { work_id: workId, verdict: kind === 'pass' ? 'pass' : 'fail', brief };
-        return later(key, `5 秒后交审查：${ACT_LABEL[kind]}`, () => call(key, 'card_review_submit', args, `审查交了：${ACT_LABEL[kind]}`),
-          '已撤销，没有交审查');
+        // 点「要改」时你在抽屉里补的一句，放在报告最前面。
+        const remark = kind === 'rework' ? (drafts.get('note:' + workId) ?? '').trim() : '';
+        const args = { work_id: workId, verdict: kind === 'pass' ? 'pass' : 'fail', brief, ...(remark ? { note: remark } : {}) };
+        return later(key, `5 秒后交审查：${ACT_LABEL[kind]}${remark ? '（带上你补的一句）' : ''}`, async () => {
+          if (await call<CardView>(key, 'card_review_submit', args, `审查交了：${ACT_LABEL[kind]}`)) drafts.delete('note:' + workId);
+        }, '已撤销，没有交审查');
       }
       // 清理请求：在右侧抽屉里核对清单，清或不清。
       case 'clean': return panel.sweep(workId, title, from);
@@ -823,7 +826,8 @@ export function setupHome(api: HomeApi) {
   /** 正在抽屉里写回答：先不重画，免得打断输入法。 */
   function typing(): boolean {
     const active = document.activeElement;
-    return active instanceof HTMLInputElement && active.classList.contains('home-answer-input') && $('home-drawer').contains(active);
+    return active instanceof HTMLInputElement && (active.classList.contains('home-answer-input') || active.id === 'home-review-note')
+      && $('home-drawer').contains(active);
   }
 
   function renderDrawer() {
@@ -897,6 +901,9 @@ export function setupHome(api: HomeApi) {
     $('home-review-title').textContent = view.review?.title ?? '审查';
     $('home-review-meta').textContent = view.review?.meta ?? '';
     $('home-review-text').textContent = view.review?.text ?? '';
+    // 报告写好了、等你定：可以补一句改哪里。
+    $('home-review-note-box').hidden = !(card.kind === 'review' && card.phase === 'ready');
+    $<HTMLInputElement>('home-review-note').value = drafts.get('note:' + card.work_id) ?? '';
     $('home-check-box').hidden = card.kind === 'review';
     $('home-notes-box').hidden = !view.notes.length && !view.summary;
     $('home-notes').replaceChildren(...view.notes.map((entry) => {
@@ -1005,6 +1012,10 @@ export function setupHome(api: HomeApi) {
     pickTab(order[(order.indexOf(tab) + step) % order.length], true);
   };
   $('home-drawer-close').onclick = () => closeDrawer();
+  // 审查卡抽屉里「补一句改哪里」：边写边记下，点「要改」时带上。
+  $<HTMLInputElement>('home-review-note').oninput = (event) => {
+    if (drawer) drafts.set('note:' + drawer, (event.target as HTMLInputElement).value);
+  };
   $('home-toast-undo').onclick = undo;
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.isComposing || !shown || document.querySelector('dialog[open]')) return;

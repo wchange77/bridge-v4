@@ -128,6 +128,11 @@
           <section class="home-drawer-part" id="home-review-box" aria-labelledby="home-review-title" hidden>
             <div class="home-drawer-part-head"><h3 id="home-review-title">审查</h3><span id="home-review-meta"></span></div>
             <p class="home-said-text" id="home-review-text"></p>
+            <div class="home-field" id="home-review-note-box" hidden>
+              <label for="home-review-note">要改的话，补一句改哪里（可选）</label>
+              <input class="home-input" id="home-review-note" type="text" maxlength="200" autocomplete="off" placeholder="比如：空字符串的情况单独写一条测试" aria-describedby="home-review-note-hint">
+              <p class="home-field-hint" id="home-review-note-hint">点「要改」时放在报告最前面，对方的智能体先看到这一句。</p>
+            </div>
           </section>
           <section class="home-drawer-part" id="home-check-box" aria-labelledby="home-check-title">
             <div class="home-drawer-part-head"><h3 id="home-check-title">验收</h3><span id="home-check-count"></span></div>

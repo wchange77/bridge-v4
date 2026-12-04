@@ -506,7 +506,7 @@ export function installDesktopFixture() {
             return started;
           }
           case 'card_review_submit': {
-            calls.push([command, args.work_id, args.verdict, args.brief]);
+            calls.push([command, args.work_id, args.verdict, args.brief, ...(args.note ? [args.note] : [])]);
             const current = cards.find((item) => item.work_id === args.work_id);
             return touch(args.work_id, { phase: 'returned', attention: 'quiet', advice: null, reason: null,
               note: `审查交了：${args.verdict === 'pass' ? '通过' : '要改'}`, review: { ...current.review, verdict: args.verdict, sent: true } });

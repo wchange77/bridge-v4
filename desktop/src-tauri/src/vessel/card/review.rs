@@ -130,12 +130,14 @@ impl CardBoard {
     }
 
     /// 交审查：你定通过还是要改。报告原样进卡的讨论；舰艇不收这份报告时，可以只交结论。
+    /// `note` 是你点「要改」时补的一句，放在报告最前面。
     pub async fn submit_review(
         &self,
         vessel: &Vessel,
         work: &str,
         verdict: Verdict,
         brief: bool,
+        note: Option<&str>,
     ) -> Result<CardView, String> {
         let session = vessel.session()?;
         let _lane = self.lane(work)?;
@@ -151,19 +153,7 @@ impl CardBoard {
         if review.text.is_empty() && !brief {
             return Err("它还没交审查报告：等它写完，或者只交结论".into());
         }
-        let report = if brief {
-            format!("结论：{}（审查报告留在 {} 本机）", verdict.word(), review.reviewer)
-        } else {
-            let mut text = review.text.clone();
-            if let Some(suggested) = review.verdict.filter(|suggested| *suggested != verdict) {
-                text.push_str(&format!(
-                    "\n\n（智能体建议{}，审查人定的是{}）",
-                    suggested.word(),
-                    verdict.word()
-                ));
-            }
-            clip(&text, wire::REPORT_LIMIT)
-        };
+        let report = report_text(&review, verdict, brief, note);
         match session
             .client
             .review_card(&run.card.project_id, work, &review.head_sha, verdict.wire(), &report)
@@ -394,6 +384,29 @@ fn clip(text: &str, limit: usize) -> String {
     format!("{}…", &text[..end.saturating_sub(3)])
 }
 
+/// 你补的一句最多几个字。
+const NOTE_LIMIT: usize = 200;
+
+/// 交给舰艇的审查报告。你补的一句放在最前面（第 4 步真机：审查智能体写了「未发现问题」而你点「要改」，
+/// 接卡人的智能体只好再问一轮改哪里）：它先看到这一句，你的「出给别人」那行也写这一句。
+/// 智能体的建议和你定的不一样，末尾注一句。舰艇不收报告时只交结论，你补的那句照样带上。
+fn report_text(review: &Review, verdict: Verdict, brief: bool, note: Option<&str>) -> String {
+    let said = note
+        .map(|note| note.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|line| line.chars().filter(|ch| !ch.is_control()).take(NOTE_LIMIT).collect::<String>())
+        .filter(|line| !line.is_empty())
+        .map(|line| format!("审查人说：{line}\n\n"))
+        .unwrap_or_default();
+    if brief {
+        return format!("{said}结论：{}（审查报告留在 {} 本机）", verdict.word(), review.reviewer);
+    }
+    let mut text = said + &review.text;
+    if let Some(suggested) = review.verdict.filter(|suggested| *suggested != verdict) {
+        text.push_str(&format!("\n\n（智能体建议{}，审查人定的是{}）", suggested.word(), verdict.word()));
+    }
+    clip(&text, wire::REPORT_LIMIT)
+}
+
 /// 请求号里用的短摘要：同一秒报的两句话也分得开。
 fn short_hash(text: &str) -> String {
     let mut hash: u32 = 0x811c_9dc5;
@@ -418,6 +431,37 @@ mod tests {
         assert_eq!(verdict_of(""), Verdict::Fail);
         // 只认最后一行：前面说过「通过」不算。
         assert_eq!(verdict_of("测试通过了\n但是改坏了导出\n结论：需修改"), Verdict::Fail);
+    }
+
+    #[test]
+    fn your_note_leads_the_report_and_overrides_are_noted_at_the_end() {
+        let review = Review {
+            reviewer: "owner".into(),
+            head_sha: "1".repeat(40),
+            base_sha: "0".repeat(40),
+            verdict: Some(Verdict::Pass),
+            text: "看了 diff，未发现问题。\n结论：通过".into(),
+            at: 1,
+            sent: false,
+            refused: false,
+        };
+        // 照它的建议交：报告原样。
+        assert_eq!(report_text(&review, Verdict::Pass, false, None), review.text);
+        // 它说通过、你点要改，还补了一句：这句在最前面，压成一行；末尾注明建议和你定的不一样。
+        let said = report_text(&review, Verdict::Fail, false, Some("  空字符串的情况\n单独写一条测试 "));
+        assert_eq!(
+            said,
+            "审查人说：空字符串的情况 单独写一条测试\n\n看了 diff，未发现问题。\n结论：通过\n\n（智能体建议通过，审查人定的是要改）"
+        );
+        // 空的一句当没写；太长的截到 200 个字。
+        assert_eq!(report_text(&review, Verdict::Fail, false, Some(" \t")), report_text(&review, Verdict::Fail, false, None));
+        let long = report_text(&review, Verdict::Fail, false, Some(&"改".repeat(300)));
+        assert!(long.starts_with(&format!("审查人说：{}\n\n", "改".repeat(200))));
+        // 舰艇不收报告时只交结论，你补的那句照样带上。
+        assert_eq!(
+            report_text(&review, Verdict::Fail, true, Some("空字符串单独测")),
+            "审查人说：空字符串单独测\n\n结论：要改（审查报告留在 owner 本机）"
+        );
     }
 
     #[test]
