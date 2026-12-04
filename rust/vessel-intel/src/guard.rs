@@ -359,15 +359,16 @@ fn parse_bytes(detail: &str) -> usize {
     0
 }
 
-/// Handing work back (git push, help return, PoW merge), opening cards (card, help offer) and talking
-/// on a card (its review, the worker's progress notes) land in one project; reads of that same project
-/// are not taken out of it. Accepting or launching a help card, chat and bot posts, handovers and
-/// clean requests keep the rule.
+/// Handing work back (git push, help return, PoW merge), opening, accepting and launching cards (card,
+/// help offer, accept, launch) and talking on a card (its review, the worker's progress notes) land in
+/// one project; reads of that same project are not taken out of it. Chat and bot posts, handovers and
+/// clean requests keep the rule. Accept and launch joined after the 12-04 re-test: a card opened right
+/// after reading its project's knowledge could not start (F-P0-1).
 fn stays_in_project(current: &ActionContext<'_>) -> bool {
     let handback_or_card = matches!(
         (current.surface, current.action),
         (Surface::GitGate, "git_push") | (Surface::Pod, "merge")
-            | (Surface::Help, "card" | "offer" | "return" | "review" | "note")
+            | (Surface::Help, "card" | "offer" | "accept" | "launch" | "return" | "review" | "note")
     );
     handback_or_card && !current.project_id.is_empty() && !current.project_id.starts_with('_')
 }
@@ -1522,8 +1523,11 @@ mod tests {
         assert_eq!(evaluate_trajectory(&reads("alpha", 6), &card).verdict, Verdict::Allow);
         assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(Surface::Help, "return")).verdict, Verdict::Allow);
         assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(Surface::Help, "offer")).verdict, Verdict::Allow);
-        // Accepting a help card and chat posts keep the rule.
-        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act(Surface::Help, "accept")).verdict, Verdict::Confirm);
+        // Accepting and launching the card that was just opened stay in the project too (re-test F-P0-1).
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(Surface::Help, "accept")).verdict, Verdict::Allow);
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(Surface::Help, "launch")).verdict, Verdict::Allow);
+        assert!(evaluate_trajectory(&reads("beta", 5), &act(Surface::Help, "accept")).has_flag("bulk_read_then_egress"));
+        // Chat posts keep the rule.
         assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act(Surface::Pod, "chat_new_message")).verdict, Verdict::Confirm);
         // Reading another project and pushing here still needs a human.
         let other = evaluate_trajectory(&reads("beta", 5), &push);
@@ -1569,8 +1573,8 @@ mod tests {
             mixed.extend(reads("beta", 5));
             assert!(evaluate_trajectory(&mixed, &act(action)).has_flag("bulk_read_then_egress"), "{action}");
         }
-        // Other help actions keep the rule.
-        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act("accept")).verdict, Verdict::Confirm);
+        // Actions off the card keep the rule.
+        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act("handover")).verdict, Verdict::Confirm);
     }
 
     #[test]

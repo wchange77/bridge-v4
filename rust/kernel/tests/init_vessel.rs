@@ -625,7 +625,11 @@ fn embedded_help_bvl_routes_confirm_409_via_same_member_confirm_token() {
     registry["members"]["fixture-worker"] = registry["members"]["fixture-owner"].clone();
     registry["members"]["fixture-worker"]["role"] = json!("member");
     registry["members"]["fixture-worker"]["name"] = json!("fixture-worker");
-    registry["grants"]["fixture-worker"] = json!({"example-first": "rw"});
+    registry["grants"]["fixture-worker"] = json!({"example-first": "rw", "example-second": "rw"});
+    // 第二个项目：工作人先读它的知识，再在第一个项目接卡，才算「读完往外送」。读第一个项目自己的知识
+    // 再接它的卡留在同一个项目里，不用确认（用户 12-04 定，复测 F-P0-1 起接卡、报启动也算）。
+    registry["projects"]["example-second"] = registry["projects"]["example-first"].clone();
+    registry["projects"]["example-second"]["repo"] = json!("example-second");
     fs::write(&path, registry.to_string()).unwrap();
 
     let worker_bvl = {
@@ -682,7 +686,7 @@ fn embedded_help_bvl_routes_confirm_409_via_same_member_confirm_token() {
     );
     assert_eq!(code, 201);
 
-    // 5 MCP KB reads by worker via bvl_ trigger bulk_read_then_egress (409 Confirm).
+    // 5 MCP KB reads of another project by worker via bvl_, then a write here -> 409 Confirm.
     for i in 0..5 {
         let (code, _, _) = vessel.request(
             "POST",
@@ -692,7 +696,7 @@ fn embedded_help_bvl_routes_confirm_409_via_same_member_confirm_token() {
                 "jsonrpc": "2.0",
                 "id": i + 1,
                 "method": "tools/call",
-                "params": {"name": "search_kb", "arguments": {"project_id": "example-first", "query": "test", "work_id": work_id}}
+                "params": {"name": "search_kb", "arguments": {"project_id": "example-second", "query": "test"}}
             })
             .to_string(),
         );

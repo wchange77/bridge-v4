@@ -899,8 +899,8 @@ mod tests {
         let review = json!({"head_sha":HEAD,"verdict":"pass","report":"对照指南看过了。"});
         let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{work}/review"), ALICE, Some(review)).await;
         assert_eq!(code, 200, "{body}");
-        // 接卡照旧要人确认。
+        // 接卡也留在这个项目里，不用人确认（复测 F-P0-1：读完知识刚出的卡接不了、起不来）。
         let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/help/{work}/accept"), BOB, None).await;
-        assert_eq!((code, body["needs_confirm"].as_bool()), (409, Some(true)), "{body}");
+        assert_eq!((code, body["status"].as_str()), (200, Some("accepted")), "{body}");
     }
 }

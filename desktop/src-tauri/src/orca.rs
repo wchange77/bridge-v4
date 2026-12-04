@@ -512,10 +512,22 @@ impl Caps {
 
 const SEND_UNKNOWN: [&str; 3] = ["runtime_timeout", "runtime_unavailable", "operation_unknown"];
 const SESSION_PREFIX: &str = "orca_session_id:";
-/// 敲进终端的话和回车分两次送，中间隔这么久（真机 P1-7）。
+/// 敲进终端的话和回车分两次送，中间至少隔这么久（真机 P1-7）；话越长隔得越久，最多 1.5 秒（复测 F-P1-2）。
 const ENTER_AFTER: Duration = Duration::from_millis(400);
+const ENTER_AFTER_MAX: Duration = Duration::from_millis(1500);
+/// 长过这么多字节的话，回车之后隔一会儿再补一个：一千多字的失败输出，第一个回车还是被 Codex 当成粘贴吞了（复测 F-P1-2）。
+/// 没被吞的话，输入框已经空了，空的回车 Codex 不理会。
+const LONG_TEXT: usize = 600;
+const ENTER_AGAIN: Duration = Duration::from_millis(1000);
 /// 只报「active」的工作树：终端安静这么久、又不在忙，算它停手了（真机 P0-2）。
 const QUIET_MS: f64 = 10_000.0;
+/// 重开 Orca 以后，旧终端在有新输出之前报不出 `lastOutputAt`：按 `lastActivityAt` 看，一分钟没动静算停手（复测 F-P1-3）。
+const QUIET_UNKNOWN_MS: f64 = 60_000.0;
+
+/// 字送进去以后等多久再按回车：每 2 个字节多等 1 毫秒。
+fn enter_after(bytes: usize) -> Duration {
+    (ENTER_AFTER + Duration::from_millis(bytes as u64 / 2)).min(ENTER_AFTER_MAX)
+}
 
 impl Orca {
     async fn caps(&self, dir: &Path) -> Caps {
@@ -625,14 +637,14 @@ impl Orca {
         }
         let caps = self.caps(dir).await;
         let fits = |id: &&str| !id.is_empty() && id.len() <= 160;
-        let (args, enter): (Vec<String>, Option<&str>) = match (session.filter(fits), terminal.filter(fits)) {
+        let (args, enter, size): (Vec<String>, Option<&str>, usize) = match (session.filter(fits), terminal.filter(fits)) {
             (Some(session), _) if caps.has("agent send") => {
                 let address = if session.starts_with(SESSION_PREFIX) {
                     session.to_owned()
                 } else {
                     format!("{SESSION_PREFIX}{session}")
                 };
-                (vec!["agent".into(), "send".into(), address, text.into(), "--json".into()], None)
+                (vec!["agent".into(), "send".into(), address, text.into(), "--json".into()], None, 0)
             }
             (_, Some(handle)) if caps.has("terminal send") => {
                 // 终端里换行就是回车：压成一行，免得只送出第一行。
@@ -642,21 +654,29 @@ impl Orca {
                     .filter(|line| !line.is_empty())
                     .collect::<Vec<_>>()
                     .join(" / ");
+                let size = line.len();
                 let args = vec![
                     "terminal".into(), "send".into(), "--terminal".into(), handle.into(),
                     "--text".into(), line, "--json".into(),
                 ];
-                (args, Some(handle))
+                (args, Some(handle), size)
             }
             _ => return Sent::Refused,
         };
         let sent = self.run_send(dir, &args).await;
         let (Some(handle), Sent::Accepted(_)) = (enter, &sent) else { return sent };
         // 字和回车分两次送：一起送的话，长的一段会被 Codex 当成粘贴，紧跟着的回车也算进粘贴里，话就停在输入框里（真机 P1-7）。
-        tokio::time::sleep(ENTER_AFTER).await;
+        tokio::time::sleep(enter_after(size)).await;
         let enter = ["terminal", "send", "--terminal", handle, "--enter", "--json"].map(String::from);
         match self.run_send(dir, &enter).await {
-            Sent::Accepted(_) => sent,
+            Sent::Accepted(_) => {
+                // 长的话补一个回车；补的这一个送没送上都不改结果。
+                if size > LONG_TEXT {
+                    tokio::time::sleep(ENTER_AGAIN).await;
+                    let _ = self.run_send(dir, &enter).await;
+                }
+                sent
+            }
             // 字已经在输入框里、回车没送上：不知道它收到没有，不能自动重发。
             _ => Sent::Unknown,
         }
@@ -890,9 +910,8 @@ fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
         };
         // 终端型的智能体只有终端输出在动，`lastActivityAt` 停在建树那一刻：两个取晚的。
         let last_output = row.get("lastOutputAt").and_then(Value::as_f64);
-        let updated_at = last_output
-            .unwrap_or(0.0)
-            .max(row.get("lastActivityAt").and_then(Value::as_f64).unwrap_or(0.0));
+        let activity = row.get("lastActivityAt").and_then(Value::as_f64);
+        let updated_at = last_output.unwrap_or(0.0).max(activity.unwrap_or(0.0));
         let base = AgentRow {
             worktree_id,
             path: text(row, "path"),
@@ -912,13 +931,23 @@ fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
                 // Orca 1.4.184 加 Codex 共享后台时，状态钩子够不着终端，工作树只报「active」、没有智能体行（真机 P0-2）。
                 // 看终端：画面上有「esc to interrupt」或刚有输出算在做，安静 10 秒算停手。
                 Some("active") if live => {
-                    let quiet = last_output.is_some_and(|at| now_ms - at >= QUIET_MS);
                     let busy = base.preview.as_deref().is_some_and(|screen| screen.contains("esc to interrupt"));
+                    let quiet = match last_output {
+                        Some(at) => now_ms - at >= QUIET_MS,
+                        // 重开 Orca 后还没有新输出（复测 F-P1-3）：一分钟没动静算停手，「停手的时间」记成一分钟前，
+                        // 一分钟内刚发过话的卡还当它在做。
+                        None => activity.is_some_and(|at| now_ms - at >= QUIET_UNKNOWN_MS),
+                    };
                     if quiet && !busy { "done" } else { "working" }
                 }
                 _ => continue,
             };
-            agents.push(AgentRow { state: state.into(), ..base });
+            let updated_at = if last_output.is_none() && state == "done" {
+                updated_at.max(now_ms - QUIET_UNKNOWN_MS)
+            } else {
+                updated_at
+            };
+            agents.push(AgentRow { state: state.into(), updated_at, ..base });
             continue;
         }
         for agent in listed {
@@ -1348,7 +1377,13 @@ mod tests {
             {"worktreeId": "r::/w/stuck", "path": "/w/stuck", "status": "active", "liveTerminalCount": 1,
              "lastActivityAt": 1000, "lastOutputAt": 80_000, "preview": "Thinking (esc to interrupt)", "agents": []},
             {"worktreeId": "r::/w/closed", "path": "/w/closed", "status": "active", "liveTerminalCount": 0,
-             "lastActivityAt": 1000, "lastOutputAt": 80_000, "agents": []}
+             "lastActivityAt": 1000, "lastOutputAt": 80_000, "agents": []},
+            // 重开 Orca 以后，旧终端还没有新输出：报不出 lastOutputAt（复测 F-P1-3）。
+            {"worktreeId": "r::/w/reopened", "path": "/w/reopened", "status": "active", "liveTerminalCount": 1,
+             "lastActivityAt": 1000, "lastOutputAt": null, "preview": "", "agents": []},
+            {"worktreeId": "r::/w/fresh", "path": "/w/fresh", "status": "active", "liveTerminalCount": 1,
+             "lastActivityAt": 70_000, "lastOutputAt": null, "agents": []},
+            {"worktreeId": "r::/w/unknown", "path": "/w/unknown", "status": "active", "liveTerminalCount": 1, "agents": []}
         ]}});
         let rows = parse_ps_at(&value, 100_000.0).unwrap();
         let state = |path: &str| agent_for(&rows, None, Path::new(path)).map(|row| (row.state.clone(), row.updated_at));
@@ -1357,6 +1392,10 @@ mod tests {
         assert_eq!(state("/w/quiet"), Some(("done".into(), 80_000.0)));
         assert_eq!(state("/w/stuck"), Some(("working".into(), 80_000.0)));
         assert_eq!(state("/w/closed"), None, "no live terminal, nothing to watch");
+        // 一分钟没动静算停手，停手的时间记成一分钟前；刚建的、什么时间都不知道的，当它在做。
+        assert_eq!(state("/w/reopened"), Some(("done".into(), 40_000.0)));
+        assert_eq!(state("/w/fresh"), Some(("working".into(), 70_000.0)));
+        assert_eq!(state("/w/unknown"), Some(("working".into(), 0.0)));
     }
 
     #[test]
@@ -1382,13 +1421,25 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut orca = Orca::new(dir.path());
         orca.program = script.into_os_string();
-        let long = "测试没过：".repeat(300) + "\n第二行";
-        assert!(matches!(orca.send(dir.path(), None, Some("term-1"), &long).await, Sent::Accepted(_)));
+        // 短的：字一次、回车一次。
+        assert!(matches!(orca.send(dir.path(), None, Some("term-1"), "接着改").await, Sent::Accepted(_)));
         let calls = std::fs::read_to_string(&log).unwrap();
         let sends: Vec<_> = calls.lines().filter(|line| line.starts_with("terminal send")).collect();
         assert_eq!(sends.len(), 2, "{calls}");
+        // 长的：字一次，等得久一些再回车，再补一个回车（复测 F-P1-2）。
+        std::fs::write(&log, "").unwrap();
+        let long = "测试没过：".repeat(300) + "\n第二行";
+        let started = std::time::Instant::now();
+        assert!(matches!(orca.send(dir.path(), None, Some("term-1"), &long).await, Sent::Accepted(_)));
+        assert!(started.elapsed() >= ENTER_AFTER_MAX + ENTER_AGAIN, "{:?}", started.elapsed());
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let sends: Vec<_> = calls.lines().filter(|line| line.starts_with("terminal send")).collect();
+        assert_eq!(sends.len(), 3, "{calls}");
         assert!(sends[0].contains("--text") && !sends[0].contains("--enter") && sends[0].contains(" / 第二行"));
         assert_eq!(sends[1], "terminal send --terminal term-1 --enter --json");
+        assert_eq!(sends[2], sends[1]);
+        assert_eq!((enter_after(0), enter_after(400), enter_after(100_000)),
+            (ENTER_AFTER, Duration::from_millis(600), ENTER_AFTER_MAX));
     }
 
     #[test]

@@ -949,8 +949,11 @@ mod tests {
         let bob_bm = concat!("bm_", "help_fixture_bob_member_0123456789abcde");
         let bob_bvl = concat!("bvl_", "help_fixture_bob_link_0123456789abcdef");
         let cfg: crate::AccessConfig = serde_json::from_value(json!({
-            "projects": { "alpha": { "public_engineering": true, "repos": ["demo/alpha"] } },
-            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" } },
+            "projects": {
+                "alpha": { "public_engineering": true, "repos": ["demo/alpha"] },
+                "beta": { "public_engineering": true, "repos": ["demo/beta"] }
+            },
+            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write", "beta": "write" } },
             "tokens": [
                 { "kind": "member", "member": "alice", "sha256": crate::digest(alice_bm) },
                 { "kind": "member", "member": "bob", "sha256": crate::digest(bob_bm) },
@@ -963,6 +966,8 @@ mod tests {
             .with_proof_verifier(Arc::new(PassProof))
             .unwrap();
         app.index_markdown("alpha", "docs/guide.md", "# Guide\nAlpha body", &[])
+            .unwrap();
+        app.index_markdown("beta", "docs/guide.md", "# Guide\nBeta body", &[])
             .unwrap();
         let ui = crate::router(app.clone());
 
@@ -1019,7 +1024,8 @@ mod tests {
             201
         );
 
-        // Bob performs 5 KB reads via bvl_ -> triggers bulk_read_then_egress (Verdict::Confirm).
+        // Bob performs 5 KB reads of another project via bvl_, then accepts here -> bulk_read_then_egress
+        // (Verdict::Confirm). Reads of alpha itself would not count: accepting an alpha card stays in alpha.
         for _ in 0..guard::BULK_READ_COUNT {
             assert_eq!(
                 send(
@@ -1030,7 +1036,7 @@ mod tests {
                         "jsonrpc": "2.0",
                         "id": 1,
                         "method": "tools/call",
-                        "params": {"name": "search_kb", "arguments": {"project_id": "alpha", "query": "Guide", "work_id": work_id}}
+                        "params": {"name": "search_kb", "arguments": {"project_id": "beta", "query": "Guide"}}
                     })),
                     &[],
                 )
@@ -1095,8 +1101,8 @@ mod tests {
             200
         );
 
-        // Returning the work hands it back into the same project whose knowledge Bob read: not egress,
-        // no confirmation needed (owner decision 2026-12-04).
+        // Bob read another project's knowledge, so returning here needs his confirmation as well. (Reads of
+        // alpha itself would not: see the guard's same-project tests, owner decision 2026-12-04.)
         let return_uri = format!("/v1/projects/alpha/help/{work_id}/return");
         let proof = json!({
             "base_sha": "a".repeat(40),
@@ -1106,7 +1112,15 @@ mod tests {
             "review": "pass",
             "summary": "All tests pass"
         });
-        let (code, returned) = send("POST", &return_uri, bob_bvl, Some(proof.clone()), &[]).await;
+        assert_eq!(send("POST", &return_uri, bob_bvl, Some(proof.clone()), &[]).await.0, 409);
+        let (code, returned) = send(
+            "POST",
+            &return_uri,
+            bob_bvl,
+            Some(proof.clone()),
+            &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bm)],
+        )
+        .await;
         assert_eq!(code, 200);
         assert_eq!(returned["status"], "returned");
 

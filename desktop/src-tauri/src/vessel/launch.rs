@@ -35,7 +35,7 @@ impl LaunchRecord {
             use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
             options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
         }
-        let mut file = options.open(dir.join(name)).map_err(|_| UNREADABLE)?;
+        let file = options.open(dir.join(name)).map_err(|_| UNREADABLE)?;
         let meta = file.metadata().map_err(|_| UNREADABLE)?;
         if !meta.is_file() {
             return Err(UNREADABLE.into());
@@ -49,13 +49,17 @@ impl LaunchRecord {
             }
         }
         file.try_lock().map_err(|_| "帮忙金卡已在另一会话启动")?;
+        // 锁一拿到就交给 `LaunchRecord`：下面哪一步出错返回，都先解锁再关文件。只关文件的话，别的线程
+        // 恰好在起子进程时，子进程手里那份文件描述符会让锁多留一会儿，下一次打开就以为别的会话在用。
+        let mut locked = Self { file, key: String::new() };
         let mut record = String::new();
-        (&mut file)
+        (&mut locked.file)
             .take((RECORD_SIZE + 1) as u64)
             .read_to_string(&mut record)
             .map_err(|_| UNREADABLE)?;
         let key = if record.is_empty() {
             let key = random_token::<16>().map_err(|_| "远程启动请求无法编号")?;
+            let file = &mut locked.file;
             write!(file, "0{binding}{key}")
                 .and_then(|()| file.sync_all())
                 .map_err(|_| UNREADABLE)?;
@@ -73,7 +77,8 @@ impl LaunchRecord {
             }
             record[65..].to_owned()
         };
-        Ok(Self { file, key })
+        locked.key = key;
+        Ok(locked)
     }
 
     pub(super) fn key(&self) -> &str {
