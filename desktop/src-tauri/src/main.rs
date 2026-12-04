@@ -13,7 +13,7 @@ use bridge_v4_desktop::{
     guard::{CallAuditEvent, DEFAULT_RECALL_LIMIT, LocalGuard, LocalRecall, RecallSlice},
     local_clean::{Cleaner, Preview, Receipt, Settings as CleanSettings, UndoItem},
     local_mcp::{self, LocalMcpState},
-    loopback::{ControlInfo, Loopback},
+    loopback::{ControlInfo, InstanceAcquire, Loopback, SingleInstance},
     net::{
         self, CurrentEgress, LocalNetStatus, ProxyDelayResult, ProxySelectResult,
         TailscaleHealResult, TailscaleProbeResult,
@@ -40,7 +40,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Emitter, Manager, State, WindowEvent, menu::Menu, tray::TrayIconBuilder};
+use tauri::{
+    Emitter, Manager, State, WindowEvent,
+    menu::Menu,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
 use tauri_plugin_notification::NotificationExt;
 
 #[derive(Clone)]
@@ -73,6 +77,18 @@ struct Desktop {
     recall: Arc<LocalRecall>,
     brain: Brain,
     dirty: Dirty,
+    instance: SingleInstance,
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
 }
 
 #[tauri::command]
@@ -1393,12 +1409,28 @@ fn main() {
                     let _ = output_handle.emit("terminal-output", chunk);
                 }),
             );
-            let loopback = Loopback::bind()?;
             let user_dir = app.path().app_local_data_dir()?;
             let isolated = std::env::var_os("BRIDGE_DESKTOP_STATE_DIR")
                 .map(PathBuf::from)
                 .filter(|dir| dir.is_absolute());
             let state_dir = isolated.clone().unwrap_or_else(|| user_dir.clone());
+            let instance = match SingleInstance::acquire(&state_dir)? {
+                InstanceAcquire::Primary(guard) => guard,
+                InstanceAcquire::WokeExisting => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    std::process::exit(0);
+                }
+                InstanceAcquire::LockedUnreachable => {
+                    return Err(
+                        std::io::Error::other("另一份舰桥已在运行，可从系统托盘打开").into(),
+                    );
+                }
+            };
+            let show_handle = app.handle().clone();
+            let loopback = Loopback::bind()?.with_show(move || show_main_window(&show_handle));
+            instance.publish(&loopback.info)?;
             // 监区的锁也跟着状态目录走：隔离的测试版能和你日常用的舰桥同时开（真机 P1-3）。
             let prison_dir = state_dir.join("prison");
             let guard = Arc::new(LocalGuard::open(&state_dir).map_err(std::io::Error::other)?);
@@ -1445,6 +1477,7 @@ fn main() {
                 recall: recall.clone(),
                 brain: Brain::default(),
                 dirty: dirty.clone(),
+                instance,
             });
             background(desk.clone(), dirty.clone());
             card_loops(
@@ -1531,13 +1564,18 @@ fn main() {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.on_menu_event(|app, event| match event.id().as_ref() {
-                "show" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
+            tray.on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main_window(tray.app_handle());
                 }
+            })
+            .on_menu_event(|app, event| match event.id().as_ref() {
+                "show" => show_main_window(app),
                 "quit" => {
                     let desk = app.state::<Desktop>().desk.clone();
                     let handle = app.clone();
@@ -1561,9 +1599,14 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("failed to initialize Bridge desktop")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                app.state::<Desktop>().desk.signal_stop(None);
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => show_main_window(app),
+            tauri::RunEvent::Exit => {
+                let state = app.state::<Desktop>();
+                state.instance.clear();
+                state.desk.signal_stop(None);
             }
+            _ => {}
         });
 }

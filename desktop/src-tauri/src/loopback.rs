@@ -8,13 +8,16 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    fs::{self, File, OpenOptions},
     future::poll_fn,
-    io,
-    net::{Ipv4Addr, TcpListener},
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream},
+    path::{Path as FsPath, PathBuf},
     pin::Pin,
     sync::Arc,
+    thread,
     time::Duration,
 };
 use subtle::ConstantTimeEq;
@@ -26,8 +29,9 @@ const MAX_HEADERS_BYTES: usize = 8192;
 const MAX_IN_FLIGHT: usize = 16;
 pub(crate) const MAX_MCP_IN_FLIGHT: usize = 4;
 const REQUEST_BODY_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_INSTANCE_INFO_BYTES: u64 = 4096;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ControlInfo {
     pub address: String,
     pub token: String,
@@ -38,11 +42,13 @@ struct Control {
     info: ControlInfo,
     terminals: Arc<Terminals>,
     on_stop: Arc<dyn Fn(Option<u32>) + Send + Sync>,
+    on_show: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct Loopback {
     listener: TcpListener,
     pub info: ControlInfo,
+    on_show: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Loopback {
@@ -53,7 +59,16 @@ impl Loopback {
             address: listener.local_addr()?.to_string(),
             token: random_token::<32>()?,
         };
-        Ok(Self { listener, info })
+        Ok(Self {
+            listener,
+            info,
+            on_show: Arc::new(|| {}),
+        })
+    }
+
+    pub fn with_show(mut self, on_show: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_show = Arc::new(on_show);
+        self
     }
 
     pub async fn serve(self, terminals: Arc<Terminals>) -> io::Result<()> {
@@ -74,6 +89,7 @@ impl Loopback {
             info: self.info,
             terminals,
             on_stop: Arc::new(on_stop),
+            on_show: self.on_show,
         })
         .merge(extra)
         .layer(middleware::from_fn(move |request, next| {
@@ -87,6 +103,189 @@ impl Loopback {
         }));
         axum::serve(listener, app).await
     }
+}
+
+pub enum InstanceAcquire {
+    Primary(SingleInstance),
+    WokeExisting,
+    LockedUnreachable,
+}
+
+pub struct SingleInstance {
+    _lock: File,
+    info_path: PathBuf,
+}
+
+impl SingleInstance {
+    pub fn acquire(state_dir: &FsPath) -> io::Result<InstanceAcquire> {
+        fs::create_dir_all(state_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(state_dir, fs::Permissions::from_mode(0o700));
+        }
+        let lock_path = state_dir.join("instance.lock");
+        let info_path = state_dir.join("instance.json");
+        reject_symlink(&lock_path)?;
+        let mut opts = OpenOptions::new();
+        opts.create(true).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600).custom_flags(libc_o_nofollow());
+        }
+        let lock = opts.open(&lock_path)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(InstanceAcquire::Primary(Self {
+                _lock: lock,
+                info_path,
+            })),
+            Err(fs::TryLockError::WouldBlock) => {
+                if wake_existing(&info_path) {
+                    Ok(InstanceAcquire::WokeExisting)
+                } else {
+                    Ok(InstanceAcquire::LockedUnreachable)
+                }
+            }
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    pub fn publish(&self, info: &ControlInfo) -> io::Result<()> {
+        reject_symlink(&self.info_path)?;
+        let parent = self
+            .info_path
+            .parent()
+            .ok_or_else(|| io::Error::other("invalid instance info path"))?;
+        let payload = serde_json::to_vec(info).map_err(io::Error::other)?;
+        let nonce = random_token::<8>()?;
+        let tmp_path = parent.join(format!("instance.{}.{nonce}.tmp", std::process::id()));
+        let mut opts = OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let write_result = (|| -> io::Result<()> {
+            let mut file = opts.open(&tmp_path)?;
+            file.write_all(&payload)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&tmp_path, &self.info_path) {
+            #[cfg(windows)]
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                let _ = fs::remove_file(&self.info_path);
+                if fs::rename(&tmp_path, &self.info_path).is_ok() {
+                    return Ok(());
+                }
+            }
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn clear(&self) {
+        let _ = fs::remove_file(&self.info_path);
+    }
+}
+
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+#[cfg(unix)]
+fn libc_o_nofollow() -> i32 {
+    rustix::fs::OFlags::NOFOLLOW.bits() as i32
+}
+
+fn reject_symlink(path: &FsPath) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing symlink in instance state",
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn wake_existing(info_path: &FsPath) -> bool {
+    for attempt in 0..10 {
+        if wake_once(info_path) {
+            return true;
+        }
+        if attempt < 9 {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    false
+}
+
+fn wake_once(info_path: &FsPath) -> bool {
+    let Ok(meta) = fs::symlink_metadata(info_path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_INSTANCE_INFO_BYTES {
+        return false;
+    }
+    let Ok(file) = File::open(info_path) else {
+        return false;
+    };
+    let mut raw = Vec::new();
+    if file
+        .take(MAX_INSTANCE_INFO_BYTES + 1)
+        .read_to_end(&mut raw)
+        .is_err()
+        || raw.len() as u64 > MAX_INSTANCE_INFO_BYTES
+    {
+        return false;
+    }
+    let Ok(info) = serde_json::from_slice::<ControlInfo>(&raw) else {
+        return false;
+    };
+    let Ok(addr) = info.address.parse::<SocketAddrV4>() else {
+        return false;
+    };
+    if !addr.ip().is_loopback()
+        || addr.port() == 0
+        || info.token.len() < 16
+        || info.token.bytes().any(|b| b <= b' ' || b == 0x7f)
+    {
+        return false;
+    }
+    let Ok(mut stream) =
+        TcpStream::connect_timeout(&SocketAddr::V4(addr), Duration::from_millis(500))
+    else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    let request = format!(
+        "POST /api/show HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        info.token
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut head = [0u8; 64];
+    let Ok(read) = stream.read(&mut head) else {
+        return false;
+    };
+    let prefix = String::from_utf8_lossy(&head[..read]);
+    prefix.starts_with("HTTP/1.1 200")
+        || prefix.starts_with("HTTP/1.1 204")
+        || prefix.starts_with("HTTP/1.0 200")
+        || prefix.starts_with("HTTP/1.0 204")
 }
 
 async fn request_limits(
@@ -151,6 +350,7 @@ fn router(control: Control) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions))
+        .route("/api/show", post(show_window))
         .route("/api/terminate", post(stop_all))
         .route("/api/terminate/{id}", post(stop_one))
         .with_state(control)
@@ -203,6 +403,14 @@ async fn sessions(State(control): State<Control>, headers: HeaderMap) -> Respons
         Ok(()) => Json(control.terminals.states()).into_response(),
         Err(status) => status.into_response(),
     }
+}
+
+async fn show_window(State(control): State<Control>, headers: HeaderMap) -> StatusCode {
+    if let Err(status) = authorize(&headers, &control.info) {
+        return status;
+    }
+    (control.on_show)();
+    StatusCode::NO_CONTENT
 }
 
 async fn stop_one(
@@ -397,5 +605,98 @@ mod tests {
             );
         }
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn single_instance_wakes_running_process_and_enforces_auth() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let primary = match SingleInstance::acquire(dir.path()).unwrap() {
+            InstanceAcquire::Primary(guard) => guard,
+            _ => panic!("expected primary instance"),
+        };
+        let shown = Arc::new(AtomicUsize::new(0));
+        let counter = shown.clone();
+        let server = Loopback::bind().unwrap().with_show(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let info = server.info.clone();
+        primary.publish(&info).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::symlink_metadata(dir.path().join("instance.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let task = tokio::spawn(server.serve(Arc::new(Terminals::new(|_| {}))));
+
+        // Unauthenticated /api/show is rejected and does not fire callback.
+        let mut unauth = tokio::net::TcpStream::connect(&info.address).await.unwrap();
+        unauth
+            .write_all(
+                format!(
+                    "POST /api/show HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                    info.address
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut resp = String::new();
+        unauth.read_to_string(&mut resp).await.unwrap();
+        assert!(resp.starts_with("HTTP/1.1 401 "), "{resp}");
+        assert_eq!(shown.load(Ordering::SeqCst), 0);
+
+        // Second instance hits lock and wakes primary cleanly.
+        let dir_path = dir.path().to_path_buf();
+        let second = tokio::task::spawn_blocking(move || SingleInstance::acquire(&dir_path))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(second, InstanceAcquire::WokeExisting));
+        assert_eq!(shown.load(Ordering::SeqCst), 1);
+
+        drop(primary);
+        assert!(!dir.path().join("instance.json").exists());
+        task.abort();
+    }
+
+    #[test]
+    fn wake_once_rejects_non_loopback_and_malformed_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let info_path = dir.path().join("instance.json");
+        let local_zero = format!("{}:0", Ipv4Addr::LOCALHOST);
+        let local_port = format!("{}:8791", Ipv4Addr::LOCALHOST);
+        let cases = [
+            r#"{"address":"192.0.2.1:8791","token":"0123456789abcdef0123456789abcdef"}"#.to_owned(),
+            format!(r#"{{"address":"{local_zero}","token":"0123456789abcdef0123456789abcdef"}}"#),
+            format!(r#"{{"address":"{local_port}","token":"short"}}"#),
+            format!(
+                "{{\"address\":\"{local_port}\",\"token\":\"0123456789abcdef\\r\\nX-Bad: 1\"}}"
+            ),
+        ];
+        for payload in &cases {
+            fs::write(&info_path, payload).unwrap();
+            assert!(!wake_once(&info_path), "should reject {payload}");
+        }
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("real.json");
+            fs::write(
+                &target,
+                format!(
+                    r#"{{"address":"{local_port}","token":"0123456789abcdef0123456789abcdef"}}"#
+                ),
+            )
+            .unwrap();
+            let link = dir.path().join("link.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(!wake_once(&link));
+        }
     }
 }
