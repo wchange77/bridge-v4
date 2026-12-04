@@ -92,6 +92,7 @@ fn token_domain_allowed(method: &Method, uri_path: &str, supplied: &str) -> bool
         ["", "v1", "projects", _, "handovers", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "audit", "calls"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "radar", "inbox"] => supplied == "brf",
+        ["", "v1", "radar", "digest"] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "link"] | ["", "v1", "projects", _, "link", "events"]
         | ["", "v1", "projects", _, "help", _, "accept" | "launch" | "return"] => supplied == "bvl",
         _ => supplied == "bm",
@@ -149,6 +150,8 @@ pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin
         .with_knowledge_source(Arc::new(NativeKnowledge { access: access.clone(), git_root: cfg.vessel_git_root() }))?
         .with_task_factory(Arc::new(NativeTasks { db: db.to_owned(), access, git_root: cfg.vessel_git_root(),
             shared_root: cfg.vessel_shared_root() }))?;
+    // 公共助手的每日一帖：本机时间早上 9 点以后发（用户 12-04 定）。起服务时就在运行时里。
+    if !app.start_daily_posts() { eprintln!("每日一帖没起来：不在异步运行时里"); }
     Ok(vessel_intel::router(app).route_layer(middleware::from_fn(token_domain)))
 }
 
@@ -333,6 +336,10 @@ impl TaskFactory for NativeTasks {
     fn merged(&self, project: &str, work_id: &str) -> bool {
         self.access.members.intel_registry().is_ok_and(|data| self.pod().merged(&data, project, work_id))
     }
+
+    fn waiting_reviews(&self, project: &str) -> Vec<(String, Vec<String>)> {
+        self.access.members.intel_registry().map(|data| self.pod().waiting_reviews(&data, project)).unwrap_or_default()
+    }
 }
 
 fn task_document(conn: &Connection, project: &str, work: &str) -> Result<Option<String>> {
@@ -457,6 +464,8 @@ mod tests {
             (Method::GET, "/v1/projects/alpha/audit/calls", true, true, false),
             (Method::POST, "/v1/projects/alpha/audit/calls", true, true, false),
             (Method::POST, "/v1/radar/inbox", false, false, true),
+            (Method::GET, "/v1/radar/digest", true, true, false),
+            (Method::POST, "/v1/radar/digest", true, false, false),
             (Method::GET, "/v1/projects/alpha/cards", true, true, false),
             (Method::POST, "/v1/projects/alpha/cards", true, true, false),
             (Method::DELETE, "/v1/projects/alpha/cards", true, false, false),

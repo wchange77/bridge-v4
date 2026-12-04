@@ -93,6 +93,18 @@ impl Task {
         row
     }
 
+    /// 等审查：档位不是轻档、交回了提交、验收的提交和测试都过了，回还没在这个提交上给结论的审查人。
+    /// 只看记下的证据，不跑 git。
+    fn waiting_reviewers(&self) -> Vec<String> {
+        let head = &self.evidence.head_sha;
+        if self.policy.tier == Tier::Light || head.is_empty() || !self.verification.commit || !self.verification.test {
+            return Vec::new();
+        }
+        self.policy.reviewers.iter()
+            .filter(|r| self.evidence.reviews.get(&r.member).is_none_or(|review| &review.head_sha != head))
+            .map(|r| r.member.clone()).collect()
+    }
+
     fn submit(&mut self, id: &str, submission: Submission, current_source: impl FnOnce(&str) -> Option<String>) -> Result<(&'static str, String), Error> {
         let policy = &self.policy;
         match submission {
@@ -303,6 +315,21 @@ impl Pod<'_> {
     pub(crate) fn merged(&self, data: &Value, requested: &str, work: &str) -> bool {
         let Some(project) = project_key(data, requested) else { return false };
         pow::valid_work_id(work) && self.repo(data, project).is_some_and(|repo| pow::merged(&repo, project, work).is_some())
+    }
+
+    /// 每日一帖用：这个项目里等审查的任务和还没审的人，按工作号排。读不到就当没有。
+    pub(crate) fn waiting_reviews(&self, data: &Value, requested: &str) -> Vec<(String, Vec<String>)> {
+        let Some(project) = project_key(data, requested) else { return Vec::new() };
+        let listed = || -> Result<Vec<(String, Vec<String>)>, Error> {
+            let db = db::open(self.db)?;
+            let mut list = db.prepare("SELECT document FROM vessel_pod_tasks WHERE project=?1 ORDER BY work_id")?;
+            let docs = list.query_map([project], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(docs.iter().filter_map(|doc| decode::<Task>(doc).ok()).filter_map(|task| {
+                let waiting = task.waiting_reviewers();
+                (!waiting.is_empty()).then_some((task.work_id, waiting))
+            }).collect())
+        };
+        listed().unwrap_or_default()
     }
 
     fn store(&self, project: &str, id: &str, task: &mut Task, action: &str) -> Result<(), Error> {
@@ -670,5 +697,67 @@ mod tests {
         assert_eq!((&merged["tasks"][0]["pow"]["ready"], &merged["tasks"][0]["merged"]), (&json!(true), &json!(true)));
         git(&["update-ref", "-d", &source_ref], b"", 3);
         assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
+    }
+
+    #[test]
+    fn waiting_reviews_come_from_the_recorded_evidence_without_git() {
+        let root = crate::platform::preferred_tmp_dir().join(format!("pod-waiting-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir(&root).unwrap();
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+        let db = root.join("vessel.db");
+        initialize(&db).unwrap();
+        let (head, older) = ("2".repeat(40), "3".repeat(40));
+        // 交回了、接卡人自己的验收也过了，审查人还没审。各用例在这上面改档位和证据。
+        let task = |work: &str, tier: Tier, reviewers: &[&str]| Task {
+            work_id: work.into(), title: "x".into(), worker: "bob".into(), command: vec!["check".into()],
+            policy: Policy { base_sha: "1".repeat(40), source_ref: format!("refs/heads/handback/bob/{work}"),
+                target_ref: "refs/heads/main".into(), tester: "bob".into(), command_sha256: "c".repeat(64),
+                paths: Vec::new(), max_files: LIGHT_MAX_FILES, tier,
+                reviewers: reviewers.iter().map(|m| Reviewer { member: (*m).into(), provider: String::new() }).collect() },
+            evidence: Evidence { head_sha: head.clone(), ..Evidence::default() },
+            verification: Verification { commit: true, test: true, ..Verification::default() },
+        };
+        let review = |at: &str, verdict: &str| ReviewRecord { head_sha: at.into(), verdict: verdict.into(), report_sha256: "b".repeat(64) };
+        let waiting = task("wk-20261204-0900-0001", Tier::Standard, &["alice"]);
+        // 轻档不要审查。
+        let light = task("wk-20261204-0900-0002", Tier::Light, &[]);
+        // 还没交回。
+        let mut fresh = task("wk-20261204-0900-0003", Tier::Standard, &["alice"]);
+        fresh.evidence.head_sha.clear();
+        fresh.verification = Verification::default();
+        // 交回了，验收的测试还没过；提交没过（比如基线不是祖先）也一样。
+        let mut untested = task("wk-20261204-0900-0004", Tier::Standard, &["alice"]);
+        untested.verification.test = false;
+        let mut unrelated = task("wk-20261204-0900-0005", Tier::Standard, &["alice"]);
+        unrelated.verification.commit = false;
+        // 在这个提交上给过结论了：通过、要改都算。
+        let mut passed = task("wk-20261204-0900-0006", Tier::Standard, &["alice"]);
+        passed.evidence.reviews.insert("alice".into(), review(&head, "pass"));
+        let mut failed = task("wk-20261204-0900-0007", Tier::Standard, &["alice"]);
+        failed.evidence.reviews.insert("alice".into(), review(&head, "fail"));
+        // 审的是上一次交回的提交：还在等。
+        let mut stale = task("wk-20261204-0900-0008", Tier::Standard, &["alice"]);
+        stale.evidence.reviews.insert("alice".into(), review(&older, "pass"));
+        // 严格档两位，一位审过了：等另一位。
+        let mut strict = task("wk-20261204-0900-0009", Tier::Strict, &["carol", "dave"]);
+        strict.evidence.reviews.insert("carol".into(), review(&head, "pass"));
+        let other = task("wk-20261204-0900-000a", Tier::Standard, &["alice"]);
+        let conn = Connection::open(&db).unwrap();
+        for (project, task) in [("alpha", &waiting), ("alpha", &light), ("alpha", &fresh), ("alpha", &untested),
+            ("alpha", &unrelated), ("alpha", &passed), ("alpha", &failed), ("alpha", &stale), ("alpha", &strict), ("beta", &other)] {
+            conn.execute("INSERT INTO vessel_pod_tasks VALUES (?1,?2,?3)", params![project, task.work_id, encode(task).unwrap()]).unwrap();
+        }
+        // 读不出来的任务跳过，不挡别的。
+        conn.execute("INSERT INTO vessel_pod_tasks VALUES ('alpha','wk-20261204-0900-000b','{')", []).unwrap();
+        let registry = json!({"projects":{"alpha":{},"beta":{}}, "members":{}, "grants":{}});
+        // 仓库不在也照样算：不跑 git。
+        let pod = Pod { db:&db, shared_root:&root, git_root:&root.join("missing") };
+        let named = |work: &str, who: &[&str]| (work.to_owned(), who.iter().map(|m| (*m).to_owned()).collect::<Vec<_>>());
+        assert_eq!(pod.waiting_reviews(&registry, "alpha"), vec![named("wk-20261204-0900-0001", &["alice"]),
+            named("wk-20261204-0900-0008", &["alice"]), named("wk-20261204-0900-0009", &["dave"])]);
+        assert_eq!(pod.waiting_reviews(&registry, "Beta"), vec![named("wk-20261204-0900-000a", &["alice"])]);
+        assert!(pod.waiting_reviews(&registry, "gamma").is_empty());
     }
 }

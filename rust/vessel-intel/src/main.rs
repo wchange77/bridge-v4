@@ -210,6 +210,8 @@ async fn run() -> Result<()> {
         "vessel-intel listening on {}",
         listener.local_addr().map_err(|_| Error::Unavailable)?
     );
+    // 公共助手的每日一帖：本机时间早上 9 点以后发。
+    app.start_daily_posts();
     axum::serve(listener, router(app))
         .await
         .map_err(|_| Error::Unavailable)

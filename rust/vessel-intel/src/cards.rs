@@ -44,6 +44,9 @@ pub trait TaskFactory: Send + Sync {
     fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
         -> Result<()>;
     fn merged(&self, project: &str, work_id: &str) -> bool;
+    /// 每日一帖用：这个项目里等审查的任务，和还没在这次交回的提交上给结论的审查人。
+    /// 档位不是轻档、交回了提交、验收的提交和测试都过了才算。只看任务板记下的证据，不跑 git。
+    fn waiting_reviews(&self, project: &str) -> Vec<(String, Vec<String>)>;
 }
 
 #[derive(Deserialize)]
@@ -150,7 +153,7 @@ fn card_of(app: &App, project: &str, work_id: &str) -> Result<Card> {
     Ok(card)
 }
 
-fn title_of(goal: &str) -> String {
+pub(crate) fn title_of(goal: &str) -> String {
     let line = goal.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
     line.chars().take(80).collect()
 }
@@ -579,6 +582,10 @@ mod tests {
 
         fn merged(&self, _: &str, work_id: &str) -> bool {
             work_id.ends_with("0001")
+        }
+
+        fn waiting_reviews(&self, _: &str) -> Vec<(String, Vec<String>)> {
+            Vec::new()
         }
     }
 

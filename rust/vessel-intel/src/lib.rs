@@ -2,6 +2,7 @@ mod acl;
 mod bot;
 mod cards;
 mod chat;
+mod daily;
 pub mod guard;
 mod help;
 mod kb;
