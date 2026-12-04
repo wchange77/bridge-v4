@@ -96,6 +96,11 @@ CREATE TABLE IF NOT EXISTS help_launches (
     project_id TEXT NOT NULL, work_id TEXT NOT NULL, launch_key TEXT, PRIMARY KEY(project_id,work_id),
     FOREIGN KEY(project_id,work_id) REFERENCES help_cards(project_id,work_id)
 );
+-- 一句话出卡的请求号：同一出卡人同一个号只出一张卡。work_id 为空表示正在出。
+CREATE TABLE IF NOT EXISTS card_requests (
+    project_id TEXT NOT NULL, member TEXT NOT NULL, request_id TEXT NOT NULL, work_id TEXT,
+    created_at INTEGER NOT NULL, PRIMARY KEY(project_id,member,request_id)
+);
 CREATE TABLE IF NOT EXISTS recall_blobs (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,

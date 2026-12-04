@@ -48,6 +48,62 @@ struct NewCard {
     prompt: Option<String>,
     #[serde(default)]
     command: Option<Vec<String>>,
+    /// 出卡人给的请求号。同一个号再来，原样返回第一次出的卡，客户端可以放心重试。
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+/// 一个请求号现在的样子：没用过、已经出过卡、正在出。
+enum Request {
+    Fresh,
+    Done(Box<Card>),
+    Busy,
+}
+
+fn request_id(value: Option<&str>) -> Result<Option<String>> {
+    let Some(id) = value else { return Ok(None) };
+    if !(8..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        return Err(Error::Invalid);
+    }
+    Ok(Some(id.to_owned()))
+}
+
+fn reserve(app: &App, project: &str, member: &str, request: &str) -> Result<Request> {
+    let mut db = app.0.database.lock()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let fresh = tx.execute(
+        "INSERT INTO card_requests(project_id,member,request_id,created_at) VALUES (?1,?2,?3,?4) ON CONFLICT DO NOTHING",
+        params![project, member, request, now_sql()],
+    )? == 1;
+    let found = if fresh {
+        Request::Fresh
+    } else {
+        let work: Option<String> = tx.query_row(
+            "SELECT work_id FROM card_requests WHERE project_id=?1 AND member=?2 AND request_id=?3",
+            params![project, member, request],
+            |row| row.get(0),
+        )?;
+        match work {
+            None => Request::Busy,
+            Some(work) => Request::Done(Box::new(tx.query_row(
+                "SELECT thread_id,from_member,details,status,proof FROM help_cards WHERE project_id=?1 AND work_id=?2",
+                params![project, work],
+                card_row,
+            )?)),
+        }
+    };
+    tx.commit()?;
+    Ok(found)
+}
+
+/// 出卡失败时放掉请求号，同一个号还能再出。
+fn release(app: &App, project: &str, member: &str, request: &str) {
+    if let Ok(db) = app.0.database.lock() {
+        let _ = db.execute(
+            "DELETE FROM card_requests WHERE project_id=?1 AND member=?2 AND request_id=?3 AND work_id IS NULL",
+            params![project, member, request],
+        );
+    }
 }
 
 /// 看板上的一张卡：待接、在做、待验收、已合并。
@@ -101,10 +157,34 @@ async fn create(
     let who = authorize_help(&app, &headers, &project, Permission::Write, "card", None)?;
     let issuer = who.member().ok_or(Error::Forbidden)?.to_owned();
     let input: NewCard = decode(payload)?;
+    let Some(request) = request_id(input.request_id.as_deref())? else {
+        return make(&app, &who, &headers, &project, issuer, input, None).await;
+    };
+    match reserve(&app, &project, &issuer, &request)? {
+        Request::Done(card) => return Ok((StatusCode::OK, Json(*card))),
+        Request::Busy => return Err(Error::Conflict.into()),
+        Request::Fresh => {}
+    }
+    let made = make(&app, &who, &headers, &project, issuer.clone(), input, Some(&request)).await;
+    if made.is_err() {
+        release(&app, &project, &issuer, &request);
+    }
+    made
+}
+
+async fn make(
+    app: &App,
+    who: &Identity,
+    headers: &HeaderMap,
+    project: &str,
+    issuer: String,
+    input: NewCard,
+    request: Option<&str>,
+) -> std::result::Result<(StatusCode, Json<Card>), ApiError> {
     let goal = input.goal.trim().to_owned();
-    checked_text(&app, &project, &goal, 640)?;
+    checked_text(app, project, &goal, 640)?;
     let to_member = input.to_member.map_or_else(|| issuer.clone(), |member| member.trim().to_owned());
-    if !slug(&to_member) || !app.0.access.permits(&to_member, &project, Permission::Write) {
+    if !slug(&to_member) || !app.0.access.permits(&to_member, project, Permission::Write) {
         return Err(Error::Forbidden.into());
     }
     let prompt = input
@@ -112,13 +192,13 @@ async fn create(
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| goal.clone());
-    checked_text(&app, &project, &prompt, 8_192)?;
+    checked_text(app, project, &prompt, 8_192)?;
     let tasks = app.0.tasks.clone().ok_or(Error::Unavailable)?;
-    let (decision, confirmed) = card_guard(&app, &who, &headers, &project, &issuer)?;
+    let (decision, confirmed) = card_guard(app, who, headers, project, &issuer)?;
     let title = title_of(&goal);
     let task = {
         let (project, issuer, worker, title, command) =
-            (project.clone(), issuer.clone(), to_member.clone(), title.clone(), input.command);
+            (project.to_owned(), issuer.clone(), to_member.clone(), title.clone(), input.command);
         tokio::task::spawn_blocking(move || tasks.create_light(&project, &issuer, &worker, &title, command))
             .await
             .map_err(|_| Error::Unavailable)??
@@ -132,7 +212,7 @@ async fn create(
         criteria: task.command,
         to_member,
     };
-    checked(&app, &project, &details)?;
+    checked(app, project, &details)?;
     // 自己的卡直接算接了；给别人的卡等对方接。
     let status = if details.to_member == issuer { CardStatus::Accepted } else { CardStatus::Offered };
     let thread_id = {
@@ -150,15 +230,21 @@ async fn create(
             VALUES (?,?,?,?,?,?,?,?)",
             params![project, details.work_id, thread_id, issuer, details.to_member, content, status.as_str(), now_sql()],
         )?;
-        append(&tx, &project, thread_id, "member", &issuer, &details.goal, Some(&details.work_id))?;
+        append(&tx, project, thread_id, "member", &issuer, &details.goal, Some(&details.work_id))?;
+        if let Some(request) = request {
+            tx.execute(
+                "UPDATE card_requests SET work_id=?1 WHERE project_id=?2 AND member=?3 AND request_id=?4",
+                params![details.work_id, project, issuer, request],
+            )?;
+        }
         let kind = if status == CardStatus::Accepted { LinkKind::HelpAccepted } else { LinkKind::HelpOffered };
-        enqueue(&tx, &project, &details.to_member, kind, &details.work_id)?;
-        tell_project(&app, &tx, &project, LinkKind::ChatUpdated, &thread_id.to_string())?;
+        enqueue(&tx, project, &details.to_member, kind, &details.work_id)?;
+        tell_project(app, &tx, project, LinkKind::ChatUpdated, &thread_id.to_string())?;
         tx.commit()?;
         thread_id
     };
     app.0.link_changed.send_replace(());
-    audit_help_allowed(&app, &project, &issuer, &details.work_id, "card", decision, confirmed);
+    audit_help_allowed(app, project, &issuer, &details.work_id, "card", decision, confirmed);
     Ok((
         StatusCode::CREATED,
         Json(Card { card_type: "vessel-help", thread_id, from_member: issuer, details, status, proof: None }),
@@ -355,6 +441,34 @@ mod tests {
             .unwrap();
         let (_, board) = send(&app, "GET", "/v1/projects/alpha/cards", ALICE, None).await;
         assert_eq!(stages(&board), vec![(given_id, "verify".into()), (own_id, "merged".into())]);
+    }
+
+    #[tokio::test]
+    async fn a_request_number_makes_card_creation_safe_to_retry() {
+        let app = fixture(true);
+        let post = |payload: Value| send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(payload));
+        let (code, first) = post(json!({"goal":"补上导出测试","request_id":"req-0001-abcd"})).await;
+        assert_eq!(code, 201, "{first}");
+        // 同一个号再来：原样返回第一张，不再出卡。
+        let (code, again) = post(json!({"goal":"补上导出测试","request_id":"req-0001-abcd"})).await;
+        assert_eq!((code, &again["work_id"]), (200, &first["work_id"]), "{again}");
+        // 别人用同一个号，是别人的卡。
+        let (code, bob) =
+            send(&app, "POST", "/v1/projects/alpha/cards", BOB, Some(json!({"goal":"x","request_id":"req-0001-abcd"}))).await;
+        assert_eq!(code, 201, "{bob}");
+        assert_ne!(bob["work_id"], first["work_id"]);
+        // 号的格式不对拒收；出卡失败放掉号，修好再用同一个号能出。
+        assert_eq!(post(json!({"goal":"x","request_id":"short"})).await.0, 400);
+        assert_eq!(post(json!({"goal":"x","request_id":"has space 0001"})).await.0, 400);
+        assert_eq!(post(json!({"goal":"x","to_member":"reader","request_id":"req-0002-abcd"})).await.0, 403);
+        assert_eq!(post(json!({"goal":"x","request_id":"req-0002-abcd"})).await.0, 201);
+        // 正在出的号（还没有卡）回冲突，让客户端稍后再试。
+        app.0.database.lock().unwrap()
+            .execute("INSERT INTO card_requests(project_id,member,request_id,created_at) VALUES ('alpha','alice','req-0003-abcd',0)", [])
+            .unwrap();
+        assert_eq!(post(json!({"goal":"x","request_id":"req-0003-abcd"})).await.0, 409);
+        let (_, board) = send(&app, "GET", "/v1/projects/alpha/cards", ALICE, None).await;
+        assert_eq!(board.as_array().unwrap().len(), 3, "{board}");
     }
 
     #[tokio::test]

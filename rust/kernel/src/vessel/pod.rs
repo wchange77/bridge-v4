@@ -72,7 +72,8 @@ impl Task {
     }
 
     fn view(&self, id: &str, ready: bool) -> Value {
-        let mut row = json!({"work_id":self.work_id,"title":self.title,"tier":self.policy.tier,"head_sha":self.evidence.head_sha,
+        let mut row = json!({"work_id":self.work_id,"title":self.title,"tier":self.policy.tier,
+            "base_sha":self.policy.base_sha,"head_sha":self.evidence.head_sha,
             "pow":{"ready":ready,"checks":self.verification}});
         if self.policy.tester == id {
             row["acceptance"] = json!({"command":self.command,"command_sha256":self.policy.command_sha256});
