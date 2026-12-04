@@ -938,8 +938,11 @@ const POW_CHECKS = [['commit', '提交祖先链'], ['test', '验收测试'], ['d
 
 export function describeTaskPow(task) {
   const checks = task?.pow?.checks || {};
-  // 轻档（自己办的卡）不要独立审查：只数前三项。
-  const required = checks.reviews_required === false ? POW_CHECKS.slice(0, 3) : POW_CHECKS;
+  // 按档位数：轻档（自己办的卡）不要独立审查，只数前三项；标准档（给别人的卡）和严格档一样数四项，
+  // 标准档的第四项是出卡人的一次审查。
+  const light = task?.tier === 'light' || checks.reviews_required === false;
+  const required = light ? POW_CHECKS.slice(0, 3)
+    : (task?.tier === 'standard' ? [...POW_CHECKS.slice(0, 3), ['blind_reviews', '审查']] : POW_CHECKS);
   const total = required.length;
   const passed = required.filter(([key]) => checks[key] === true).length;
   const ready = Boolean(task?.pow?.ready) && passed === total;

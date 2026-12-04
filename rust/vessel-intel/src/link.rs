@@ -32,6 +32,10 @@ pub enum LinkKind {
     HelpOffered,
     HelpAccepted,
     HelpReturned,
+    /// 卡的审查人下了结论（出卡人、接卡人都收到）。
+    HelpReviewed,
+    /// 接卡人报了进展或说明（出卡人收到）。
+    HelpProgress,
     ArtifactCreated,
     #[serde(rename = "handover_finalized")]
     HandoverFinalized,
@@ -51,6 +55,8 @@ fn kind_key(kind: LinkKind) -> &'static str {
         LinkKind::HelpOffered => "help-offered",
         LinkKind::HelpAccepted => "help-accepted",
         LinkKind::HelpReturned => "help-returned",
+        LinkKind::HelpReviewed => "help-reviewed",
+        LinkKind::HelpProgress => "help-progress",
         LinkKind::ArtifactCreated => "artifact-created",
         LinkKind::HandoverFinalized => "handover_finalized",
     }

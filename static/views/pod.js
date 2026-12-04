@@ -50,7 +50,8 @@ function render(content, data) {
   ], "", ([title, fact]) => [element("small", title), element("span", fact)]);
   const tasks = panel("共享任务板", values(data.tasks), "暂无任务", task => {
     const checks = task.pow?.checks || {};
-    const keys = ["commit", "test", "diff_scope", "blind_reviews"].slice(0, checks.reviews_required === false ? 3 : 4);
+    // 轻档不要审查，数三项；标准档、严格档数四项（标准档的第四项是出卡人的一次审查）。
+    const keys = ["commit", "test", "diff_scope", "blind_reviews"].slice(0, checks.reviews_required === false || task.tier === "light" ? 3 : 4);
     const passed = keys.filter(key => checks[key] === true).length;
     const ready = Boolean(task.pow?.ready) && passed === keys.length;
     const count = keys.length === 4 ? "四项" : "三项";

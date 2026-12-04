@@ -18,7 +18,12 @@ fn pod_proof_state_machine_seeded_5000() {
     let mut retries = 0;
     let mut transitions = 0;
     for sequence in 0..5_000 {
-        let label = format!("seed={SEED:x} sequence={sequence}");
+        // 单数序列走标准档：接卡人自己跑验收，只认第一位审查人，第二位交的审查算越权。
+        let standard = sequence % 2 == 1;
+        let label = format!("seed={SEED:x} sequence={sequence} standard={standard}");
+        let tester = if standard { WORKER } else { TESTER };
+        // 任务要这几位还在项目里：标准档不看另一位测试人和第二位审查人。
+        let members: &[usize] = if standard { &[0, 2] } else { &[0, 1, 2, 3] };
         let mut roster = json!({"projects":{"alpha":{}}, "members":{}, "grants":{}});
         let mut allowed = [true; 4];
         for actor in ACTORS {
@@ -39,11 +44,16 @@ fn pod_proof_state_machine_seeded_5000() {
         let draft: Draft = serde_json::from_value(payload).unwrap();
         draft.validate().unwrap();
         let work = format!("wk-20261203-0810-{sequence:04x}");
+        let (paths, reviewers, tier) = if standard {
+            (Vec::new(), vec![Reviewer { member: REVIEWERS[0].into(), provider: String::new() }], Tier::Standard)
+        } else {
+            (draft.paths, draft.reviewers.to_vec(), Tier::Strict)
+        };
         let mut task = Task { work_id: work.clone(), title: draft.title, worker: draft.worker,
             command: draft.command, evidence: Evidence::default(), verification: Verification::default(),
             policy: Policy { base_sha: oids[0].clone(), source_ref: format!("refs/heads/handback/{WORKER}/{work}"),
-                target_ref: "refs/heads/main".into(), command_sha256: digest.clone(), paths: draft.paths,
-                max_files: draft.max_files, tester: draft.tester, reviewers: draft.reviewers.to_vec(), tier: Tier::Strict } };
+                target_ref: "refs/heads/main".into(), command_sha256: digest.clone(), paths,
+                max_files: draft.max_files, tester: tester.into(), reviewers, tier } };
         let mut source = 1;
         let mut target = 0;
         let mut marker = None;
@@ -58,7 +68,7 @@ fn pod_proof_state_machine_seeded_5000() {
             covered[action] += 1;
             let valid = forced || rng.below(4) != 0;
             let choose_head = known.unwrap_or(source);
-            let active = allowed.iter().all(|&member| member);
+            let active = members.iter().all(|&member| allowed[member]);
             assert_eq!(task.has_members(&roster, PROJECT), active, "{label}");
             match action {
                 0 | 4 => {
@@ -77,7 +87,8 @@ fn pod_proof_state_machine_seeded_5000() {
                 }
                 1..=3 => {
                     let success = forced || rng.below(4) != 0;
-                    let actor = ACTORS[action];
+                    let actor = if action == 1 { tester } else { ACTORS[action] };
+                    let listed = !(standard && action == 3);
                     let proof = if valid { digest.clone() } else { "malformed".into() };
                     let head = oids[choose_head].clone();
                     let submission = match action {
@@ -87,7 +98,7 @@ fn pod_proof_state_machine_seeded_5000() {
                     let actual = if task.has_members(&roster, PROJECT) && marker.is_none() {
                         task.submit(actor, submission, |_| panic!("test/review must not open the source ref")).is_ok()
                     } else { false };
-                    let expected = marker.is_none() && active && valid && known.is_some();
+                    let expected = marker.is_none() && active && valid && known.is_some() && listed;
                     assert_eq!(actual, expected, "{label}");
                     if expected { passed[action - 1] = Some(success); }
                 }
@@ -134,8 +145,9 @@ fn pod_proof_state_machine_seeded_5000() {
             let ancestry = known.is_some_and(|head| head != 0);
             let confined = matches!(known, Some(1 | 2));
             task.verification = pow::verify_records(&task.policy, &task.evidence, ancestry, (confined, String::new()));
-            assert_eq!(task.verification.pass(), confined && passed == [Some(true); 3], "{label}");
-            assert_eq!(task.has_members(&roster, PROJECT), allowed.into_iter().all(|member| member), "{label}");
+            let required = if standard { &passed[..2] } else { &passed[..] };
+            assert_eq!(task.verification.pass(), confined && required.iter().all(|&p| p == Some(true)), "{label}");
+            assert_eq!(task.has_members(&roster, PROJECT), members.iter().all(|&member| allowed[member]), "{label}");
         }
     }
     assert!(covered.iter().all(|&count| count > 0) && merges > 0 && retries > 0);

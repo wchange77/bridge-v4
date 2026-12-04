@@ -920,4 +920,15 @@ ${ed.slice(0, 3000)}`);
   assert.equal(f.summary([devices[2]], []).fullest.where, "舰艇主机 数据");
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(readFileSync(path.join(root, "views", "pod_fleet.js"), "utf8")), "设备页只用 textContent");
 }
-console.log(`前端新结构：html 转义、组件、${MIGRATED.length} 个页面模块都对；M8 搬过来的页都画得出来；舰艇设备页的读法对`);
+// 项目舱的验收项按档位数（12-04）：轻档三项；标准档、严格档四项，标准档的第四项是出卡人的一次审查
+{
+  const { describeTaskPow } = await imp("views/pod_shell.js");
+  const all = { commit: true, test: true, diff_scope: true, blind_reviews: true, reviews_required: true };
+  const light = describeTaskPow({ tier: "light", pow: { ready: true, checks: { ...all, blind_reviews: false } } });
+  assert.deepEqual([light.ready, light.summary, light.lamps.length], [true, "三项验证通过", 3]);
+  const standard = describeTaskPow({ tier: "standard", pow: { ready: false, checks: { ...all, blind_reviews: false } } });
+  assert.deepEqual([standard.summary, standard.lamps.map((l) => l.label)], ["3 / 4 项已通过", ["提交祖先链", "验收测试", "变更范围", "审查"]]);
+  const strict = describeTaskPow({ tier: "strict", pow: { ready: true, checks: all } });
+  assert.deepEqual([strict.summary, strict.lamps[3].label], ["四项验证通过", "跨厂双盲审查"]);
+}
+console.log(`前端新结构：html 转义、组件、${MIGRATED.length} 个页面模块都对；M8 搬过来的页都画得出来；舰艇设备页的读法对；项目舱按档位数验收项`);

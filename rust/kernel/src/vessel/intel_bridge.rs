@@ -86,6 +86,7 @@ fn token_domain_allowed(method: &Method, uri_path: &str, supplied: &str) -> bool
         ["", "mcp"] => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "help"] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "cards"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "cards", _, "review" | "notes"] if *method == Method::POST => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "recall", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "handovers"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "handovers", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
@@ -284,7 +285,7 @@ impl ProofVerifier for NativeProof {
     }
 }
 
-/// 出卡时在任务板上锁定轻档任务。
+/// 出卡时在任务板上锁定任务（自己的卡轻档，给别人的卡标准档），审查结论记进任务的证据。
 struct NativeTasks {
     access: Arc<Access>,
     db: PathBuf,
@@ -298,23 +299,35 @@ impl NativeTasks {
     }
 }
 
+fn pod_error(err: super::pod::Error) -> Error {
+    match err {
+        super::pod::Error::Denied => Error::Forbidden,
+        super::pod::Error::Invalid => Error::Invalid,
+        super::pod::Error::Missing => Error::NotFound,
+        super::pod::Error::Conflict => Error::Conflict,
+        super::pod::Error::Unavailable => Error::Unavailable,
+    }
+}
+
 impl TaskFactory for NativeTasks {
-    fn create_light(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>)
-        -> Result<NewTask> {
+    fn create_card(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>,
+        reviewer: Option<&str>) -> Result<NewTask> {
         let _member_lock = self.access.members.intel_write_lock().map_err(|_| Error::Unavailable)?;
         let data = self.access.members.intel_registry().map_err(|_| Error::Unavailable)?;
-        let made = self.pod().create_light(&data, issuer, project, worker, title, command).map_err(|err| match err {
-            super::pod::Error::Denied => Error::Forbidden,
-            super::pod::Error::Invalid => Error::Invalid,
-            super::pod::Error::Missing => Error::NotFound,
-            super::pod::Error::Conflict => Error::Conflict,
-            super::pod::Error::Unavailable => Error::Unavailable,
-        })?;
+        let made = self.pod().create_card(&data, issuer, project, worker, title, command, reviewer).map_err(pod_error)?;
         let text = |key: &str| made[key].as_str().map(str::to_owned).ok_or(Error::Storage);
         let branch = text("source_ref")?.strip_prefix("refs/heads/").ok_or(Error::Storage)?.to_owned();
         let command = made["command"].as_array().ok_or(Error::Storage)?.iter()
             .map(|arg| arg.as_str().map(str::to_owned).ok_or(Error::Storage)).collect::<Result<Vec<_>>>()?;
         Ok(NewTask { work_id: text("work_id")?, repo: text("repo")?, branch, base_sha: text("base_sha")?, command })
+    }
+
+    fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
+        -> Result<()> {
+        let _member_lock = self.access.members.intel_write_lock().map_err(|_| Error::Unavailable)?;
+        let data = self.access.members.intel_registry().map_err(|_| Error::Unavailable)?;
+        let body = json!({"type":"review","head_sha":head_sha,"verdict":verdict,"report_sha256":report_sha256});
+        self.pod().evidence(&data, reviewer, project, work_id, body).map(drop).map_err(pod_error)
     }
 
     fn merged(&self, project: &str, work_id: &str) -> bool {
@@ -447,6 +460,10 @@ mod tests {
             (Method::GET, "/v1/projects/alpha/cards", true, true, false),
             (Method::POST, "/v1/projects/alpha/cards", true, true, false),
             (Method::DELETE, "/v1/projects/alpha/cards", true, false, false),
+            (Method::POST, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/review", true, true, false),
+            (Method::POST, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/notes", true, true, false),
+            (Method::GET, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/notes", true, false, false),
+            (Method::POST, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/merge", true, false, false),
         ] {
             assert_eq!(token_domain_allowed(&method, uri, "bm"), bm_ok, "bm {method} {uri}");
             assert_eq!(token_domain_allowed(&method, uri, "bvl"), bvl_ok, "bvl {method} {uri}");

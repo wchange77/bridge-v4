@@ -71,8 +71,20 @@ impl Task {
             && self.policy.reviewers.iter().all(|r| level(data, &r.member, project).is_some())
     }
 
-    fn view(&self, id: &str, ready: bool) -> Value {
+    /// 任务板上的一行。`merged` 是目标分支现在就停在交回的提交上。
+    fn view(&self, data: &Value, project: &str, id: &str, ready: bool, merged: bool) -> Value {
+        let reviewers: Vec<&str> = self.policy.reviewers.iter().map(|r| r.member.as_str()).collect();
+        let reviews: serde_json::Map<String, Value> = self.evidence.reviews.iter()
+            .map(|(member, r)| (member.clone(), json!({"verdict":r.verdict,"head_sha":r.head_sha}))).collect();
+        // 干活的人和审查人里，在这个项目能合并的。
+        let mut can_merge: Vec<&str> = Vec::new();
+        for member in std::iter::once(self.worker.as_str()).chain(reviewers.iter().copied()) {
+            if !can_merge.contains(&member) && level(data, member, project).is_some_and(|l| matches!(l, Level::Merge | Level::Owner)) {
+                can_merge.push(member);
+            }
+        }
         let mut row = json!({"work_id":self.work_id,"title":self.title,"tier":self.policy.tier,
+            "worker":self.worker,"reviewers":reviewers,"reviews":reviews,"can_merge":can_merge,"merged":merged,
             "base_sha":self.policy.base_sha,"head_sha":self.evidence.head_sha,
             "pow":{"ready":ready,"checks":self.verification}});
         if self.policy.tester == id {
@@ -109,6 +121,7 @@ impl Task {
     }
 }
 
+/// 一句话出卡（轻档、标准档）最多改多少个文件。
 const LIGHT_MAX_FILES: u32 = 100;
 
 /// 按默认分支根目录的标记文件定验收命令，和桌面舰桥认验收套件的规则一致。
@@ -206,25 +219,28 @@ impl Pod<'_> {
         let docs = list.query_map([project], |r| r.get::<_, String>(0))?;
         let branch_heads: HashMap<_, _> = branches.iter().filter_map(|b| Some((b["ref"].as_str()?, b["head_sha"].as_str()?))).collect();
         let mut omitted_heads = HashMap::new();
-        let mut head_matches = |reference: &str, accepted: &[&str]| {
-            let head = if let Some(&known) = branch_heads.get(reference) {
-                Some(known)
+        let mut head_of = |reference: &str| -> Option<String> {
+            if let Some(&known) = branch_heads.get(reference) {
+                Some(known.to_owned())
             } else if truncated {
                 // Cache misses as well as hits. Many tasks share the same target.
                 omitted_heads.entry(reference.to_owned())
-                    .or_insert_with(|| repo.as_ref().and_then(|repo| repo.head(reference))).as_deref()
+                    .or_insert_with(|| repo.as_ref().and_then(|repo| repo.head(reference))).clone()
             } else {
                 None
-            };
-            head.is_some_and(|head| accepted.contains(&head))
+            }
         };
         let mut tasks = Vec::new();
         for doc in docs {
             let task: Task = decode(&doc?)?;
+            let head = task.evidence.head_sha.as_str();
+            let target_head = head_of(&task.policy.target_ref);
+            // 目标分支现在就停在交回的提交上：合并过了。
+            let merged = !head.is_empty() && target_head.as_deref() == Some(head);
             let ready = task.verification.pass() && task.has_members(data, project)
-                && head_matches(&task.policy.target_ref, &[&task.policy.base_sha, &task.evidence.head_sha])
-                && head_matches(&task.policy.source_ref, &[&task.evidence.head_sha]);
-            tasks.push(task.view(id, ready));
+                && target_head.as_deref().is_some_and(|now| now == task.policy.base_sha || now == head)
+                && head_of(&task.policy.source_ref).as_deref() == Some(head);
+            tasks.push(task.view(data, project, id, ready, merged));
         }
         Ok(json!({"ok":true,"project":{"project_id":project,"access":access.name(),"default_ref":target,"git_missing":repo.is_none()},
             "branches":branches,"branches_truncated":truncated,"handbacks":handbacks,"files":files,"tasks":tasks}))
@@ -250,11 +266,14 @@ impl Pod<'_> {
             "target_ref":task.policy.target_ref,"base_sha":task.policy.base_sha}))
     }
 
-    /// 一句话出卡：锁定基线和验收命令，范围是整个仓库。接卡人自己跑验收，不要独立审查。
-    pub(crate) fn create_light(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
-        command: Option<Vec<String>>) -> Result<Value, Error> {
+    /// 一句话出卡：锁定基线和验收命令，范围是整个仓库，接卡人自己跑验收。
+    /// 给了审查人是标准档（他在交回的提交上审一次），没给是轻档（不要审查）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_card(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
+        command: Option<Vec<String>>, reviewer: Option<&str>) -> Result<Value, Error> {
         let (project, access) = scope(data, id, requested)?;
         if access == Level::Read || !valid_id(worker) { return Err(Error::Denied); }
+        if reviewer.is_some_and(|member| !valid_id(member) || member == worker) { return Err(Error::Invalid); }
         let title = title.trim();
         if title.is_empty() || title.chars().count() > 160 || title.chars().any(char::is_control) { return Err(Error::Invalid); }
         let repo = self.repo(data, project).ok_or(Error::Missing)?;
@@ -264,11 +283,15 @@ impl Pod<'_> {
         if !(1..=12).contains(&command.len())
             || command.iter().any(|a| a.is_empty() || a.len() > 256 || a.chars().any(char::is_control))
         { return Err(Error::Invalid); }
+        let (tier, reviewers) = match reviewer {
+            Some(member) => (Tier::Standard, vec![Reviewer { member:member.to_owned(), provider:String::new() }]),
+            None => (Tier::Light, Vec::new()),
+        };
         let mut task = Task { work_id:String::new(), title:title.to_string(), worker:worker.to_string(),
             evidence:Evidence::default(), verification:Verification::default(),
             policy:Policy { base_sha, source_ref:String::new(), target_ref, tester:worker.to_string(),
                 command_sha256:pow::command_digest(&command), paths:Vec::new(), max_files:LIGHT_MAX_FILES,
-                reviewers:Vec::new(), tier:Tier::Light },
+                reviewers, tier },
             command };
         if !task.has_members(data, project) { return Err(Error::Denied); }
         self.store(project, id, &mut task, "card_create")?;
@@ -390,7 +413,7 @@ mod tests {
         let registry = json!({"projects":{"alpha":{}}, "members":{"alice":active, "bob":active, "reader":active},
             "grants":{"alice":{"alpha":"handback"}, "bob":{"alpha":"handback"}, "reader":{"alpha":"ro"}}});
         let pod = Pod { db:&db, shared_root:&root, git_root:&root };
-        let made = pod.create_light(&registry, "alice", "alpha", "alice", "  把导出按钮挪到右上角 ", None).unwrap();
+        let made = pod.create_card(&registry, "alice", "alpha", "alice", "  把导出按钮挪到右上角 ", None, None).unwrap();
         let work = made["work_id"].as_str().unwrap();
         assert!(pow::valid_work_id(work));
         assert_eq!(made["base_sha"], base.as_str());
@@ -401,22 +424,103 @@ mod tests {
         assert_eq!(task.title, "把导出按钮挪到右上角");
         assert_eq!((task.policy.tier, task.policy.tester.as_str(), task.policy.paths.len()), (Tier::Light, "alice", 0));
         assert!(task.policy.reviewers.is_empty() && task.verification.reviews_required);
-        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["tier"], "light");
+        let light = pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0].clone();
+        assert_eq!((&light["tier"], &light["worker"], &light["reviewers"], &light["reviews"], &light["can_merge"]),
+            (&json!("light"), &json!("alice"), &json!([]), &json!({}), &json!([])));
         // 给别人出卡：任务锁给接卡人，由他自己验收。
-        let given = pod.create_light(&registry, "alice", "alpha", "bob", "修一下", Some(vec!["make".into(), "check".into()]))
+        let given = pod.create_card(&registry, "alice", "alpha", "bob", "修一下", Some(vec!["make".into(), "check".into()]), None)
             .unwrap();
         assert!(given["source_ref"].as_str().unwrap().starts_with("refs/heads/handback/bob/"));
         assert_eq!(given["command"], json!(["make", "check"]));
         // 只读成员不能出卡，也不能被派活；命令要能跑。
-        assert!(matches!(pod.create_light(&registry, "reader", "alpha", "reader", "x", None), Err(Error::Denied)));
-        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "reader", "x", None), Err(Error::Denied)));
-        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", " ", None), Err(Error::Invalid)));
-        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", "x", Some(vec![String::new()])),
+        assert!(matches!(pod.create_card(&registry, "reader", "alpha", "reader", "x", None, None), Err(Error::Denied)));
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "reader", "x", None, None), Err(Error::Denied)));
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "alice", " ", None, None), Err(Error::Invalid)));
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "alice", "x", Some(vec![String::new()]), None),
             Err(Error::Invalid)));
         let empty = git(&["mktree"], b"");
         let bare = git(&["commit-tree", &empty, "-p", &base, "-m", "no suite"], b"");
         git(&["update-ref", "refs/heads/main", &bare], b"");
-        assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", "x", None), Err(Error::Missing)));
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "alice", "x", None, None), Err(Error::Missing)));
+    }
+
+    #[test]
+    fn standard_cards_are_reviewed_once_by_the_issuer_and_rows_show_who_and_where() {
+        let root = crate::platform::preferred_tmp_dir().join(format!("pod-standard-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir(&root).unwrap();
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+        let repo = root.join("alpha.git");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str], data: &[u8]| {
+            let result = proc::run_input(server_git().current_dir(&repo)
+                .args(["-c","user.name=Fixture","-c","user.email=fixture@example.invalid"]).args(args), data, 8)
+                .unwrap().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.err));
+            String::from_utf8(result.out).unwrap().trim().to_owned()
+        };
+        git(&["init", "--bare", "-b", "main"], b"");
+        let blob = git(&["hash-object", "-w", "--stdin"], b"[package]\n");
+        let tree = git(&["mktree"], format!("100644 blob {blob}\tCargo.toml\n").as_bytes());
+        let base = git(&["commit-tree", &tree, "-m", "base"], b"");
+        git(&["update-ref", "refs/heads/main", &base], b"");
+        let db = root.join("vessel.db");
+        initialize(&db).unwrap();
+        let active = json!({"role":"member","status":"active"});
+        let registry = json!({"projects":{"alpha":{}}, "members":{"alice":active, "bob":active, "carol":active},
+            "grants":{"alice":{"alpha":"merge"}, "bob":{"alpha":"handback"}, "carol":{"alpha":"ro"}}});
+        let pod = Pod { db:&db, shared_root:&root, git_root:&root };
+
+        // 给别人出卡带上审查人：标准档，接卡人自己跑验收，审查人审一次，范围是整个仓库。
+        let made = pod.create_card(&registry, "alice", "alpha", "bob", "修登录页", None, Some("alice")).unwrap();
+        let work = made["work_id"].as_str().unwrap().to_owned();
+        let task = get(&Connection::open(&db).unwrap(), "alpha", &work).unwrap();
+        assert_eq!((task.policy.tier, task.policy.tester.as_str(), task.policy.paths.len()), (Tier::Standard, "bob", 0));
+        let named: Vec<_> = task.policy.reviewers.iter().map(|r| (r.member.as_str(), r.provider.as_str())).collect();
+        assert_eq!(named, [("alice", "")]);
+        // 审查人不能是接卡人，要是合法的成员标识，还要在这个项目里。
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "bob", "x", None, Some("bob")), Err(Error::Invalid)));
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "bob", "x", None, Some("Not An Id")), Err(Error::Invalid)));
+        assert!(matches!(pod.create_card(&registry, "alice", "alpha", "bob", "x", None, Some("dave")), Err(Error::Denied)));
+
+        let row = |registry: &Value| pod.view(registry, "alice", "alpha").unwrap()["tasks"][0].clone();
+        let fresh = row(&registry);
+        assert_eq!(fresh["tier"], "standard");
+        assert_eq!((&fresh["worker"], &fresh["reviewers"], &fresh["reviews"]), (&json!("bob"), &json!(["alice"]), &json!({})));
+        assert_eq!((&fresh["can_merge"], &fresh["merged"]), (&json!(["alice"]), &json!(false)));
+        // 能合并的按这个项目的级别算：接卡人成了所有者也算上，只读的不算。
+        let mut owner = registry.clone();
+        owner["members"]["bob"]["role"] = json!("owner");
+        owner["grants"]["alice"]["alpha"] = json!("handback");
+        assert_eq!(row(&owner)["can_merge"], json!(["bob"]));
+
+        // bob 交回、自己跑验收；还要 alice 在交回的提交上说通过。
+        let fixed = git(&["hash-object", "-w", "--stdin"], b"[package]\nname = \"alpha\"\n");
+        let fixed_tree = git(&["mktree"], format!("100644 blob {fixed}\tCargo.toml\n").as_bytes());
+        let head = git(&["commit-tree", &fixed_tree, "-p", &base, "-m", "fix"], b"");
+        git(&["update-ref", &format!("refs/heads/handback/bob/{work}"), &head], b"");
+        let submit = |who: &str, body: Value| pod.evidence(&registry, who, "alpha", &work, body);
+        submit("bob", json!({"type":"handback","head_sha":head})).unwrap();
+        submit("bob", json!({"type":"test","head_sha":head,"command_sha256":task.policy.command_sha256,
+            "exit_code":0,"output_sha256":"a".repeat(64)})).unwrap();
+        let waiting = row(&registry);
+        assert_eq!((&waiting["pow"]["ready"], &waiting["pow"]["checks"]["blind_reviews"]), (&json!(false), &json!(false)));
+        let review = |at: &str, verdict: &str| json!({"type":"review","head_sha":at,"verdict":verdict,"report_sha256":"b".repeat(64)});
+        // 别人审不了；不是交回的那个提交审不了。
+        assert!(matches!(submit("carol", review(&head, "pass")), Err(Error::Denied)));
+        assert!(matches!(submit("alice", review(&base, "pass")), Err(Error::Conflict)));
+        submit("alice", review(&head, "fail")).unwrap();
+        let failed = row(&registry);
+        assert_eq!(failed["reviews"], json!({"alice":{"verdict":"fail","head_sha":head}}));
+        assert_eq!(failed["pow"]["ready"], false);
+        submit("alice", review(&head, "pass")).unwrap();
+        let passed = row(&registry);
+        assert_eq!(passed["reviews"], json!({"alice":{"verdict":"pass","head_sha":head}}));
+        assert_eq!((&passed["pow"]["ready"], &passed["merged"]), (&json!(true), &json!(false)));
+        // 目标分支走到交回的提交上：已合并。
+        git(&["update-ref", "refs/heads/main", &head], b"");
+        assert_eq!(row(&registry)["merged"], true);
     }
 
     #[test]
@@ -446,7 +550,7 @@ mod tests {
         let registry = json!({"projects":{"alpha":{}}, "members":{"alice":active, "bob":active},
             "grants":{"alice":{"alpha":"handback"}, "bob":{"alpha":"merge"}}});
         let pod = Pod { db:&db, shared_root:&root, git_root:&root };
-        let made = pod.create_light(&registry, "alice", "alpha", "alice", "补一条测试", None).unwrap();
+        let made = pod.create_card(&registry, "alice", "alpha", "alice", "补一条测试", None, None).unwrap();
         let work = made["work_id"].as_str().unwrap();
 
         // 主线没动：什么都不换。
@@ -556,11 +660,14 @@ mod tests {
         assert_eq!(view["branches_truncated"], true);
         assert!(branches.iter().all(|row| row["ref"] != source_ref && row["ref"] != target_ref));
         assert_eq!(view["tasks"][0]["pow"]["ready"], true);
+        assert_eq!((&view["tasks"][0]["merged"], &view["tasks"][0]["can_merge"]), (&json!(false), &json!(["alice"])));
+        assert_eq!(view["tasks"][0]["reviewers"], json!(["review-a", "review-b"]));
 
         git(&["update-ref", target_ref, &later], b"", 3);
         assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
         git(&["update-ref", target_ref, &head], b"", 3);
-        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], true);
+        let merged = pod.view(&registry, "alice", "alpha").unwrap();
+        assert_eq!((&merged["tasks"][0]["pow"]["ready"], &merged["tasks"][0]["merged"]), (&json!(true), &json!(true)));
         git(&["update-ref", "-d", &source_ref], b"", 3);
         assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
     }

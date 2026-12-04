@@ -359,13 +359,15 @@ fn parse_bytes(detail: &str) -> usize {
     0
 }
 
-/// Handing work back (git push, help return, PoW merge) and opening cards (card, help offer) land in
-/// one project; reads of that same project are not taken out of it. Accepting or launching a help
-/// card, chat and bot posts, handovers and clean requests keep the rule.
+/// Handing work back (git push, help return, PoW merge), opening cards (card, help offer) and talking
+/// on a card (its review, the worker's progress notes) land in one project; reads of that same project
+/// are not taken out of it. Accepting or launching a help card, chat and bot posts, handovers and
+/// clean requests keep the rule.
 fn stays_in_project(current: &ActionContext<'_>) -> bool {
     let handback_or_card = matches!(
         (current.surface, current.action),
-        (Surface::GitGate, "git_push") | (Surface::Pod, "merge") | (Surface::Help, "card" | "offer" | "return")
+        (Surface::GitGate, "git_push") | (Surface::Pod, "merge")
+            | (Surface::Help, "card" | "offer" | "return" | "review" | "note")
     );
     handback_or_card && !current.project_id.is_empty() && !current.project_id.starts_with('_')
 }
@@ -1535,6 +1537,40 @@ mod tests {
         // Handover and clean keep the original rule even inside one project.
         let handover = act(Surface::Handover, "create");
         assert_eq!(evaluate_trajectory(&reads("alpha", 5), &handover).verdict, Verdict::Confirm);
+    }
+
+    #[test]
+    fn rule2_reads_of_the_same_project_do_not_hold_up_a_card_review_or_progress_note() {
+        let now = 1_700_000_000;
+        let reads = |project: &'static str, n: i64| -> Vec<AuditEvent> {
+            (0..n).map(|i| mk_event(now - 10 - i, project, Surface::Mcp, "resources/read:kb", &[], Verdict::Allow, "bytes=400")).collect()
+        };
+        let act = |action: &'static str| ActionContext {
+            ts: now,
+            actor: "alice",
+            project_id: "alpha",
+            work_id: Some("wk-20261204-1505-6a16"),
+            surface: Surface::Help,
+            action,
+            target: "wk-20261204-1505-6a16",
+            is_write_or_egress: true,
+            is_read: false,
+            is_authorized_project: true,
+            confirmed: false,
+        };
+        // Reviewing a card or reporting progress on it after reading its own project's knowledge
+        // stays in that project (owner decision 2026-12-04).
+        for action in ["review", "note"] {
+            assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(action)).verdict, Verdict::Allow, "{action}");
+            // Reading another project first still needs a human.
+            let other = evaluate_trajectory(&reads("beta", 5), &act(action));
+            assert!(other.has_flag("bulk_read_then_egress") && other.verdict == Verdict::Confirm, "{action}");
+            let mut mixed = reads("alpha", 3);
+            mixed.extend(reads("beta", 5));
+            assert!(evaluate_trajectory(&mixed, &act(action)).has_flag("bulk_read_then_egress"), "{action}");
+        }
+        // Other help actions keep the rule.
+        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act("accept")).verdict, Verdict::Confirm);
     }
 
     #[test]

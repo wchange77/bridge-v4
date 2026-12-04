@@ -1,21 +1,25 @@
-//! 卡：一句话出卡。底层是一张帮忙卡加任务板上锁定的轻档任务，讨论长在卡自己的话题里。
+//! 卡：一句话出卡。底层是一张帮忙卡加任务板上锁定的任务（自己的卡轻档，给别人的卡标准档：出卡人审一次），
+//! 讨论长在卡自己的话题里：审查报告、接卡人报的进展和说明都进这里。
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::get,
+    routing::{get, post},
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     App, Error, Identity, Permission, Result,
     acl::slug,
     chat::{append, checked_text, tell_project},
-    decode,
+    decode, digest,
     guard::{self, ActionContext, ApiError, GuardDecision, Surface, Verdict},
-    help::{Card, CardStatus, Details, audit_help_allowed, authorize_help, card_row, check_proof, checked},
+    help::{
+        Card, CardStatus, Details, audit_help_allowed, authorize_help, card_row, check_help_guard, check_proof, checked,
+        lookup,
+    },
     link::{LinkKind, enqueue},
     now_sql, write_intent,
 };
@@ -32,9 +36,13 @@ pub struct NewTask {
 
 /// 宿主的任务板。出卡时先锁定任务，再记卡。
 pub trait TaskFactory: Send + Sync {
-    /// `command` 为空时由宿主按仓库认验收命令。
-    fn create_light(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>)
-        -> Result<NewTask>;
+    /// `command` 为空时由宿主按仓库认验收命令。给了 `reviewer` 是标准档（他在交回的提交上审一次），没给是轻档。
+    fn create_card(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>,
+        reviewer: Option<&str>) -> Result<NewTask>;
+    /// 审查人对任务当前交回的提交下结论（pass / fail）。不是这张卡的审查人回 Forbidden，
+    /// 提交不是当前交回的回 Conflict。
+    fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
+        -> Result<()>;
     fn merged(&self, project: &str, work_id: &str) -> bool;
 }
 
@@ -112,6 +120,34 @@ struct BoardCard {
     #[serde(flatten)]
     card: Card,
     stage: &'static str,
+    /// 接卡人在卡的话题里最新的一句；话题第一条是出卡时的目标，不算。
+    progress: Option<Progress>,
+    /// 这张卡最新的一次审查。
+    review: Option<LatestReview>,
+}
+
+#[derive(Serialize)]
+struct Progress {
+    text: String,
+    at: i64,
+}
+
+#[derive(Serialize)]
+struct LatestReview {
+    reviewer: String,
+    head_sha: String,
+    verdict: String,
+    /// 报告原文。
+    text: String,
+    at: i64,
+}
+
+/// 看板上看不到的卡（不在、或细节过不了检查）也不能审、不能报进展。
+fn card_of(app: &App, project: &str, work_id: &str) -> Result<Card> {
+    let found = lookup(&*app.0.database.lock()?, project, work_id)?;
+    let card = found.ok_or(Error::NotFound)?;
+    checked(app, project, &card.details)?;
+    Ok(card)
 }
 
 fn title_of(goal: &str) -> String {
@@ -197,11 +233,15 @@ async fn make(
     let (decision, confirmed) = card_guard(app, who, headers, project, &issuer)?;
     let title = title_of(&goal);
     let task = {
+        // 给别人的卡是标准档，出卡人审一次；自己的卡是轻档。
+        let reviewer = (to_member != issuer).then(|| issuer.clone());
         let (project, issuer, worker, title, command) =
             (project.to_owned(), issuer.clone(), to_member.clone(), title.clone(), input.command);
-        tokio::task::spawn_blocking(move || tasks.create_light(&project, &issuer, &worker, &title, command))
-            .await
-            .map_err(|_| Error::Unavailable)??
+        tokio::task::spawn_blocking(move || {
+            tasks.create_card(&project, &issuer, &worker, &title, command, reviewer.as_deref())
+        })
+        .await
+        .map_err(|_| Error::Unavailable)??
     };
     let details = Details {
         work_id: task.work_id,
@@ -263,18 +303,48 @@ async fn board(
             "SELECT thread_id,from_member,details,status,proof FROM help_cards WHERE project_id=?1
             ORDER BY created_at DESC, work_id DESC LIMIT 200",
         )?;
-        let rows = statement.query_map(params![project], card_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let cards = statement.query_map(params![project], card_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut said = db.prepare(
+            "SELECT text,created_at FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND author=?3 AND kind='member'
+            AND id>(SELECT min(id) FROM chat_messages WHERE project_id=?1 AND thread_id=?2) ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut reviewed = db.prepare(
+            "SELECT reviewer,head_sha,verdict,report,created_at FROM card_reviews WHERE project_id=?1 AND work_id=?2
+            ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )?;
+        let mut rows = Vec::with_capacity(cards.len());
+        for card in cards {
+            let progress = said
+                .query_row(params![project, card.thread_id, card.details.to_member], |row| {
+                    Ok(Progress { text: row.get(0)?, at: row.get(1)? })
+                })
+                .optional()?;
+            let review = reviewed
+                .query_row(params![project, card.details.work_id], |row| {
+                    Ok(LatestReview {
+                        reviewer: row.get(0)?,
+                        head_sha: row.get(1)?,
+                        verdict: row.get(2)?,
+                        text: row.get(3)?,
+                        at: row.get(4)?,
+                    })
+                })
+                .optional()?;
+            rows.push((card, progress, review));
+        }
         rows
     };
     // 合并与否要读 Git，放到阻塞线程里。
     let cards = tokio::task::spawn_blocking(move || {
         let tasks = app.0.tasks.clone();
+        // 话里的私密内容随时可能加进拦截名单：看板上照聊天的办法替换掉。
+        let screened = |text: String| if app.safe(Some(&project), &text).is_ok() { text } else { "[内容已拦截]".into() };
         rows.into_iter()
-            .filter(|card| {
+            .filter(|(card, _, _)| {
                 checked(&app, &project, &card.details).is_ok()
                     && card.proof.as_ref().is_none_or(|proof| check_proof(&app, &project, proof).is_ok())
             })
-            .map(|card| {
+            .map(|(card, progress, review)| {
                 let merged = || tasks.as_ref().is_some_and(|t| t.merged(&project, &card.details.work_id));
                 let stage = match card.status {
                     CardStatus::Offered => "open",
@@ -282,7 +352,9 @@ async fn board(
                     CardStatus::Returned if merged() => "merged",
                     CardStatus::Returned => "verify",
                 };
-                BoardCard { card, stage }
+                let progress = progress.map(|said| Progress { text: screened(said.text), ..said });
+                let review = review.map(|seen| LatestReview { text: screened(seen.text), ..seen });
+                BoardCard { card, stage, progress, review }
             })
             .collect::<Vec<_>>()
     })
@@ -291,14 +363,161 @@ async fn board(
     Ok(Json(cards))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewReview {
+    head_sha: String,
+    verdict: String,
+    report: String,
+}
+
+fn git_hash(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// 审查人对卡当前交回的提交下结论：结论记进任务板的证据，报告进卡的话题，出卡人和接卡人都收到提醒。
+async fn review(
+    State(app): State<App>,
+    Path((project, work_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> std::result::Result<Json<Value>, ApiError> {
+    write_intent(&headers)?;
+    let who = authorize_help(&app, &headers, &project, Permission::Write, "review", Some(&work_id))?;
+    let reviewer = who.member().ok_or(Error::Forbidden)?.to_owned();
+    let NewReview { head_sha, verdict, report } = decode(payload)?;
+    if !git_hash(&head_sha) || !matches!(verdict.as_str(), "pass" | "fail") {
+        return Err(Error::Invalid.into());
+    }
+    let card = card_of(&app, &project, &work_id)?;
+    let tasks = app.0.tasks.clone().ok_or(Error::Unavailable)?;
+    let (decision, confirmed) = check_help_guard(&app, &who, &headers, &project, &reviewer, &work_id, "review")?;
+    checked_text(&app, &project, &report, 8_000)?;
+    {
+        let report_sha256 = digest(&report);
+        let (project, reviewer, work_id, head_sha, verdict) =
+            (project.clone(), reviewer.clone(), work_id.clone(), head_sha.clone(), verdict.clone());
+        tokio::task::spawn_blocking(move || {
+            tasks.review(&project, &reviewer, &work_id, &head_sha, &verdict, &report_sha256)
+        })
+        .await
+        .map_err(|_| Error::Unavailable)??;
+    }
+    {
+        let mut db = app.0.database.lock()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO card_reviews(project_id,work_id,reviewer,head_sha,verdict,report,created_at)
+            VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![project, work_id, reviewer, head_sha, verdict, report, now_sql()],
+        )?;
+        // 同一个提交、同一个结论，话题里只说一次。
+        let request = format!("review-{}-{verdict}", &head_sha[..16]);
+        let said = tx
+            .query_row(
+                "SELECT 1 FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND author=?3 AND request_id=?4",
+                params![project, card.thread_id, reviewer, request],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !said {
+            let word = if verdict == "pass" { "通过" } else { "要改" };
+            append(&tx, &project, card.thread_id, "member", &reviewer, &format!("审查：{word}\n\n{report}"), Some(&request))?;
+            tell_project(&app, &tx, &project, LinkKind::ChatUpdated, &card.thread_id.to_string())?;
+        }
+        enqueue(&tx, &project, &card.from_member, LinkKind::HelpReviewed, &work_id)?;
+        if card.details.to_member != card.from_member {
+            enqueue(&tx, &project, &card.details.to_member, LinkKind::HelpReviewed, &work_id)?;
+        }
+        tx.commit()?;
+    }
+    app.0.link_changed.send_replace(());
+    audit_help_allowed(&app, &project, &reviewer, &work_id, "review", decision, confirmed);
+    Ok(Json(json!({"ok": true, "work_id": work_id, "verdict": verdict, "head_sha": head_sha})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum NoteKind {
+    Progress,
+    Summary,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewNote {
+    kind: NoteKind,
+    text: String,
+    request_id: String,
+}
+
+/// 接卡人（他的智能体）报进展、写说明：进卡的话题，出卡人收到提醒。同一个请求号只记一次。
+async fn note(
+    State(app): State<App>,
+    Path((project, work_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    write_intent(&headers)?;
+    let who = authorize_help(&app, &headers, &project, Permission::Write, "note", Some(&work_id))?;
+    let member = who.member().ok_or(Error::Forbidden)?.to_owned();
+    let input: NewNote = decode(payload)?;
+    let request = request_id(Some(&input.request_id))?.ok_or(Error::Invalid)?;
+    let card = card_of(&app, &project, &work_id)?;
+    if card.details.to_member != member {
+        return Err(Error::Forbidden.into());
+    }
+    let (decision, confirmed) = check_help_guard(&app, &who, &headers, &project, &member, &work_id, "note")?;
+    checked_text(&app, &project, &input.text, 2_000)?;
+    let text = match input.kind {
+        NoteKind::Progress => format!("进展：{}", input.text.trim()),
+        NoteKind::Summary => format!("说明：{}", input.text.trim()),
+    };
+    let (message_id, created) = {
+        let mut db = app.0.database.lock()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let prior: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id,text FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND author=?3 AND request_id=?4",
+                params![project, card.thread_id, member, request],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let found = match prior {
+            // 同一个请求号再来：原样返回；文字不一样是冲突。
+            Some((id, said)) if said == text => (id, false),
+            Some(_) => return Err(Error::Conflict.into()),
+            None => {
+                let line = append(&tx, &project, card.thread_id, "member", &member, &text, Some(&request))?;
+                tell_project(&app, &tx, &project, LinkKind::ChatUpdated, &card.thread_id.to_string())?;
+                if card.from_member != member {
+                    enqueue(&tx, &project, &card.from_member, LinkKind::HelpProgress, &work_id)?;
+                }
+                (line.id, true)
+            }
+        };
+        tx.commit()?;
+        found
+    };
+    if created {
+        app.0.link_changed.send_replace(());
+    }
+    audit_help_allowed(&app, &project, &member, &work_id, "note", decision, confirmed);
+    Ok((StatusCode::CREATED, Json(json!({"ok": true, "message_id": message_id}))))
+}
+
 pub(crate) fn routes() -> Router<App> {
-    Router::new().route("/v1/projects/{project}/cards", get(board).post(create))
+    Router::new()
+        .route("/v1/projects/{project}/cards", get(board).post(create))
+        .route("/v1/projects/{project}/cards/{work_id}/review", post(review))
+        .route("/v1/projects/{project}/cards/{work_id}/notes", post(note))
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     };
 
@@ -309,15 +528,31 @@ mod tests {
 
     use super::*;
 
-    struct FakeTasks(AtomicU32);
+    /// 出过的卡：work_id、审查人。
+    type Made = (String, Option<String>);
+    /// 交来的审查：work_id、审查人、提交、结论、报告摘要。
+    type Reviewed = (String, String, String, String, String);
+
+    /// 假的任务板：记下出卡时给的审查人和交来的审查。当前交回的提交总是 `HEAD`。
+    #[derive(Default)]
+    struct FakeTasks {
+        made: AtomicU32,
+        cards: Mutex<Vec<Made>>,
+        reviews: Mutex<Vec<Reviewed>>,
+    }
+
+    const HEAD: &str = "2222222222222222222222222222222222222222";
 
     impl TaskFactory for FakeTasks {
-        fn create_light(&self, project: &str, _: &str, worker: &str, title: &str, command: Option<Vec<String>>)
-            -> Result<NewTask> {
+        fn create_card(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>,
+            reviewer: Option<&str>) -> Result<NewTask> {
             assert_eq!(project, "alpha");
             assert!(!title.is_empty() && title.chars().count() <= 80 && !title.contains('\n'));
-            let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+            let n = self.made.fetch_add(1, Ordering::SeqCst) + 1;
             let work_id = format!("wk-20261204-0100-{n:04x}");
+            // 审查人只能是出卡人，而且不是接卡人自己。
+            assert!(reviewer.is_none_or(|member| member == issuer && member != worker));
+            self.cards.lock().unwrap().push((work_id.clone(), reviewer.map(str::to_owned)));
             Ok(NewTask {
                 branch: format!("handback/{worker}/{work_id}"),
                 work_id,
@@ -327,6 +562,21 @@ mod tests {
             })
         }
 
+        fn review(&self, _: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
+            -> Result<()> {
+            let cards = self.cards.lock().unwrap();
+            let card = cards.iter().find(|card| card.0 == work_id).ok_or(Error::NotFound)?;
+            if card.1.as_deref() != Some(reviewer) {
+                return Err(Error::Forbidden);
+            }
+            if head_sha != HEAD {
+                return Err(Error::Conflict);
+            }
+            let mut reviews = self.reviews.lock().unwrap();
+            reviews.push((work_id.into(), reviewer.into(), head_sha.into(), verdict.into(), report_sha256.into()));
+            Ok(())
+        }
+
         fn merged(&self, _: &str, work_id: &str) -> bool {
             work_id.ends_with("0001")
         }
@@ -334,19 +584,52 @@ mod tests {
 
     const ALICE: &str = concat!("bm_", "card_fixture_alice_member_0123456789ab");
     const BOB: &str = concat!("bm_", "card_fixture_bob_member_0123456789abcd");
+    const CAROL: &str = concat!("bm_", "card_fixture_carol_member_0123456789a");
+    const BOB_LINK: &str = concat!("bvl_", "card_fixture_bob_link_0123456789abcde");
 
     fn fixture(tasks: bool) -> App {
         let cfg: crate::AccessConfig = serde_json::from_value(json!({
             "projects": { "alpha": { "public_engineering": true, "repos": ["demo/alpha"] } },
-            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" }, "reader": { "alpha": "read" } },
+            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" }, "carol": { "alpha": "write" },
+                "reader": { "alpha": "read" } },
             "tokens": [
                 { "kind": "member", "member": "alice", "sha256": crate::digest(ALICE) },
-                { "kind": "member", "member": "bob", "sha256": crate::digest(BOB) }
+                { "kind": "member", "member": "bob", "sha256": crate::digest(BOB) },
+                { "kind": "member", "member": "carol", "sha256": crate::digest(CAROL) },
+                { "kind": "link", "member": "bob", "sha256": crate::digest(BOB_LINK) }
             ]
         }))
         .unwrap();
         let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default()).unwrap();
-        if tasks { app.with_task_factory(Arc::new(FakeTasks(AtomicU32::new(0)))).unwrap() } else { app }
+        if tasks { app.with_task_factory(Arc::new(FakeTasks::default())).unwrap() } else { app }
+    }
+
+    /// 接上假任务板，测试能看它记下了什么。
+    fn with_tasks() -> (App, Arc<FakeTasks>) {
+        let tasks = Arc::new(FakeTasks::default());
+        (fixture(false).with_task_factory(tasks.clone()).unwrap(), tasks)
+    }
+
+    fn events(app: &App, member: &str, kind: &str) -> Vec<String> {
+        let db = app.0.database.lock().unwrap();
+        let mut statement = db
+            .prepare("SELECT reference FROM link_events WHERE project_id='alpha' AND member_id=?1 AND kind=?2 ORDER BY seq")
+            .unwrap();
+        statement.query_map([member, kind], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    }
+
+    fn thread(app: &App, thread: i64) -> Vec<(String, String)> {
+        let db = app.0.database.lock().unwrap();
+        let mut statement = db
+            .prepare("SELECT author,text FROM chat_messages WHERE project_id='alpha' AND thread_id=?1 ORDER BY id")
+            .unwrap();
+        statement.query_map([thread], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    }
+
+    async fn card_on_board(app: &App, work_id: &str) -> Value {
+        let (code, board) = send(app, "GET", "/v1/projects/alpha/cards", ALICE, None).await;
+        assert_eq!(code, 200, "{board}");
+        board.as_array().unwrap().iter().find(|card| card["work_id"] == work_id).cloned().unwrap()
     }
 
     async fn send(app: &App, method: &str, uri: &str, token: &str, payload: Option<Value>) -> (u16, Value) {
@@ -374,7 +657,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_sentence_cards_lock_a_task_open_a_thread_and_reach_the_worker() {
-        let app = fixture(true);
+        let (app, tasks) = with_tasks();
         let goal = "把导出按钮挪到右上角\n细节见话题";
         let (code, own) =
             send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal": format!("  {goal} ")}))).await;
@@ -392,6 +675,9 @@ mod tests {
         assert_eq!(given["status"], "offered");
         assert_eq!(given["criteria"], json!(["make", "check"]));
         let given_id = given["work_id"].as_str().unwrap().to_owned();
+        // 自己的卡是轻档、没有审查人；给别人的卡是标准档，出卡人审。
+        let made = tasks.cards.lock().unwrap().clone();
+        assert_eq!(made, vec![(own_id.clone(), None), (given_id.clone(), Some("alice".to_owned()))]);
         {
             let db = app.0.database.lock().unwrap();
             let mut statement =
@@ -477,5 +763,144 @@ mod tests {
         assert_eq!(send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal":"x"}))).await.0, 503);
         let (code, board) = send(&app, "GET", "/v1/projects/alpha/cards", ALICE, None).await;
         assert_eq!((code, board), (200, json!([])));
+    }
+
+    #[tokio::test]
+    async fn the_issuer_reviews_a_card_for_someone_else_into_its_thread_and_board() {
+        let (app, tasks) = with_tasks();
+        let (code, card) =
+            send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal":"修一下登录页","to_member":"bob"}))).await;
+        assert_eq!(code, 201, "{card}");
+        let work = card["work_id"].as_str().unwrap().to_owned();
+        let thread_id = card["thread_id"].as_i64().unwrap();
+        let uri = format!("/v1/projects/alpha/cards/{work}/review");
+        let report = "看过了：改动只在登录页，测试也补了。";
+        let body = |head: &str, verdict: &str, report: &str| json!({"head_sha": head, "verdict": verdict, "report": report});
+        assert_eq!(card_on_board(&app, &work).await["review"], Value::Null);
+
+        // 格式不对：提交号、结论、空报告、太长的报告、不认识的字段。
+        for bad in [body("abc", "pass", report), body(HEAD, "ok", report), body(HEAD, "pass", "  "),
+            body(HEAD, "pass", &"长".repeat(2_700)), json!({"head_sha":HEAD,"verdict":"pass","report":report,"score":5})] {
+            assert_eq!(send(&app, "POST", &uri, ALICE, Some(bad.clone())).await.0, 400, "{bad}");
+        }
+        // 不是这张卡的审查人：403；不是当前交回的提交：409；私密内容：403；没有这张卡：404。
+        assert_eq!(send(&app, "POST", &uri, CAROL, Some(body(HEAD, "pass", report))).await.0, 403);
+        assert_eq!(send(&app, "POST", &uri, BOB, Some(body(HEAD, "pass", report))).await.0, 403);
+        assert_eq!(send(&app, "POST", &uri, ALICE, Some(body(&"3".repeat(40), "pass", report))).await.0, 409);
+        assert_eq!(send(&app, "POST", &uri, ALICE, Some(body(HEAD, "pass", "附上一段私密日志"))).await.0, 403);
+        let missing = "/v1/projects/alpha/cards/wk-20261204-0100-ffff/review";
+        assert_eq!(send(&app, "POST", missing, ALICE, Some(body(HEAD, "pass", report))).await.0, 404);
+        assert!(tasks.reviews.lock().unwrap().is_empty());
+        assert_eq!(thread(&app, thread_id).len(), 1);
+
+        let (code, done) = send(&app, "POST", &uri, ALICE, Some(body(HEAD, "pass", report))).await;
+        assert_eq!(code, 200, "{done}");
+        assert_eq!(done, json!({"ok": true, "work_id": work, "verdict": "pass", "head_sha": HEAD}));
+        // 结论记进任务板：审查人、提交、结论、报告的摘要。
+        let recorded = tasks.reviews.lock().unwrap().clone();
+        let expected = (work.clone(), "alice".to_owned(), HEAD.to_owned(), "pass".to_owned(), crate::digest(report));
+        assert_eq!(recorded, vec![expected]);
+        // 看板带上这次审查；话题多一条审查人的话；出卡人、接卡人各收到一条提醒。
+        let seen = card_on_board(&app, &work).await;
+        assert_eq!(seen["review"]["reviewer"], "alice");
+        assert_eq!((&seen["review"]["head_sha"], &seen["review"]["verdict"]), (&json!(HEAD), &json!("pass")));
+        assert_eq!((seen["review"]["text"].as_str(), seen["review"]["at"].is_i64()), (Some(report), true));
+        assert_eq!((&seen["stage"], &seen["from_member"], &seen["thread_id"]), (&json!("open"), &json!("alice"), &json!(thread_id)));
+        let said = thread(&app, thread_id);
+        assert_eq!(said.last().unwrap(), &("alice".to_owned(), format!("审查：通过\n\n{report}")));
+        assert_eq!(events(&app, "alice", "help-reviewed"), vec![work.clone()]);
+        assert_eq!(events(&app, "bob", "help-reviewed"), vec![work.clone()]);
+
+        // 同一个结论再交一次：话题里不重复说。
+        assert_eq!(send(&app, "POST", &uri, ALICE, Some(body(HEAD, "pass", report))).await.0, 200);
+        assert_eq!(thread(&app, thread_id).len(), said.len());
+        // 改成要改：话题多一条，看板显示最新的结论。
+        assert_eq!(send(&app, "POST", &uri, ALICE, Some(body(HEAD, "fail", "登录失败的提示还是英文。"))).await.0, 200);
+        let said = thread(&app, thread_id);
+        assert_eq!(said.last().unwrap(), &("alice".to_owned(), "审查：要改\n\n登录失败的提示还是英文。".to_owned()));
+        let seen = card_on_board(&app, &work).await;
+        assert_eq!((&seen["review"]["verdict"], &seen["review"]["text"]), (&json!("fail"), &json!("登录失败的提示还是英文。")));
+        // 没有 X-Bridge 不收。
+        let req = Request::builder().method("POST").uri(&uri).header("authorization", format!("Bearer {ALICE}"))
+            .header("content-type", "application/json").body(Body::from(body(HEAD, "pass", report).to_string())).unwrap();
+        assert_eq!(crate::router(app.clone()).oneshot(req).await.unwrap().status().as_u16(), 403);
+    }
+
+    #[tokio::test]
+    async fn the_worker_reports_progress_into_the_card_thread_once_per_request() {
+        let (app, _) = with_tasks();
+        let (_, card) =
+            send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal":"修一下登录页","to_member":"bob"}))).await;
+        let work = card["work_id"].as_str().unwrap().to_owned();
+        let thread_id = card["thread_id"].as_i64().unwrap();
+        let uri = format!("/v1/projects/alpha/cards/{work}/notes");
+        let note = |kind: &str, text: &str, request: &str| json!({"kind": kind, "text": text, "request_id": request});
+        assert_eq!(card_on_board(&app, &work).await["progress"], Value::Null);
+
+        let (code, first) = send(&app, "POST", &uri, BOB, Some(note("progress", " 在改登录页的样式 ", "note-0001-abcd"))).await;
+        assert_eq!(code, 201, "{first}");
+        assert_eq!(first["ok"], true);
+        let message_id = first["message_id"].as_i64().unwrap();
+        assert_eq!(thread(&app, thread_id).last().unwrap(), &("bob".to_owned(), "进展：在改登录页的样式".to_owned()));
+        // 同一个请求号再来：原样返回，不重复记；文字不同是冲突。
+        let (code, again) = send(&app, "POST", &uri, BOB, Some(note("progress", " 在改登录页的样式 ", "note-0001-abcd"))).await;
+        assert_eq!((code, again["message_id"].as_i64()), (201, Some(message_id)));
+        assert_eq!(send(&app, "POST", &uri, BOB, Some(note("progress", "换了说法", "note-0001-abcd"))).await.0, 409);
+        assert_eq!(thread(&app, thread_id).len(), 2);
+        // 只有接卡人能报；格式不对 400；私密内容 403。
+        assert_eq!(send(&app, "POST", &uri, ALICE, Some(note("progress", "x", "note-0002-abcd"))).await.0, 403);
+        assert_eq!(send(&app, "POST", &uri, CAROL, Some(note("progress", "x", "note-0002-abcd"))).await.0, 403);
+        for bad in [note("done", "x", "note-0002-abcd"), note("progress", " ", "note-0002-abcd"),
+            note("progress", &"a".repeat(2_001), "note-0002-abcd"), note("progress", "x", "short"),
+            json!({"kind":"progress","text":"x","request_id":"note-0002-abcd","at":1})] {
+            assert_eq!(send(&app, "POST", &uri, BOB, Some(bad.clone())).await.0, 400, "{bad}");
+        }
+        assert_eq!(send(&app, "POST", &uri, BOB, Some(note("progress", "贴一段聊天记录", "note-0002-abcd"))).await.0, 403);
+        // 说明也进话题；看板上是接卡人最新的一句。
+        let (code, _) = send(&app, "POST", &uri, BOB, Some(note("summary", "按钮挪好了，补了两条测试。", "note-0003-abcd"))).await;
+        assert_eq!(code, 201);
+        let progress = card_on_board(&app, &work).await["progress"].clone();
+        assert_eq!((progress["text"].as_str(), progress["at"].is_i64()), (Some("说明：按钮挪好了，补了两条测试。"), true));
+        // 出卡人每条新的话收到一次提醒；接卡人自己不收。
+        assert_eq!(events(&app, "alice", "help-progress"), vec![work.clone(), work.clone()]);
+        assert!(events(&app, "bob", "help-progress").is_empty());
+
+        // 自己的卡：话题第一条是自己写的目标，不算进展；自己报的进展不提醒自己。
+        let (_, own) = send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal":"补上导出测试"}))).await;
+        let own_id = own["work_id"].as_str().unwrap().to_owned();
+        assert_eq!(card_on_board(&app, &own_id).await["progress"], Value::Null);
+        let own_notes = format!("/v1/projects/alpha/cards/{own_id}/notes");
+        assert_eq!(send(&app, "POST", &own_notes, ALICE, Some(note("progress", "写了一半", "note-0004-abcd"))).await.0, 201);
+        assert_eq!(card_on_board(&app, &own_id).await["progress"]["text"], "进展：写了一半");
+        assert_eq!(events(&app, "alice", "help-progress").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn reading_the_projects_knowledge_does_not_hold_up_notes_or_reviews_on_its_cards() {
+        let (app, _) = with_tasks();
+        app.index_markdown("alpha", "docs/guide.md", "# Guide\nAlpha body", &[]).unwrap();
+        let (_, card) =
+            send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal":"修一下登录页","to_member":"bob"}))).await;
+        let work = card["work_id"].as_str().unwrap().to_owned();
+        let read = |token: &'static str| {
+            let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"search_kb","arguments":{"project_id":"alpha","query":"Guide","work_id":work}}});
+            let app = app.clone();
+            async move { send(&app, "POST", "/mcp", token, Some(rpc)).await.0 }
+        };
+        for _ in 0..guard::BULK_READ_COUNT {
+            assert_eq!(read(BOB_LINK).await, 200);
+            assert_eq!(read(ALICE).await, 200);
+        }
+        // 读的是这个项目自己的知识，审查和进展都留在这个项目里，不用人确认（12-04）。
+        let note = json!({"kind":"progress","text":"查过指南了","request_id":"note-0001-abcd"});
+        let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{work}/notes"), BOB, Some(note)).await;
+        assert_eq!(code, 201, "{body}");
+        let review = json!({"head_sha":HEAD,"verdict":"pass","report":"对照指南看过了。"});
+        let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{work}/review"), ALICE, Some(review)).await;
+        assert_eq!(code, 200, "{body}");
+        // 接卡照旧要人确认。
+        let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/help/{work}/accept"), BOB, None).await;
+        assert_eq!((code, body["needs_confirm"].as_bool()), (409, Some(true)), "{body}");
     }
 }

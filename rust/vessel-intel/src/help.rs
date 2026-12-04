@@ -251,7 +251,7 @@ pub(crate) fn card_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     })
 }
 
-fn lookup(conn: &Connection, project: &str, work_id: &str) -> Result<Option<Card>> {
+pub(crate) fn lookup(conn: &Connection, project: &str, work_id: &str) -> Result<Option<Card>> {
     if !WORK_ID.is_match(work_id) {
         return Err(Error::Invalid);
     }
@@ -300,7 +300,7 @@ fn tell_participants(
     Ok(())
 }
 
-fn check_help_guard(
+pub(crate) fn check_help_guard(
     app: &App,
     caller: &Identity,
     headers: &HeaderMap,

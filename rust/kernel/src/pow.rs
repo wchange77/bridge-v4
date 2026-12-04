@@ -47,10 +47,13 @@ pub(crate) struct Reviewer {
 }
 
 /// 验收档位。轻档给自己办的卡：祖先链、接卡人本人跑的锁定测试、改动范围，不要独立审查。
+/// 标准档给别人的卡：和轻档一样，再要出卡人在交回的提交上审一次（用户 12-04 定）。
+/// 严格档：另一个人跑测试，两位不同家、不同人的盲审。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Tier {
     Light,
+    Standard,
     #[default]
     Strict,
 }
@@ -62,7 +65,7 @@ pub(crate) struct Policy {
     pub target_ref: String,
     pub tester: String,
     pub command_sha256: String,
-    /// 严格档必须列出；轻档留空表示整个仓库。
+    /// 严格档必须列出；轻档、标准档留空表示整个仓库。
     pub paths: Vec<String>,
     pub max_files: u32,
     pub reviewers: Vec<Reviewer>,
@@ -99,6 +102,7 @@ pub(crate) struct Verification {
     pub commit: bool,
     pub test: bool,
     pub diff_scope: bool,
+    /// 要求的审查都过了：严格档是两位盲审，标准档是出卡人那一位。字段名沿用旧的。
     pub blind_reviews: bool,
     pub diff_stat: String,
     /// 轻档不要独立审查。旧记录没有这个字段，按要审查读。
@@ -265,8 +269,8 @@ impl Repo {
         args.extend(["--quiet", base, head, "--"]);
         let excludes: Vec<_> = policy.paths.iter().map(|path| format!(":(exclude,top,literal){path}")).collect();
         args.extend(excludes.iter().map(String::as_str));
-        // 轻档的空范围就是整个仓库；严格档没有范围就不算在范围内。
-        let confined = if excludes.is_empty() { policy.tier == Tier::Light }
+        // 轻档、标准档的空范围就是整个仓库；严格档没有范围就不算在范围内。
+        let confined = if excludes.is_empty() { policy.tier != Tier::Strict }
             else { self.git(&args).is_some_and(|p| p.status.success()) };
         let mut args = common.to_vec();
         args.extend(["--shortstat", base, head, "--"]);
@@ -290,10 +294,15 @@ pub(crate) fn verify_records(policy: &Policy, evidence: &Evidence, commit: bool,
         r.actor == policy.tester && &r.head_sha == head && r.command_sha256 == policy.command_sha256
             && r.exit_code == 0 && sha256(&r.output_sha256)
     });
-    let blind_reviews = independent_reviewers(&policy.reviewers) && policy.reviewers.iter().all(|r|
-        evidence.reviews.get(&r.member).is_some_and(|v| &v.head_sha == head && v.verdict == "pass" && sha256(&v.report_sha256))
-    );
-    Verification { commit, test, diff_scope, blind_reviews, diff_stat, reviews_required: policy.tier == Tier::Strict }
+    let passed = |r: &Reviewer| evidence.reviews.get(&r.member)
+        .is_some_and(|v| &v.head_sha == head && v.verdict == "pass" && sha256(&v.report_sha256));
+    let blind_reviews = match policy.tier {
+        Tier::Light => false,
+        // 出卡人一位，在当前交回的提交上说通过。
+        Tier::Standard => policy.reviewers.len() == 1 && policy.reviewers.iter().all(passed),
+        Tier::Strict => independent_reviewers(&policy.reviewers) && policy.reviewers.iter().all(passed),
+    };
+    Verification { commit, test, diff_scope, blind_reviews, diff_stat, reviews_required: policy.tier != Tier::Light }
 }
 
 pub(crate) fn safe_prefixes(paths: &[String]) -> bool {
@@ -417,6 +426,45 @@ mod tests {
         assert!(!Verification::default().pass());
     }
 
+    #[test]
+    fn standard_tier_needs_its_one_reviewer_to_pass_the_current_commit() {
+        let policy = Policy { base_sha:"1".repeat(40), source_ref:"refs/heads/handback/bob/wk-20261204-1200-acde".into(),
+            target_ref:"refs/heads/main".into(), tester:"bob".into(), command_sha256:command_digest(&["check".into()]),
+            paths:Vec::new(), max_files:100, reviewers:vec![Reviewer { member:"alice".into(), provider:String::new() }],
+            tier:Tier::Standard };
+        let head = "2".repeat(40);
+        let review = |head: &str, verdict: &str| ReviewRecord { head_sha:head.into(), verdict:verdict.into(), report_sha256:"b".repeat(64) };
+        let mut evidence = Evidence { head_sha:head.clone(), test:Some(TestRecord { actor:"bob".into(), head_sha:head.clone(),
+            command_sha256:policy.command_sha256.clone(), exit_code:0, output_sha256:"a".repeat(64) }), reviews:BTreeMap::new() };
+        let check = |evidence: &Evidence| verify_records(&policy, evidence, true, (true, "1 file changed".into()));
+        // 还没审：要审查，不过。
+        let waiting = check(&evidence);
+        assert!(waiting.reviews_required && !waiting.blind_reviews && !waiting.pass());
+        // 出卡人在当前提交上说通过：过。
+        evidence.reviews.insert("alice".into(), review(head.as_str(), "pass"));
+        let passed = check(&evidence);
+        assert!(passed.blind_reviews && passed.pass());
+        // 说要改：不过。
+        evidence.reviews.insert("alice".into(), review(head.as_str(), "fail"));
+        assert!(!check(&evidence).pass());
+        // 旧提交上的通过不算。
+        evidence.reviews.insert("alice".into(), review(&"3".repeat(40), "pass"));
+        assert!(!check(&evidence).pass());
+        // 报告摘要不对、别人替他审，都不算。
+        evidence.reviews.insert("alice".into(), ReviewRecord { report_sha256:"short".into(), ..review(head.as_str(), "pass") });
+        assert!(!check(&evidence).pass());
+        evidence.reviews = BTreeMap::from([("carol".to_owned(), review(head.as_str(), "pass"))]);
+        assert!(!check(&evidence).pass());
+        // 标准档只认一位审查人。
+        evidence.reviews.insert("alice".into(), review(head.as_str(), "pass"));
+        assert!(check(&evidence).pass());
+        let two = Policy { reviewers:vec![Reviewer { member:"alice".into(), provider:String::new() },
+            Reviewer { member:"carol".into(), provider:String::new() }], ..policy.clone() };
+        assert!(!verify_records(&two, &evidence, true, (true, String::new())).pass());
+        assert_eq!(serde_json::to_value(Tier::Standard).unwrap(), "standard");
+        assert_eq!(serde_json::from_value::<Tier>(serde_json::json!("standard")).unwrap(), Tier::Standard);
+    }
+
     #[cfg(unix)]
     #[test]
     fn four_checks_use_repo_and_locked_evidence() {
@@ -465,6 +513,8 @@ mod tests {
         whole.paths = Vec::new();
         assert!(!verify(&repo, &whole, &evidence).diff_scope);
         whole.tier = Tier::Light;
+        assert!(verify(&repo, &whole, &evidence).diff_scope);
+        whole.tier = Tier::Standard;
         assert!(verify(&repo, &whole, &evidence).diff_scope);
         let mut wrong = policy.clone();
         wrong.reviewers[1].provider = wrong.reviewers[0].provider.clone();
