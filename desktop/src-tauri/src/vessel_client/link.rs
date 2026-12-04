@@ -305,6 +305,39 @@ struct BoardRow {
     review: Option<BoardReview>,
 }
 
+/// 风向（第 5 步）：采集机送到舰艇的一条公开资讯。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct RadarItem {
+    pub source: String,
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub summary: String,
+    pub url: String,
+    pub published_at: String,
+}
+
+impl RadarItem {
+    /// 只认 https 的链接；标题不空；摘要太长就截短。
+    fn fit(mut self) -> Option<Self> {
+        let url = reqwest::Url::parse(&self.url).ok()?;
+        if url.scheme() != "https" || url.host_str().is_none() || self.url.len() > 2048 || !shown_text(&self.title, 600) {
+            return None;
+        }
+        if self.summary.contains('\0') {
+            self.summary.clear();
+        }
+        if self.summary.len() > 600 {
+            let mut end = 600;
+            while !self.summary.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.summary.truncate(end);
+        }
+        Some(self)
+    }
+}
+
 /// 舰艇给的讨论文字：不空、不带空字符、不超长；超了就不要。
 fn shown_text(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.len() <= limit && !text.contains('\0')
@@ -789,6 +822,26 @@ impl VesselClient {
                     }),
                 })
             })
+            .collect())
+    }
+
+    /// 风向的最新几条（第 5 步）。不是 https 的链接、格式不对的跳过。
+    pub async fn radar_digest(&self, limit: u8) -> Result<Vec<RadarItem>, String> {
+        #[derive(Deserialize)]
+        struct Digest {
+            items: Vec<Value>,
+        }
+        let digest: Digest = receive_once(
+            self.intel(Method::GET, "/v1/radar/digest")
+                .query(&[("limit", limit.clamp(1, 10))]),
+        )
+        .await
+        .map_err(ReplyError::message)?;
+        Ok(digest
+            .items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value::<RadarItem>(item).ok()?.fit())
+            .take(10)
             .collect())
     }
 
@@ -1330,6 +1383,28 @@ mod loopback_tests {
         let mut body = vec![0; length];
         socket.read_exact(&mut body).await.unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    #[test]
+    fn radar_items_keep_only_https_links_and_short_summaries() {
+        let item = |url: &str, summary: String| RadarItem {
+            source: "feed".into(),
+            id: "1".into(),
+            title: "标题".into(),
+            summary,
+            url: url.into(),
+            published_at: "2026-12-04T01:00:00Z".into(),
+        };
+        let link = format!("https://{}/a", "news.example");
+        assert!(item(&link, String::new()).fit().is_some());
+        assert!(item(&format!("http://{}/a", "news.example"), String::new()).fit().is_none());
+        assert!(item("javascript:alert(1)", String::new()).fit().is_none());
+        assert!(item("https://", String::new()).fit().is_none());
+        let long = item(&link, "长".repeat(300)).fit().unwrap();
+        assert!(long.summary.len() <= 600 && long.summary.chars().all(|ch| ch == '长'));
+        let mut untitled = item(&link, String::new());
+        untitled.title = "  ".into();
+        assert!(untitled.fit().is_none());
     }
 
     #[tokio::test]

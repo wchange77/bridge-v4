@@ -3,11 +3,11 @@ import { invoke, listen } from './native.ts';
 import type { DiscoveredRepo } from './desk.ts';
 import {
   ACT_LABEL, CARD_AGENT, agentName, bulkPlan, badge, clock, exhausted, gates, giveTo, givenRows, headline, hostOf, liveAsks, orcaState, quotaText,
-  rows,
+  radarRows, rows, tidiedText, tidyText,
   setupView,
   sheet, stats,
   type Act, type AskRow, type CardView, type CleanSettings, type DrawerAct, type Gate, type GivenRow, type Row, type SetupItem, type Tab,
-  type Tone, type VesselView,
+  type Tidied, type TidyView, type Tone, type VesselView,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
 import { icon, knob, message, node } from './home-dom.ts';
@@ -74,6 +74,8 @@ export function setupHome(api: HomeApi) {
   let tab: Tab = 'doing';
   let cards: CardView[] = [];
   let vessel: VesselView | null = null;
+  /** 用完的 Orca 工作树（第 5 步）。 */
+  let tidy: TidyView | null = null;
   let setup: SetupItem[] | null = null;
   let cage: Loaded<CageState>;
   let clean: Loaded<CleanSettings>;
@@ -97,7 +99,7 @@ export function setupHome(api: HomeApi) {
   const queued = new Set<string>();
   const held = (key: string) => pending.has(key) || queued.has(key);
   const now = () => Math.floor(Date.now() / 1000);
-  const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? [], vessel?.alerts ?? [], vessel?.asks ?? []);
+  const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? [], vessel?.alerts ?? [], vessel?.asks ?? [], tidy);
   /** 5 秒撤销期里的动作撤了以后说什么。 */
   const undone = new Map<string, string>();
   const free = (gate: Gate) => !held(gate.key) && !busy.has(gate.key);
@@ -121,12 +123,14 @@ export function setupHome(api: HomeApi) {
     refreshing = (async () => {
       do {
         again = false;
-        const [nextCards, nextVessel] = await Promise.allSettled([
+        const [nextCards, nextVessel, nextTidy] = await Promise.allSettled([
           invoke<CardView[]>('cards_view'),
           invoke<VesselView>('vessel_snapshot'),
+          invoke<TidyView>('card_tidy_view'),
         ]);
         if (nextCards.status === 'fulfilled') cards = nextCards.value;
         if (nextVessel.status === 'fulfilled') vessel = nextVessel.value;
+        if (nextTidy.status === 'fulfilled') tidy = nextTidy.value;
       } while (again);
     })();
     try {
@@ -231,6 +235,14 @@ export function setupHome(api: HomeApi) {
       // 第 4 步：审别人交回的卡、交审查、合并。交审查和合并都要出本机，5 秒内可撤销。
       case 'review': return void call(`team:review:${projectId}/${workId}`, 'card_review_start', { project: projectId, work_id: workId },
         '在 Orca 里起你的 Codex 审一遍了，写好报告会出现在「等你拍板」');
+      // 第 5 步：清理用完的工作树。删了就回不来，5 秒内可撤销。
+      case 'tidy': {
+        const count = tidy?.ready.length ?? 0;
+        return later('tidy', `5 秒后清理 ${count} 棵工作树`, async () => {
+          const result = await call<Tidied>('tidy', 'card_tidy', {});
+          if (result) note(tidiedText(result));
+        }, '已撤销，没有清理');
+      }
       case 'merge': {
         const team = `team:merge:${projectId}/${workId}`;
         return later(team, `5 秒后合并「${short(title)}」`, () => call(team, 'card_merge', { project: projectId, work_id: workId }, '合并了'), '已撤销，没有合并');
@@ -436,6 +448,24 @@ export function setupHome(api: HomeApi) {
     renderCompose();
     renderGates(list);
     renderRows();
+    renderRadar();
+  }
+
+  /** 「今天」页底下的风向（第 5 步）：点开在浏览器里看。 */
+  function renderRadar() {
+    const items = radarRows(vessel?.radar ?? []);
+    $('home-radar-box').hidden = items.length === 0;
+    const list = $('home-radar');
+    keepFocus(list, () => list.replaceChildren(...items.map((item) => {
+      const row = node('li', 'home-row');
+      const open = knob('', 'home-row-open', () => void call('web', 'vessel_open_link', { url: item.url }), item.key);
+      const text = node('span', 'home-row-text');
+      text.append(node('span', 'home-row-title', item.title), node('span', 'home-row-sub', item.sub));
+      open.append(icon(PATH.external), text);
+      open.setAttribute('aria-label', `${item.title}，在浏览器里看`);
+      row.append(open);
+      return row;
+    })));
   }
 
   function stat(label: string, value: number, path: string, tone: Tone | 'ink', pick: () => void, key: string) {
@@ -512,7 +542,7 @@ export function setupHome(api: HomeApi) {
     const meta = node('p', 'home-gate-meta');
     const tag = gate.kind === 'alert' ? (gate.error ? '严重' : '提醒')
       : gate.error ? '出错' : gate.kind === 'ask' ? '等你回答' : gate.kind === 'propose' ? '等你点头'
-        : gate.kind === 'review' ? '等你审查' : gate.kind === 'merge' ? '等你合并' : '等你拍板';
+        : gate.kind === 'review' ? '等你审查' : gate.kind === 'merge' ? '等你合并' : gate.kind === 'tidy' ? '清理建议' : '等你拍板';
     meta.append(node('span', 'home-gate-tag', tag), node('span', '', gate.source));
     if (gate.since) meta.append(node('span', '', gate.since));
     if (gate.risk === 'risky') meta.append(node('span', 'home-gate-risk', '有风险'));
@@ -670,6 +700,8 @@ export function setupHome(api: HomeApi) {
       group('干活的地方', [
         line('Orca', api.native ? orca.text : '只在桌面端可用', api.native ? ['打开', () => void call('orca', 'card_open_orca', { work_id: null })] : null),
         line('额度', api.native ? quotaText(cards, now()) : '只在桌面端可用', null),
+        line('Orca 工作树', api.native ? tidyText(tidy) : '只在桌面端可用',
+          api.native && tidy?.ready.length ? [held('tidy') ? '马上清理…' : '清理', () => act('tidy', '', '', '')] : null),
         line('Claude Cage', cageText(), api.native ? ['在工作台里用', api.showWorkbench] : null),
       ]),
       group('舰艇', [

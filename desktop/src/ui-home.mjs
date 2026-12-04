@@ -330,6 +330,23 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.locator('#home-tab-given').press('ArrowRight');
   assert.equal(await page.locator('#home-tab-doing').getAttribute('aria-selected'), 'true');
 
+  // 第 5 步：清理用完的工作树（5 秒内可撤销），风向在「今天」页底下，点开在浏览器里看。
+  const tidyGate = gates.filter({ hasText: '清理 2 棵用完的工作树' });
+  assert.equal(await tidyGate.locator('.home-gate-tag').textContent(), '清理建议');
+  assert.equal(await tidyGate.locator('.home-gate-line').textContent(), '「修复导出文件名乱码」「改按钮颜色」：卡都合并了、审查都交了');
+  await tidyGate.getByRole('button', { name: /^清理/ }).click();
+  await undo.waitFor();
+  assert.match(await page.locator('#home-toast-text').textContent(), /5 秒后清理 2 棵工作树/);
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '已撤销，没有清理' }).waitFor();
+  assert.deepEqual(await called(page, 'card_tidy'), []);
+  const radar = page.locator('#home-radar .home-row');
+  await radar.nth(1).waitFor();
+  assert.equal(await radar.count(), 2);
+  assert.match(await radar.first().locator('.home-row-sub').textContent(), /^支持在多个工作树之间切换。 · feed · \d+月\d+日$/);
+  await radar.first().locator('.home-row-open').click();
+  assert.deepEqual(await called(page, 'vessel_open_link'), [['vessel_open_link', 'https://news.example/a']]);
+
   // 额度：停在额度上的卡写「等额度恢复」，不进「等你拍板」；Codex 用完时出卡按钮灰着，说几点恢复，不替你排队。
   const spent = page.locator('#home-rows .home-row', { hasText: '给导出加 CSV 格式' });
   assert.equal(await spent.locator('.home-row-state').textContent(), '等额度恢复');
@@ -388,6 +405,15 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.deepEqual(await called(page, 'vessel_health_set'), [['vessel_health_set', true], ['vessel_health_set', false]]);
   await page.locator('#home-local-groups .home-line', { hasText: '设备告警' }).getByText('1 条没处理，在「今天」里').waitFor();
   await page.locator('#home-local-groups .home-line', { hasText: '额度' }).getByText('智能体没说用完').waitFor();
+  // Orca 工作树：能清几棵、留着的为什么；真清一次（只在量时延的那个窗口大小上，省 5 秒）。
+  const worktrees = page.locator('#home-local-groups .home-line', { hasText: 'Orca 工作树' });
+  await worktrees.getByText('2 棵用完了，可以清理；1 棵留着：有没提交的改动').waitFor();
+  if (timed) {
+    await worktrees.getByRole('button', { name: '清理' }).click();
+    await page.locator('#home-toast-text', { hasText: '清理了 2 棵工作树；1 棵没动：「清理日志目录」有没提交的改动' }).waitFor({ timeout: 9000 });
+    assert.deepEqual(await called(page, 'card_tidy'), [['card_tidy']]);
+    await worktrees.getByText('1 棵留着：有没提交的改动').waitFor();
+  }
   const local = await auditA11y(page);
   const count = await gates.count();
   const panels = await auditPanels(page, gates);

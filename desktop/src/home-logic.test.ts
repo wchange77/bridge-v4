@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ACT_LABEL, CARD_AGENT, agentName, ago, alertGate, badge, bulkPlan, bytes, cardState, cleanLine, cleanPlan, clock, deviceName, exhausted, gates,
-  giveTo, givenRows, headline, healthLine, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet,
+  giveTo, givenRows, headline, healthLine, radarRows, tidiedText, tidyGate, tidyText, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet,
   stats, sweepView, vesselLine,
-  type CardView, type CleanPreview, type DeviceAlert, type GivenCard, type Offer, type SetupItem, type TeamAsk,
+  type CardView, type CleanPreview, type DeviceAlert, type GivenCard, type Offer, type RadarItem, type SetupItem, type Spent, type TeamAsk,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
 
@@ -218,6 +218,41 @@ test('cards for others: review and merge asks, review cards and work sent back b
   // 进展进没进讨论：舰艇没收的标出来。
   const noted = sheet(card({ progress: [{ text: '加了转义', at: NOW - 30, team: 'kept' }, { text: '在改', at: NOW - 20, team: 'posted' }] }), NOW);
   assert.deepEqual(noted.notes.map((note) => note.when), ['刚刚', '刚刚 · 舰艇没收，只在本机']);
+});
+
+test('used-up worktrees are offered for cleanup and the radar shows three lines', () => {
+  const spent = (goal: string, kept: string | null = null): Spent => ({ work_id: 'wk-x', goal, kind: 'work', worktree: '/w/x', kept });
+  assert.equal(tidyGate(null), null);
+  assert.equal(tidyGate({ ready: [], kept: [], checked_at: 0 }), null);
+  const view = {
+    ready: [spent('把导出按钮挪到右上角'), spent('修文件名的转义'), spent('补一页使用说明')],
+    kept: [spent('给表格加排序', '有没提交的改动')],
+    checked_at: NOW,
+  };
+  const gate = tidyGate(view)!;
+  assert.deepEqual([gate.kind, gate.title, gate.line, gate.label, gate.bulk, gate.act], [
+    'tidy', '清理 3 棵用完的工作树', '「把导出按钮挪到右上角」「修文件名的转义」 等 3 棵：卡都合并了、审查都交了', '清理', false, 'tidy']);
+  assert.equal(tidyGate({ ...view, ready: [spent('一个特别特别特别特别长的卡的目标写不下')] })!.line,
+    '「一个特别特别特别特别长的卡的目标…」：卡都合并了、审查都交了');
+  // 排在「等你拍板」最后。
+  assert.equal(gates([], [], NOW, [{ id: 'c1', targets: [] }], [], [], view).at(-1)?.kind, 'tidy');
+  assert.equal(tidyText(null), '在查');
+  assert.equal(tidyText({ ready: [], kept: [], checked_at: NOW }), '没有用完的');
+  assert.equal(tidyText(view), '3 棵用完了，可以清理；1 棵留着：有没提交的改动');
+  assert.equal(tidyText({ ...view, ready: [] }), '1 棵留着：有没提交的改动');
+  assert.equal(tidiedText({ removed: 2, kept: [] }), '清理了 2 棵工作树');
+  assert.equal(tidiedText({ removed: 0, kept: ['「给表格加排序」有没提交的改动'] }), '一棵都没清；1 棵没动：「给表格加排序」有没提交的改动');
+
+  const item = (id: string, published_at: string, summary = '一句摘要'): RadarItem =>
+    ({ source: 'feed', id, title: '标题' + id, summary, url: 'https://news.example/' + id, published_at });
+  const when = new Date('2026-12-04T01:00:00Z');
+  const day = `${when.getMonth() + 1}月${when.getDate()}日`;
+  const rows = radarRows([item('1', '2026-12-04T01:00:00Z'), item('2', 'bad'), item('3', '2026-12-04T01:00:00Z', ''), item('4', 'x')]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0], { key: 'radar:feed:1', title: '标题1', sub: `一句摘要 · feed · ${day}`, url: 'https://news.example/1' });
+  assert.equal(rows[1].sub, '一句摘要 · feed');
+  assert.equal(rows[2].sub, `feed · ${day}`);
+  assert.equal(radarRows([item('5', 'x', '长'.repeat(80))])[0].sub, '长'.repeat(60) + '… · feed');
 });
 
 test('a leading @member gives the card to someone else', () => {

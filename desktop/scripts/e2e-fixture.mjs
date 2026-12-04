@@ -57,6 +57,19 @@ export function installDesktopFixture() {
     { project: 'alpha', work_id: 'wk-20261204-0800-aa04', goal: '把日志改成按天切', to_member: 'carol', state: 'open', progress: null, review: null },
     { project: 'alpha', work_id: 'wk-20261204-0800-aa05', goal: '给表格加排序', to_member: 'carol', state: 'review', progress: null, review: null },
   ];
+  // 第 5 步：用完的 Orca 工作树（两棵能清、一棵留着），风向两条。
+  let tidy = {
+    ready: [
+      { work_id: 'wk-20261203-1700-a8b9', goal: '修复导出文件名乱码', kind: 'work', worktree: '/fixture/orca/bridge-wk-20261203-1700-a8b9', kept: null },
+      { work_id: 'wk-20261203-1600-c0c0', goal: '改按钮颜色', kind: 'review', worktree: '/fixture/orca/bridge-review-wk-20261203-1600-c0c0-aaaaaaaa', kept: null },
+    ],
+    kept: [{ work_id: 'wk-20261203-1500-d0d0', goal: '清理日志目录', kind: 'work', worktree: '/fixture/orca/bridge-wk-20261203-1500-d0d0', kept: '有没提交的改动' }],
+    checked_at: now,
+  };
+  const radar = [
+    { source: 'feed', id: 'a', title: '某个开源智能体工具发了新版本', summary: '支持在多个工作树之间切换。', url: 'https://news.example/a', published_at: '2026-12-04T01:00:00Z' },
+    { source: 'feed', id: 'b', title: '一篇讲代码审查的长文', summary: '', url: 'https://news.example/b', published_at: '2026-12-03T09:00:00Z' },
+  ];
   const run = (work_id, goal, phase, extra = {}) => ({
     project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
     attention: 'quiet', advice: null, risk: null, reason: null, note: null, worktree: `/fixture/orca/bridge-${work_id}`,
@@ -370,7 +383,8 @@ export function installDesktopFixture() {
             return args.work_id ? localCalls.filter((row) => row.work_id === args.work_id) : localCalls;
           case 'vessel_snapshot': return { configured: linked, connected: linked, endpoint, projects: linked ? ['alpha'] : [], help: linked ? help : [],
             cleanup: linked && clean.enabled && !moved ? [offer] : [], alerts: linked ? alerts : [], alerts_note: null,
-            member: linked ? 'desk' : null, asks: linked ? asks : [], given: linked ? given : [], team_note: null };
+            member: linked ? 'desk' : null, asks: linked ? asks : [], given: linked ? given : [], team_note: null,
+            radar: linked ? radar : [] };
           case 'vessel_local_join_bundle': return null;
           case 'vessel_connect': {
             // 令牌不进记录：只记格式对不对。
@@ -497,6 +511,14 @@ export function installDesktopFixture() {
             return touch(args.work_id, { phase: 'returned', attention: 'quiet', advice: null, reason: null,
               note: `审查交了：${args.verdict === 'pass' ? '通过' : '要改'}`, review: { ...current.review, verdict: args.verdict, sent: true } });
           }
+          case 'card_tidy_view': return tidy;
+          case 'card_tidy': {
+            calls.push([command]);
+            const removed = tidy.ready.length;
+            tidy = { ready: [], kept: tidy.kept, checked_at: Math.floor(Date.now() / 1000) };
+            return { removed, kept: ['「清理日志目录」有没提交的改动'] };
+          }
+          case 'vessel_open_link': calls.push([command, args.url]); return null;
           case 'card_give':
             calls.push([command, args.project, args.goal, args.to_member]);
             given = [{ project: args.project, work_id: 'wk-20261204-1200-9ive', goal: args.goal, to_member: args.to_member, state: 'open',

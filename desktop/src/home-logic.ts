@@ -71,18 +71,26 @@ export interface GivenCard {
   progress: { text: string; at: number } | null;
   review: { reviewer: string; head_sha: string; verdict: string; text: string; at: number } | null;
 }
+/** 风向的一条（第 5 步）：采集机送到舰艇的公开资讯。 */
+export interface RadarItem { source: string; id: string; title: string; summary: string; url: string; published_at: string }
 export interface VesselView {
   connected: boolean; configured: boolean; endpoint?: string | null; projects: string[];
   help: Offer[]; cleanup?: CleanOffer[]; notice?: string | null; auth_expired?: boolean;
   alerts?: DeviceAlert[]; alerts_note?: string | null;
   member?: string | null; asks?: TeamAsk[]; given?: GivenCard[]; team_note?: string | null;
+  radar?: RadarItem[];
 }
+/** 一棵用完的 Orca 工作树（第 5 步）：卡合并了、审查交了。`kept` 是不清的原因。 */
+export interface Spent { work_id: string; goal: string; kind: 'work' | 'review'; worktree: string; kept: string | null }
+export interface TidyView { ready: Spent[]; kept: Spent[]; checked_at: number }
+/** 清完的结果。 */
+export interface Tidied { removed: number; kept: string[] }
 export interface SetupItem { key: string; ok: boolean; text: string; fix?: boolean }
 
-export type Act = Advice | 'accept' | 'workbench' | 'clean' | 'answer' | 'propose' | 'ack' | 'review' | 'merge';
+export type Act = Advice | 'accept' | 'workbench' | 'clean' | 'answer' | 'propose' | 'ack' | 'review' | 'merge' | 'tidy';
 export interface Gate {
   key: string;
-  kind: 'card' | 'offer' | 'clean' | 'ask' | 'propose' | 'alert' | 'review' | 'merge';
+  kind: 'card' | 'offer' | 'clean' | 'ask' | 'propose' | 'alert' | 'review' | 'merge' | 'tidy';
   project: string;
   workId: string;
   /** 它问你的话、它想出的卡在这张卡里的序号；别的金卡是 0。 */
@@ -133,6 +141,7 @@ export const ACT_LABEL: Record<Act, string> = {
   rework: '要改',
   review: '让智能体审一遍',
   merge: '合并',
+  tidy: '清理',
 };
 
 const WHY: Record<Act, string> = {
@@ -150,6 +159,7 @@ const WHY: Record<Act, string> = {
   rework: '把报告退给接卡人，它的智能体照着改，改完再交回给你审。',
   review: '在 Orca 里起你的 Codex，只读地审一遍改动，用的是你的订阅；写好报告你再定通过还是要改。',
   merge: '测试和审查都过了，合进主线；谁先点算谁，5 秒内可撤销。',
+  tidy: '有没提交的改动、只在本机的提交、智能体还在跑、被锁住的都不动；不带 --force。5 秒内可撤销。',
 };
 
 const DONE: Phase[] = ['returned', 'merged'];
@@ -301,7 +311,7 @@ export function alertGate(alert: DeviceAlert, now: number): Gate {
 
 /** 「等你拍板」：出错的在前，再按卡的新旧：它问你的话、等你的卡、它想出的卡；然后是设备告警（严重的在前）、舰艇出给你的卡，最后是清理请求。 */
 export function gates(cards: readonly CardView[], offers: readonly Offer[], now: number, cleanups: readonly CleanOffer[] = [],
-  alerts: readonly DeviceAlert[] = [], asks: readonly TeamAsk[] = []): Gate[] {
+  alerts: readonly DeviceAlert[] = [], asks: readonly TeamAsk[] = [], tidy: TidyView | null = null): Gate[] {
   const ordered = [...cards];
   ordered.sort((a, b) => Number(b.attention === 'error') - Number(a.attention === 'error') || b.updated_at - a.updated_at);
   const started = new Set(cards.map((card) => card.project + '/' + card.work_id));
@@ -366,7 +376,73 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
       error: false,
     });
   }
+  const spent = tidyGate(tidy);
+  if (spent) list.push(spent);
   return list;
+}
+
+function clip(text: string, limit: number): string {
+  const line = text.split('\n').map((item) => item.trim()).find(Boolean) ?? '';
+  return line.length > limit ? line.slice(0, limit) + '…' : line;
+}
+
+/** 「清理 N 棵用完的工作树」（第 5 步）：卡都合并了、审查都交了。排在「等你拍板」最后，不进「全部按推荐」。 */
+export function tidyGate(view: TidyView | null): Gate | null {
+  const ready = view?.ready ?? [];
+  if (!ready.length) return null;
+  const names = ready.slice(0, 2).map((item) => `「${clip(item.goal, 16)}」`).join('');
+  return {
+    key: 'tidy',
+    kind: 'tidy',
+    project: '',
+    workId: '',
+    ask: 0,
+    options: [],
+    rec: true,
+    title: `清理 ${ready.length} 棵用完的工作树`,
+    line: `${names}${ready.length > 2 ? ` 等 ${ready.length} 棵` : ''}：卡都合并了、审查都交了`,
+    source: '本机 · Orca',
+    since: '',
+    act: 'tidy',
+    label: ACT_LABEL.tidy,
+    why: WHY.tidy,
+    other: '',
+    risk: null,
+    bulk: false,
+    error: false,
+  };
+}
+
+/** 本机页「Orca 工作树」那一行。 */
+export function tidyText(view: TidyView | null): string {
+  if (!view) return '在查';
+  const parts = [
+    view.ready.length ? `${view.ready.length} 棵用完了，可以清理` : '',
+    view.kept.length ? `${view.kept.length} 棵留着：${view.kept[0].kept ?? ''}` : '',
+  ].filter(Boolean);
+  return parts.length ? parts.join('；') : '没有用完的';
+}
+
+/** 清完说什么。 */
+export function tidiedText(result: Tidied): string {
+  const head = result.removed ? `清理了 ${result.removed} 棵工作树` : '一棵都没清';
+  return result.kept.length ? `${head}；${result.kept.length} 棵没动：${result.kept[0]}` : head;
+}
+
+export interface RadarRow { key: string; title: string; sub: string; url: string }
+
+/** 「今天」页底下的风向：最多三条，标题、一句摘要、来源和日期。 */
+export function radarRows(items: readonly RadarItem[]): RadarRow[] {
+  return items.slice(0, 3).map((item) => {
+    const when = new Date(item.published_at);
+    const date = Number.isNaN(when.getTime()) ? '' : `${when.getMonth() + 1}月${when.getDate()}日`;
+    return {
+      key: `radar:${item.source}:${item.id}`,
+      title: item.title,
+      sub: [clip(item.summary, 60), item.source, date].filter(Boolean).join(' · '),
+      url: item.url,
+    };
+  });
 }
 
 /** 还要你动手的审查、合并：这次交回已经在本机审着的，不算。 */

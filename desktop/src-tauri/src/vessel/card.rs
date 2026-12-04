@@ -414,6 +414,10 @@ pub struct CardBoard {
     /// 要弹给你的额度提醒；同一件事只提醒一次。
     notices: Mutex<Vec<String>>,
     told: Mutex<BTreeSet<String>>,
+    /// 记录里没了、工作树还在 Orca 里的卡（第 5 步的清理建议）。
+    leftovers: Mutex<Vec<tidy::Leftover>>,
+    /// 用完的工作树最近一次核的结果。
+    tidy: Mutex<tidy::Tidy>,
 }
 
 /// 一张卡同一时间只做一件事。
@@ -449,6 +453,8 @@ impl CardBoard {
             keys: Mutex::default(),
             notices: Mutex::default(),
             told: Mutex::default(),
+            leftovers: Mutex::new(tidy::load(state_dir)),
+            tidy: Mutex::default(),
         }
     }
 
@@ -503,14 +509,22 @@ impl CardBoard {
         self.runs.lock().get(work).cloned()
     }
 
-    /// 先落盘再改内存：写不进去就当没发生。
+    /// 先落盘再改内存：写不进去就当没发生。记录太多被裁掉的卡，工作树另记下来等清理。
     fn store(&self, run: &Run) -> Result<(), String> {
-        let mut runs = self.runs.lock();
-        let mut next = runs.clone();
-        next.insert(run.card.work_id.clone(), run.clone());
-        trim(&mut next);
-        save(&self.file, &next)?;
-        *runs = next;
+        let dropped = {
+            let mut runs = self.runs.lock();
+            let mut next = runs.clone();
+            next.insert(run.card.work_id.clone(), run.clone());
+            let dropped = trim(&mut next);
+            save(&self.file, &next)?;
+            *runs = next;
+            dropped
+        };
+        self.retire(&dropped, false);
+        // 卡合并了、审查交了：用完的工作树多了一棵，提前核。
+        if tidy::leftover(run, false).is_some() {
+            self.tidy_soon();
+        }
         Ok(())
     }
 
@@ -1846,8 +1860,9 @@ fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
-/// 记录太多时，先丢最早结束的卡；还在走的卡不丢。
-fn trim(runs: &mut BTreeMap<String, Run>) {
+/// 记录太多时，先丢最早结束的卡；还在走的卡不丢。回丢掉的卡。
+fn trim(runs: &mut BTreeMap<String, Run>) -> Vec<Run> {
+    let mut dropped = Vec::new();
     while runs.len() > RUN_LIMIT {
         let Some(oldest) = runs
             .values()
@@ -1855,10 +1870,11 @@ fn trim(runs: &mut BTreeMap<String, Run>) {
             .min_by_key(|run| run.updated_at)
             .map(|run| run.card.work_id.clone())
         else {
-            return;
+            break;
         };
-        runs.remove(&oldest);
+        dropped.extend(runs.remove(&oldest));
     }
+    dropped
 }
 
 fn load(file: &Path) -> BTreeMap<String, Run> {
@@ -1894,7 +1910,10 @@ fn save(file: &Path, runs: &BTreeMap<String, Run>) -> Result<(), String> {
 mod knowledge;
 mod quota;
 mod review;
+mod tidy;
 mod tools;
+
+pub use tidy::{Tidied, TidyView};
 
 use tools::{awaiting, awaiting_note, idle, open_question, undelivered};
 

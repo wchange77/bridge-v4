@@ -3,7 +3,7 @@ mod pod;
 
 pub use link::{
     BoardProgress, BoardReview, CallAuditReport, CardState, Help, HelpCard, HelpProof, LinkCursor,
-    LinkError, LinkEvent, Posted, ProofDiff, REPORT_LIMIT,
+    LinkError, LinkEvent, Posted, ProofDiff, REPORT_LIMIT, RadarItem,
 };
 pub use pod::{
     BoardTask, DecisionKind, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp,

@@ -24,7 +24,8 @@ use bridge_v4_desktop::{
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
     vessel::{
         Attention, CardBoard, CardView, Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle,
-        Verdict, Vessel, View as VesselView, discover_local_join_bundle, parse_join_bundle,
+        Tidied, TidyView, Verdict, Vessel, View as VesselView, discover_local_join_bundle,
+        parse_join_bundle,
     },
     vessel_client::{
         Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
@@ -1003,6 +1004,29 @@ async fn card_review_submit(
     result
 }
 
+/// 用完的 Orca 工作树（第 5 步）：能清的、留着的和原因。
+#[tauri::command]
+fn card_tidy_view(state: State<Desktop>) -> TidyView {
+    state.cards.tidy_view()
+}
+
+/// 清理用完的工作树：每棵删之前再核一遍，不带 --force。
+#[tauri::command]
+async fn card_tidy(state: State<'_, Desktop>) -> Result<Tidied, String> {
+    let result = state.cards.tidy(&state.desk).await;
+    state.dirty.emit();
+    result
+}
+
+/// 在浏览器里打开风向的一条：只认现在风向里的 https 链接。
+#[tauri::command]
+fn vessel_open_link(state: State<Desktop>, url: String) -> Result<(), String> {
+    if !url.starts_with("https://") || !state.vessel.radar_link(&url) {
+        return Err("只能打开风向里的链接".into());
+    }
+    open_url(&url).map_err(|_| "无法打开这个链接".into())
+}
+
 /// 出卡给别人：对方在「等你拍板」里接，本机不开工。
 #[tauri::command(rename_all = "snake_case")]
 async fn card_give(
@@ -1155,6 +1179,8 @@ fn card_loops(
             // 第 4 步：交回了的卡跟着舰艇的任务板走（审查要改、接着合、别人合了）；进展和说明进卡的讨论。
             moved |= watch_cards.sync_team(&watch_vessel);
             moved |= watch_cards.post_notes(&watch_vessel).await;
+            // 第 5 步：用完的工作树五分钟核一遍，卡合并了、审查交了提前核。
+            moved |= watch_cards.tidy_scan(&desk).await;
             if moved {
                 watch_dirty.emit();
                 tell(&watch_app, &watch_cards, &watch_told);
@@ -1338,6 +1364,9 @@ fn main() {
             card_review_submit,
             card_merge,
             card_give,
+            card_tidy_view,
+            card_tidy,
+            vessel_open_link,
             card_verify,
             card_retry,
             card_seen,

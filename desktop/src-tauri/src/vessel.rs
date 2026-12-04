@@ -2,7 +2,7 @@ mod card;
 mod launch;
 mod team;
 
-pub use card::{Attention, CardBoard, CardView, ToolError, Verdict};
+pub use card::{Attention, CardBoard, CardView, Tidied, TidyView, ToolError, Verdict};
 pub use team::{GivenCard, Team, TeamAsk};
 
 #[cfg(test)]
@@ -184,6 +184,8 @@ pub struct View {
     given: Vec<GivenCard>,
     /// 看不到审查和合并时的原因。
     team_note: Option<String>,
+    /// 风向的最新几条（第 5 步）。
+    radar: Vec<wire::RadarItem>,
     pub local_llm_url: Option<String>,
     pub local_llm_model: Option<String>,
 }
@@ -199,6 +201,8 @@ struct Inbox {
     alerts_error: Option<String>,
     /// 第 4 步：每个项目里和你有关的卡（看板和任务板）。
     team: BTreeMap<String, Team>,
+    /// 第 5 步：风向的最新几条。
+    radar: Vec<wire::RadarItem>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -759,6 +763,7 @@ impl Vessel {
             asks: if auth_expired { Vec::new() } else { team::asks(&teams, &session.member) },
             given: if auth_expired { Vec::new() } else { team::given(&teams, &session.member) },
             team_note: teams.iter().find_map(|team| team.note.clone()),
+            radar: if auth_expired { Vec::new() } else { inbox.radar.clone() },
             local_llm_url,
             local_llm_model,
         }
@@ -785,6 +790,12 @@ impl Vessel {
     /// 一个项目里和你有关的卡（最近一次取到的）。
     fn team(&self, project: &str) -> Option<Team> {
         self.session().ok()?.inbox.lock().team.get(project).cloned()
+    }
+
+    /// 这个链接是不是现在风向里的一条：首页只打开这些。
+    pub fn radar_link(&self, url: &str) -> bool {
+        self.session()
+            .is_ok_and(|session| session.inbox.lock().radar.iter().any(|item| item.url == url))
     }
 
     /// 马上再取一次看板和任务板。
@@ -1449,7 +1460,33 @@ impl Session {
         inbox.cleanup.clear();
         inbox.alerts.clear();
         inbox.team.clear();
+        inbox.radar.clear();
         inbox.auth_expired = true;
+    }
+
+    /// 风向（第 5 步）：连上取一次，之后每小时一次；取不到留着上次的，10 分钟后再试。
+    async fn radar_loop(&self, notify: &(dyn Fn(bool) + Send + Sync)) {
+        loop {
+            if *self.auth_expired_tx.borrow() {
+                return;
+            }
+            let wait = match self.client.radar_digest(3).await {
+                Ok(items) => {
+                    let changed = {
+                        let mut inbox = self.inbox.lock();
+                        let changed = inbox.radar != items;
+                        inbox.radar = items;
+                        changed
+                    };
+                    if changed {
+                        notify(false);
+                    }
+                    3600
+                }
+                Err(_) => 600,
+            };
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
     }
 
     /// 取一个项目的看板和任务板（第 4 步），只留和你有关的：你出的、给你的、等验收的。
@@ -1616,6 +1653,9 @@ impl Session {
         let team = self.clone();
         let notify_team = notify.clone();
         workers.spawn(async move { team.team_loop(&*notify_team).await });
+        let radar = self.clone();
+        let notify_radar = notify.clone();
+        workers.spawn(async move { radar.radar_loop(&*notify_radar).await });
         loop {
             if *stop.borrow() {
                 workers.abort_all();

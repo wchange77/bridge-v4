@@ -694,6 +694,19 @@ impl Orca {
         }
     }
 
+    /// 删一棵工作树（第 5 步的清理）：不带 --force，有改动 git 会拒绝。新版 Orca 默认留着分支，旧版照它原来的规矩。
+    pub async fn remove_worktree(&self, repo: &Path, path: &Path) -> Result<(), String> {
+        if !self.caps(repo).await.has("worktree rm") {
+            return Err("这版 Orca 不能删工作树：在 Orca 里自己删".into());
+        }
+        let path = path.to_str().ok_or("工作树路径编码无效")?;
+        let selector = format!("path:{path}");
+        self.call(repo, &["worktree", "rm", "--worktree", &selector, "--json"])
+            .await
+            .map(drop)
+            .map_err(|_| "Orca 没删成：可能有改动，或 Orca 没开".to_owned())
+    }
+
     /// 打开 Orca；Orca 能切工作树就切到这一个。
     pub async fn show(&self, dir: &Path, worktree: Option<&Path>) -> Result<(), String> {
         self.call(dir, &["open", "--json"]).await?;

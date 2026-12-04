@@ -1050,3 +1050,190 @@ fn a_returned_card_follows_the_review_and_the_merge() {
     other.kind = Kind::Review;
     assert!(!review::settle(&mut other, &team, "alice"));
 }
+
+fn passed_at(commit: &str) -> Checked {
+    Checked {
+        commit: commit.into(),
+        exit_code: Some(0),
+        passed: true,
+        files: Vec::new(),
+        output_sha256: "a".repeat(64),
+        tail: String::new(),
+        test_config: Vec::new(),
+        at: 100,
+    }
+}
+
+#[test]
+fn finished_cards_leave_their_worktrees_to_clean_up() {
+    let head = "1".repeat(40);
+    let mut merged = run(WORK, Path::new("/repo"), &"0".repeat(40), Phase::Merged);
+    merged.worktree = Some("/w/bridge-wk".into());
+    merged.checked = Some(passed_at(&head));
+    assert_eq!(tidy::leftover(&merged, false).map(|left| left.head), Some(head.clone()));
+    // 交回了还没合并：还可能退回来改，不清。
+    let mut returned = merged.clone();
+    returned.phase = Phase::Returned;
+    assert!(tidy::leftover(&returned, false).is_none());
+    // 审查卡：交了才清；被下一轮替掉的，交没交都过时了。
+    let mut review = merged.clone();
+    review.kind = Kind::Review;
+    review.phase = Phase::Ready;
+    review.review = Some(Review {
+        reviewer: "bob".into(),
+        head_sha: head.clone(),
+        base_sha: String::new(),
+        verdict: Some(Verdict::Pass),
+        text: "结论：通过".into(),
+        at: 100,
+        sent: false,
+        refused: false,
+    });
+    assert!(tidy::leftover(&review, false).is_none());
+    assert!(tidy::leftover(&review, true).is_some());
+    review.phase = Phase::Returned;
+    review.review.as_mut().unwrap().sent = true;
+    assert!(tidy::leftover(&review, false).is_some());
+    // 没有工作树、没有验收记录的不算。
+    merged.worktree = None;
+    assert!(tidy::leftover(&merged, false).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn used_up_worktrees_are_offered_for_cleanup_only_when_nothing_would_be_lost() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, base) = repo();
+    let state = tempfile::tempdir().unwrap();
+    let tree = state.path().join("bridge-wk");
+    git(dir.path(), &["worktree", "add", "-q", tree.to_str().unwrap(), "-b", "side"]);
+    let tree = tree.canonicalize().unwrap();
+    let log = state.path().join("orca-calls.log");
+    let script = state.path().join("orca");
+    // `worktree ps` 照这个文件回；有 orca-down 就当 Orca 没开。
+    let ps = state.path().join("orca-ps.json");
+    let down = state.path().join("orca-down");
+    let idle = r#"{"ok":true,"result":{"worktrees":[]}}"#;
+    std::fs::write(&ps, idle).unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'agent-context --json') echo '{{\"commands\":[{{\"path\":[\"worktree\",\"rm\"],\"allowedFlags\":[]}},{{\"path\":[\"worktree\",\"ps\"],\"allowedFlags\":[]}}]}}' ;;\n  'worktree ps') [ -e '{down}' ] && exit 1; cat '{ps}' ;;\n  'worktree rm') p=\"${{4#path:}}\"; git -C \"$p\" worktree remove \"$p\" >/dev/null 2>&1 && echo '{{\"ok\":true,\"result\":{{}}}}' || exit 1 ;;\nesac\n",
+            log.display(),
+            down = down.display(),
+            ps = ps.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut desk = Desk::open(
+        state.path().join("desk"),
+        &state.path().join("prison"),
+        Arc::new(crate::terminal::Terminals::new(|_| {})),
+        format!("{}:0", std::net::Ipv4Addr::LOCALHOST),
+        |_| {},
+    )
+    .unwrap();
+    desk.orca = Arc::new(orca::Orca::with_program(state.path(), script));
+    let board = CardBoard::open(state.path());
+    let mut card = run(WORK, dir.path(), &base, Phase::Merged);
+    card.worktree = Some(tree.clone());
+    card.checked = Some(passed_at(&base));
+    board.store(&card).unwrap();
+    let rescan = |board: &CardBoard| board.tidy_soon();
+
+    // 合并了、干净、提交就是交回的那一个：能清。
+    assert!(board.tidy_scan(&desk).await);
+    let view = board.tidy_view();
+    assert_eq!((view.ready.len(), view.kept.len()), (1, 0));
+    assert_eq!(view.ready[0].goal, "修好导出按钮");
+    // 五分钟内不重核。
+    assert!(!board.tidy_scan(&desk).await);
+    // 有没提交的改动：不动。
+    std::fs::write(tree.join("scratch.txt"), "x").unwrap();
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert_eq!(board.tidy_view().kept[0].kept.as_deref(), Some("有没提交的改动"));
+    std::fs::remove_file(tree.join("scratch.txt")).unwrap();
+    // 有只在本机的提交：不动。
+    git(&tree, &["commit", "-q", "--allow-empty", "-m", "local"]);
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert!(board.tidy_view().kept[0].kept.as_deref().unwrap().contains("只在本机的提交"));
+    git(&tree, &["reset", "-q", "--hard", &base]);
+    // 被锁住：不动。
+    git(dir.path(), &["worktree", "lock", tree.to_str().unwrap()]);
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert_eq!(board.tidy_view().kept[0].kept.as_deref(), Some("被锁住了"));
+    let held = board.tidy(&desk).await.unwrap();
+    assert_eq!((held.removed, held.kept.len()), (0, 1));
+    assert!(tree.exists());
+    git(dir.path(), &["worktree", "unlock", tree.to_str().unwrap()]);
+    // 智能体还在跑：不动。
+    let working = json!({"ok": true, "result": {"worktrees": [
+        {"worktreeId": format!("repo::{}", tree.display()), "path": tree, "status": "working"}
+    ]}});
+    std::fs::write(&ps, working.to_string()).unwrap();
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert_eq!(board.tidy_view().kept[0].kept.as_deref(), Some("智能体还在跑"));
+    std::fs::write(&ps, idle).unwrap();
+    // Orca 没开：看不出智能体还在不在跑，不动。
+    std::fs::write(&down, "").unwrap();
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert!(board.tidy_view().kept[0].kept.as_deref().unwrap().starts_with("Orca 没开"));
+    std::fs::remove_file(&down).unwrap();
+    // 它问你的话还没定：不动。
+    let mut asked = board.get(WORK).unwrap();
+    asked.asks.push(Ask {
+        id: 1,
+        what: AskKind::Question { text: "要不要顺手改文档？".into(), options: Vec::new() },
+        at: 1,
+        reply: None,
+    });
+    board.store(&asked).unwrap();
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert_eq!(board.tidy_view().kept[0].kept.as_deref(), Some("它问你的话、想出的卡还没定"));
+    asked.asks.clear();
+    board.store(&asked).unwrap();
+
+    // 清：删掉工作树，不带 --force；卡的记录里不再有它。
+    let done = board.tidy(&desk).await.unwrap();
+    assert_eq!((done.removed, done.kept.len()), (1, 0));
+    assert!(!tree.exists());
+    assert_eq!(board.get(WORK).unwrap().worktree, None);
+    assert!(board.tidy_view().ready.is_empty());
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains(&format!("worktree rm --worktree path:{} --json", tree.display())), "{calls}");
+    assert!(!calls.contains("--force"), "{calls}");
+
+    // 被裁掉的卡的工作树另记下来，舰桥重开也还在；已经不在了的不再记。
+    let other = state.path().join("bridge-review");
+    git(dir.path(), &["worktree", "add", "-q", "--detach", other.to_str().unwrap(), &base]);
+    let mut old = run("wk-20261204-0100-ffff", dir.path(), &base, Phase::Returned);
+    old.kind = Kind::Review;
+    old.worktree = Some(other.canonicalize().unwrap());
+    old.review = Some(Review {
+        reviewer: "bob".into(),
+        head_sha: base.clone(),
+        base_sha: base.clone(),
+        verdict: Some(Verdict::Fail),
+        text: "结论：要改".into(),
+        at: 100,
+        sent: false,
+        refused: false,
+    });
+    board.retire(&[old], true);
+    let again = CardBoard::open(state.path());
+    again.tidy_soon();
+    again.tidy_scan(&desk).await;
+    assert_eq!(again.tidy_view().ready.len(), 1);
+    std::fs::remove_dir_all(&other).unwrap();
+    again.tidy_soon();
+    again.tidy_scan(&desk).await;
+    assert!(again.tidy_view().ready.is_empty() && again.tidy_view().kept.is_empty());
+    assert!(CardBoard::open(state.path()).tidy_view().ready.is_empty());
+}

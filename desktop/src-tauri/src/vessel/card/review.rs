@@ -120,6 +120,10 @@ impl CardBoard {
             }),
             awaiting: None,
         };
+        // 上一轮的审查卡被这一轮替掉：它的工作树另记下来，等清理。
+        if let Some(old) = self.get(work).filter(|old| old.kind == Kind::Review) {
+            self.retire(&[old], true);
+        }
         self.store(&run)?;
         let run = self.launch(vessel, desk, &session, run).await?;
         Ok(view(&run))
