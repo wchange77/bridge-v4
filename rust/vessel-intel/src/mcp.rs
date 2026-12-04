@@ -249,8 +249,11 @@ async fn rpc(State(app): State<App>, headers: HeaderMap, Json(input): Json<Value
         "ping" => Ok(json!({})),
         "resources/list" => Ok(list(&app, &caller)),
         "resources/templates/list" => Ok(templates()),
-        "resources/read" => read(&app, &caller, &headers, params)
-            .map(|(uri, mime, text)| json!({"contents":[{"uri":uri,"mimeType":mime,"text":text}]})),
+        "resources/read" => {
+            follow_before_read(&app, &caller, params).await;
+            read(&app, &caller, &headers, params)
+                .map(|(uri, mime, text)| json!({"contents":[{"uri":uri,"mimeType":mime,"text":text}]}))
+        }
         "tools/list" => Ok(tools()),
         "tools/call" => call(&app, &caller, &headers, params).await,
         _ => return missing(id),
@@ -278,6 +281,7 @@ fn list(app: &App, caller: &Identity) -> Value {
     for project in projects.into_iter().filter(|id| app.0.access.authorized(caller, id, Permission::Read)) {
         for (prefix, suffix, name) in [
             ("kb", "", "Knowledge tree"),
+            ("kb-docs", "", "Knowledge documents"),
             ("skills", "/skills.lock", "Skills lock"),
             (
                 "skills",
@@ -294,10 +298,27 @@ fn list(app: &App, caller: &Identity) -> Value {
 
 fn templates() -> Value {
     json!({"resourceTemplates":[
+        {"uriTemplate":"vessel://kb/{project_id}/{path}","name":"Knowledge document","mimeType":"application/json"},
         {"uriTemplate":"vessel://skills/{project_id}/{id}/{version}","name":"Pinned public skill","mimeType":"text/markdown"},
         {"uriTemplate":"vessel://recall/{project_id}/{id}","name":"Spilled recall blob","mimeType":"application/json"},
         {"uriTemplate":"vessel://handover/{project_id}/{work_id}","name":"Project handover document","mimeType":"application/json"}
     ]})
+}
+
+/// 读知识库前先跟上项目仓库。只对调用方有读权限的项目做，读不到仓库就照用旧索引。
+async fn follow_before_read(app: &App, caller: &Identity, params: &Value) {
+    let Some(rest) = params["uri"].as_str().and_then(|uri| uri.strip_prefix("vessel://")) else {
+        return;
+    };
+    let mut parts = rest.split('/');
+    if !matches!(parts.next(), Some("kb" | "kb-docs")) {
+        return;
+    }
+    if let Some(project) = parts.next()
+        && app.0.access.authorized(caller, project, Permission::Read)
+    {
+        app.follow_repository(project).await;
+    }
 }
 
 fn resolve_work_id(
@@ -463,6 +484,16 @@ fn read<'a>(
 
     let fetched: Result<(&'static str, String, usize)> = match parts.as_slice() {
         ["kb", _] => app.page_tree(project, "", 15, work_id.as_deref()).map(|v| {
+            let text = v.to_string();
+            let bytes = text.len();
+            ("application/json", text, bytes)
+        }),
+        ["kb", _, rest @ ..] => app.read_kb_page(project, &rest.join("/"), work_id.as_deref()).map(|v| {
+            let text = v.to_string();
+            let bytes = text.len();
+            ("application/json", text, bytes)
+        }),
+        ["kb-docs", _] => app.kb_documents(project).map(|v| {
             let text = v.to_string();
             let bytes = text.len();
             ("application/json", text, bytes)
@@ -1082,6 +1113,9 @@ async fn call(
                     None,
                 );
                 return Err(McpErr::Guard(decision));
+            }
+            if name == "read_kb_tree" {
+                app.follow_repository(&input.project_id).await;
             }
             let outcome = if name == "search_kb" {
                 app.search_kb(&input.project_id, &input.query, input.limit, work_id.as_deref())

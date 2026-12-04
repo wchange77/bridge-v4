@@ -50,6 +50,10 @@ export function installDesktopFixture() {
   let cards = [
     run('wk-20261204-0900-a1f3', '改登录页的报错文案', 'ready', { attention: 'you', advice: 'hand_back', risk: 'safe',
       reason: '验收通过，改了 3 个文件', updated_at: now - 360,
+      used: [
+        { kind: 'doc', path: 'alpha/docs/knowledge/copy.md', title: '界面文案规范', at: now - 700 },
+        { kind: 'skill', path: 'skills/copywriting@1.2.0', title: 'copywriting', at: now - 650 },
+      ],
       checked: checked([file('src/ui/login.ts', 18, 6), file('src/ui/login.css', 4, 1), file('src/i18n/zh.json', 20, 0)]) }),
     run('wk-20261204-0905-b7c2', '把 CI 的测试命令换成 npm run test:ci', 'ready', { attention: 'you', advice: 'hand_back', risk: 'risky',
       reason: '改了验收命令所在的文件：package.json，请先看一眼', updated_at: now - 600,

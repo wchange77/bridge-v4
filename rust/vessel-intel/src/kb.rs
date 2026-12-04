@@ -13,9 +13,12 @@ use crate::{
     acl::{digest, relative_path, slug},
 };
 
+mod follow;
 mod search;
 #[cfg(test)]
 mod tests;
+
+pub use follow::KnowledgeSource;
 
 const MAX_DOCUMENT: usize = 256 * 1024;
 const MAX_SECTIONS: usize = 256;

@@ -36,9 +36,10 @@ async fn resources_list_bytes_ignore_provider_iteration_order() {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         let resources = value["result"]["resources"].as_array().unwrap();
-        assert_eq!(resources.len(), 8);
+        assert_eq!(resources.len(), 10);
         assert_eq!(resources[0]["uri"], "vessel://kb/alpha");
-        assert_eq!(resources[4]["uri"], "vessel://kb/zeta");
+        assert_eq!(resources[1]["uri"], "vessel://kb-docs/alpha");
+        assert_eq!(resources[5]["uri"], "vessel://kb/zeta");
         assert_eq!(&bytes, first.get_or_insert_with(|| bytes.clone()));
     }
 }
@@ -1226,4 +1227,33 @@ async fn submit_help_evidence_guard_409_dual_header_confirm_and_read_enumeration
     assert_eq!(burst["error"]["code"], -32009);
     assert_eq!(burst["error"]["data"]["needs_confirm"], true);
     assert!(burst["error"]["data"]["risk_flags"].to_string().contains("rapid_burst_enumeration"));
+}
+
+#[tokio::test]
+async fn knowledge_pages_and_the_document_list_are_audited_resources() {
+    let (app, service) = suite_app(false);
+    let read = |uri: &str| json!({"uri": uri, "work_id": "wk-20261204-0100-abcd"});
+    let (code, listed) = mcp_rpc(&service, T_ALICE_BVL, "resources/read", read("vessel://kb-docs/alpha"), &[]).await;
+    assert_eq!(code, 200, "{listed}");
+    let text: Value = serde_json::from_str(listed["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text["documents"][0]["path"], "docs/guide.md");
+    assert_eq!(text["documents"][0]["title"], "Guide");
+
+    let (code, page) = mcp_rpc(&service, T_ALICE_BVL, "resources/read", read("vessel://kb/alpha/docs/guide.md"), &[]).await;
+    assert_eq!(code, 200, "{page}");
+    let text: Value = serde_json::from_str(page["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text["sections"][0]["excerpt"], "Alpha beacon runbook.");
+    let actions: Vec<String> = audit_rows_for(&app, "alice").into_iter().map(|row| row.1).collect();
+    assert!(actions.contains(&"resources/read:kb-docs".to_owned()), "{actions:?}");
+    assert!(actions.contains(&"resources/read:kb".to_owned()), "{actions:?}");
+
+    // 没有这个项目的权限、没有这篇、路径越界：都拿不到。
+    let (_, denied) = mcp_rpc(&service, T_CAROL_BM, "resources/read", read("vessel://kb/alpha/docs/guide.md"), &[]).await;
+    assert!(denied.get("error").is_some(), "{denied}");
+    for uri in ["vessel://kb/alpha/docs/missing.md", "vessel://kb/alpha/docs/../guide.md", "vessel://kb-docs/beta"] {
+        let (_, refused) = mcp_rpc(&service, T_ALICE_BVL, "resources/read", read(uri), &[]).await;
+        assert!(refused.get("error").is_some(), "{uri}: {refused}");
+    }
+    let (_, templates) = mcp_rpc(&service, T_ALICE_BVL, "resources/templates/list", json!({}), &[]).await;
+    assert!(templates.to_string().contains("vessel://kb/{project_id}/{path}"));
 }

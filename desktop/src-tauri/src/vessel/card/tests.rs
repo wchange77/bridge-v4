@@ -39,6 +39,7 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         progress: Vec::new(),
         summary: None,
         asks: Vec::new(),
+        used: Vec::new(),
         note: None,
         misses: 0,
         tries: 0,
@@ -576,6 +577,7 @@ async fn the_shim_reaches_the_bridge_only_through_the_loopback_endpoint() {
         Arc::new(Terminals::new(|_| {})),
         card_tools::router(ToolsState {
             cards: board.clone(),
+            vessel: Arc::new(crate::vessel::Vessel::open(_state.path())),
             on_dirty: Arc::new(move || {
                 seen.fetch_add(1, Ordering::SeqCst);
             }),
@@ -611,6 +613,10 @@ async fn the_shim_reaches_the_bridge_only_through_the_loopback_endpoint() {
     assert!(text(&asked).starts_with("已转给人"), "{asked}");
     assert_eq!(dirty.load(Ordering::SeqCst), 1);
     assert_eq!(board.views()[0].asks.len(), 1);
+    // 取知识：舰桥没连舰艇时拒绝，不放行。
+    let knowledge = reply(call(&tree, "knowledge", json!({ "op": "list" }))).await;
+    assert_eq!(knowledge["result"]["isError"], true, "{knowledge}");
+    assert!(text(&knowledge).contains("没连上舰艇"), "{knowledge}");
     let refused = reply(call(&tree, "card_create", json!({ "goal": "x", "tier": "strict" }))).await;
     assert_eq!(refused["result"]["isError"], true);
     assert!(text(&refused).contains("档位"));

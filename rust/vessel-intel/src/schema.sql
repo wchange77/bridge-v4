@@ -18,6 +18,10 @@ CREATE TRIGGER IF NOT EXISTS kb_vector_stale AFTER UPDATE OF vector ON kb_sectio
 WHEN OLD.vector IS NOT NEW.vector BEGIN
     DELETE FROM kb_vector_values WHERE section_id=NEW.id;
 END;
+CREATE TABLE IF NOT EXISTS kb_git_sources (
+    project_id TEXT NOT NULL, repo TEXT NOT NULL, tree TEXT NOT NULL,
+    PRIMARY KEY(project_id,repo)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS kb_import_stamps (
     project_id TEXT NOT NULL, path TEXT NOT NULL, stamp TEXT NOT NULL,
     sections INTEGER NOT NULL CHECK(sections BETWEEN 0 AND 256),

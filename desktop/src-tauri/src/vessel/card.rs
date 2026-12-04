@@ -155,6 +155,24 @@ impl Ask {
     }
 }
 
+/// 智能体经「取知识」读过的一样东西：一篇文档，或一个 Skill。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Used {
+    pub kind: UsedKind,
+    /// 文档在知识库里的路径，或 `skills/<名字>@<版本>`。
+    pub path: String,
+    /// 文档的第一个标题，或 Skill 的名字。
+    pub title: String,
+    pub at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsedKind {
+    Doc,
+    Skill,
+}
+
 /// 舰桥的工具答不了：认不出卡（一律当不认识），或这一步现在不让做。
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToolError {
@@ -199,6 +217,9 @@ pub struct Run {
     /// 它问你的话、它想出的卡。
     #[serde(default)]
     pub asks: Vec<Ask>,
+    /// 它经「取知识」读过的文档和 Skill，新的在后。
+    #[serde(default)]
+    pub used: Vec<Used>,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
@@ -267,6 +288,8 @@ pub struct CardView {
     pub summary: Option<Note>,
     /// 它问你的话、它想出的卡。
     pub asks: Vec<Ask>,
+    /// 它取过的知识。
+    pub used: Vec<Used>,
     pub updated_at: i64,
 }
 
@@ -458,6 +481,7 @@ impl CardBoard {
                 progress: Vec::new(),
                 summary: None,
                 asks: Vec::new(),
+                used: Vec::new(),
                 note: None,
                 misses: 0,
                 tries: 0,
@@ -1028,6 +1052,7 @@ fn view(run: &Run) -> CardView {
         progress: run.progress.clone(),
         summary: run.summary.clone(),
         asks: run.asks.clone(),
+        used: run.used.clone(),
         updated_at: run.updated_at,
     }
 }
@@ -1101,7 +1126,7 @@ fn prompt(card: &Help) -> String {
         "做法：\n- 只在这个工作树里改，改完用 git commit 提交。\n- 不要推送，交回由舰桥来做。\n- 做完就停下，舰桥会自动跑上面的验收命令；没过会把输出发给你。\n",
     );
     text.push_str(
-        "舰桥的工具（MCP 服务 bridge）：card_get 看卡和机主的答复；card_progress 报一句进展；ask_owner 问机主，问完就停下，答复会在你停手后送来；submit_evidence 做完交一段说明，交完就停下；card_create 请别人帮忙或拆新卡，机主点头才出。没有这些工具就照上面做。\n",
+        "舰桥的工具（MCP 服务 bridge）：card_get 看卡和机主的答复；knowledge 查这个项目的文档和 Skill（op 填 search、list 或 read）；card_progress 报一句进展；ask_owner 问机主，问完就停下，答复会在你停手后送来；submit_evidence 做完交一段说明，交完就停下；card_create 请别人帮忙或拆新卡，机主点头才出。没有这些工具就照上面做。\n",
     );
     text
 }
@@ -1411,6 +1436,7 @@ fn save(file: &Path, runs: &BTreeMap<String, Run>) -> Result<(), String> {
     Ok(())
 }
 
+mod knowledge;
 mod tools;
 
 use tools::{awaiting, awaiting_note, idle, open_question, undelivered};

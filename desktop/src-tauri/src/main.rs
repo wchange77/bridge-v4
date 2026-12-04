@@ -1370,6 +1370,7 @@ fn main() {
             }))
             .merge(card_tools::router(ToolsState {
                 cards: cards.clone(),
+                vessel: vessel.clone(),
                 on_dirty: Arc::new(move || tools_dirty.emit()),
             }));
             let handle = app.handle().clone();

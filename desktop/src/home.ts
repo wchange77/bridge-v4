@@ -720,6 +720,8 @@ export function setupHome(api: HomeApi) {
       return button;
     })));
     $('home-sheet-given').replaceChildren(...view.given.map(sheetLine));
+    $('home-sheet-used-part').hidden = view.used.length === 0;
+    $('home-sheet-used').replaceChildren(...view.used.map(sheetLine));
     $('home-sheet-bounds').replaceChildren(...view.bounds.map(sheetLine));
     $('home-sheet-actual').textContent = view.actual;
     const risk = $('home-sheet-risk');

@@ -381,6 +381,71 @@ impl VesselClient {
         serde_json::from_str(text).map_err(|_| "智力中枢资源格式无效".into())
     }
 
+    /// 舰桥的工具「取知识」：在项目知识库里检索，带工作号让舰艇按卡记账。
+    pub async fn knowledge_search(&self, project: &str, query: &str, work: &str) -> Result<Value, String> {
+        project_id(project)?;
+        let mut result = self
+            .knowledge_rpc(
+                "tools/call",
+                json!({"name":"search_kb","arguments":{"project_id":project,"query":query,"limit":8,"work_id":work}}),
+            )
+            .await?;
+        tool_content(&mut result)
+    }
+
+    /// 舰桥的工具「取知识」：读一份资源（文档目录、一篇文档、Skill 清单、一个 Skill），返回类型和正文。
+    pub async fn knowledge_resource(&self, uri: &str, work: &str) -> Result<(String, String), String> {
+        let result = self
+            .knowledge_rpc("resources/read", json!({"uri":uri,"work_id":work}))
+            .await?;
+        let entry = result["contents"]
+            .as_array()
+            .filter(|items| items.len() == 1)
+            .and_then(|items| items.first())
+            .filter(|item| item["uri"] == uri)
+            .ok_or("舰艇的回答对不上")?;
+        let text = entry["text"].as_str().ok_or("舰艇的回答是空的")?;
+        Ok((entry["mimeType"].as_str().unwrap_or_default().to_owned(), text.to_owned()))
+    }
+
+    /// 舰桥的工具「取知识」：一段收起来的长内容，从 offset 接着读。
+    pub async fn knowledge_recall(&self, project: &str, id: &str, offset: usize, work: &str) -> Result<Value, String> {
+        project_id(project)?;
+        let mut result = self
+            .knowledge_rpc(
+                "tools/call",
+                json!({"name":"recall","arguments":{"project_id":project,"id":id,"offset":offset,"limit":16384,"work_id":work}}),
+            )
+            .await?;
+        tool_content(&mut result)
+    }
+
+    /// 给智能体看的话：舰艇为什么没给。不重试，不弹确认。
+    async fn knowledge_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
+        let request = self.intel(Method::POST, "/mcp").json(&json!({
+            "jsonrpc":"2.0","id":1,"method":method,"params":params
+        }));
+        let mut reply: Value = receive_once(request).await.map_err(|error| match error {
+            ReplyError::Transport => "连不上舰艇，过一会儿再试".to_owned(),
+            ReplyError::GuardConfirm { .. } => {
+                "舰艇这次要机主点头才给看（读得太多或太快），先用手上的".to_owned()
+            }
+            ReplyError::Status(StatusCode::NOT_FOUND) => "舰艇上没有这一项".to_owned(),
+            ReplyError::Status(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
+                "舰艇没给：没有权限，或内容不公开".to_owned()
+            }
+            ReplyError::Status(StatusCode::BAD_REQUEST) => "舰艇说参数不对".to_owned(),
+            other => other.message(),
+        })?;
+        if reply["jsonrpc"] != "2.0" || reply["id"] != 1 || reply.get("error").is_some() {
+            return Err("舰艇没给这一项".into());
+        }
+        reply
+            .as_object_mut()
+            .and_then(|object| object.remove("result"))
+            .ok_or_else(|| "舰艇的回答看不懂".into())
+    }
+
     pub async fn search(&self, project: &str, query: &str, tree: bool) -> Result<Value, String> {
         self.search_confirmed(project, query, tree, false).await
     }
@@ -437,6 +502,20 @@ impl VesselClient {
             .and_then(|object| object.remove("result"))
             .ok_or_else(|| "智力中枢 RPC 响应无效".into())
     }
+}
+
+/// 工具调用的结果：要结构化的那份；没有就解析正文。
+fn tool_content(result: &mut Value) -> Result<Value, String> {
+    if result["isError"] == true {
+        return Err("舰艇没给这一项".into());
+    }
+    if result["structuredContent"].is_object() {
+        return Ok(result["structuredContent"].take());
+    }
+    result["content"][0]["text"]
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(|| "舰艇的回答看不懂".into())
 }
 
 pub(crate) async fn receive<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, String> {

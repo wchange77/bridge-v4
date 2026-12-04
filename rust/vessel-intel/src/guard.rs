@@ -333,6 +333,7 @@ fn is_read_enumeration(surface: Surface, action: &str) -> bool {
     match surface {
         Surface::Mcp => is_kb_or_recall_read(surface, action) || matches!(action,
             "resources/read"
+            | "resources/read:kb-docs"
             | "resources/read:skills"
             | "resources/read:radar"
             | "resources/read:handover"

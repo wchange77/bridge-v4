@@ -182,3 +182,148 @@ fn title_index_backfills_old_rows_and_follows_project_renames() {
     assert_eq!(query("alpha"), json!([]));
     assert_eq!(query("beta")[0]["path"], "archive.md");
 }
+
+/// 假的项目仓库：现在 docs/knowledge 是哪棵树、里面有什么，取了几次正文。
+struct Repo {
+    state: std::sync::Mutex<Option<(String, Option<String>, Vec<(String, String)>)>>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl Repo {
+    fn set(&self, repo: &str, tree: Option<&str>, docs: &[(&str, &str)]) {
+        *self.state.lock().unwrap() = Some((
+            repo.into(),
+            tree.map(str::to_owned),
+            docs.iter().map(|(path, text)| ((*path).into(), (*text).into())).collect(),
+        ));
+    }
+
+    fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl KnowledgeSource for Repo {
+    fn knowledge_tree(&self, _: &str) -> Option<(String, Option<String>)> {
+        self.state.lock().unwrap().as_ref().map(|(repo, tree, _)| (repo.clone(), tree.clone()))
+    }
+
+    fn knowledge_documents(&self, _: &str, tree: &str) -> Result<Vec<(String, String)>> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let state = self.state.lock().unwrap();
+        let (_, current, docs) = state.as_ref().ok_or(Error::Unavailable)?;
+        if current.as_deref() != Some(tree) {
+            return Err(Error::Conflict);
+        }
+        Ok(docs.clone())
+    }
+}
+
+fn paths(app: &App) -> Vec<String> {
+    app.kb_documents("alpha").unwrap()["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|doc| doc["path"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_index_follows_docs_knowledge_on_the_default_branch() {
+    let repo = std::sync::Arc::new(Repo { state: Default::default(), reads: Default::default() });
+    let app = app(Database::memory().unwrap()).with_knowledge_source(repo.clone()).unwrap();
+    app.index_markdown("alpha", "docs/manual.md", "# Manual\nHand written note.", &[]).unwrap();
+
+    // 第一次查知识：按仓库建索引。
+    repo.set("alpha-repo", Some("t1"), &[
+        ("setup.md", "# 安装\n先装 Node。\n## 端口\n用 18795。"),
+        ("team/review.md", "# 审查\n两个人看。"),
+    ]);
+    let found = app.search_kb("alpha", "端口", 5, None).await.unwrap();
+    assert_eq!(found["hits"][0]["path"], "alpha-repo/docs/knowledge/setup.md");
+    assert_eq!(paths(&app), [
+        "alpha-repo/docs/knowledge/setup.md",
+        "alpha-repo/docs/knowledge/team/review.md",
+        "docs/manual.md",
+    ]);
+    assert_eq!(repo.reads(), 1);
+
+    // 树没变：不再去读正文。
+    app.follow_repository("alpha").await;
+    assert_eq!(repo.reads(), 1);
+
+    // 树变了：改的重建、删的去掉、新的加上；不合规的单个文件跳过，不挡别的。
+    let ids = |app: &App| -> Vec<i64> {
+        let db = app.0.database.lock().unwrap();
+        let mut select = db.prepare("SELECT id FROM kb_sections WHERE path=?1 ORDER BY ordinal").unwrap();
+        select.query_map(["alpha-repo/docs/knowledge/team/review.md"], |row| row.get(0)).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let kept = ids(&app);
+    let big = "x".repeat(MAX_DOCUMENT + 1);
+    repo.set("alpha-repo", Some("t2"), &[
+        ("team/review.md", "# 审查\n两个人看。"),
+        ("release.md", "# 发版\n周五不发。"),
+        ("../escape.md", "# Escape\nno"),
+        (".hidden.md", "# Hidden\nno"),
+        ("notes.txt", "not markdown"),
+        ("big.md", &big),
+        ("keys.md", "# Keys\napi_key = abcdefghijklmnop"),
+    ]);
+    app.follow_repository("alpha").await;
+    assert_eq!(paths(&app), [
+        "alpha-repo/docs/knowledge/release.md",
+        "alpha-repo/docs/knowledge/team/review.md",
+        "docs/manual.md",
+    ]);
+    assert_eq!(ids(&app), kept, "没变的文件不重建");
+    assert_eq!(repo.reads(), 2);
+
+    // 别的仓库、读不到仓库：照用旧索引。
+    repo.set("other-repo", Some("t3"), &[("x.md", "# X\ny")]);
+    app.follow_repository("alpha").await;
+    *repo.state.lock().unwrap() = None;
+    app.follow_repository("alpha").await;
+    assert_eq!(paths(&app).len(), 3);
+    assert_eq!(repo.reads(), 2);
+
+    // 仓库里没有 docs/knowledge 了：这部分索引清掉，手写的留着。
+    repo.set("alpha-repo", None, &[]);
+    app.follow_repository("alpha").await;
+    assert_eq!(paths(&app), ["docs/manual.md"]);
+}
+
+#[test]
+fn a_page_reads_back_in_order_and_long_sections_go_to_recall() {
+    let app = app(Database::memory().unwrap());
+    let long = "很长的一段。".repeat(400);
+    app.index_markdown(
+        "alpha",
+        "docs/guide.md",
+        &format!("# 指南\n开头。\n## 第二节\n{long}\n## 第三节\n结尾。"),
+        &[],
+    )
+    .unwrap();
+    app.index_markdown("alpha", "docs/a.md", "No heading here.", &[]).unwrap();
+    let page = app.read_kb_page("alpha", "docs/guide.md", Some("wk-20261204-0100-abcd")).unwrap();
+    assert_eq!(page["withheld"], 0);
+    let sections = page["sections"].as_array().unwrap();
+    assert!(sections.len() >= 3, "{page}");
+    assert_eq!(sections[0]["trail"], json!(["指南"]));
+    assert_eq!(sections[0]["excerpt"], "开头。");
+    assert_eq!(sections[1]["trail"], json!(["指南", "第二节"]));
+    assert_eq!(sections[1]["spilled"], true);
+    assert!(sections[1]["recall_id"].as_str().is_some());
+    let last = sections.last().unwrap();
+    assert_eq!((&last["trail"], &last["excerpt"]), (&json!(["指南", "第三节"]), &json!("结尾。")));
+    for bad in ["docs/missing.md", "docs/../x.md", "/docs/guide.md", "docs/guide.txt", ".git/config.md"] {
+        assert!(app.read_kb_page("alpha", bad, None).is_err(), "{bad}");
+    }
+    assert!(matches!(app.read_kb_page("beta", "docs/guide.md", None), Err(Error::NotFound)));
+    let docs = app.kb_documents("alpha").unwrap();
+    assert_eq!(docs["documents"], json!([
+        {"path":"docs/a.md","title":"","sections":1},
+        {"path":"docs/guide.md","title":"指南","sections":sections.len()},
+    ]));
+    assert_eq!(docs["truncated"], false);
+}

@@ -5,10 +5,10 @@ use http::{HeaderMap, Method};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, NewTask, Permission, Privacy, Project,
+use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, KnowledgeSource, NewTask, Permission, Privacy, Project,
     Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result, TaskFactory};
 
-use crate::{auth::bearer, config::Config, members::{Members, registry::{Level, level, map, repo_of}}, pow, sign};
+use crate::{auth::bearer, config::Config, members::{Members, registry::{Level, level, map, repo_of, valid_project}}, pow, sign};
 
 struct Access {
     members: Arc<Members>,
@@ -145,9 +145,86 @@ pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin
     let app = App::with_embedded_policy(Database::open(db)?, access.clone(), Privacy::new(hashes), origins, mock)?
         .with_proof_verifier(Arc::new(NativeProof { db: db.to_owned(), access: access.clone(),
             git_root: cfg.vessel_git_root() }))?
+        .with_knowledge_source(Arc::new(NativeKnowledge { access: access.clone(), git_root: cfg.vessel_git_root() }))?
         .with_task_factory(Arc::new(NativeTasks { db: db.to_owned(), access, git_root: cfg.vessel_git_root(),
             shared_root: cfg.vessel_shared_root() }))?;
     Ok(vessel_intel::router(app).route_layer(middleware::from_fn(token_domain)))
+}
+
+/// 知识库一次最多从仓库读多少：单个文件 256 KB，文件 1024 个，合计 32 MB。
+const KNOWLEDGE_FILE: usize = 256 * 1024;
+const KNOWLEDGE_FILES: usize = 1024;
+const KNOWLEDGE_TOTAL: usize = 32 * 1024 * 1024;
+
+/// 知识库跟着项目仓库走：从裸仓的默认分支直接读 docs/knowledge，不检出、不落盘。
+struct NativeKnowledge {
+    access: Arc<Access>,
+    git_root: PathBuf,
+}
+
+impl NativeKnowledge {
+    fn repo(&self, project: &str) -> Option<(String, pow::Repo)> {
+        let name = self.access.project(project)?.repos.first()?.clone();
+        if !valid_project(&name) || super::paths::sensitive_component(&name) {
+            return None;
+        }
+        let repo = pow::Repo::open(&self.git_root.join(format!("{name}.git")))?;
+        Some((name, repo))
+    }
+}
+
+impl KnowledgeSource for NativeKnowledge {
+    fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+        let (name, repo) = self.repo(project)?;
+        Some((name, knowledge_tree(&repo)?))
+    }
+
+    fn knowledge_documents(&self, project: &str, tree: &str) -> Result<Vec<(String, String)>> {
+        let (_, repo) = self.repo(project).ok_or(Error::Unavailable)?;
+        knowledge_documents(&repo, tree)
+    }
+}
+
+/// 默认分支上 docs/knowledge 的树号；没有这个目录（或它不是目录）是 Some(None)，读不出默认分支是 None。
+fn knowledge_tree(repo: &pow::Repo) -> Option<Option<String>> {
+    let head = repo.head(&repo.default_ref()?)?;
+    let listed = repo.stdout(&["ls-tree", "-z", &head, "--", "docs/knowledge"])?;
+    Some(listed.split('\0').find_map(|entry| {
+        let (meta, path) = entry.split_once('\t')?;
+        match meta.split(' ').collect::<Vec<_>>().as_slice() {
+            ["040000", "tree", tree] if path == "docs/knowledge" && pow::oid(tree) => Some((*tree).to_owned()),
+            _ => None,
+        }
+    }))
+}
+
+/// 那棵树里的 Markdown。只要普通文件：软链接（120000）、子模块都不读；太大、不是 UTF-8 的跳过。
+fn knowledge_documents(repo: &pow::Repo, tree: &str) -> Result<Vec<(String, String)>> {
+    if !pow::oid(tree) {
+        return Err(Error::Invalid);
+    }
+    let listed = repo.stdout(&["ls-tree", "-r", "-z", tree]).ok_or(Error::Unavailable)?;
+    let mut wanted = vec![];
+    for entry in listed.split('\0').filter(|entry| !entry.is_empty()) {
+        let Some((meta, path)) = entry.split_once('\t') else { continue };
+        if let [mode, "blob", oid] = meta.split(' ').collect::<Vec<_>>().as_slice()
+            && matches!(*mode, "100644" | "100755")
+            && path.ends_with(".md")
+            && pow::oid(oid)
+        {
+            wanted.push((path.to_owned(), (*oid).to_owned()));
+        }
+        if wanted.len() > KNOWLEDGE_FILES {
+            return Err(Error::Invalid);
+        }
+    }
+    let oids: Vec<&str> = wanted.iter().map(|(_, oid)| oid.as_str()).collect();
+    let blobs = repo.blobs(&oids, KNOWLEDGE_FILE, KNOWLEDGE_TOTAL).ok_or(Error::Unavailable)?;
+    Ok(wanted
+        .into_iter()
+        .zip(blobs)
+        .filter_map(|((path, _), blob)| Some((path, String::from_utf8(blob?).ok()?)))
+        .collect())
 }
 
 struct NativeProof {
@@ -375,6 +452,60 @@ mod tests {
             assert_eq!(token_domain_allowed(&method, uri, "bvl"), bvl_ok, "bvl {method} {uri}");
             assert_eq!(token_domain_allowed(&method, uri, "brf"), brf_ok, "brf {method} {uri}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn knowledge_is_read_from_the_default_branch_without_links_or_submodules() {
+        use crate::{git_gate::receive::server_git, proc};
+        let root = crate::platform::preferred_tmp_dir().join(format!("kb-follow-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir(&root).unwrap();
+        struct Fixture(PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+        let path = root.join("alpha.git");
+        std::fs::create_dir(&path).unwrap();
+        let git = |args: &[&str], data: &[u8]| {
+            let result = proc::run_input(server_git().current_dir(&path)
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]).args(args), data, 8)
+                .unwrap().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.err));
+            String::from_utf8(result.out).unwrap().trim().to_owned()
+        };
+        git(&["init", "--bare", "-b", "main"], b"");
+        let blob = |text: &[u8]| git(&["hash-object", "-w", "--stdin"], text);
+        let (guide, deep, note, big) = (blob("# 指南\n先读这个。".as_bytes()), blob(b"# Deep\nok"), blob(b"plain"),
+            blob(&vec![b'x'; KNOWLEDGE_FILE + 1]));
+        let target = blob(b"../../secret.md");
+        let sub = git(&["mktree"], format!("100644 blob {deep}\tb.md\n").as_bytes());
+        // 子模块指向别的仓库里的提交，本仓里没有这个对象。
+        let module = "1".repeat(40);
+        let knowledge = git(&["mktree", "--missing"], format!(
+            "100644 blob {guide}\ta.md\n040000 tree {sub}\tsub\n120000 blob {target}\tlink.md\n\
+             100644 blob {note}\tnotes.txt\n100644 blob {big}\tbig.md\n\
+             160000 commit {module}\tmodule.md\n").as_bytes());
+        let docs = git(&["mktree"], format!("040000 tree {knowledge}\tknowledge\n").as_bytes());
+        let top = git(&["mktree"], format!("040000 tree {docs}\tdocs\n").as_bytes());
+        let commit = git(&["commit-tree", &top, "-m", "docs"], b"");
+        git(&["update-ref", "refs/heads/main", &commit], b"");
+
+        let repo = pow::Repo::open(&path).unwrap();
+        let tree = knowledge_tree(&repo).unwrap().unwrap();
+        assert_eq!(tree, knowledge);
+        let found = knowledge_documents(&repo, &tree).unwrap();
+        assert_eq!(found, vec![("a.md".to_owned(), "# 指南\n先读这个。".to_owned()), ("sub/b.md".to_owned(), "# Deep\nok".to_owned())]);
+        assert!(knowledge_documents(&repo, "not-a-tree").is_err());
+
+        // 默认分支上没有 docs/knowledge：树号是空的。
+        let bare = git(&["mktree"], b"");
+        let empty = git(&["commit-tree", &bare, "-p", &commit, "-m", "drop docs"], b"");
+        git(&["update-ref", "refs/heads/main", &empty], b"");
+        assert_eq!(knowledge_tree(&repo), Some(None));
+        // 批量读：顺序照给的，太大的给 None，合计超限整个不读。
+        let both = repo.blobs(&[&guide, &big, &guide], 64, 1024).unwrap();
+        assert_eq!(both, vec![Some("# 指南\n先读这个。".as_bytes().to_vec()), None, Some("# 指南\n先读这个。".as_bytes().to_vec())]);
+        assert!(repo.blobs(&[&guide], 64, 4).is_none());
+        assert!(repo.blobs(&["zz"], 64, 1024).is_none());
     }
 
     #[test]

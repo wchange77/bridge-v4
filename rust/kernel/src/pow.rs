@@ -157,6 +157,60 @@ impl Repo {
         proc::run(server_git().current_dir(at_repo(&self.0)).args(args), 8).ok().flatten()
     }
 
+    fn git_input(&self, args: &[&str], input: &[u8]) -> Option<proc::Done> {
+        proc::run_input(server_git().current_dir(at_repo(&self.0)).args(args), input, 8).ok().flatten()
+    }
+
+    /// 一次读出多个 blob（只读）：先查大小，不是 blob 或单个超过 `each` 字节的给 None；合计超过 `total` 就整个不读。
+    pub(crate) fn blobs(&self, oids: &[&str], each: usize, total: usize) -> Option<Vec<Option<Vec<u8>>>> {
+        if oids.iter().any(|item| !oid(item)) {
+            return None;
+        }
+        if oids.is_empty() {
+            return Some(Vec::new());
+        }
+        let checked = self.git_input(&["cat-file", "--batch-check"], (oids.join("\n") + "\n").as_bytes())?;
+        if !checked.status.success() {
+            return None;
+        }
+        let listing = String::from_utf8(checked.out).ok()?;
+        let mut keep = Vec::with_capacity(oids.len());
+        let mut sum = 0usize;
+        for (line, wanted) in listing.lines().zip(oids) {
+            let mut fields = line.split(' ');
+            let (found, kind, size) = (fields.next()?, fields.next()?, fields.next()?.parse::<usize>().ok()?);
+            let fits = found == *wanted && kind == "blob" && size <= each;
+            if fits {
+                sum = sum.checked_add(size)?;
+            }
+            keep.push(fits);
+        }
+        if keep.len() != oids.len() || sum > total {
+            return None;
+        }
+        let chosen: Vec<&str> = oids.iter().zip(&keep).filter(|(_, fits)| **fits).map(|(item, _)| *item).collect();
+        let mut contents = std::collections::VecDeque::with_capacity(chosen.len());
+        if !chosen.is_empty() {
+            let done = self.git_input(&["cat-file", "--batch"], (chosen.join("\n") + "\n").as_bytes())?;
+            if !done.status.success() {
+                return None;
+            }
+            let mut out = &done.out[..];
+            for wanted in &chosen {
+                let end = out.iter().position(|&byte| byte == b'\n')?;
+                let header = std::str::from_utf8(&out[..end]).ok()?;
+                let mut fields = header.split(' ');
+                let (found, kind, size) = (fields.next()?, fields.next()?, fields.next()?.parse::<usize>().ok()?);
+                if found != *wanted || kind != "blob" {
+                    return None;
+                }
+                contents.push_back(out.get(end + 1..end + 1 + size)?.to_vec());
+                out = out.get(end + 2 + size..)?;
+            }
+        }
+        Some(keep.into_iter().map(|fits| if fits { contents.pop_front() } else { None }).collect())
+    }
+
     pub fn stdout(&self, args: &[&str]) -> Option<String> {
         let out = self.git(args)?;
         out.status.success().then(|| String::from_utf8(out.out).ok()).flatten()

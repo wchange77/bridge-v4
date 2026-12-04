@@ -12,6 +12,8 @@ ACL JSON 用 `projects` 声明明确批准的公开工程。每项必须有 `pub
 
 导入清单是 JSON 数组，`kind` 取 `markdown`（`project_id`、项目内 `path`、文件 `from`）、`repository`（`project_id`、批准的 `repo`、只读 `immutable_export`）、`skill`（`id`、`version`、`license`、Markdown `from`）、`radar`（`project_id`、过滤前的雷达数据 `from`）。仓库导入读取导出副本中的 `docs/knowledge/**/*.md`，按仓替换旧索引。雷达导入接收 `pioneers`、`upstream.ubuntu` 和 `ideas`，保留同时有匹配的 `project_id`、`visibility: "public"` 及合规链接的快照行。旧快照须从带可信标签的源重新导入。`VESSEL_BGE_ENDPOINT` 只接受本机 IP 的 `/v1/embeddings`，`VESSEL_BGE_MODEL` 默认 `bge-m3`。端点离线时保留 FTS5，标题树始终可离线查阅。
 
+嵌在舰艇内核里时，知识库跟着项目仓库走：检索、按标题找、读整篇、列文档之前，先看默认分支上 `docs/knowledge` 的树号，变了就按仓库里的 Markdown 重建这个仓库那部分索引（`src/kb/follow.rs`；内核直接读裸仓的 git 对象，不检出，软链接和子模块不读）。`vessel://kb/{project_id}/{path}` 读一篇文档的全部段落，`vessel://kb-docs/{project_id}` 列出文档，权限、隐私过滤和按工作号的审计与其他资源相同。
+
 所有读请求使用 `Authorization: Bearer…`，状态写入另需 `X-Bridge: 1`。`POST /mcp` 使用无会话的 Streamable HTTP，支持 `initialize`、资源列表与读取及只读查询 `search_kb` / `read_kb_tree`。资源 URI 从 `resources/list` 取得。`skills.lock` 中每个版本有 SHA-256，按 `vessel://skills/{project_id}/{id}/{version}` 取正文。8092 演练库的 ECC 目录元数据通过 `vessel://skills/{project_id}/migrated-catalog` 查阅。外置采集器使用单独 `radar` 令牌向 `POST /v1/radar/inbox` 送白名单简报。每个简报的 `source` 与 `id` 合成稳定键。
 
 `GET /v1/projects/{project_id}/link?after=0&wait=25` 长轮询。`GET /v1/projects/{project_id}/link/events` 提供 SSE，可通过 `Last-Event-ID` 续传。桌面按成员与项目保留各自游标，通知只带类型和引用。每个游标能重放附近 1,000 条通知，跨过窗口时重新读取项目和任务快照。Rust 集成可直接挂 `router`，并接入 `AccessPolicy` 复用宿主的身份和 ACL。

@@ -26,6 +26,8 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.equal(await page.locator('#home-drawer-title').textContent(), title);
   assert.match(await page.locator('#home-sheet-bounds').textContent(), /Orca 默认跳过确认/);
   assert.match(await page.locator('#home-sheet-bounds').textContent(), /进不了主线/);
+  // 它取过的知识：新的在前。
+  assert.deepEqual(await page.locator('#home-sheet-used .home-sheet-text').allTextContents(), ['copywriting@1.2.0', '界面文案规范']);
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), '看一眼');

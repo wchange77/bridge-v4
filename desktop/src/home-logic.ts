@@ -20,12 +20,14 @@ export type AskWhat = { kind: 'question'; text: string; options: string[] } | { 
 export interface Reply { text: string; at: number; sent: boolean; work_id: string | null }
 /** 智能体经舰桥的工具交给你的一件事：问你一句，或想出一张卡。 */
 export interface Ask { id: number; what: AskWhat; at: number; reply: Reply | null }
+/** 它经「取知识」读过的一篇文档或一个 Skill。 */
+export interface Used { kind: 'doc' | 'skill'; path: string; title: string; at: number }
 export interface CardView {
   project: string; work_id: string; goal: string; prompt: string | null; criteria: string[]; agent: string;
   phase: Phase; step: Step | null; attention: Attention; advice: Advice | null; risk: Risk | null;
   reason: string | null; note: string | null; worktree: string | null; checked: Checked | null;
   said: Said | null; updated_at: number;
-  progress?: Note[]; summary?: Note | null; asks?: Ask[];
+  progress?: Note[]; summary?: Note | null; asks?: Ask[]; used?: Used[];
 }
 /** 舰艇出给你、还没开工的卡。 */
 export interface Offer {
@@ -343,6 +345,8 @@ export interface Sheet {
   state: string;
   tone: Tone;
   given: SheetLine[];
+  /** 它经「取知识」读过的文档和 Skill，新的在前。 */
+  used: SheetLine[];
   bounds: SheetLine[];
   actual: string;
   files: SheetFile[];
@@ -379,6 +383,9 @@ export function sheet(card: CardView, now: number): Sheet {
     state: [phaseLabel(card.phase), card.note].filter(Boolean).join(' · '),
     tone: phaseTone(card.phase),
     given,
+    used: [...(card.used ?? [])].reverse().map((item) => item.kind === 'skill'
+      ? { text: item.path.replace(/^skills\//, ''), note: `Skill · ${ago(item.at, now)}` }
+      : { text: item.title || item.path, note: `${item.title ? item.path + ' · ' : ''}${ago(item.at, now)}` }),
     bounds: [
       { text: '这台电脑上的文件和命令', note: 'Orca 默认跳过确认' },
       { text: '能推到舰艇，进不了主线', note: '合并前舰艇复核提交、测试和改动范围' },

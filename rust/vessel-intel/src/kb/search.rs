@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{terms, tokenize, valid_vector};
-use crate::{App, Result, Error, acl::digest, recall::{self, RecallKind}};
+use crate::{App, Result, Error, acl::{digest, relative_path}, recall::{self, RecallKind}};
 
 const FTS_CANDIDATES: i64 = 4096;
 // shortcut: scan vectors through 32K sections per project, use a vector index beyond this scale.
@@ -118,6 +118,7 @@ fn semantic_ranks(db: &Connection, project: &str, query: &[f32], filter: Option<
 impl App {
     pub(crate) async fn search_kb(&self, project: &str, query: &str, limit: usize, work: Option<&str>) -> Result<Value> {
         let words = self.checked_query(project, query)?;
+        self.follow_repository(project).await;
         let vector = self.0.outbound.embed(&[query.to_owned()]).await.and_then(|mut batch| batch.pop());
         let vector = vector.as_deref().filter(|v| valid_vector(v));
         let limit = limit.clamp(1, 20);
@@ -198,6 +199,42 @@ impl App {
         let mut select = db.prepare_cached(PAGE_RANK)?;
         let loose = query_tokens(terms(query));
         self.load_hits(db, project, select.query_map(params![project, json!(loose).to_string()], |r| r.get(0))?, limit)
+    }
+
+    /// 一篇文档按原来的顺序给出每一段。带私密内容的段整段不给，太长的段收进 recall，和检索一样。
+    pub(crate) fn read_kb_page(&self, project: &str, path: &str, work: Option<&str>) -> Result<Value> {
+        if !relative_path(path) || !path.ends_with(".md") { return Err(Error::Invalid); }
+        self.safe(Some(project), path)?;
+        let sections = {
+            let db = self.0.database.lock()?;
+            let mut select = db.prepare_cached(
+                "SELECT path,trail,body FROM kb_sections WHERE project_id=?1 AND path=?2 ORDER BY ordinal LIMIT 257")?;
+            select.query_map(params![project, path], read_hit)?.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if sections.is_empty() { return Err(Error::NotFound); }
+        let total = sections.len();
+        let shown = self.egress_hits(project, sections, work);
+        Ok(json!({"path":path,"withheld":total - shown.len(),"sections":shown}))
+    }
+
+    /// 知识库里有哪些文档：路径、第一个标题、几段。最多列 500 篇。
+    pub(crate) fn kb_documents(&self, project: &str) -> Result<Value> {
+        let rows = {
+            let db = self.0.database.lock()?;
+            let mut select = db.prepare_cached("SELECT s.path,count(*),(SELECT f.trail FROM kb_sections f
+                WHERE f.project_id=?1 AND f.path=s.path ORDER BY f.ordinal LIMIT 1)
+                FROM kb_sections s WHERE s.project_id=?1 GROUP BY s.path ORDER BY s.path LIMIT 501")?;
+            select.query_map([project], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let truncated = rows.len() > 500;
+        let documents: Vec<Value> = rows.into_iter().take(500).filter_map(|(path, sections, trail)| {
+            let trail: Vec<String> = serde_json::from_str(&trail).ok()?;
+            let title = trail.first().cloned().unwrap_or_default();
+            self.safe(Some(project), &format!("{path}\n{title}")).ok()?;
+            Some(json!({"path":path,"title":title,"sections":sections}))
+        }).collect();
+        Ok(json!({"documents":documents,"truncated":truncated}))
     }
 
     fn load_hits(&self, db: &Connection, project: &str, ids: impl Iterator<Item = rusqlite::Result<i64>>, limit: usize) -> Result<Vec<Hit>> {

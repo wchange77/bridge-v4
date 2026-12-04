@@ -50,7 +50,7 @@ fn the_shim_talks_mcp_over_stdio_and_refuses_outside_a_card() {
     );
     let listed = read(&mut out);
     assert_eq!(listed["id"], 2);
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 6);
 
     // 临时目录不是卡的工作树：拒绝，不放行。
     send(

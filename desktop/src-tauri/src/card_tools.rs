@@ -13,7 +13,7 @@ use crate::{
     loopback::{self, MAX_MCP_REQUEST_BYTES},
     orca::SetupItem,
     process::capture,
-    vessel::{CardBoard, ToolError},
+    vessel::{CardBoard, ToolError, Vessel},
 };
 use axum::{
     Json, Router,
@@ -42,9 +42,10 @@ pub const SHIM_FLAG: &str = "--card-tools";
 pub const SERVER: &str = "bridge";
 /// 舰桥本机端点上收工具调用的地址。
 pub const ROUTE: &str = "/card/tool";
-/// 第 1 步的五个工具。取知识在第 2 步。
-pub const TOOLS: [&str; 5] = [
+/// 六个工具：第 1 步五个，第 2 步加了取知识。
+pub const TOOLS: [&str; 6] = [
     "card_get",
+    "knowledge",
     "card_progress",
     "ask_owner",
     "submit_evidence",
@@ -57,7 +58,7 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const SANDBOX_KEYS: [&str; 2] = ["codex/sandbox-state", "codex/sandbox-state-meta"];
 const NOT_A_CARD: &str = "认不出这是哪张卡：舰桥的工具只在舰桥派到 Orca 的卡的工作树里能用";
 const NO_BRIDGE: &str = "连不上舰桥：打开舰桥后再试";
-const INSTRUCTIONS: &str = "舰桥的工具，只在舰桥派到 Orca 的卡里能用：先用 card_get 看卡；要问机主用 ask_owner，问完就停下等答复；做完用 submit_evidence 交说明，交完就停下。";
+const INSTRUCTIONS: &str = "舰桥的工具，只在舰桥派到 Orca 的卡里能用：先用 card_get 看卡，要项目的文档和 Skill 用 knowledge；要问机主用 ask_owner，问完就停下等答复；做完用 submit_evidence 交说明，交完就停下。";
 
 /// 写在卡的工作树 git 目录里的小纸条：哪张卡、这一次的令牌、舰桥在本机哪个端口。
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -148,6 +149,8 @@ pub fn read_card_file(root: &Path) -> Option<CardFile> {
 #[derive(Clone)]
 pub struct ToolsState {
     pub cards: Arc<CardBoard>,
+    /// 取知识时向舰艇读，用的是舰桥自己的连接，令牌不经过智能体。
+    pub vessel: Arc<Vessel>,
     pub on_dirty: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -176,17 +179,18 @@ async fn call(State(state): State<ToolsState>, headers: HeaderMap, body: Bytes) 
     let Ok(call) = serde_json::from_slice::<Call>(&body) else {
         return answer(StatusCode::BAD_REQUEST, Err("请求格式不对".into()));
     };
-    match state
-        .cards
-        .tool(
-            &call.work_id,
-            token,
-            &call.worktree,
-            &call.tool,
-            call.arguments,
-        )
-        .await
-    {
+    let result = if call.tool == "knowledge" {
+        state
+            .cards
+            .knowledge(&state.vessel, &call.work_id, token, &call.worktree, call.arguments)
+            .await
+    } else {
+        state
+            .cards
+            .tool(&call.work_id, token, &call.worktree, &call.tool, call.arguments)
+            .await
+    };
+    match result {
         Ok((result, changed)) => {
             if changed {
                 (state.on_dirty)();
@@ -311,6 +315,22 @@ pub fn definitions() -> Value {
             "description": "看这张卡：目标、验收命令、规矩、上次验收的结果、机主的答复。",
             "annotations": { "readOnlyHint": true },
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "knowledge",
+            "description": "取这个项目的知识（只读）：op=search 按 query 搜文档，op=list 看有哪些文档和 Skill，op=read 按 path 读一篇文档、一个 Skill（skills/名字）或一段收起来的长内容（recall:编号），长的用 offset 接着读。",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "required": ["op"],
+                "properties": {
+                    "op": { "type": "string", "enum": ["search", "list", "read"] },
+                    "query": { "type": "string", "minLength": 1, "maxLength": 200 },
+                    "path": { "type": "string", "minLength": 1, "maxLength": 300 },
+                    "offset": { "type": "integer", "minimum": 0 }
+                },
+                "additionalProperties": false
+            }
         },
         {
             "name": "card_progress",

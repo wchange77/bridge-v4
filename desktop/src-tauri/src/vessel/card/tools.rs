@@ -182,7 +182,7 @@ impl CardBoard {
     }
 
     /// 认卡：令牌是这张卡这一次的，工作树是这张卡的。哪样对不上都当不认识。
-    fn recognize(&self, work: &str, token: &str, worktree: &Path) -> Result<(), ToolError> {
+    pub(super) fn recognize(&self, work: &str, token: &str, worktree: &Path) -> Result<(), ToolError> {
         let expected = self
             .keys
             .lock()
@@ -204,7 +204,7 @@ impl CardBoard {
     }
 
     /// 智能体的调用等一会儿车道：舰桥看 Orca 时会短暂占着。在验收或交回就不等了。
-    async fn lane_wait(&self, work: &str) -> Result<Lane<'_>, String> {
+    pub(super) async fn lane_wait(&self, work: &str) -> Result<Lane<'_>, String> {
         let mut waited = 0;
         loop {
             if let Ok(lane) = self.lane(work) {
@@ -383,7 +383,7 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, ToolError> {
     serde_json::from_value(args).map_err(|_| refused("参数不对，看工具说明"))
 }
 
-fn refused(text: &str) -> ToolError {
+pub(super) fn refused(text: &str) -> ToolError {
     ToolError::Refused(text.to_owned())
 }
 
@@ -442,7 +442,7 @@ fn next_id(run: &Run) -> u32 {
 }
 
 /// 写来的话：去掉首尾空白，不收控制字符（多行时换行、制表除外），按字数限长。
-fn clean(text: &str, chars: usize, multiline: bool) -> Option<String> {
+pub(super) fn clean(text: &str, chars: usize, multiline: bool) -> Option<String> {
     let text = text.trim();
     let ok = !text.is_empty()
         && text.chars().count() <= chars

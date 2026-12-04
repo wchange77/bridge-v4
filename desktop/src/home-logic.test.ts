@@ -302,5 +302,15 @@ test('what the agent asked you and the cards it wants to open', () => {
   ]);
   assert.deepEqual(gates([card({ asks: undefined })], [], NOW), []);
   const quiet = sheet(card(), NOW);
-  assert.deepEqual([quiet.asks, quiet.notes, quiet.summary], [[], [], null]);
+  assert.deepEqual([quiet.asks, quiet.notes, quiet.summary, quiet.used], [[], [], null, []]);
+  const read = sheet(card({ used: [
+    { kind: 'doc', path: 'alpha/docs/knowledge/copy.md', title: '界面文案规范', at: NOW - 120 },
+    { kind: 'doc', path: 'alpha/docs/knowledge/untitled.md', title: '', at: NOW - 60 },
+    { kind: 'skill', path: 'skills/copywriting@1.2.0', title: 'copywriting', at: NOW },
+  ] }), NOW);
+  assert.deepEqual(read.used, [
+    { text: 'copywriting@1.2.0', note: 'Skill · 刚刚' },
+    { text: 'alpha/docs/knowledge/untitled.md', note: '1 分钟前' },
+    { text: '界面文案规范', note: 'alpha/docs/knowledge/copy.md · 2 分钟前' },
+  ]);
 });

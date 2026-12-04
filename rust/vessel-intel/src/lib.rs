@@ -35,6 +35,7 @@ pub use acl::{AccessConfig, AccessPolicy, Identity, Permission, Privacy, Project
 pub use bot::ProjectContext;
 pub use cards::{NewTask, TaskFactory};
 pub use help::{EvidenceDirectory, Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck};
+pub use kb::KnowledgeSource;
 pub use link::{LinkClient, LinkEvent, LinkKind};
 pub use models::LocalLlm;
 pub use outbound::{Outbound, parse_http_url};
@@ -226,6 +227,10 @@ struct Core {
     model_slots: Arc<Semaphore>,
     proof: Option<Arc<dyn ProofVerifier>>,
     tasks: Option<Arc<dyn TaskFactory>>,
+    /// 项目仓库里的 docs/knowledge；接上了，知识库就跟着仓库的默认分支走。
+    knowledge: Option<Arc<dyn KnowledgeSource>>,
+    /// 同一时间只做一次跟仓库。
+    kb_follow: tokio::sync::Mutex<()>,
 }
 
 impl App {
@@ -276,11 +281,19 @@ impl App {
             model_slots: Arc::new(Semaphore::new(2)),
             proof: None,
             tasks: None,
+            knowledge: None,
+            kb_follow: tokio::sync::Mutex::new(()),
         })))
     }
 
     pub fn with_proof_verifier(mut self, verifier: Arc<dyn ProofVerifier>) -> Result<Self> {
         Arc::get_mut(&mut self.0).ok_or(Error::Invalid)?.proof = Some(verifier);
+        Ok(self)
+    }
+
+    /// 知识库跟着项目仓库默认分支上的 docs/knowledge 走：查知识前发现换了内容就重建。
+    pub fn with_knowledge_source(mut self, source: Arc<dyn KnowledgeSource>) -> Result<Self> {
+        Arc::get_mut(&mut self.0).ok_or(Error::Invalid)?.knowledge = Some(source);
         Ok(self)
     }
 
