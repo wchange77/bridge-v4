@@ -774,7 +774,7 @@ fn open_existing_db(db_path: &Path) -> Result<Connection> {
 type ActiveWriters = Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>>;
 static ACTIVE_WRITERS: LazyLock<ActiveWriters> = LazyLock::new(Mutex::default);
 
-fn with_guard_write<T>(db_path: &Path, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+pub(crate) fn with_guard_write<T>(db_path: &Path, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
     // Open before queuing so outstanding requests keep the WAL alive between commits.
     let mut conn = open_existing_db(db_path)?;
     let writer = {

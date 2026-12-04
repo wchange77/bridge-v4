@@ -37,7 +37,7 @@ pub use bot::ProjectContext;
 pub use cards::{NewTask, TaskFactory};
 pub use help::{EvidenceDirectory, Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck};
 pub use kb::KnowledgeSource;
-pub use link::{LinkClient, LinkEvent, LinkKind};
+pub use link::{LinkClient, LinkEvent, LinkKind, announce_task_change};
 pub use models::LocalLlm;
 pub use outbound::{Outbound, parse_http_url};
 

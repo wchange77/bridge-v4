@@ -188,6 +188,19 @@ impl Pod<'_> {
         Repo::open(&self.git_root.join(format!("{name}.git")))
     }
 
+    /// 这张卡在任务板上有了动静（交回的证据、审查结论、合并）：马上告诉要动手的人（第 4 步真机：之前要等 5 分钟）。
+    /// 干活的、验收的、审查的，加上这个项目里能合并的；出卡人、接卡人由智力中枢按卡补上。
+    /// 告诉不到不影响这次的结果：舰桥 5 分钟还会自己取一次。
+    fn announce(&self, data: &Value, project: &str, task: &Task) {
+        let mergers = map(&data["members"]).map(|(id, _)| id.as_str())
+            .filter(|id| level(data, id, project).is_some_and(|l| matches!(l, Level::Merge | Level::Owner)));
+        let members: Vec<&str> = [task.worker.as_str(), task.policy.tester.as_str()].into_iter()
+            .chain(task.policy.reviewers.iter().map(|r| r.member.as_str()))
+            .chain(mergers)
+            .collect();
+        let _ = vessel_intel::announce_task_change(self.db, project, &members, &task.work_id);
+    }
+
     pub(crate) fn projects(&self, data: &Value, id: &str) -> Value {
         let projects: Vec<_> = map(&data["projects"]).filter_map(|(key, _)| {
             let (_, access) = scope(data, id, key).ok()?;
@@ -362,6 +375,7 @@ impl Pod<'_> {
         tx.execute("UPDATE vessel_pod_tasks SET document=?1 WHERE project=?2 AND work_id=?3", params![encode(&task)?, project, work])?;
         tx.commit()?;
         let _ = vessel_intel::guard::record_pod_event(self.db, project, id, work, audit_action, &audit_target);
+        self.announce(data, project, &task);
         Ok(json!({"ok":true,"work_id":work}))
     }
 
@@ -404,6 +418,7 @@ impl Pod<'_> {
             MergeError::HeadChanged | MergeError::Unverified => Error::Conflict,
             MergeError::Git => Error::Unavailable,
         })?;
+        self.announce(data, project, &task);
         Ok(json!({"ok":true,"work_id":work,"head_sha":merged,"merged_sha":merged}))
     }
 }
@@ -494,6 +509,8 @@ mod tests {
         git(&["update-ref", "refs/heads/main", &base], b"");
         let db = root.join("vessel.db");
         initialize(&db).unwrap();
+        // 智力中枢的表也建上：任务板有了动静，内核往它的推送里记一条。
+        drop(vessel_intel::Database::open(&db).unwrap());
         let active = json!({"role":"member","status":"active"});
         let registry = json!({"projects":{"alpha":{}}, "members":{"alice":active, "bob":active, "carol":active},
             "grants":{"alice":{"alpha":"merge"}, "bob":{"alpha":"handback"}, "carol":{"alpha":"ro"}}});
@@ -531,6 +548,13 @@ mod tests {
         submit("bob", json!({"type":"handback","head_sha":head})).unwrap();
         submit("bob", json!({"type":"test","head_sha":head,"command_sha256":task.policy.command_sha256,
             "exit_code":0,"output_sha256":"a".repeat(64)})).unwrap();
+        // 交回、验收各告诉一次要动手的人：bob 干活、验收，alice 审查、能合并；只读的 carol 不告诉。
+        let told = || -> Vec<String> {
+            Connection::open(&db).unwrap()
+                .prepare("SELECT member_id FROM link_events WHERE project_id='alpha' AND kind='help-updated' AND reference=?1 ORDER BY member_id,seq")
+                .unwrap().query_map([&work], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(told(), ["alice", "alice", "bob", "bob"]);
         let waiting = row(&registry);
         assert_eq!((&waiting["pow"]["ready"], &waiting["pow"]["checks"]["blind_reviews"]), (&json!(false), &json!(false)));
         let review = |at: &str, verdict: &str| json!({"type":"review","head_sha":at,"verdict":verdict,"report_sha256":"b".repeat(64)});
@@ -545,9 +569,10 @@ mod tests {
         let passed = row(&registry);
         assert_eq!(passed["reviews"], json!({"alice":{"verdict":"pass","head_sha":head}}));
         assert_eq!((&passed["pow"]["ready"], &passed["merged"]), (&json!(true), &json!(false)));
-        // 目标分支走到交回的提交上：已合并。
-        git(&["update-ref", "refs/heads/main", &head], b"");
+        // alice 合并：目标分支走到交回的提交上，已合并。审查两次、合并一次，也都告诉了。
+        pod.merge(&registry, "alice", "alpha", &work, &head).unwrap();
         assert_eq!(row(&registry)["merged"], true);
+        assert_eq!(told(), [["alice"; 5], ["bob"; 5]].concat());
     }
 
     #[test]

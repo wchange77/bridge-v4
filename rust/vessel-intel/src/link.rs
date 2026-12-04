@@ -1,4 +1,4 @@
-use std::{convert::Infallible, time::Duration};
+use std::{collections::BTreeSet, convert::Infallible, time::Duration};
 
 use axum::{
     Json, Router,
@@ -9,7 +9,7 @@ use axum::{
 };
 use futures_util::stream;
 use hyper::Method;
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use url::Url;
@@ -36,6 +36,8 @@ pub enum LinkKind {
     HelpReviewed,
     /// 接卡人报了进展或说明（出卡人收到）。
     HelpProgress,
+    /// 任务板上这张卡有了新的证据、审查结论，或者合并了（内核写的，要动手的人都收到）。
+    HelpUpdated,
     ArtifactCreated,
     #[serde(rename = "handover_finalized")]
     HandoverFinalized,
@@ -57,6 +59,7 @@ fn kind_key(kind: LinkKind) -> &'static str {
         LinkKind::HelpReturned => "help-returned",
         LinkKind::HelpReviewed => "help-reviewed",
         LinkKind::HelpProgress => "help-progress",
+        LinkKind::HelpUpdated => "help-updated",
         LinkKind::ArtifactCreated => "artifact-created",
         LinkKind::HandoverFinalized => "handover_finalized",
     }
@@ -79,6 +82,32 @@ pub(crate) fn enqueue(
         params![project, member],
     )?;
     Ok(())
+}
+
+/// 任务板上这张卡有了新的证据、审查结论，或者合并了（第 4 步真机：之前只能等 5 分钟一次的兜底，对方 4–5 分钟才看到）。
+/// 内核给要动手的人各记一条 `help-updated`，这张卡的出卡人、接卡人这里补上，同一个人只记一条；舰桥收到就重取看板和任务板。
+/// 内核和这里共用一个库，直接写进去：推送那头至多 5 秒再看一眼库，不用叫醒。
+pub fn announce_task_change(db: &std::path::Path, project: &str, members: &[&str], work_id: &str) -> Result<()> {
+    if !slug(project) || !slug(work_id) {
+        return Err(Invalid);
+    }
+    crate::guard::with_guard_write(db, |tx| {
+        let card: Option<(String, String)> = tx
+            .query_row(
+                "SELECT from_member,to_member FROM help_cards WHERE project_id=?1 AND work_id=?2",
+                params![project, work_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let mut told: BTreeSet<&str> = members.iter().copied().filter(|member| slug(member)).collect();
+        if let Some((from, to)) = &card {
+            told.extend([from.as_str(), to.as_str()]);
+        }
+        for member in told {
+            enqueue(tx, project, member, LinkKind::HelpUpdated, work_id)?;
+        }
+        Ok(())
+    })
 }
 
 impl App {
@@ -281,5 +310,55 @@ impl LinkClient {
         )
         .await?;
         serde_json::from_value(reply).map_err(|_| Error::Unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 内核写的「任务板有动静」：给的人和这张卡的出卡人、接卡人各一条，同一个人只记一条，推送那头读得出来。
+    #[test]
+    fn task_changes_reach_the_given_members_and_both_ends_of_the_card() {
+        let dir = std::env::temp_dir().join(format!("vessel-link-task-{}-{}", std::process::id(), crate::now_sql()));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let path = dir.join("vessel.db");
+        let database = crate::Database::open(&path).unwrap();
+        let work = "wk-20261204-2033-299d";
+        {
+            let db = database.lock().unwrap();
+            db.execute("INSERT INTO chat_threads(project_id,id,title,created_by,request_id,created_at) VALUES ('alpha',1,'卡','alice','r1',1)", [])
+                .unwrap();
+            db.execute("INSERT INTO help_cards(project_id,work_id,thread_id,from_member,to_member,details,status,created_at)
+                VALUES ('alpha',?1,1,'alice','bob','{}','accepted',1)", [work])
+                .unwrap();
+        }
+        // 内核给的：审查人 alice、能合并的 carol，alice 给了两遍；接卡人 bob 由卡补上。
+        announce_task_change(&path, "alpha", &["alice", "carol", "alice"], work).unwrap();
+        // 没有卡的：只记给的人。格式不对的不写。
+        announce_task_change(&path, "alpha", &["carol", "Not An Id"], "wk-20261204-2033-aaaa").unwrap();
+        assert_eq!(announce_task_change(&path, "alpha", &["carol"], "not a work id"), Err(Invalid));
+        let db = database.lock().unwrap();
+        let rows: Vec<(String, String, String)> = db
+            .prepare("SELECT member_id,kind,reference FROM link_events WHERE project_id='alpha' ORDER BY member_id,seq")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let told = |member: &str, reference: &str| (member.to_owned(), "help-updated".to_owned(), reference.to_owned());
+        assert_eq!(rows, [told("alice", work), told("bob", work), told("carol", work), told("carol", "wk-20261204-2033-aaaa")]);
+        // 存的名字和推送时认的名字一样，不然推送那头读不出来，整批都断。
+        assert!(matches!(
+            serde_json::from_value::<LinkKind>(serde_json::Value::String(kind_key(LinkKind::HelpUpdated).into())),
+            Ok(LinkKind::HelpUpdated)
+        ));
     }
 }
