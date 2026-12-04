@@ -32,6 +32,11 @@
   --h-gold-rec: rgba(251, 233, 183, 0.2);
   --h-error: #8a1c13;
   --h-error-ink: #ffffff;
+  /* 赤金卡：严重的设备告警（和网页版舰桥 app.css 的 --ember-* 同一套，深浅色不变） */
+  --h-ember: linear-gradient(140deg, #ff9a62 -45%, #c7321f 6%, #6e0e10 100%);
+  --h-ember-ink: #fff3e6;
+  --h-ember-lo: #6e0e10;
+  --h-ember-edge: #f2b84b;
   --h-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Segoe UI", "Noto Sans CJK SC", system-ui, sans-serif;
   --h-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   color-scheme: light;
@@ -193,6 +198,14 @@
 .home-gate-rec { padding: 1px 6px; border-radius: 6px; background: var(--h-gold-rec); font-size: 11px }
 .home-gate-other { min-height: 40px; padding: 0 14px; border: 1px solid var(--h-gold-edge); border-radius: 10px; background: var(--h-gold-soft); color: var(--h-gold-ink) }
 .home-gate :focus-visible { outline-color: var(--h-gold-dark) }
+/* 严重的设备告警是赤金卡（用户 11-13 定的闪卡分级：金 = 待你决定，赤金 = 严重告警）。 */
+.home-gate[data-kind=alert][data-error=true] { background: var(--h-ember); color: var(--h-ember-ink) }
+.home-gate[data-kind=alert][data-error=true] :is(.home-gate-meta, .home-gate-why) { color: var(--h-ember-ink) }
+.home-gate[data-kind=alert][data-error=true] .home-gate-tag { background: var(--h-ember-edge); color: var(--h-ember-lo) }
+.home-gate[data-kind=alert][data-error=true] .home-gate-main { background: var(--h-ember-ink); color: var(--h-ember-lo) }
+.home-gate[data-kind=alert][data-error=true] .home-gate-rec { background: rgba(110, 14, 16, 0.12) }
+.home-gate[data-kind=alert][data-error=true] .home-gate-other { border-color: rgba(255, 243, 230, 0.55); background: transparent; color: var(--h-ember-ink) }
+.home-gate[data-kind=alert][data-error=true] :focus-visible { outline-color: var(--h-ember-ink) }
 
 @media (min-width: 1100px) {
   .home-gate { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 24px }

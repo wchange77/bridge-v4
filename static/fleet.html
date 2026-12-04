@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="舰艇设备：成员的电脑和舰艇自己那台的在线情况、磁盘占用和告警。">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#08080a">
+  <title>舰艇设备</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/pod.css">
+  <link rel="stylesheet" href="/vessel.css">
+</head>
+<body class="pod-shell">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- 图标：Lucide 0.460.0（ISC，许可证 /vendor/lucide-LICENSE.txt），和 index.html 里的同一套 -->
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+  <symbol id="i-env" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></symbol>
+</svg>
+  <header class="pod-bar pod-bar-grid">
+    <a class="pod-brand" href="/">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false">
+        <rect width="32" height="32" rx="6" fill="#17141e"/>
+        <path fill="#a99bff" fill-rule="evenodd" d="M6.5 18.3a9.5 8.6 0 0 1 19 0v2.2h-19zm1.4 0h16.2a8.1 7.3 0 0 0-16.2 0"/>
+        <path fill="#d9cebe" d="M14.7 20.5h2.6V25h-2.6z"/>
+      </svg>
+      舰艇
+    </a>
+    <div class="pod-bar-status"></div>
+    <nav aria-label="舰艇">
+      <a href="/projects#projects">项目列表</a>
+      <a href="/devices" aria-current="page">设备</a>
+      <a id="pod-members" href="/members#members" hidden>成员管理</a>
+    </nav>
+  </header>
+  <template id="fleet-icon"><svg class="ic" aria-hidden="true"><use href="#i-server"/></svg></template>
+  <main class="pod-main">
+    <div id="fleet-root"><p class="muted">正在读设备…</p></div>
+  </main>
+  <script type="module">
+    import { mountFleet } from '/views/pod_fleet.js';
+    const root = document.getElementById('fleet-root');
+    if (root) mountFleet(root, { membersLink: document.getElementById('pod-members') });
+  </script>
+</body>
+</html>

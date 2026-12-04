@@ -1,7 +1,7 @@
-use crate::vessel_client::{VesselClient, receive};
+use crate::vessel_client::{ReplyError, VesselClient, receive, receive_once};
 use reqwest::Method;
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const MIN_VOLUME_BYTES: u128 = 1024 * 1024 * 1024;
@@ -98,6 +98,112 @@ impl VesselClient {
         }
         Ok(())
     }
+
+    /// 还没人点「知道了」的设备告警。要成员令牌：设备令牌读不了告警。
+    pub(crate) async fn device_alerts(&self) -> Result<Vec<DeviceAlert>, ReplyError> {
+        let request = self
+            .member(Method::GET, "/api/vessel/alerts")
+            .map_err(|_| ReplyError::Invalid)?;
+        let reply: AlertsReply = receive_once(request).await?;
+        if !reply.ok {
+            return Err(ReplyError::Invalid);
+        }
+        Ok(open_alerts(reply.alerts))
+    }
+
+    /// 点「知道了」：舰艇记下是谁、什么时候；同一件事再报不再提醒，情况变了才是新的一条。
+    pub(crate) async fn ack_alert(&self, id: &str) -> Result<(), String> {
+        if !alert_id(id) {
+            return Err("告警编号无效".into());
+        }
+        let reply: Value = receive(
+            self.member(Method::POST, "/api/vessel/alerts/ack")?
+                .json(&json!({ "id": id })),
+        )
+        .await?;
+        if reply["ok"] != true {
+            return Err("舰艇没记上这条告警".into());
+        }
+        Ok(())
+    }
+}
+
+/// 舰艇出给你的一条设备告警（第 3 步「设备看护」），进「等你拍板」。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeviceAlert {
+    pub id: String,
+    /// `成员:设备`；舰艇自己那台是 `_vessel:host`，`hub` 为真。
+    pub device: String,
+    pub hub: bool,
+    /// disk、service、offline、device。
+    pub kind: String,
+    /// warning 或 critical。
+    pub level: String,
+    /// 哪块盘、哪个服务。
+    pub item: String,
+    pub since: i64,
+    pub used_pct: Option<f64>,
+}
+
+const MAX_ALERTS: usize = 200;
+
+#[derive(Deserialize)]
+struct AlertsReply {
+    ok: bool,
+    #[serde(default)]
+    alerts: Vec<AlertRow>,
+}
+
+#[derive(Deserialize)]
+struct AlertRow {
+    id: String,
+    device: String,
+    #[serde(default)]
+    hub: bool,
+    kind: String,
+    level: String,
+    item: String,
+    since: i64,
+    used_pct: Option<f64>,
+    state: String,
+}
+
+fn alert_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn plain(text: &str, limit: usize) -> bool {
+    !text.is_empty() && text.chars().count() <= limit && !text.chars().any(char::is_control)
+}
+
+/// 只留没处理的；格式不对的那一条跳过，不连累别的。
+fn open_alerts(rows: Vec<AlertRow>) -> Vec<DeviceAlert> {
+    rows.into_iter()
+        .filter(|row| {
+            row.state == "open"
+                && alert_id(&row.id)
+                && plain(&row.device, 160)
+                && row.device.contains(':')
+                && matches!(row.kind.as_str(), "disk" | "service" | "offline" | "device")
+                && matches!(row.level.as_str(), "warning" | "critical")
+                && plain(&row.item, 64)
+                && row.since > 0
+                && row
+                    .used_pct
+                    .is_none_or(|pct| pct.is_finite() && (0.0..=100.0).contains(&pct))
+        })
+        .take(MAX_ALERTS)
+        .map(|row| DeviceAlert {
+            id: row.id.to_ascii_lowercase(),
+            device: row.device,
+            hub: row.hub,
+            kind: row.kind,
+            level: row.level,
+            item: row.item,
+            since: row.since,
+            used_pct: row.used_pct,
+        })
+        .collect()
 }
 
 fn round(value: f64) -> f64 {
@@ -350,7 +456,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn real_report_matches_preview_and_opt_out_survives_a_reconnect() {
+    async fn health_is_on_at_join_and_turning_it_off_is_remembered() {
         use axum::{
             Json, Router,
             extract::State,
@@ -389,7 +495,9 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let temp = tempfile::tempdir().unwrap();
         let cleaner = Arc::new(Cleaner::open(temp.path().join("clean")).unwrap());
-        let vessel = Vessel::default();
+        let config = temp.path().join("config");
+        std::fs::create_dir(&config).unwrap();
+        let vessel = Vessel::open(&config);
         let connect = || Connect {
             endpoint: endpoint.clone(),
             intel_endpoint: None,
@@ -404,8 +512,18 @@ mod tests {
             .connect(connect(), cleaner.clone(), |_| {})
             .await
             .unwrap();
-        vessel.periodic_health_tick().await;
-        assert!(packets.lock().is_empty());
+        // 入舰就开着：连上马上报一次，舰艇的「设备」页立刻有这台。
+        for _ in 0..100 {
+            if !packets.lock().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(packets.lock().len(), 1);
+        assert_eq!(
+            serde_json::to_value(vessel.health()).unwrap()["enabled"],
+            true
+        );
 
         let raw = json!({"total": 1000, "available": 1529, "private_metadata": PRIVATE});
         let sample = HealthSummary {
@@ -419,9 +537,9 @@ mod tests {
         vessel.set_health(true).await.unwrap();
         {
             let sent = packets.lock();
-            assert_eq!(sent.len(), 1);
-            assert!(PRIVATE.iter().all(|marker| !sent[0].contains(marker)));
-            let actual: Value = serde_json::from_str(&sent[0]).unwrap();
+            assert_eq!(sent.len(), 2);
+            assert!(PRIVATE.iter().all(|marker| !sent[1].contains(marker)));
+            let actual: Value = serde_json::from_str(&sent[1]).unwrap();
             let preview = serde_json::to_value(vessel.health()).unwrap();
             assert_eq!(actual, preview["preview"]);
             assert_eq!(
@@ -433,16 +551,156 @@ mod tests {
         }
         vessel.set_health(false).await.unwrap();
         vessel.periodic_health_tick().await;
-        assert_eq!(packets.lock().len(), 1);
+        assert_eq!(packets.lock().len(), 2);
         vessel.connect(connect(), cleaner, |_| {}).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         vessel.periodic_health_tick().await;
-        assert_eq!(packets.lock().len(), 1);
+        assert_eq!(packets.lock().len(), 2);
         assert_eq!(
             serde_json::to_value(vessel.health()).unwrap()["enabled"],
             false
         );
+        // 关掉记在舰桥的配置里：重开舰桥、断开再连都还是关着。
+        assert!(!Vessel::open(&config).health_wanted());
+        vessel.disconnect();
+        assert!(!Vessel::open(&config).health_wanted());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn open_alerts_reach_the_inbox_and_knowing_takes_them_off() {
+        use axum::{
+            Json, Router,
+            extract::State,
+            http::HeaderMap,
+            routing::{get, post},
+        };
+        type Acks = Arc<parking_lot::Mutex<Vec<String>>>;
+        let open = "c".repeat(32);
+        let known = "d".repeat(32);
+        let alerts = json!({"ok":true,"alerts":[
+            {"card_type":"vessel-device-alert","id":open,"device":"_vessel:host","hub":true,"kind":"disk",
+             "title":"磁盘占用过高","level":"critical","item":"repos","since":100,"used_pct":96.0,
+             "state":"open","acknowledged_at":null},
+            {"card_type":"vessel-device-alert","id":known,"device":"fixture:desk","hub":false,"kind":"offline",
+             "title":"设备长时间未报到","level":"critical","item":"connection","since":90,"used_pct":null,
+             "state":"acknowledged","acknowledged_at":95}]});
+        let acks: Acks = Arc::default();
+        fn bearer(headers: &HeaderMap) -> String {
+            headers["authorization"].to_str().unwrap().to_owned()
+        }
+        let app = Router::new()
+            .route(
+                "/api/vessel/link/whoami",
+                get(|| async {
+                    Json(json!({"ok":true,"who":"node","member":"fixture","device":"desk"}))
+                }),
+            )
+            .route("/api/vessel/fleet/report", post(|| async { Json(json!({"ok":true})) }))
+            .route(
+                "/api/vessel/alerts",
+                get(move |headers: HeaderMap| {
+                    let alerts = alerts.clone();
+                    async move {
+                        assert!(bearer(&headers).starts_with("Bearer bm_"));
+                        Json(alerts)
+                    }
+                }),
+            )
+            .route(
+                "/api/vessel/alerts/ack",
+                post(|State(acks): State<Acks>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                    assert_eq!(headers["x-bridge"], "1");
+                    assert!(bearer(&headers).starts_with("Bearer bm_"));
+                    acks.lock().push(body["id"].as_str().unwrap().to_owned());
+                    Json(json!({"ok":true,"id":body["id"],"state":"acknowledged"}))
+                }),
+            )
+            .with_state(acks.clone());
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let temp = tempfile::tempdir().unwrap();
+        let cleaner = Arc::new(Cleaner::open(temp.path().join("clean")).unwrap());
+        let connect = |member_token: Option<String>| Connect {
+            endpoint: endpoint.clone(),
+            intel_endpoint: None,
+            token: format!("bvl_{}", "A".repeat(43)),
+            member_token,
+            clean_signing_key: None,
+            projects: vec![],
+            local_llm_url: None,
+            local_llm_model: None,
+        };
+
+        let vessel = Vessel::default();
+        vessel.connect(connect(None), cleaner.clone(), |_| {}).await.unwrap();
+        let view = serde_json::to_value(vessel.view()).unwrap();
+        assert_eq!(view["alerts"], json!([]));
+        assert_eq!(view["alerts_note"], "要成员令牌（bm_）才收得到设备告警");
+
+        let gold = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let rang = gold.clone();
+        vessel
+            .connect(connect(Some(format!("bm_{}", "B".repeat(43)))), cleaner, move |fresh| {
+                if fresh {
+                    rang.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+            .await
+            .unwrap();
+        let mut view = Value::Null;
+        for _ in 0..100 {
+            view = serde_json::to_value(vessel.view()).unwrap();
+            if view["alerts"].as_array().is_some_and(|list| !list.is_empty()) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            view["alerts"],
+            json!([{"id":open,"device":"_vessel:host","hub":true,"kind":"disk","level":"critical",
+                "item":"repos","since":100,"used_pct":96.0}])
+        );
+        assert_eq!(view["alerts_note"], Value::Null);
+        assert_eq!(gold.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(vessel.ack_alert("not-an-id").await.is_err());
+        vessel.ack_alert(&open).await.unwrap();
+        assert_eq!(*acks.lock(), vec![open.clone()]);
+        assert_eq!(serde_json::to_value(vessel.view()).unwrap()["alerts"], json!([]));
+        assert!(vessel.devices_page().unwrap().ends_with("/devices"));
         vessel.disconnect();
         server.abort();
+    }
+
+    #[test]
+    fn only_open_well_formed_alerts_reach_the_bridge() {
+        let row = |id: &str, state: &str, kind: &str, pct: Option<f64>| AlertRow {
+            id: id.into(),
+            device: "alice:desk".into(),
+            hub: false,
+            kind: kind.into(),
+            level: "critical".into(),
+            item: "disk-1".into(),
+            since: 10,
+            used_pct: pct,
+            state: state.into(),
+        };
+        let id = "AB".repeat(16);
+        let kept = open_alerts(vec![
+            row(&id, "open", "disk", Some(96.0)),
+            row(&id, "acknowledged", "disk", Some(96.0)),
+            row("short", "open", "disk", None),
+            row(&id, "open", "reboot", None),
+            row(&id, "open", "disk", Some(f64::NAN)),
+            row(&id, "open", "disk", Some(101.0)),
+            AlertRow { item: "a\u{7}b".into(), ..row(&id, "open", "service", None) },
+            AlertRow { device: "no-separator".into(), ..row(&id, "open", "offline", None) },
+        ]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, "ab".repeat(16));
+        assert_eq!(kept[0].used_pct, Some(96.0));
+        assert!(alert_id(&"0".repeat(32)) && !alert_id(&"g".repeat(32)));
     }
 
     #[test]

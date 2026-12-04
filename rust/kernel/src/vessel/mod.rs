@@ -3,6 +3,7 @@ pub(crate) mod clean_auth;
 mod db;
 pub(crate) mod decisions;
 pub(crate) mod files;
+mod host;
 #[cfg(unix)]
 pub(crate) mod init;
 pub(crate) mod intel_bridge;
@@ -55,8 +56,10 @@ pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, p
         .unwrap_or_else(|e| fail(&format!("舰艇智力中枢不可用：{e:?}")));
     let migration = intel_bridge::Migration::open(&db, hashes.clone()).unwrap_or_else(|_| fail("迁移项目投影不可用"));
     let fleet = alerts::Fleet::new(&db, state, hashes).unwrap_or_else(|_| fail("舰艇健康服务不可用"));
+    let vessel = Arc::new(Vessel { members: app, fleet, migration, join });
+    host::start(cfg, state, &db, vessel.clone()).await;
     let router = Router::new().route("/api/vessel/join-info", get(join_info)).fallback(handle)
-        .with_state(Arc::new(Vessel { members: app, fleet, migration, join })).merge(intel);
+        .with_state(vessel).merge(intel);
     eprintln!("舰艇内核运行在 http://{addr} （Rust 后端）");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {

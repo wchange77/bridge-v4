@@ -36,16 +36,21 @@ export interface Offer {
 }
 /** 舰艇请你清理的一批文件。 */
 export interface CleanOffer { id: string; targets: Array<{ path: string }> }
+/** 舰艇出给你的设备告警（第 3 步「设备看护」）：还没人点「知道了」的。 */
+export interface DeviceAlert {
+  id: string; device: string; hub: boolean; kind: string; level: string; item: string; since: number; used_pct: number | null;
+}
 export interface VesselView {
   connected: boolean; configured: boolean; endpoint?: string | null; projects: string[];
   help: Offer[]; cleanup?: CleanOffer[]; notice?: string | null; auth_expired?: boolean;
+  alerts?: DeviceAlert[]; alerts_note?: string | null;
 }
 export interface SetupItem { key: string; ok: boolean; text: string; fix?: boolean }
 
-export type Act = Advice | 'accept' | 'workbench' | 'clean' | 'answer' | 'propose';
+export type Act = Advice | 'accept' | 'workbench' | 'clean' | 'answer' | 'propose' | 'ack';
 export interface Gate {
   key: string;
-  kind: 'card' | 'offer' | 'clean' | 'ask' | 'propose';
+  kind: 'card' | 'offer' | 'clean' | 'ask' | 'propose' | 'alert';
   project: string;
   workId: string;
   /** 它问你的话、它想出的卡在这张卡里的序号；别的金卡是 0。 */
@@ -91,6 +96,7 @@ export const ACT_LABEL: Record<Act, string> = {
   clean: '在工作台处理',
   answer: '写回答…',
   propose: '出卡',
+  ack: '知道了',
 };
 
 const WHY: Record<Act, string> = {
@@ -103,6 +109,7 @@ const WHY: Record<Act, string> = {
   clean: '清理每次都要你点头：在工作台先看清单，再确认。',
   answer: '答复先记在舰桥，它停手就送过去，不打断它。',
   propose: '出了就通知对方；给你自己的，出了就在 Orca 里开工。',
+  ack: '点了就不再提醒你；盘空出来、设备恢复以后，这条自己消失。',
 };
 
 const DONE: Phase[] = ['returned', 'merged'];
@@ -136,8 +143,57 @@ function openAsks(card: CardView): Ask[] {
   return (card.asks ?? []).filter((ask) => !ask.reply);
 }
 
-/** 「等你拍板」：出错的在前，再按卡的新旧：它问你的话、等你的卡、它想出的卡；然后是舰艇出给你的卡，最后是清理请求。 */
-export function gates(cards: readonly CardView[], offers: readonly Offer[], now: number, cleanups: readonly CleanOffer[] = []): Gate[] {
+const HOST_DISKS: Record<string, string> = { data: '数据盘', db: '数据库盘', repos: '仓库盘', shared: '共享盘' };
+
+/** 设备名：舰艇自己那台叫「舰艇主机」，别的写成「设备（成员）」。 */
+export function deviceName(device: string, hub: boolean): string {
+  if (hub) return '舰艇主机';
+  const at = device.indexOf(':');
+  return at < 0 ? device : `${device.slice(at + 1)}（${device.slice(0, at)}）`;
+}
+
+function diskName(item: string, hub: boolean): string {
+  if (hub && Object.hasOwn(HOST_DISKS, item)) return HOST_DISKS[item];
+  return /^disk-\d+$/.test(item) ? '磁盘' : item;
+}
+
+/** 一条设备告警读成一张卡：标题说哪台怎么了，下面一句说后果、什么时候自己消失。 */
+export function alertGate(alert: DeviceAlert, now: number): Gate {
+  const where = deviceName(alert.device, alert.hub);
+  const critical = alert.level === 'critical';
+  const pct = alert.used_pct == null ? '' : ` ${Math.round(alert.used_pct)}%`;
+  const text: Record<string, [string, string]> = {
+    disk: [`${where}的${diskName(alert.item, alert.hub)}用了${pct}`,
+      critical ? '超过 95%，满了会写不进文件。清出空间以后这条自己消失。' : '超过 90% 了。清出空间以后这条自己消失。'],
+    offline: [`${where}一刻钟没报到`, '可能关机、断网，或者舰桥没开着。重新报上来以后这条自己消失。'],
+    service: [`${where}的服务 ${alert.item} ${critical ? '停了' : '不正常'}`, '恢复以后这条自己消失。'],
+  };
+  const [title, line] = text[alert.kind] ?? [`${where}报上来的状态不是在线`, '恢复以后这条自己消失。'];
+  return {
+    key: 'alert:' + alert.id,
+    kind: 'alert',
+    project: '',
+    workId: alert.id,
+    ask: 0,
+    options: [],
+    rec: true,
+    title,
+    line,
+    source: '舰艇 · 设备告警',
+    since: ago(alert.since, now),
+    act: 'ack',
+    label: ACT_LABEL.ack,
+    why: WHY.ack,
+    other: '看设备',
+    risk: null,
+    bulk: false,
+    error: critical,
+  };
+}
+
+/** 「等你拍板」：出错的在前，再按卡的新旧：它问你的话、等你的卡、它想出的卡；然后是设备告警（严重的在前）、舰艇出给你的卡，最后是清理请求。 */
+export function gates(cards: readonly CardView[], offers: readonly Offer[], now: number, cleanups: readonly CleanOffer[] = [],
+  alerts: readonly DeviceAlert[] = []): Gate[] {
   const ordered = [...cards];
   ordered.sort((a, b) => Number(b.attention === 'error') - Number(a.attention === 'error') || b.updated_at - a.updated_at);
   const started = new Set(cards.map((card) => card.project + '/' + card.work_id));
@@ -149,6 +205,8 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
     if ((card.attention === 'error' || card.attention === 'you') && (card.advice || !asking)) list.push(cardGate(card, now));
     for (const ask of open) if (ask.what.kind === 'card') list.push(proposalGate(card, ask, ask.what, now));
   }
+  const urgent = [...alerts].sort((a, b) => Number(b.level === 'critical') - Number(a.level === 'critical') || b.since - a.since);
+  for (const alert of urgent) list.push(alertGate(alert, now));
   for (const offer of offers) {
     if (started.has(offer.project_id + '/' + offer.work_id)) continue;
     const kernel = isKernelOffer(offer);
@@ -286,14 +344,17 @@ export function bulkPlan(list: readonly Gate[]): Bulk {
   return { count: picked.length, skipped, summary: parts.join('，') };
 }
 
-export interface Stats { gates: number; doing: number; back: number; broken: number }
+export interface Stats { gates: number; doing: number; back: number; broken: number; alerts: number; severe: boolean }
 
 export function stats(cards: readonly CardView[], list: readonly Gate[]): Stats {
+  const alerts = list.filter((gate) => gate.kind === 'alert');
   return {
     gates: list.length,
     doing: cards.filter((card) => !isDone(card)).length,
     back: cards.filter(isDone).length,
     broken: cards.filter((card) => card.phase === 'broken').length,
+    alerts: alerts.length,
+    severe: alerts.some((gate) => gate.error),
   };
 }
 

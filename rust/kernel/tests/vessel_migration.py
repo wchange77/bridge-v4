@@ -48,6 +48,8 @@ class Case:
                 "vessel_shared_root": str(self.shared_root),
                 "vessel_radar_token_sha256": hashlib.sha256(FEEDER.encode()).hexdigest(),
                 "vessel_test_deepseek_reply": MOCK_REPLY,
+                # These cases count member devices exactly; the vessel's own machine is covered by the selftest.
+                "vessel_host_health": False,
             }))
         self.env = GIT_ENV.copy()
         self.count = 0

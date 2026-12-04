@@ -347,7 +347,10 @@ fn company(root: &Path) -> Result<()> {
     for path in ["/api/tailscale/netcheck", "/api/tailscale/ping", "/api/tailscale/clear-exit", "/api/tailscale/up"] {
         app.post(path, json!({}), Some(owner), 404)?;
     }
-    require(app.check(Method::GET, "/api/fleet", None, &[("cookie", member)], 200)?.json()?["devices"] == json!([]), "空舰队")?;
+    let fleet = app.check(Method::GET, "/api/fleet", None, &[("cookie", member)], 200)?.json()?;
+    require(fleet["devices"].as_array().is_some_and(|devices| devices.len() == 1)
+        && fleet["devices"][0]["name"] == "_vessel:host" && fleet["devices"][0]["hub"] == true
+        && fleet["devices"][0]["status"] == "online", "舰艇报了自己那台")?;
     require(root.join("state/vessel.db").is_file(), "舰艇 SQLite 落在独立状态目录")?;
     require(app.check(Method::GET, "/api/members/me", None, &[("cookie", member)], 200)?.json()?["member"]["id"] == "alice", "成员登录")?;
     app.post("/api/members/token", json!({"member": "alice"}), Some(member), 403)?;

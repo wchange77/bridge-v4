@@ -11,7 +11,7 @@ use crate::{
     desk::{CageRequest, Desk, TestView, desktop_model_url, read_config},
     egress::Egress,
     git,
-    health::{HealthSummary, LocalVitals},
+    health::{DeviceAlert, HealthSummary, LocalVitals},
     local_clean::{CleanCard, CleanLink, Cleaner, Offer, Preview, Receipt, Settings},
     orca::{Partner, WorkRequest, Worktree},
     pow::{self, Suite},
@@ -19,7 +19,7 @@ use crate::{
     vessel_client::{
         self as wire, CallAuditReport, CardState, Catalog, HandoverAnnotation, HandoverCreate,
         HandoverDecision, Help, HelpCard, HelpProof, LinkCursor, LinkError, PodEvidence,
-        VesselClient,
+        ReplyError, VesselClient,
     },
 };
 use parking_lot::Mutex;
@@ -170,6 +170,10 @@ pub struct View {
     notice: Option<String>,
     help: Vec<Help>,
     cleanup: Vec<Offer>,
+    /// 还没人点「知道了」的设备告警（要成员令牌才收得到）。
+    alerts: Vec<DeviceAlert>,
+    /// 收不到设备告警时的原因。
+    alerts_note: Option<String>,
     pub local_llm_url: Option<String>,
     pub local_llm_model: Option<String>,
 }
@@ -181,6 +185,8 @@ struct Inbox {
     auth_expired: bool,
     help: BTreeMap<(String, String), Help>,
     cleanup: BTreeMap<String, CleanCard>,
+    alerts: Vec<DeviceAlert>,
+    alerts_error: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -313,12 +319,15 @@ fn discover_local_device_token() -> Option<String> {
     None
 }
 
-#[derive(Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 struct VesselConfig {
     endpoint: Option<String>,
     local_llm_url: Option<String>,
     local_llm_model: Option<String>,
+    /// 设备健康上报的开关：没写过算开（用户 12-04 定：入舰时默认开，关了要记住）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    health: Option<bool>,
 }
 
 struct LocalApproval {
@@ -343,6 +352,11 @@ impl Vessel {
 
     pub fn local_llm_model(&self) -> Option<String> {
         self.config.lock().local_llm_model.clone()
+    }
+
+    /// 这台要不要把健康摘要报给舰艇：没设过就报。
+    pub(crate) fn health_wanted(&self) -> bool {
+        self.config.lock().health.unwrap_or(true)
     }
 
     pub async fn connect(
@@ -454,7 +468,10 @@ impl Vessel {
             client,
             projects,
             clean_ops: Default::default(),
-            health: Default::default(),
+            health: Mutex::new(HealthStatus {
+                enabled: self.health_wanted(),
+                ..HealthStatus::default()
+            }),
             health_request: Default::default(),
             inbox: Mutex::default(),
             auth_expired_tx,
@@ -465,10 +482,12 @@ impl Vessel {
             return Err("舰艇连接已断开".into());
         }
         let model_url_str = model.map(|url| url.to_string());
+        let health = self.config.lock().health;
         self.save_config(VesselConfig {
             endpoint: Some(endpoint.clone()),
             local_llm_url: model_url_str.clone(),
             local_llm_model: model_name.clone(),
+            health,
         })?;
         self.save_session(&Connect {
             endpoint,
@@ -587,10 +606,31 @@ impl Vessel {
 
     pub fn disconnect(&self) {
         self.stop_runtime();
-        let _ = self.save_config(VesselConfig::default());
+        // 断开连接不改健康上报的开关：你关过，再入舰也还是关着。
+        let health = self.config.lock().health;
+        let _ = self.save_config(VesselConfig {
+            health,
+            ..VesselConfig::default()
+        });
         if let Some(dir) = &self.config_dir {
             let _ = std::fs::remove_file(dir.join(VESSEL_SESSION));
         }
+    }
+
+    /// 舰艇网页「设备」页的地址：每台设备的状态和告警。
+    pub fn devices_page(&self) -> Result<String, String> {
+        let session = self.session()?;
+        Ok(format!("{}/devices", session.endpoint.trim_end_matches('/')))
+    }
+
+    /// 点「知道了」：舰艇记下，这条从「等你拍板」里拿掉。
+    pub async fn ack_alert(&self, id: &str) -> Result<(), String> {
+        let session = self.session()?;
+        session.client.ack_alert(id).await?;
+        if self.still(&session) {
+            session.inbox.lock().alerts.retain(|alert| alert.id != id);
+        }
+        Ok(())
     }
 
     /// 舰艇网页（项目舱）的地址。项目只认舰艇给你授权过的。
@@ -673,6 +713,12 @@ impl Vessel {
                 .values()
                 .map(|card| card.offer.clone())
                 .collect(),
+            alerts: inbox.alerts.clone(),
+            alerts_note: if session.client.has_member_token() {
+                inbox.alerts_error.clone()
+            } else {
+                Some("要成员令牌（bm_）才收得到设备告警".into())
+            },
             local_llm_url,
             local_llm_model,
         }
@@ -1197,6 +1243,11 @@ impl Vessel {
             state.enabled = enabled;
             state.error = None;
         }
+        let next = VesselConfig {
+            health: Some(enabled),
+            ..self.config.lock().clone()
+        };
+        self.save_config(next)?;
         if enabled {
             session.send_health(true).await?;
         }
@@ -1291,7 +1342,46 @@ impl Session {
         inbox.online.clear();
         inbox.help.clear();
         inbox.cleanup.clear();
+        inbox.alerts.clear();
         inbox.auth_expired = true;
+    }
+
+    /// 连上就取一次设备告警，之后每 5 分钟一次；有新的一条就提醒你。取不到时留着上次的，说明原因。
+    /// 不按分钟取：盘不会一分钟就满，离线要一刻钟才算；舰艇每次都给成员记一行「看过」的审计，取得太勤会把审计记满。
+    async fn alerts_loop(&self, notify: &(dyn Fn(bool) + Send + Sync)) {
+        loop {
+            if *self.auth_expired_tx.borrow() {
+                return;
+            }
+            let fetched = self.client.device_alerts().await;
+            if *self.auth_expired_tx.borrow() {
+                return;
+            }
+            let (changed, fresh) = {
+                let mut inbox = self.inbox.lock();
+                match fetched {
+                    Ok(alerts) => {
+                        let fresh = alerts
+                            .iter()
+                            .any(|alert| !inbox.alerts.iter().any(|known| known.id == alert.id));
+                        let changed = inbox.alerts != alerts || inbox.alerts_error.is_some();
+                        inbox.alerts = alerts;
+                        inbox.alerts_error = None;
+                        (changed, fresh)
+                    }
+                    Err(error) => {
+                        let note = alerts_note(&error);
+                        let changed = inbox.alerts_error.as_deref() != Some(note);
+                        inbox.alerts_error = Some(note.into());
+                        (changed, false)
+                    }
+                }
+            };
+            if changed {
+                notify(fresh);
+            }
+            tokio::time::sleep(Duration::from_secs(300)).await;
+        }
     }
 
     async fn run(
@@ -1309,14 +1399,20 @@ impl Session {
         }
         let reporter = self.clone();
         workers.spawn(async move {
+            // 连上就报一次，舰艇的「设备」页马上有这台；之后每分钟一次。关着时什么都不发。
             loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
                 if *reporter.auth_expired_tx.borrow() {
                     return;
                 }
                 let _ = reporter.report_health(false).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
             }
         });
+        if self.client.has_member_token() {
+            let watcher = self.clone();
+            let notify = notify.clone();
+            workers.spawn(async move { watcher.alerts_loop(&*notify).await });
+        }
         loop {
             if *stop.borrow() {
                 workers.abort_all();
@@ -1488,6 +1584,17 @@ async fn fetch_base(repo: &Path, branch: &str) -> Result<String, String> {
         return Err("未能从本机项目 origin 拉取舰艇分支".into());
     }
     git::resolve(repo, "FETCH_HEAD").await
+}
+
+/// 收不到设备告警时给你看的一句话。
+fn alerts_note(error: &ReplyError) -> &'static str {
+    match error {
+        ReplyError::Status(status) if matches!(status.as_u16(), 401 | 403) => {
+            "成员令牌失效了，收不到设备告警"
+        }
+        ReplyError::Transport => "连不上舰艇，设备告警是上次取到的",
+        _ => "舰艇这次没给设备告警",
+    }
 }
 
 fn web_url(endpoint: &str, project: Option<&str>) -> String {

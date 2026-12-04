@@ -92,6 +92,19 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.locator('#home-toast-text', { hasText: '没出这张卡' }).waitFor();
   assert.deepEqual(await called(page, 'card_decide'), [['card_decide', 'wk-20261204-0920-e2f5', 2, false]]);
 
+  // 设备告警：严重的在前；「知道了」记下就拿掉，「看设备」打开舰艇网页的设备页。
+  assert.equal(await page.getByRole('button', { name: '设备告警 2' }).count(), 1);
+  const severe = gates.filter({ hasText: '舰艇主机的仓库盘用了 96%' });
+  assert.equal(await severe.locator('.home-gate-tag').textContent(), '严重');
+  assert.equal(await severe.getAttribute('data-error'), 'true');
+  await severe.getByRole('button', { name: /^知道了/ }).click();
+  await page.locator('#home-toast-text', { hasText: '记下了' }).waitFor();
+  assert.deepEqual(await called(page, 'vessel_alert_ack'), [['vessel_alert_ack', 'c'.repeat(32)]]);
+  await severe.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '设备告警 1' }).waitFor();
+  await gates.filter({ hasText: 'desk（alice）的磁盘用了 91%' }).getByRole('button', { name: '看设备' }).click();
+  await page.waitForFunction(() => window.__bridgeSmoke.some(([name, , where]) => name === 'vessel_open_web' && where === 'devices'));
+
   await page.locator('#home-goal').fill('补一条冒烟测试');
   await page.locator('#home-goal').press('Enter');
   await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor();
@@ -108,6 +121,14 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.getByRole('button', { name: '装进 Codex' }).click();
   await page.locator('#home-setup-summary', { hasText: '都配好了' }).waitFor();
   assert.equal((await called(page, 'card_tools_install')).length, 1);
+  // 设备健康：在本机页一键开关，不弹窗；说清楚报什么。
+  const health = page.locator('#home-local-groups .home-line', { hasText: '设备健康' });
+  await health.getByRole('button', { name: '打开' }).click();
+  await health.getByText(/开：每分钟报在线状态和主盘占用，不报路径和机器名/).waitFor();
+  await health.getByRole('button', { name: '关掉' }).click();
+  await health.getByText(/关：舰艇看不到这台的磁盘/).waitFor();
+  assert.deepEqual(await called(page, 'vessel_health_set'), [['vessel_health_set', true], ['vessel_health_set', false]]);
+  await page.locator('#home-local-groups .home-line', { hasText: '设备告警' }).getByText('1 条没处理，在「今天」里').waitFor();
   const local = await auditA11y(page);
   await page.locator('.home-nav[data-page=today]').click();
   await gates.first().waitFor();

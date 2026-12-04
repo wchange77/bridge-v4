@@ -436,8 +436,16 @@ fn cage_release() -> Result<(), String> {
 
 /// 在浏览器里打开舰艇的网页项目舱；给了项目就直接打开那个项目。
 #[tauri::command]
-fn vessel_open_web(state: State<Desktop>, project: Option<String>) -> Result<(), String> {
-    let url = state.vessel.web_page(project.as_deref())?;
+fn vessel_open_web(
+    state: State<Desktop>,
+    project: Option<String>,
+    page: Option<String>,
+) -> Result<(), String> {
+    let url = match page.as_deref() {
+        Some("devices") => state.vessel.devices_page()?,
+        Some(_) => return Err("没有这个舰艇网页".into()),
+        None => state.vessel.web_page(project.as_deref())?,
+    };
     open_url(&url).map_err(|_| "无法打开舰艇网页".into())
 }
 
@@ -470,7 +478,7 @@ async fn vessel_connect(
                 let _ = app
                     .notification()
                     .builder()
-                    .title("舰桥 · 帮忙金卡")
+                    .title("舰桥 · 等你拍板")
                     .body("舰艇有一件事等你查看")
                     .show();
             }
@@ -787,6 +795,13 @@ fn vessel_health(state: State<Desktop>) -> HealthView {
 #[tauri::command]
 async fn vessel_health_set(state: State<'_, Desktop>, enabled: bool) -> Result<(), String> {
     state.vessel.set_health(enabled).await?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command]
+async fn vessel_alert_ack(state: State<'_, Desktop>, id: String) -> Result<(), String> {
+    state.vessel.ack_alert(&id).await?;
     state.dirty.emit();
     Ok(())
 }
@@ -1235,6 +1250,7 @@ fn main() {
             local_calls_timeline,
             vessel_health,
             vessel_health_set,
+            vessel_alert_ack,
             clean_settings,
             clean_configure,
             clean_preview,
@@ -1346,7 +1362,7 @@ fn main() {
                             let _ = auto_app
                                 .notification()
                                 .builder()
-                                .title("舰桥 · 帮忙金卡")
+                                .title("舰桥 · 等你拍板")
                                 .body("舰艇有一件事等你查看")
                                 .show();
                         }

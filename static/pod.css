@@ -147,7 +147,7 @@ html:has(> .pod-shell) { background: var(--vs-ground); scrollbar-color: var(--vs
   white-space: nowrap;
   transition: background-color 150ms cubic-bezier(.2, .8, .2, 1), color 150ms cubic-bezier(.2, .8, .2, 1);
 }
-.pod-bar nav a:hover { color: var(--ink); background: var(--vs-hover-wash); }
+.pod-bar nav a:hover, .pod-bar nav a[aria-current="page"] { color: var(--ink); background: var(--vs-hover-wash); }
 .pod-bar nav a:active { background: var(--vs-line); }
 .pod-brand { display: inline-flex; align-items: center; gap: .63rem; min-height: 28px; padding-block: 2px; border-radius: .4rem; color: var(--ink); font-weight: 700; font-size: 1rem; text-decoration: none; white-space: nowrap; }
 .pod-brand svg { flex: none; inline-size: 1.75rem; block-size: 1.75rem; }
@@ -242,4 +242,25 @@ html:has(> .pod-shell) { background: var(--vs-ground); scrollbar-color: var(--vs
 
 @media (prefers-reduced-motion: reduce) {
   .pod-shell, .pod-shell *, .pod-shell *::before, .pod-shell *::after { transition: none !important; animation: none !important; }
+}
+
+/* 设备页（fleet.html，第 3 步「设备看护」）：状态块、清单行、磁盘条都用 app.css 现成的，这里只补排版 */
+.fleet { display: grid; gap: var(--s5); }
+.fleet-head h1 { margin: 0; font: 700 var(--fs-title)/1.2 var(--font-display); }
+.fleet-head p { margin: var(--s1) 0 0; }
+.fleet-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fleet-tiles .ov-tile > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-still { cursor: default; }
+.fleet-still:hover { background: none; }
+.ov-row-ic.fleet-warn { color: var(--warn); }
+.fleet-done .ov-row-t { color: var(--muted); }
+.fleet-state { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sub); }
+.fleet-stale { margin: 0; font-size: var(--fs-sub); }
+.fleet-quiet { animation: none; }   /* 每分钟刷新时已经点开的不再淡入 */
+@media (max-width: 560px) {   /* 手机：三块数字仍排一行，数字在上、说明在下 */
+  .fleet-tiles { gap: var(--s2); }
+  .fleet-tiles .ov-tile { grid-template-columns: minmax(0, 1fr); grid-template-areas: "num" "label"; padding: var(--s3); }
+  .fleet-tiles .ov-tile-ic { display: none; }
+  .fleet-tiles .ov-tile > span:last-child { white-space: normal; font-size: var(--fs-sub); }
+  .fleet-alert .ov-row-t { white-space: normal; }
 }

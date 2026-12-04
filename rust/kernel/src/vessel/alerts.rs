@@ -21,6 +21,15 @@ pub(crate) const REPORT_LIMIT: usize = 64 << 10;
 const OFFLINE_AFTER: i64 = 15 * 60;
 const SAMPLE_SKEW: u64 = 5 * 60;
 
+/// 舰艇自己那台机器（`host.rs` 上报）。成员账号都以小写字母开头，占不了 `_vessel`；
+/// 它不属于任何成员，所以告警只给管理员。
+pub(crate) const HOST_MEMBER: &str = "_vessel";
+pub(crate) const HOST_DEVICE: &str = "host";
+
+fn is_host(name: &str) -> bool {
+    name.split_once(':') == Some((HOST_MEMBER, HOST_DEVICE))
+}
+
 enum ParsedSnapshot {
     Modern { snapshot: Snapshot, fetched_at: i64 },
     Legacy { value: Value, fetched_at: f64 },
@@ -366,7 +375,7 @@ impl Snapshot {
                 if now >= cutoff { valid_from = valid_from.max(cutoff); }
                 else { valid_until = valid_until.min(cutoff); }
             }
-            fleet::projected_device(name, row.reachable(now), false, Some(row.collected_at as f64), &row.disks)
+            fleet::projected_device(name, row.reachable(now), is_host(name), Some(row.collected_at as f64), &row.disks)
         }).collect();
         let (value, rendered) = render_value(fleet::device_view(fetched_at as f64, true, devices));
         CachedView { valid_from, valid_until, value, rendered }
@@ -454,6 +463,29 @@ impl Fleet {
 
     pub(crate) fn report(&self, member: &str, device: &str, raw: Value, foreign: &[String], now: i64) -> Result<Value> {
         self.report_with_sync(member, device, raw, foreign, now, sync_directory)
+    }
+
+    /// 舰艇报自己那台，和成员的上报一样要拿着成员写锁。快照还是旧格式时不报（回 `None`）：
+    /// 旧的设备清单留着，等成员的舰桥第一次上报把它换成新格式。
+    pub(crate) fn report_host(&self, raw: Value, now: i64) -> Result<Option<Value>> {
+        if matches!(self.load_cached()?.as_ref().map(|(_, _, parsed)| parsed.as_ref()), Some(ParsedSnapshot::Legacy { .. })) {
+            return Ok(None);
+        }
+        self.report(HOST_MEMBER, HOST_DEVICE, raw, &[], now).map(Some)
+    }
+
+    /// 舰艇不再报自己那台时把它去掉，免得一刻钟后变成「设备长时间未报到」。要拿着成员写锁。
+    pub(crate) fn forget_host(&self, now: i64) -> Result<bool> {
+        let mut snapshot = match self.load_cached()?.as_ref().map(|(_, _, parsed)| parsed.as_ref()) {
+            Some(ParsedSnapshot::Modern { snapshot, .. }) => snapshot.clone(),
+            _ => return Ok(false),
+        };
+        if snapshot.env.remove(&format!("{HOST_MEMBER}:{HOST_DEVICE}")).is_none() { return Ok(false); }
+        let fetched_at = snapshot.env.values().map(|row| row.collected_at).max().unwrap_or_default();
+        let projected = snapshot.view(now, fetched_at);
+        let (_, stamp) = replace_snapshot(&self.snapshot, &snapshot.projection(now), sync_directory)?;
+        self.publish(stamp, Arc::new(ParsedSnapshot::Modern { snapshot, fetched_at }), projected);
+        Ok(true)
     }
 
     fn report_with_sync(&self, member: &str, device: &str, raw: Value, foreign: &[String], now: i64,
@@ -547,7 +579,7 @@ impl Fleet {
                 "offline" => "设备长时间未报到",
                 _ => "设备健康异常",
             };
-            out.push(json!({"card_type":"vessel-device-alert","id":card.id,"device":device,"kind":card.kind,"title":title,
+            out.push(json!({"card_type":"vessel-device-alert","id":card.id,"device":device,"hub":is_host(device),"kind":card.kind,"title":title,
                 "level":card.level,"item":card.item,"since":card.since,"used_pct":card.used_pct,
                 "state":if ack.is_some() { "acknowledged" } else { "open" },"acknowledged_at":ack}));
         }
@@ -685,5 +717,44 @@ mod tests {
         let (v_empty, b_empty) = app.view_rendered(1000 + OFFLINE_AFTER + 62).unwrap();
         assert_eq!(v_empty["devices"], json!([]));
         assert_eq!(b_empty.body, r1.body);
+    }
+
+    #[test]
+    fn vessel_host_is_a_hub_device_that_only_owners_are_alerted_about() {
+        let path = crate::platform::preferred_tmp_dir().join(format!("bridge-vessel-host-{}", sign::hex(&sign::random(8))));
+        fs::create_dir(&path).unwrap();
+        struct Temp(PathBuf);
+        impl Drop for Temp { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+        let _cleanup = Temp(path.clone());
+        let app = Fleet::new(&path.join("vessel.db"), &path, vec![]).unwrap();
+        let full = json!({"status":"online","sampled_at":100,"disks":[{"id":"data","used_pct":96.0,"used":96,"total":100,"free":4}]});
+        assert_eq!(app.report_host(full.clone(), 100).unwrap().unwrap()["device"], "_vessel:host");
+        app.report("alice", "desk", json!({"status":"online","disks":[{"id":"data","used_pct":10.0}]}), &[], 100).unwrap();
+        let view = app.view(100).unwrap();
+        let devices: Vec<_> = view["devices"].as_array().unwrap().iter()
+            .map(|d| (d["name"].as_str().unwrap(), d["hub"].as_bool().unwrap())).collect();
+        assert_eq!(devices, [("_vessel:host", true), ("alice:desk", false)]);
+        let owner = app.cards("boss", true, 100).unwrap()["alerts"].clone();
+        assert_eq!((&owner[0]["device"], &owner[0]["hub"], &owner[0]["level"]), (&json!("_vessel:host"), &json!(true), &json!("critical")));
+        assert_eq!(app.cards("alice", false, 100).unwrap()["alerts"], json!([]));
+        assert_eq!(app.ack("alice", false, owner[0]["id"].as_str().unwrap(), 101), Err(Error::Forbidden));
+
+        assert!(app.forget_host(102).unwrap());
+        assert!(!app.forget_host(103).unwrap());
+        assert_eq!(app.view(103).unwrap()["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(app.cards("boss", true, 103).unwrap()["alerts"], json!([]));
+        let late = app.cards("boss", true, 100 + OFFLINE_AFTER).unwrap()["alerts"].clone();
+        assert!(late.as_array().unwrap().iter().all(|alert| alert["device"] == "alice:desk"));
+        assert!(!fs::read_to_string(path.join("fleet.json")).unwrap().contains(HOST_MEMBER));
+
+        // An old-format snapshot stays until a member's bridge replaces it.
+        let legacy = path.join("legacy");
+        fs::create_dir(&legacy).unwrap();
+        let old = json!({"machines":[{"name":"dev-a","reachable":true}],"env":{"dev-a":{"collected_at":5,"disks":[]}}});
+        fs::write(legacy.join("fleet.json"), old.to_string()).unwrap();
+        let app = Fleet::new(&legacy.join("vessel.db"), &legacy, vec![]).unwrap();
+        assert_eq!(app.report_host(full, 100).unwrap(), None);
+        assert!(!app.forget_host(100).unwrap());
+        assert_eq!(app.view(100).unwrap()["devices"][0]["name"], "dev-a");
     }
 }

@@ -145,7 +145,7 @@ class CompanyBridge(unittest.TestCase):
         cls.shared = Path(tmp) / "vessel-shared"
         (cls.shared / "core-api").mkdir(parents=True)
         conf.update({"port": cls.port, "bind": "127.0.0.1", "ssh": ssh, "kit_dir": kit, "hub": {"local": True, "kit": kit}, "members_git_root": gitco,
-                     "vessel_shared_root": str(cls.shared),
+                     "vessel_shared_root": str(cls.shared), "vessel_host_health": False,   # 这里数的是成员的设备；舰艇自己那台由自检验
                      "members_enabled": True, "room_roster": [], "machine": "company-hub",
                      "hosts_conf": os.path.join(tmp, "hosts.conf"), "restricted_roots": os.path.join(tmp, "restricted-roots.txt"),
                      "kit_cache": os.path.join(tmp, "cache"), "history_dir": os.path.join(tmp, "cache", "history"), "files_db": os.path.join(tmp, "cache", "files.db"),
@@ -690,7 +690,7 @@ class CompanyBridge(unittest.TestCase):
                 found = leaks(text)
                 if found:
                     bad.append((who, rel, found))
-                pod_asset = FRONT and rel in ("vessel.html", "views/pod.js", "views/pod_shell.js", "views/pod_chat.js")
+                pod_asset = FRONT and rel in ("vessel.html", "fleet.html", "views/pod.js", "views/pod_shell.js", "views/pod_chat.js", "views/pod_fleet.js")
                 ok_rel = rel if SERVED.fullmatch(rel) or pod_asset else ("index.html" if rel in ("", "projects", "views/", "nope") else None)
                 if FRONT and rel == "spider.js":
                     want = 404

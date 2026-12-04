@@ -32,6 +32,11 @@ export function installDesktopFixture() {
   }));
   const offer = { id: 'fixture-cleanup', targets: [{ path: '/fixture/public/duplicate.bin', blake2b: 'a'.repeat(128) }] };
   const now = Math.floor(Date.now() / 1000);
+  // 舰艇出的设备告警（第 3 步）：舰艇主机的仓库盘快满了（严重），alice 的台式机过了 90%。
+  let alerts = [
+    { id: 'c'.repeat(32), device: '_vessel:host', hub: true, kind: 'disk', level: 'critical', item: 'repos', since: now - 300, used_pct: 96.2 },
+    { id: 'd'.repeat(32), device: 'alice:desk', hub: false, kind: 'disk', level: 'warning', item: 'disk-1', since: now - 900, used_pct: 91 },
+  ];
   const run = (work_id, goal, phase, extra = {}) => ({
     project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
     attention: 'quiet', advice: null, risk: null, reason: null, note: null, worktree: `/fixture/orca/bridge-${work_id}`,
@@ -334,7 +339,8 @@ export function installDesktopFixture() {
           case 'local_calls_timeline':
             return args.work_id ? localCalls.filter((row) => row.work_id === args.work_id) : localCalls;
           case 'vessel_snapshot': return { configured: true, connected: true, projects: ['alpha'], help,
-            cleanup: clean.enabled && !moved ? [offer] : [] };
+            cleanup: clean.enabled && !moved ? [offer] : [], alerts, alerts_note: null };
+          case 'vessel_alert_ack': alerts = alerts.filter((alert) => alert.id !== args.id); calls.push([command, args.id]); return null;
           case 'vessel_accept':
             calls.push([command, args.runner]);
             help = help.filter((item) => item.work_id !== args.expected.work_id);
@@ -466,7 +472,7 @@ export function installDesktopFixture() {
             Object.assign(tools, { ok: true, text: '装好了：Codex 新开的会话里能用', fix: false });
             return { ...tools };
           }
-          case 'vessel_open_web': calls.push([command, args.project]); return null;
+          case 'vessel_open_web': calls.push(args.page ? [command, args.project, args.page] : [command, args.project]); return null;
           default: throw new Error(`Unexpected fixture command ${command}`);
         }
       },

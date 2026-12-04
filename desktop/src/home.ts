@@ -28,6 +28,7 @@ const PATH = {
   today: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
   local: 'M3 5h18v11H3z M8 20h8 M12 16v4',
   pod: 'M4 5h4v14H4z M10 5h4v9h-4z M16 5h4v6h-4z',
+  server: 'M3 4h18v7H3z M3 13h18v7H3z M7 7.5h.01 M7 16.5h.01',
   external: 'M14 5h5v5 M19 5l-8 8 M11 7H6v11h11v-5',
   workbench: 'M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4',
   gate: 'M5 5h14v14H5z M9 12l2 2 4-4',
@@ -119,7 +120,7 @@ export function setupHome(api: HomeApi) {
   const queued = new Set<string>();
   const held = (key: string) => pending.has(key) || queued.has(key);
   const now = () => Math.floor(Date.now() / 1000);
-  const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? []);
+  const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? [], vessel?.alerts ?? []);
   const free = (gate: Gate) => !held(gate.key) && !busy.has(gate.key);
 
   // ---------- 数据 ----------
@@ -234,6 +235,7 @@ export function setupHome(api: HomeApi) {
       case 'verify': return void call(key, 'card_verify', { work_id: workId }, '在重新验收');
       case 'web': return void call(key, 'vessel_open_web', { project: projectId });
       case 'accept': return void call('offer:' + projectId + '/' + workId, 'card_start', { project: projectId, work_id: workId }, '已接卡，交给 Orca 了');
+      case 'ack': return void call('alert:' + workId, 'vessel_alert_ack', { id: workId }, '记下了，这条不再提醒你');
       case 'workbench':
       case 'clean': return api.showWorkbench();
       // 它问你、它想出卡：金卡上有自己的按钮，见 answer、propose。
@@ -384,6 +386,7 @@ export function setupHome(api: HomeApi) {
       dot.dataset.tone = vessel.connected ? 'green' : 'orange';
     }
     $<HTMLButtonElement>('home-pod').disabled = !vessel?.configured;
+    $<HTMLButtonElement>('home-devices').disabled = !vessel?.configured;
     const orca = api.native ? orcaState(setup, stats(cards, list).doing) : { text: '只在桌面端可用', tone: 'muted' };
     $('home-orca-state').textContent = orca.text;
     $('home-orca-state').dataset.tone = orca.tone;
@@ -413,7 +416,7 @@ export function setupHome(api: HomeApi) {
       stat('等你拍板', numbers.gates, PATH.gate, 'ink', () => $('home-gates-title').scrollIntoView({ block: 'start', behavior: 'smooth' }), 'stat:gates'),
       stat('在做', numbers.doing, PATH.activity, 'ink', () => pickTab('doing', true), 'stat:doing'),
       stat('交回了', numbers.back, PATH.done, 'ink', () => pickTab('back', true), 'stat:back'),
-      stat('出错', numbers.broken, PATH.alert, numbers.broken ? 'red' : 'ink', () => $('home-gates-title').scrollIntoView({ block: 'start', behavior: 'smooth' }), 'stat:broken'),
+      stat('设备告警', numbers.alerts, PATH.alert, numbers.severe ? 'red' : 'ink', () => $('home-gates-title').scrollIntoView({ block: 'start', behavior: 'smooth' }), 'stat:alerts'),
     ));
     renderCompose();
     renderGates(list);
@@ -487,7 +490,8 @@ export function setupHome(api: HomeApi) {
     card.dataset.error = String(gate.error);
     card.dataset.kind = gate.kind;
     const meta = node('p', 'home-gate-meta');
-    const tag = gate.error ? '出错' : gate.kind === 'ask' ? '等你回答' : gate.kind === 'propose' ? '等你点头' : '等你拍板';
+    const tag = gate.kind === 'alert' ? (gate.error ? '严重' : '提醒')
+      : gate.error ? '出错' : gate.kind === 'ask' ? '等你回答' : gate.kind === 'propose' ? '等你点头' : '等你拍板';
     meta.append(node('span', 'home-gate-tag', tag), node('span', '', gate.source));
     if (gate.since) meta.append(node('span', '', gate.since));
     if (gate.risk === 'risky') meta.append(node('span', 'home-gate-risk', '有风险'));
@@ -524,6 +528,7 @@ export function setupHome(api: HomeApi) {
       other.disabled = working || waiting;
       actions.append(other);
     }
+    if (gate.kind === 'alert') actions.append(knob(gate.other, 'home-gate-other', openDevices, gate.key + ':other'));
     card.append(meta, node('h3', '', gate.title), node('p', 'home-gate-line', gate.line), why, actions);
     return card;
   }
@@ -624,17 +629,49 @@ export function setupHome(api: HomeApi) {
           api.native ? [vessel?.configured ? '改连接' : '连接舰艇', () => api.openLegacy('vessel-control')] : null),
         line('项目', configured ? `${vessel!.projects.length} 个` : '连上后显示',
           configured ? ['在浏览器里看', () => void call('web', 'vessel_open_web', { project: vessel!.projects[0] ?? null })] : null),
+        line('设备告警', alertsText(configured), configured ? ['看设备', openDevices] : null),
       ]),
       group('这台电脑报给舰艇的', [
         line('卡的进度和证据', '交回时才送出，卡上点一下', null),
-        line('设备健康', !configured ? '连上舰艇后再设' : health === undefined ? '在查' : !health ? '查不到' : health.enabled ? '开：在线状态和各盘占用' : '关',
-          configured ? ['设置', () => api.openLegacy('health-control')] : null),
+        line('设备健康', healthText(configured),
+          configured && health ? [busy.has('health') ? '在改…' : health.enabled ? '关掉' : '打开', () => void setHealth(!health!.enabled)] : null,
+          configured ? ['看报了什么', () => api.openLegacy('health-control')] : null),
       ]),
       group('你给过的授权', [
         line('清理目录', !api.native ? '只在桌面端可用' : clean === undefined ? '在查' : !clean ? '查不到' : clean.enabled ? `允许清理 ${clean.roots.length} 个目录` : '没给',
           api.native ? ['改', () => api.openLegacy('clean-control')] : null),
       ]),
     );
+  }
+
+  function healthText(configured: boolean): string {
+    if (!configured) return '连上舰艇后再设';
+    if (health === undefined) return '在查';
+    if (!health) return '查不到';
+    if (!health.enabled) return '关：舰艇看不到这台的磁盘，这台出事也不会提醒';
+    return health.error ? `开着，这次没报上：${health.error}` : '开：每分钟报在线状态和主盘占用，不报路径和机器名';
+  }
+
+  function alertsText(configured: boolean): string {
+    if (!configured) return '连上后显示';
+    if (vessel?.alerts_note) return vessel.alerts_note;
+    const count = vessel?.alerts?.length ?? 0;
+    return count ? `${count} 条没处理，在「今天」里` : '没有';
+  }
+
+  /** 设备健康上报一键开关，舰桥记住你的选择。 */
+  async function setHealth(enabled: boolean) {
+    await call('health', 'vessel_health_set', { enabled }, enabled ? '设备健康上报开了' : '设备健康上报关了，舰艇不再收到这台的磁盘');
+    try {
+      health = await invoke<Health>('vessel_health');
+    } catch {
+      health = null;
+    }
+    render();
+  }
+
+  function openDevices() {
+    void call('web', 'vessel_open_web', { project: null, page: 'devices' });
   }
 
   function hostOf(endpoint: string): string {
@@ -657,11 +694,12 @@ export function setupHome(api: HomeApi) {
     return section;
   }
 
-  function line(key: string, value: string, action: [string, () => void] | null) {
+  function line(key: string, value: string, action: [string, () => void] | null, more: [string, () => void] | null = null) {
     const item = node('li', 'home-line');
     const right = node('span', 'home-line-value');
     right.append(node('span', '', value));
     if (action) right.append(knob(action[0], 'home-link', action[1], 'local:' + key));
+    if (more) right.append(knob(more[0], 'home-link', more[1], 'local:' + key + ':more'));
     item.append(node('span', 'home-line-key', key), right);
     return item;
   }
@@ -853,6 +891,7 @@ export function setupHome(api: HomeApi) {
     item.onclick = () => go(item.dataset.page === 'local' ? 'local' : 'today');
   });
   $('home-pod').onclick = () => void call('web', 'vessel_open_web', { project: chosenProject() || null });
+  $('home-devices').onclick = openDevices;
   $('home-orca-open').onclick = () => void call('orca', 'card_open_orca', { work_id: null });
   $('home-workbench').onclick = api.showWorkbench;
   $<HTMLFormElement>('home-compose').onsubmit = (event) => void create(event);

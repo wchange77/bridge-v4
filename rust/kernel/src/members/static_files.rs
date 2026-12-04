@@ -10,7 +10,7 @@ use crate::{plugins::Req, web};
 use super::view::Names;
 
 static ALLOWED: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-    r"\A(?:index\.html|login\.html|vessel\.html|app\.js|[a-z]+\.css|icon\.(?:svg|ico)|core/[a-z]+\.js|views/(?:projects|members|pod|pod_shell|pod_chat)\.js|vendor/[A-Za-z0-9._-]+\.js)\z"
+    r"\A(?:index\.html|login\.html|vessel\.html|fleet\.html|app\.js|[a-z]+\.css|icon\.(?:svg|ico)|core/[a-z]+\.js|views/(?:projects|members|pod|pod_shell|pod_chat|pod_fleet)\.js|vendor/[A-Za-z0-9._-]+\.js)\z"
 ).unwrap());
 static PRIVATE_IP: LazyLock<Regex> = LazyLock::new(|| Regex::new(
     r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?::\d{1,5})?(?![\d.])"
@@ -93,6 +93,8 @@ pub(super) async fn serve(r: &Req, root: &Path) -> Response<Body> {
     let decoded = percent_encoding::percent_decode_str(&r.path).decode_utf8_lossy();
     let rel = if matches!(decoded.as_ref(), "/" | "/pod" | "/pod/") {
         "vessel.html"
+    } else if matches!(decoded.as_ref(), "/devices" | "/devices/") {
+        "fleet.html"
     } else if decoded.ends_with('/') || !decoded.rsplit('/').next().unwrap_or("").contains('.') {
         "index.html"
     } else {
@@ -131,6 +133,24 @@ fn static_host_labels_and_private_addresses_are_scrubbed() {
     );
     let css = scrub(css, css).unwrap();
     assert!(css.contains(r#"[data-h="host"]"#) && !css.contains("--h-"));
+}
+
+#[tokio::test]
+async fn devices_page_and_its_module_are_served() {
+    let dir = crate::platform::preferred_tmp_dir().join(format!("bridge-static-fleet-{}", crate::sign::hex(&crate::sign::random(6))));
+    std::fs::create_dir_all(dir.join("views")).unwrap();
+    std::fs::write(dir.join("fleet.html"), "<h1>设备</h1>").unwrap();
+    std::fs::write(dir.join("views/pod_fleet.js"), "export const x = 1;").unwrap();
+    let get = |path: &str| Req { ip: "127.0.0.1".into(), method: "GET".into(), target: path.into(), path: path.into(),
+        query: String::new(), headers: Default::default(), members: None };
+    for (path, body) in [("/devices", "<h1>设备</h1>"), ("/devices/", "<h1>设备</h1>"), ("/views/pod_fleet.js", "export const x = 1;")] {
+        let response = serve(&get(path), &dir).await;
+        assert_eq!(response.status(), 200, "{path}");
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16).await.unwrap();
+        assert_eq!(bytes, body.as_bytes(), "{path}");
+    }
+    assert_eq!(serve(&get("/views/fleet.js"), &dir).await.status(), 404);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

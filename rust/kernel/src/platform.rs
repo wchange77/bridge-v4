@@ -145,6 +145,45 @@ pub fn dev_ino(_m: &Metadata) -> (u64, u64) {
     (0, 0)
 }
 
+/// 一块盘的总量、已用和普通用户还能用的字节数，算法和 `df` 一样。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub used: u64,
+    pub free: u64,
+}
+
+impl DiskSpace {
+    /// 已用占「已用 + 还能用」的百分比，保留一位小数，和 `df` 的 Use% 一致。
+    pub fn used_pct(self) -> Option<f64> {
+        let room = self.used.checked_add(self.free).filter(|room| *room > 0)?;
+        Some((self.used as f64 * 1000.0 / room as f64).round() / 10.0)
+    }
+}
+
+/// `path` 所在那块盘的用量；量不到（路径不在、系统不支持）就是 `None`。
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)] // statvfs 的字段宽度各平台不同：Linux 是 u64，macOS 有 u32。
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `path` 以 NUL 结尾；`st` 是全零的普通 C 结构体，只由 statvfs 写入。
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let unit = if st.f_frsize as u64 > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
+    let total = (st.f_blocks as u64).checked_mul(unit)?;
+    let used = (st.f_blocks as u64).saturating_sub(st.f_bfree as u64).checked_mul(unit)?;
+    let free = (st.f_bavail as u64).checked_mul(unit)?;
+    (total > 0).then_some(DiskSpace { total, used, free })
+}
+
+#[cfg(not(unix))]
+pub fn disk_space(_path: &Path) -> Option<DiskSpace> {
+    None
+}
+
 #[cfg(unix)]
 pub fn mode_bits(m: &Metadata) -> u32 {
     use std::os::unix::fs::PermissionsExt;
@@ -420,6 +459,20 @@ pub fn default_git_root() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_space_matches_df_and_skips_missing_paths() {
+        assert_eq!(DiskSpace { total: 200, used: 90, free: 10 }.used_pct(), Some(90.0));
+        assert_eq!(DiskSpace { total: 9, used: 1, free: 2 }.used_pct(), Some(33.3));
+        assert_eq!(DiskSpace { total: 9, used: 0, free: 0 }.used_pct(), None);
+        assert_eq!(disk_space(&preferred_tmp_dir().join("bridge-no-such-dir/below")), None);
+        #[cfg(unix)]
+        {
+            let space = disk_space(&preferred_tmp_dir()).unwrap();
+            assert!(space.total > 0 && space.used + space.free <= space.total);
+            assert!(space.used_pct().is_some_and(|pct| (0.0..=100.0).contains(&pct)));
+        }
+    }
 
     #[test]
     fn local_time_and_day_start_are_consistent() {

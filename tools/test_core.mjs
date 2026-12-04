@@ -893,4 +893,31 @@ ${ed.slice(0, 3000)}`);
   globalThis.setTimeout = timer0;
   if (win0 === undefined) delete globalThis.window; else globalThis.window = win0;
 }
-console.log(`前端新结构：html 转义、组件、${MIGRATED.length} 个页面模块都对；M8 搬过来的页都画得出来`);
+// 舰艇的「设备」页（第 3 步「设备看护」）：设备名、盘名、告警读成一句话、排序、三块数字
+{
+  const f = await imp("views/pod_fleet.js");
+  assert.deepEqual(f.deviceLabel("_vessel:host", true), { title: "舰艇主机", owner: "" });
+  assert.deepEqual(f.deviceLabel("alice:desk", false), { title: "desk", owner: "alice" });
+  assert.equal(f.diskLabel("repos", true), "仓库");
+  assert.equal(f.diskLabel("repos", false), "repos");
+  assert.equal(f.diskLabel("disk-1", false), "磁盘");
+  assert.equal(f.diskLabel("disk-2", false, 2), "磁盘 2");
+  assert.equal(f.bytes(1536), "1.5 KB"); assert.equal(f.bytes(500 * 1024 ** 3), "500 GB"); assert.equal(f.bytes(-1), "—");
+  const now = 10_000;
+  assert.equal(f.ago(now - 30, now), "刚刚"); assert.equal(f.ago(now - 125, now), "2 分钟前"); assert.equal(f.ago(0, now), "—");
+  const disk = { id: "a", device: "_vessel:host", hub: true, kind: "disk", level: "critical", item: "repos", since: now - 60, used_pct: 96.4, state: "open" };
+  assert.deepEqual(f.alertLine(disk, now), { title: "磁盘占用过高", where: "舰艇主机", detail: "仓库用了 96%", critical: true });
+  const offline = { id: "b", device: "alice:desk", hub: false, kind: "offline", level: "critical", item: "connection", since: now - 60, state: "acknowledged" };
+  assert.equal(f.alertLine(offline, now).detail, "最后一次报到在 16 分钟前");
+  assert.equal(f.alertLine(offline, now).where, "desk（alice）");
+  const warn = { ...disk, id: "c", level: "warning", device: "alice:desk", hub: false, item: "disk-1", since: now - 10 };
+  assert.deepEqual(f.sortAlerts([offline, warn, disk]).map((a) => a.id), ["a", "c", "b"]);
+  const devices = [{ name: "bob:pc", status: "offline", disks: [] }, { name: "alice:desk", status: "online", disks: [{ mount: "disk-1", used_pct: 91 }] },
+    { name: "_vessel:host", hub: true, status: "online", disks: [{ mount: "data", used_pct: 40 }, { mount: "repos", used_pct: null }] }];
+  assert.deepEqual(f.sortDevices(devices).map((d) => d.name), ["_vessel:host", "alice:desk", "bob:pc"]);
+  assert.deepEqual(f.summary(devices, [offline, warn, disk]), { open: 2, critical: true, online: 2, total: 3,
+    fullest: { used_pct: 91, where: "desk" } });
+  assert.equal(f.summary([devices[2]], []).fullest.where, "舰艇主机 数据");
+  assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(readFileSync(path.join(root, "views", "pod_fleet.js"), "utf8")), "设备页只用 textContent");
+}
+console.log(`前端新结构：html 转义、组件、${MIGRATED.length} 个页面模块都对；M8 搬过来的页都画得出来；舰艇设备页的读法对`);

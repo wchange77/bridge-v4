@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ACT_LABEL, agentName, ago, badge, bulkPlan, gates, headline, isDone, isKernelOffer, orcaState, phaseLabel,
-  phaseTone, rows, setupView, sheet, stats, type CardView, type Offer, type SetupItem,
+  ACT_LABEL, agentName, ago, alertGate, badge, bulkPlan, deviceName, gates, headline, isDone, isKernelOffer, orcaState, phaseLabel,
+  phaseTone, rows, setupView, sheet, stats, type CardView, type DeviceAlert, type Offer, type SetupItem,
 } from './home-logic.ts';
 
 const NOW = 1_800_000_000;
@@ -98,13 +98,13 @@ test('waiting for you: errors first, then your cards by time, then offers not st
   assert.deepEqual(bulkPlan([]), { count: 0, skipped: 0, summary: '' });
 
   const numbers = stats(cards, list);
-  assert.deepEqual(numbers, { gates: 8, doing: 7, back: 1, broken: 1 });
+  assert.deepEqual(numbers, { gates: 8, doing: 7, back: 1, broken: 1, alerts: 0, severe: false });
   assert.equal(badge(list), '8');
   assert.equal(badge([]), '');
 });
 
 test('the headline says what is waiting and what is running', () => {
-  const none = { gates: 0, doing: 0, back: 0, broken: 0 };
+  const none = { gates: 0, doing: 0, back: 0, broken: 0, alerts: 0, severe: false };
   assert.match(headline(null, none), /还没连上舰艇/);
   assert.match(headline({ connected: false, configured: false, projects: [], help: [] }, none), /还没连上舰艇/);
   assert.match(headline({ connected: false, configured: true, auth_expired: true, projects: [], help: [] }, none), /令牌失效/);
@@ -313,4 +313,36 @@ test('what the agent asked you and the cards it wants to open', () => {
     { text: 'alpha/docs/knowledge/untitled.md', note: '1 分钟前' },
     { text: '界面文案规范', note: 'alpha/docs/knowledge/copy.md · 2 分钟前' },
   ]);
+});
+
+test('device alerts wait for you after your cards, the severe ones first', () => {
+  const alert = (overrides: Partial<DeviceAlert> = {}): DeviceAlert => ({
+    id: 'a'.repeat(32), device: 'alice:desk', hub: false, kind: 'disk', level: 'warning', item: 'disk-1',
+    since: NOW - 120, used_pct: 91.4, ...overrides,
+  });
+  assert.equal(deviceName('_vessel:host', true), '舰艇主机');
+  assert.equal(deviceName('alice:desk', false), 'desk（alice）');
+  assert.equal(deviceName('odd', false), 'odd');
+
+  const warning = alertGate(alert(), NOW);
+  assert.deepEqual([warning.key, warning.kind, warning.title, warning.line, warning.source, warning.since], [
+    'alert:' + 'a'.repeat(32), 'alert', 'desk（alice）的磁盘用了 91%', '超过 90% 了。清出空间以后这条自己消失。', '舰艇 · 设备告警', '2 分钟前',
+  ]);
+  assert.deepEqual([warning.act, warning.label, warning.other, warning.rec, warning.bulk, warning.error], ['ack', '知道了', '看设备', true, false, false]);
+  const host = alertGate(alert({ id: 'b'.repeat(32), device: '_vessel:host', hub: true, item: 'repos', level: 'critical', used_pct: 96 }), NOW);
+  assert.deepEqual([host.title, host.error], ['舰艇主机的仓库盘用了 96%', true]);
+  assert.match(host.line, /满了会写不进文件/);
+  assert.equal(alertGate(alert({ kind: 'offline', item: 'connection', used_pct: null }), NOW).title, 'desk（alice）一刻钟没报到');
+  assert.equal(alertGate(alert({ kind: 'service', item: 'sshd', level: 'critical', used_pct: null }), NOW).title, 'desk（alice）的服务 sshd 停了');
+  assert.equal(alertGate(alert({ kind: 'device', item: 'health', used_pct: null }), NOW).title, 'desk（alice）报上来的状态不是在线');
+
+  const waiting = card({ work_id: 'wk-20261204-0900-cccc', attention: 'you', advice: 'hand_back', risk: 'safe', phase: 'ready' });
+  const list = gates([waiting], [offer()], NOW, [{ id: 'c1', targets: [{ path: '/tmp/x' }] }],
+    [alert(), alert({ id: 'b'.repeat(32), level: 'critical', since: NOW - 600 })]);
+  assert.deepEqual(list.map((gate) => gate.kind), ['card', 'alert', 'alert', 'offer', 'clean']);
+  assert.deepEqual(list.filter((gate) => gate.kind === 'alert').map((gate) => gate.error), [true, false]);
+  assert.deepEqual(bulkPlan(list).count, 1, 'device alerts are never approved in bulk');
+  const numbers = stats([waiting], list);
+  assert.deepEqual([numbers.gates, numbers.alerts, numbers.severe], [5, 2, true]);
+  assert.equal(ACT_LABEL.ack, '知道了');
 });
