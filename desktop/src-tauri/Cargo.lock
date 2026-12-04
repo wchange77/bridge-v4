@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-v4-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "blake2",
