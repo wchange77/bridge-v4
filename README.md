@@ -1,96 +1,137 @@
-# Bridge v4（舰桥 × 舰艇）
+<div align="center">
 
-> **English summary:** Bridge is a local-first desktop workbench (Windows / macOS / Linux) for running AI coding agents safely in isolated Git worktrees, paired with **Vessel**, an optional self-hosted LAN hub for team tasks, code review, shared docs, and machine health. Your personal AI subscriptions and keys never leave your computer. See [Quickstart](docs/QUICKSTART.md) · [LAN Deployment](docs/LAN-DEPLOYMENT.md) · [Architecture](docs/ARCHITECTURE.md).
+<img src="docs/assets/hero-banner.jpg" alt="Bridge v4 · 舰桥与舰艇" width="100%" />
 
-一句话说清这两个东西：
+# ⚓ Bridge v4 · 舰桥 × 舰艇
 
-- **舰桥（Bridge 桌面端）**：装在你自己电脑上（Windows / macOS / Linux）。你在这里派任务、看进展、点同意或要求修改，管本机干活的 AI。**个人订阅和私钥永远留在本机，不出门。**
-- **舰艇（Vessel 服务端）**：装在团队局域网里一台电脑上的中枢（可选）。大家连上同一艘舰艇后，共享项目仓库、任务卡、知识库、群聊和设备健康告警。
+**把本机的 AI 写码工具收进自己的舰桥，顺手在局域网给小队架一艘舰艇。**
 
-只用单机干活，装「舰桥」就行；团队一起用，再开一台「舰艇」。
+*Local-first AI coding workbench (Bridge) + self-hosted LAN team hub (Vessel).*
+
+[快速看懂](#-这两个东西分别干嘛) ·
+[丢给 Agent 自己配](#-懒得手动配把这段丢给你的-agent) ·
+[新手上船步骤](#-手动上手从第一次打开说起) ·
+[日常怎么用](#-平时怎么用) ·
+[安全底线](#-写死在代码里的几条规矩) ·
+[下载与构建](#-下载安装)
+
+`MIT License` · `Windows / macOS / Linux` · `Rust + Tauri 2` · `Zero GPL`
+
+</div>
 
 ---
 
-## 下载安装包
+## 🧭 这两个东西分别干嘛
 
-去 [GitHub Releases](https://github.com/wchange77/bridge-v4/releases) 下载对应系统的包，装之前建议用同页的 `SHA256SUMS` 核对一下：
+| 名字 | 装在哪 | 管什么 |
+|---|---|---|
+| **舰桥（Bridge 桌面端）** | 你自己电脑（Win / Mac / Linux） | 给本机 AI 派任务、看改了什么、点通过或打回返工、管理本地 Git 工作树。**个人订阅和私钥永远留在本机，不出门。** |
+| **舰艇（Vessel 服务端，可选）** | 局域网里一台机器 | 给几个人一起用：放项目代码正本、同步任务卡、自动索引仓库文档、群聊和查看每台机器的磁盘状态。 |
 
-- **Windows**：`Bridge_*_x64_en-US.msi` 或 `Bridge_*_x64-setup.exe`
-- **macOS（Apple Silicon）**：`Bridge_*_aarch64.dmg`
-- **Linux（x64）**：`Bridge_*_amd64.deb`
-- **团队舰艇服务端**：`bridge-vessel-*.tar.gz` / `.zip`（内置服务端程序、网页和初始化脚本），或直接用 `docker compose up -d`
+一个人写代码，只装 **舰桥** 就够；小队一起开发，再起一台 **舰艇** 连起来。
 
 ---
 
-## 新用户上手流程
+## 🤖 懒得手动配？把这段丢给你的 Agent
 
-### 1. 团队先开「舰艇」（只做一次，单机使用可跳过）
+如果你电脑上已经有 Claude Code、Codex、Cursor、Antigravity 或其他带终端权限的 AI Agent，直接把下面这段话复制发给它，让它一步步帮你装好、配好：
 
-1. **初始化**：解压 `bridge-vessel-*`，跑一次初始化脚本：
+````text
+帮我安装并配置开源项目 Bridge v4（仓库地址：https://github.com/wchange77/bridge-v4 ）：
+
+1. 先检查我这台电脑的系统和架构（Windows x64 / macOS Apple Silicon / Linux x64），再问我两件事：
+   - 我只要装桌面端「舰桥」，还是也要在局域网搭一台服务端「舰艇」？
+   - 我平时打算接入哪些本地公开 Git 仓库？
+
+2. 去 https://github.com/wchange77/bridge-v4/releases/latest 下载对应安装包和 SHA256SUMS：
+   - 必须先核对 SHA256SUMS 校验通过再安装。
+   - 桌面端：Windows 选 Bridge_*_x64_en-US.msi（或 -setup.exe），macOS 选 Bridge_*_aarch64.dmg，Linux 选 Bridge_*_amd64.deb。
+   - 服务端（如果我要搭舰艇）：选对应平台的 bridge-vessel-*.tar.gz / .zip（或带我用仓库里的 docker-compose.yml 启动）。
+
+3. 如果我要搭「舰艇」服务端：
+   - 解压后先问我状态目录放在哪、局域网 IP 是多少，再跑 `./install-vessel.sh --state <目录> --lan-ip <IP>` 初始化并启动。
+   - 把初始化输出里公开的 `bridge-vessel-join-v1` JSON 发给我，并提醒我打开网页进入「成员管理」创建成员、签发 `bvl_` 设备令牌（需要桌面审查/合并时再发 `bm_` 令牌）。
+
+4. 安装桌面端「舰桥」后：
+   - 检查本机有没有装 Git 和 Orca（没装的话把 Orca 官方发布页 https://github.com/stablyai/orca/releases 发给我，不要替我私自下载不明安装包）。
+   - 打开舰桥并告诉我下一步：在「本机」页点「一键配好 Orca」；如果要连团队舰艇，教我把公开 JSON 粘贴进连接窗口导入，再由我自己填入管理员发的 `bvl_` 令牌。
+
+5. 安全要求（必须遵守）：
+   - 不要读取、打印、写入文件或上传我的任何登录凭证、私钥、API Key、`bvl_` 或 `bm_` 令牌。
+   - 令牌填写和最终确认操作留给我自己在界面里完成。
+````
+
+---
+
+## 🚀 手动上手：从第一次打开说起
+
+### 第一步：开「舰艇」（团队只需要一个人做一次；单机跳过）
+
+1. 从 [Releases](https://github.com/wchange77/bridge-v4/releases) 下载 `bridge-vessel-*`，核对 `SHA256SUMS` 后解压，跑一次初始化（也可以直接 `docker compose up -d`）：
    ```bash
    ./install-vessel.sh --state ./vessel-state --lan-ip <局域网IP>
    ```
-   脚本会建好管理员账号、项目和 Git 正本目录，并在终端印出一段公开的入舰配置 JSON（里面没有密码和令牌，可以发给团队成员）。
-2. **启动并登录网页**：启动 `bridge --profile vessel`（默认端口 `8791`），用浏览器打开并用管理员账号登录。
-3. **加成员、发令牌**：在网页的 **成员管理** 里添加成员、勾上他能进的项目，再给他的每台电脑单独签发一个设备令牌（`bvl_` 开头）私发给他；如果他需要在桌面端提交审查或合并，再发一个成员令牌（`bm_` 开头）。把项目代码推入正本仓库后，舰艇会自动把仓库里的文档和 Skill 索引进知识库。
+   终端会自动建好管理员账号、状态目录和 Git 正本根目录，并打印一段公开的入舰 JSON（不含密码和令牌，可直接发给队友）。
+2. 启动 `bridge --profile vessel`（默认端口 `8791`），用浏览器打开并登录管理员账号。
+3. 在网页 **成员管理** 里添加成员、分配项目权限，并给每台设备单独签发一个 `bvl_` 设备令牌私发给本人（需要在桌面端审查或合并时，再给一个 `bm_` 成员令牌）。往项目正本推送代码后，舰艇会自动索引仓库里的文档和 Skill，不用手动上传。
 
-### 2. 第一次打开「舰桥」桌面端
+### 第二步：第一次打开「舰桥」桌面端
 
-打开后界面很干净，左侧只有 **今天 / 本机**、**项目舱 / 设备** 和左下角的 **Orca / Claude Cage / 旧版工作台**。启动时会自动扫描你电脑上公开的 Git 仓库、默认分支、测试命令（`cargo` / `npm` / `python`）以及本机装了哪些工具。
+装好打开，界面只有两块主页面：**今天** 和 **本机**（另外侧栏可以直接跳转网页里的 **项目舱** 和 **设备** 页）。启动时它会自动扫出你电脑上公开的 Git 仓库、默认分支、测试命令（`cargo` / `npm` / `python`）以及有没有装 Orca 和 Claude Cage。
 
-在 **本机** 页做完这两步就能开工：
+切到 **本机** 页做完这两件事就能开工：
 
-1. **一键配好 Orca**：如果本机装了 [Orca](https://github.com/stablyai/orca/releases)，点 **一键配好**，舰桥会把单卡工具（`bridge`）自动注册进本机 AI 客户端（只在派卡的工作树里生效）。没装 Orca 也能点左下角 **旧版工作台**，直接用内置终端和 Git 差异页单机干活。
-2. **连上舰艇（团队用）**：在浏览器打开舰艇项目舱的 **概览与周报**，复制「如何用桌面舰桥接入当前项目舱」里的公开 JSON；回到舰桥贴进去点 **导入并回填**，填入管理员发你的 `bvl_` 令牌，核对自动配好的本机仓库路径后连接。连上后，本机默认会定期上报磁盘空间和健康告警（只报数字，不传路径和私钥），全队在网页 **设备** 页能看到每台机器的状态。
-
-### 3. 日常怎么用：一张卡从发出到合入
-
-所有日常操作都在 **今天** 页完成：
-
-1. **一句话出卡**：在顶部输入框写一句目标，点 **出卡**：
-   - **不写 `@谁`（给自己出卡 · 轻档）**：本机立刻在 Orca 开一个干净的独立 Git 工作树，让本机 AI 开始干活。
-   - **开头写 `@成员`（给别人出卡 · 标准档）**：卡发到对方「今天」页的 **等你拍板**，对方点接单后在对方电脑跑。
-   - **高风险改动（严格档）**：可在项目舱登记正式任务，要求测试人与两位独立审查者都通过。
-2. **干活与中途拍板**：
-   - 点开任意一张卡，右侧抽屉分成四块：**给了它什么 / 它取过的知识 / 它能动什么 / 它实际动了什么**。
-   - AI 拿不准问题或想拆新卡时，会停下来把请求送到 **等你拍板**，等你点同意或答复再继续；撞上模型额度上限会自动记下恢复时间，等恢复后再续跑。
-3. **自动测试与并发追平**：
-   - AI 交稿后，舰桥自动跑测试命令，没过就把报错退回给它继续改。
-   - 如果这期间主分支 `main` 更新了，舰桥会自动尝试追平并重跑测试；遇到真实冲突就停下来交给人处理，不硬覆盖。
-4. **交回、审查、合并（出本机操作 5 秒内可撤销）**：
-   - **自己办的卡（轻档）**：测试和改动范围通过后点交回，舰艇核对提交历史、测试和范围 3 项即可合入。
-   - **出给别人的卡（标准档）**：对方交回后，卡会立刻推到出卡人的 **等你拍板 · 等你审查**。出卡人点 **通过** 直接合入，点 **要改** 可补一句不超过 200 字的修改意见置顶退回返工。
-   - **严格档**：需提交历史、测试、改动范围和两份独立审查全部通过才允许合并。
-5. **通知与自动收尾**：
-   - 交回、审查、合并落地后 5 秒内会通知卡上的人并同步进项目群聊；每天早上 09:00 发一次简短日报；「今天」页底部可看项目相关 **风向** 简报。
-   - 用完且已合并的 Orca 工作树会出现在 **清理建议** 里，经你确认后安全清理，不会误删正在干活或有未决问题的目录。
+1. **配好 Orca**：装了 [Orca](https://github.com/stablyai/orca/releases) 的话，点一下 **一键配好**，舰桥会自动把单卡工具（`bridge`）注册进本机 AI 客户端，且只在舰桥派出去的工作树里生效。不装 Orca 也能点左下角进内置终端和 Git 差异页单机用。
+2. **连上舰艇（团队用）**：打开网页项目舱的 **概览与周报**，复制「如何用桌面舰桥接入当前项目舱」里的公开 JSON；回到舰桥贴进去点 **导入并回填**，填上管理员私发的 `bvl_` 令牌，核对一下自动匹配好的本地仓库路径就行。连上后，本机默认会定期给舰艇报磁盘空间和告警（只报数字，不传本机路径和密钥），大家在网页 **设备** 页一眼能看见哪台机器快满了。
 
 ---
 
-## 默认守住的几条底线
+## 🛠️ 平时怎么用
 
-- **个人订阅留在本机**：不提取第三方登录凭证、不做账号共享或远程代理。本机使用 [Claude Cage](https://github.com/Lee-xeo/Claude-Cage/releases) 个人席位时，受单机互斥锁和固定出口断路器保护。
-- **敏感内容不出门**：进展、审查和知识查询在离开本机前先过隐私检查，命中本机路径、密钥或私密标记时直接拦在本机。
-- **网络边界清晰**：本机回环、局域网与 Tailscale 允许内网 HTTP 直连，公网或域名入口强制 HTTPS。
-- **清理必须机主点头**：本机文件清理默认关闭；开启后也必须验过舰艇签名并经你确认，先移入同盘待删除区保留 30 天恢复期。
-- **零 GPL/AGPL 依赖**：发布预检会检查全部 Cargo 目标和 npm 锁定清单。
+日常基本都待在 **今天** 页里：
 
-Orca 桌面版与 Claude Cage 均为独立上游项目，按各自发布页与协议安装和更新。
+- **给自己派活**  
+  在顶部输入框写清楚要改什么，直接发出。本机立刻通过 Orca 拉出一块干净的独立 Git 工作树交给 AI 去写；写完自动跑测试，没过就把报错退给它接着改。如果这期间 `main` 分支往前走了，舰桥会先自己试着 rebase 追平再重测，真碰到代码冲突才停下来叫你。测试和改动范围都过关后，点交回（5 秒内可撤销）就能合入主分支。
 
----
+- **给队友派活**  
+  输入框开头加上 `@成员`，这张卡就会发到对方「今天」页的 **等你拍板** 里，对方点接单后在对方机器上跑。对方交回后，卡会回到你这边等你审：打开右侧抽屉看改动和验证输出，点 **通过** 直接合入，或者点 **要改** 并顺手写一句具体改哪里（200 字内），退回去让对方的 AI 按你的意见返工。高风险改动可以在项目舱开严格档，要测试人和两位独立审查都通过才放行。
 
-## 详细文档
-
-- 桌面快速开始与 MCP 接入：[docs/QUICKSTART.md](docs/QUICKSTART.md)
-- 局域网服务端部署（预编译包 / Docker / 强隔离模板）：[docs/LAN-DEPLOYMENT.md](docs/LAN-DEPLOYMENT.md)
-- 架构与安全边界：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [SECURITY.md](SECURITY.md)
-- 第三方许可声明与 MIT 协议：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · [LICENSE](LICENSE)
+- **看过程和收尾**  
+  点开任何一张卡，右侧抽屉会拆成四块给你看：**给了它什么 / 它取过的知识 / 它能动什么 / 它实际动了什么**。AI 拿不准主意或者想拆新卡时，会停下来进 **等你拍板** 问你；撞上模型额度上限会记下恢复时间，等恢复后再自己接着跑。交回、审查、合并落地后 5 秒内会通知卡上的人并同步进项目群聊；每天早上 09:00 有一条简短日报。用完并且已经合并的 Orca 工作树会出现在 **清理建议** 里，等你点确认后再清掉。
 
 ---
 
-## 源码构建（开发者）
+## 🛡️ 写死在代码里的几条规矩
 
-服务端需要 Rust 1.97+，桌面端需要 Rust 1.92+ 与 Node.js 24 LTS（Linux 打包还需 `libwebkit2gtk-4.1-dev` 与 `libgtk-3-dev`）。
+| 边界 | 怎么做 |
+|---|---|
+| **个人订阅不离开本机** | 不读取、不转发第三方登录凭证，不做账号共享。本机调用 [Claude Cage](https://github.com/Lee-xeo/Claude-Cage/releases) 个人席位时，带单机互斥锁和固定出口断路器。 |
+| **敏感内容本地先拦** | 进展、审查和知识检索发出前先在本机过隐私筛查，命中本机路径、密钥或私密标记直接留在本地。 |
+| **内网直连 / 公网加密** | 回环、局域网与 Tailscale 允许内网 HTTP，公网或域名入口强制 HTTPS。 |
+| **清理必须机主点头** | 本机文件清理默认关闭；开启后须验过舰艇签名并经你确认，先移入同盘待删除区保留 30 天。 |
+| **零 GPL / AGPL 依赖** | 发布预检会扫描全部 Cargo 目标和 npm 锁定清单。 |
+
+> Orca 桌面版与 Claude Cage 均为独立上游软件，请从各自官方发布页下载并遵循各自许可协议。
+
+---
+
+## 📦 下载安装
+
+安装包和预编译服务端都在 [GitHub Releases](https://github.com/wchange77/bridge-v4/releases)，下载后对照同页 `SHA256SUMS` 校验：
+
+| 平台 | 文件 |
+|---|---|
+| Windows（x64） | `Bridge_*_x64_en-US.msi` / `Bridge_*_x64-setup.exe` |
+| macOS（Apple Silicon） | `Bridge_*_aarch64.dmg` |
+| Linux（x64） | `Bridge_*_amd64.deb` |
+| 舰艇服务端（Linux / macOS / Windows） | `bridge-vessel-*.tar.gz` / `bridge-vessel-*.zip` |
+
+更多文档：[桌面快速开始与 MCP](docs/QUICKSTART.md) · [局域网服务端部署](docs/LAN-DEPLOYMENT.md) · [架构说明](docs/ARCHITECTURE.md) · [安全边界](SECURITY.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [MIT 协议](LICENSE)
+
+<details>
+<summary><strong>开发者：从源码测试与离线打包（点击展开）</strong></summary>
+
+服务端需要 Rust 1.97+，桌面端需要 Rust 1.92+ 与 Node.js 24 LTS（Linux 打包另需 `libwebkit2gtk-4.1-dev` 与 `libgtk-3-dev`）。
 
 ```bash
 # 服务端测试与编译
@@ -105,6 +146,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --test vessel_con
 
 # 本机离线打包（Linux / macOS）
 scripts/build-release.sh --offline --output ./out-release
+scripts/build-release.sh --verify ./out-release
 ```
 
 ```powershell
@@ -113,3 +155,5 @@ cd desktop
 .\scripts\build-release.ps1 -Offline -OutputDirectory .\out-release
 .\scripts\build-release.ps1 -VerifyDirectory .\out-release
 ```
+
+</details>
