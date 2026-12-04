@@ -654,20 +654,29 @@ impl VesselClient {
             .collect())
     }
 
-    /// 一句话出卡。`to_member` 为空时出给自己；`command` 为空时由舰艇按仓库认验收命令。不重试，免得出两张。
+    /// 一句话出卡。`to_member` 为空时出给自己；`command` 为空时由舰艇按仓库认验收命令。
+    /// 带请求号：舰艇对同一个号只出一张卡，所以断线或「正在出」时拿同一个号重试，不会出两张。
     pub async fn create_card(
         &self,
         project: &str,
         goal: &str,
         to_member: Option<&str>,
         command: Option<&[String]>,
+        request_id: &str,
     ) -> Result<HelpCard, String> {
         project_id(project)?;
         let goal = goal.trim();
         if !public_text(goal, 640) {
             return Err("卡的目标为空、太长或含私密内容".into());
         }
-        let mut body = json!({ "goal": goal });
+        if !(8..=64).contains(&request_id.len())
+            || !request_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err("出卡请求号无效".into());
+        }
+        let mut body = json!({ "goal": goal, "request_id": request_id });
         if let Some(member) = to_member {
             if !git::safe_id(member, 80) {
                 return Err("接卡成员标识无效".into());
@@ -677,9 +686,18 @@ impl VesselClient {
         if let Some(argv) = command {
             body["command"] = json!(argv);
         }
-        let card: Card = receive_once(self.intel(Method::POST, &format!("/v1/projects/{project}/cards")).json(&body))
-            .await
-            .map_err(ReplyError::message)?;
+        let route = format!("/v1/projects/{project}/cards");
+        let mut attempt = 0u64;
+        let card: Card = loop {
+            attempt += 1;
+            match receive_once(self.intel(Method::POST, &route).json(&body)).await {
+                Ok(card) => break card,
+                Err(ReplyError::Transport | ReplyError::Status(reqwest::StatusCode::CONFLICT)) if attempt < 3 => {
+                    tokio::time::sleep(Duration::from_millis(400 * attempt)).await;
+                }
+                Err(error) => return Err(error.message()),
+            }
+        };
         card.scoped(project)
     }
 
@@ -1132,7 +1150,22 @@ mod loopback_tests {
                 .unwrap();
             let mut body = vec![0; length];
             socket.read_exact(&mut body).await.unwrap();
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"goal":"把导出按钮挪到右上角"}));
+            let sent = json!({"goal":"把导出按钮挪到右上角","request_id":"req-0001-abcd"});
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), sent);
+            // 第一次碰上「正在出」，拿同一个号重试。
+            reply_json(&mut socket, "409 Conflict", &json!({"error":"conflict"})).await;
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with("post /v1/projects/demo/cards http/1.1"), "{headers}");
+            let length: usize = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let mut body = vec![0; length];
+            socket.read_exact(&mut body).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), sent);
             reply_json(&mut socket, "201 Created", &card).await;
             let (mut socket, headers) = request(&listener).await;
             assert!(headers.starts_with("get /v1/projects/demo/cards http/1.1"), "{headers}");
@@ -1143,7 +1176,10 @@ mod loopback_tests {
             reply_json(&mut socket, "200 OK", &json!([row, odd, {"card_type":"vessel-help","work_id":"bad"}])).await;
         };
         let calls = async {
-            let made = client.create_card("demo", " 把导出按钮挪到右上角 ", None, None).await.unwrap();
+            let made = client
+                .create_card("demo", " 把导出按钮挪到右上角 ", None, None, "req-0001-abcd")
+                .await
+                .unwrap();
             let board = client.cards("demo").await.unwrap();
             (made, board)
         };
@@ -1152,8 +1188,9 @@ mod loopback_tests {
         assert_eq!(made.help.criteria, ["cargo", "test", "--locked"]);
         assert_eq!(board.len(), 1);
         assert_eq!((board[0].stage.as_str(), board[0].from_member.as_str()), ("doing", "alice"));
-        assert!(client.create_card("demo", "   ", None, None).await.is_err());
-        assert!(client.create_card("demo", "x", Some("Bad Name"), None).await.is_err());
+        assert!(client.create_card("demo", "   ", None, None, "req-0002-abcd").await.is_err());
+        assert!(client.create_card("demo", "x", Some("Bad Name"), None, "req-0003-abcd").await.is_err());
+        assert!(client.create_card("demo", "x", None, None, "short").await.is_err());
     }
 
     #[tokio::test]

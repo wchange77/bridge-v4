@@ -77,14 +77,12 @@ pub struct Orca {
     tasks: Mutex<Tasks>,
     cache: PathBuf,
     start_gate: tokio::sync::Mutex<()>,
+    caps: Mutex<Option<Caps>>,
 }
 
 impl Orca {
     pub fn new(state_dir: &Path) -> Self {
-        let installed = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join(".local/bin/orca"))
-            .filter(|file| file.is_file());
+        let installed = find_program();
         let explicit = std::env::var_os("BRIDGE_ORCA_CLI")
             .map(PathBuf::from)
             .filter(|file| file.is_absolute() && file.is_file() && !git::private_path(file));
@@ -98,6 +96,7 @@ impl Orca {
             tasks: Mutex::new(load_tasks(&cache)),
             cache,
             start_gate: tokio::sync::Mutex::new(()),
+            caps: Mutex::new(None),
         }
     }
 
@@ -442,6 +441,515 @@ impl Orca {
     }
 }
 
+/// 卡的闭环在 Orca 里能起的智能体。Claude 走 Cage 的固定出口，不经这里起。
+pub const CARD_AGENTS: [&str; 1] = ["codex"];
+
+/// 由 Orca 新建工作树，在里面起一个智能体。
+pub struct AgentLaunch<'a> {
+    pub repo: &'a Path,
+    pub name: &'a str,
+    pub base: &'a str,
+    pub agent: &'a str,
+    pub prompt: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launched {
+    pub path: PathBuf,
+    pub worktree_id: Option<String>,
+    /// 终端型智能体的终端句柄（旧版 Orca 只有终端型）。
+    pub terminal: Option<String>,
+}
+
+/// 一个工作树上一个智能体的状态，来自 `orca worktree ps --json`，新旧版 Orca 都有。
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentRow {
+    pub worktree_id: String,
+    pub path: Option<String>,
+    /// working、blocked、waiting、done。
+    pub state: String,
+    pub orca_session_id: Option<String>,
+    /// 终端句柄，或对话的会话地址。
+    pub address: Option<String>,
+    /// Orca 看到的最后一段输出。
+    pub preview: Option<String>,
+    /// 毫秒。
+    pub updated_at: f64,
+}
+
+/// 给智能体发话的结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// Orca 收下了，带回执号（终端型没有回执号）。
+    Accepted(String),
+    /// Orca 明确拒绝，什么也没发。
+    Refused,
+    /// 超时、断线或回答看不懂：不知道送到没有，不能自动重发。
+    Unknown,
+}
+
+/// 本机 Orca 认哪些命令和参数，按它自己报的命令表（`orca agent-context --json`）。
+#[derive(Clone, Debug, Default)]
+pub struct Caps(BTreeMap<String, std::collections::BTreeSet<String>>);
+
+impl Caps {
+    pub fn has(&self, command: &str) -> bool {
+        self.0.contains_key(command)
+    }
+
+    pub fn flag(&self, command: &str, flag: &str) -> bool {
+        self.0.get(command).is_some_and(|flags| flags.contains(flag))
+    }
+}
+
+const SEND_UNKNOWN: [&str; 3] = ["runtime_timeout", "runtime_unavailable", "operation_unknown"];
+const SESSION_PREFIX: &str = "orca_session_id:";
+
+impl Orca {
+    async fn caps(&self, dir: &Path) -> Caps {
+        if let Some(caps) = self.caps.lock().clone() {
+            return caps;
+        }
+        let caps = self
+            .call(dir, &["agent-context", "--json"])
+            .await
+            .map(|value| parse_caps(&value))
+            .unwrap_or_default();
+        if caps.has("worktree create") {
+            *self.caps.lock() = Some(caps.clone());
+        }
+        caps
+    }
+
+    /// 新版 Orca 能按会话给对话型智能体发话，发的话排在这一轮之后，不用等它停手。
+    pub async fn can_chat(&self, dir: &Path) -> bool {
+        self.caps(dir).await.has("agent send")
+    }
+
+    async fn ensure_repo(&self, repo: &Path) -> Result<String, String> {
+        let path = repo.to_str().ok_or("项目路径编码无效")?;
+        let selector = format!("path:{path}");
+        if self
+            .call(repo, &["repo", "show", "--repo", &selector, "--json"])
+            .await
+            .is_err()
+        {
+            self.call(repo, &["repo", "add", "--path", path, "--json"])
+                .await?;
+        }
+        Ok(selector)
+    }
+
+    /// 新建工作树并起智能体。Orca 认 `--surface` 就要对话型，舰桥才能按会话发话。
+    pub async fn launch(&self, job: &AgentLaunch<'_>) -> Result<Launched, String> {
+        if !CARD_AGENTS.contains(&job.agent) {
+            return Err("Orca 里不能起这个智能体".into());
+        }
+        if job.prompt.trim().is_empty() || job.prompt.len() > 20 * 1024 || job.prompt.contains('\0') {
+            return Err("本机任务指令为空或超过上限".into());
+        }
+        if !git::sha(job.base) || !job.name.starts_with("bridge-") || !git::safe_id(job.name, 96) {
+            return Err("工作树名或基线无效".into());
+        }
+        let _serial = self.start_gate.lock().await;
+        let selector = self.ensure_repo(job.repo).await?;
+        let caps = self.caps(job.repo).await;
+        let mut args = vec![
+            "worktree", "create", "--repo", selector.as_str(), "--name", job.name,
+            "--base-branch", job.base, "--agent", job.agent, "--prompt", job.prompt,
+        ];
+        if caps.flag("worktree create", "surface") {
+            args.extend(["--surface", "chat"]);
+        }
+        args.extend(["--setup", "skip", "--no-parent", "--json"]);
+        let value = self.call(job.repo, &args).await?;
+        let path = checked_worktree(job.repo, &returned_path(&value)?, job.base, false).await?;
+        let result = result_of(&value);
+        Ok(Launched {
+            path,
+            worktree_id: result
+                .pointer("/worktree/id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            terminal: launched_terminal(result),
+        })
+    }
+
+    /// 起动中崩溃后认领：仓库已有的工作树里，目录名或分支名带着这个名字、又从基线长出来的那个。
+    pub async fn find_worktree(&self, repo: &Path, name: &str, base: &str) -> Option<PathBuf> {
+        let listed = git::git_text(repo, &["worktree", "list", "--porcelain", "-z"], 256 * 1024)
+            .await
+            .ok()?;
+        for path in worktree_candidates(&listed, name) {
+            if let Ok(found) = checked_worktree(repo, Path::new(path), base, true).await {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// 所有工作树上智能体的状态。
+    pub async fn agents(&self, dir: &Path) -> Result<Vec<AgentRow>, String> {
+        let value = match self
+            .call(dir, &["worktree", "ps", "--limit", "200", "--json"])
+            .await
+        {
+            Ok(value) => value,
+            Err(_) => self.call(dir, &["worktree", "ps", "--json"]).await?,
+        };
+        parse_ps(&value)
+    }
+
+    /// 发一句话：Orca 能按会话发就按会话发，不然敲进它的终端。终端型要等它停手再发，由调用方把关。
+    pub async fn send(
+        &self,
+        dir: &Path,
+        session: Option<&str>,
+        terminal: Option<&str>,
+        text: &str,
+    ) -> Sent {
+        if text.trim().is_empty() || text.len() > 16 * 1024 || text.contains('\0') {
+            return Sent::Refused;
+        }
+        let caps = self.caps(dir).await;
+        let fits = |id: &&str| !id.is_empty() && id.len() <= 160;
+        let args: Vec<String> = match (session.filter(fits), terminal.filter(fits)) {
+            (Some(session), _) if caps.has("agent send") => {
+                let address = if session.starts_with(SESSION_PREFIX) {
+                    session.to_owned()
+                } else {
+                    format!("{SESSION_PREFIX}{session}")
+                };
+                vec!["agent".into(), "send".into(), address, text.into(), "--json".into()]
+            }
+            (_, Some(handle)) if caps.has("terminal send") => {
+                // 终端里换行就是回车：压成一行，免得只送出第一行。
+                let line = text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                vec![
+                    "terminal".into(), "send".into(), "--terminal".into(), handle.into(),
+                    "--text".into(), line, "--enter".into(), "--json".into(),
+                ]
+            }
+            _ => return Sent::Refused,
+        };
+        let mut cmd = Command::new(&self.program);
+        cmd.current_dir(dir)
+            .env_remove("ORCA_PAIRING_CODE")
+            .env_remove("ORCA_ENVIRONMENT")
+            .args(&args);
+        match capture(&mut cmd, Duration::from_secs(45), 64 * 1024).await {
+            Err(_) => Sent::Unknown,
+            Ok((status, output)) => send_outcome(status.success(), &output),
+        }
+    }
+
+    /// 打开 Orca；Orca 能切工作树就切到这一个。
+    pub async fn show(&self, dir: &Path, worktree: Option<&Path>) -> Result<(), String> {
+        self.call(dir, &["open", "--json"]).await?;
+        if let Some(path) = worktree.and_then(Path::to_str)
+            && self.caps(dir).await.has("worktree activate")
+        {
+            let selector = format!("path:{path}");
+            self.call(dir, &["worktree", "activate", "--worktree", &selector, "--json"])
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// 找到的 Orca 命令行。
+    pub fn cli_path(&self) -> Option<PathBuf> {
+        let path = PathBuf::from(&self.program);
+        (path.is_absolute() && path.is_file()).then_some(path)
+    }
+
+    async fn running(&self, dir: &Path) -> bool {
+        self.call(dir, &["status", "--json"]).await.is_ok()
+    }
+
+    /// 配好 Orca 要的几样：命令行、在运行、状态钩子、这台电脑上舰艇项目的仓库都登记。
+    pub async fn setup_view(&self, dir: &Path, repos: &[PathBuf]) -> Vec<SetupItem> {
+        let item = |key: &str, ok: bool, text: String| SetupItem {
+            key: key.into(),
+            ok,
+            text,
+        };
+        let Some(cli) = self.cli_path() else {
+            return vec![item("cli", false, "没找到 Orca 的命令行（orca 或 orca-ide），先装 Orca".into())];
+        };
+        let mut items = vec![item("cli", true, format!("命令行：{}", cli.display()))];
+        if !self.running(dir).await {
+            items.push(item("running", false, "Orca 没在运行".into()));
+            return items;
+        }
+        items.push(item("running", true, "Orca 在运行".into()));
+        let hooks = self
+            .call(dir, &["agent", "hooks", "status", "--json"])
+            .await
+            .is_ok_and(|value| hooks_enabled(&value));
+        items.push(item(
+            "hooks",
+            hooks,
+            if hooks {
+                "智能体状态钩子已打开".into()
+            } else {
+                "智能体状态钩子没打开，舰桥看不准它在做还是停了".into()
+            },
+        ));
+        for repo in repos {
+            let root = git::project_root(repo).await.ok();
+            let selector = root.as_deref().and_then(Path::to_str).map(|path| format!("path:{path}"));
+            let registered = match &selector {
+                Some(selector) => self
+                    .call(dir, &["repo", "show", "--repo", selector, "--json"])
+                    .await
+                    .is_ok(),
+                None => false,
+            };
+            let state = if registered { "已登记" } else { "没登记" };
+            items.push(item("repo", registered, format!("{}：{state}", repo.display())));
+        }
+        items.push(item("tools", false, "舰桥的工具还没装进 Orca（下一步做）".into()));
+        items
+    }
+
+    /// 能自动的都做：打开 Orca、打开状态钩子、登记项目仓库。做完再查一遍。
+    pub async fn set_up(&self, dir: &Path, repos: &[PathBuf]) -> Vec<SetupItem> {
+        if self.cli_path().is_some() {
+            if !self.running(dir).await {
+                let _ = self.call(dir, &["open", "--json"]).await;
+                for _ in 0..20 {
+                    if self.running(dir).await {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+            if self.running(dir).await {
+                let _ = self.call(dir, &["agent", "hooks", "on", "--json"]).await;
+                for repo in repos {
+                    if let Ok(root) = git::project_root(repo).await {
+                        let _ = self.ensure_repo(&root).await;
+                    }
+                }
+            }
+        }
+        self.setup_view(dir, repos).await
+    }
+}
+
+/// 舰桥替你配 Orca 时的一项检查。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SetupItem {
+    pub key: String,
+    pub ok: bool,
+    pub text: String,
+}
+
+fn hooks_enabled(value: &Value) -> bool {
+    result_of(value)
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Linux 上 Orca 的命令行叫 `orca-ide`（bridge-v4 issue #1）。先找 `~/.local/bin`，再找 PATH，两个名字都认。
+fn find_program() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| home.join(".local/bin"))
+        .into_iter()
+        .collect();
+    if cfg!(unix)
+        && let Some(path) = std::env::var_os("PATH")
+    {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    pick_program(&dirs)
+}
+
+fn pick_program(dirs: &[PathBuf]) -> Option<PathBuf> {
+    ["orca", "orca-ide"].iter().find_map(|name| {
+        dirs.iter()
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(name))
+            .find(|file| file.is_file())
+    })
+}
+
+fn result_of(value: &Value) -> &Value {
+    value.get("result").unwrap_or(value)
+}
+
+fn parse_caps(value: &Value) -> Caps {
+    let mut caps = Caps::default();
+    let mut stack = vec![value];
+    while let Some(node) = stack.pop() {
+        match node {
+            Value::Object(map) => {
+                if let Some(Value::Array(path)) = map.get("path") {
+                    let words: Option<Vec<&str>> = path.iter().map(Value::as_str).collect();
+                    if let Some(words) = words.filter(|words| !words.is_empty()) {
+                        let flags = map
+                            .get("allowedFlags")
+                            .or_else(|| map.get("flags"))
+                            .and_then(Value::as_array)
+                            .map(|flags| {
+                                flags
+                                    .iter()
+                                    .filter_map(|flag| {
+                                        flag.as_str()
+                                            .or_else(|| flag.get("name").and_then(Value::as_str))
+                                    })
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        caps.0.entry(words.join(" ")).or_insert(flags);
+                    }
+                }
+                stack.extend(map.values());
+            }
+            Value::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
+    caps
+}
+
+fn launched_terminal(result: &Value) -> Option<String> {
+    let outcome = result
+        .pointer("/launch/outcome")
+        .filter(|outcome| outcome.get("kind").and_then(Value::as_str) == Some("terminal"))
+        .and_then(|outcome| outcome.get("handle"));
+    result
+        .get("agentTerminalHandle")
+        .or(outcome)
+        .and_then(Value::as_str)
+        .filter(|handle| !handle.is_empty() && handle.len() <= 160)
+        .map(str::to_owned)
+}
+
+/// `worktree ps` 的每个工作树：有智能体行就按智能体，没有就按工作树自己的状态。
+fn parse_ps(value: &Value) -> Result<Vec<AgentRow>, String> {
+    let rows = result_of(value)
+        .get("worktrees")
+        .and_then(Value::as_array)
+        .ok_or("Orca 没有返回工作树列表")?;
+    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    let mut agents = Vec::new();
+    for row in rows {
+        let Some(worktree_id) = text(row, "worktreeId") else {
+            continue;
+        };
+        let base = AgentRow {
+            worktree_id,
+            path: text(row, "path"),
+            state: String::new(),
+            orca_session_id: None,
+            address: None,
+            preview: text(row, "preview"),
+            updated_at: row.get("lastActivityAt").and_then(Value::as_f64).unwrap_or(0.0),
+        };
+        let listed = row.get("agents").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        if listed.is_empty() {
+            let state = match row.get("status").and_then(Value::as_str) {
+                Some("working") => "working",
+                Some("permission") => "blocked",
+                Some("done") => "done",
+                _ => continue,
+            };
+            agents.push(AgentRow { state: state.into(), ..base });
+            continue;
+        }
+        for agent in listed {
+            let Some(state) = text(agent, "state") else {
+                continue;
+            };
+            agents.push(AgentRow {
+                state,
+                orca_session_id: text(agent, "orcaSessionId"),
+                address: text(agent, "address"),
+                ..base.clone()
+            });
+        }
+    }
+    Ok(agents)
+}
+
+/// 这个工作树上的智能体；有几个时先看在做的，再看等人的。
+pub fn agent_for<'a>(rows: &'a [AgentRow], worktree_id: Option<&str>, path: &Path) -> Option<&'a AgentRow> {
+    let suffix = format!("::{}", path.display());
+    let same = |row: &AgentRow| {
+        worktree_id.is_some_and(|id| row.worktree_id == id)
+            || row.worktree_id.ends_with(&suffix)
+            || row.path.as_deref().is_some_and(|listed| {
+                Path::new(listed) == path
+                    || Path::new(listed).canonicalize().ok().as_deref() == Some(path)
+            })
+    };
+    let rank = |row: &AgentRow| match row.state.as_str() {
+        "working" => 3,
+        "blocked" | "waiting" => 2,
+        "done" => 1,
+        _ => 0,
+    };
+    rows.iter().filter(|row| same(row)).max_by_key(|row| rank(row))
+}
+
+fn worktree_candidates<'a>(listed: &'a str, name: &str) -> Vec<&'a str> {
+    let mut found: Vec<&str> = Vec::new();
+    let mut current = None;
+    for field in listed.split('\0') {
+        if let Some(path) = field.strip_prefix("worktree ") {
+            current = Some(path);
+            if Path::new(path)
+                .file_name()
+                .and_then(|last| last.to_str())
+                .is_some_and(|last| last.contains(name))
+            {
+                found.push(path);
+            }
+        } else if let (Some(path), Some(branch)) = (current, field.strip_prefix("branch "))
+            && branch.contains(name)
+            && !found.contains(&path)
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+fn send_outcome(success: bool, output: &[u8]) -> Sent {
+    let parsed = serde_json::from_slice::<Value>(output).ok();
+    if success {
+        let request = parsed.as_ref().and_then(|value| {
+            let result = result_of(value);
+            result
+                .get("requestId")
+                .or_else(|| result.pointer("/receipt/requestId"))
+                .and_then(Value::as_str)
+                .filter(|id| id.len() <= 128)
+                .map(str::to_owned)
+        });
+        return Sent::Accepted(request.unwrap_or_default());
+    }
+    let code = parsed.as_ref().and_then(|value| {
+        value
+            .pointer("/error/code")
+            .or_else(|| value.get("code"))
+            .and_then(Value::as_str)
+    });
+    match code {
+        Some(code) if !SEND_UNKNOWN.contains(&code) => Sent::Refused,
+        _ => Sent::Unknown,
+    }
+}
+
 impl Tasks {
     fn make_room(&mut self, count: usize, terminals: &Terminals) -> Result<(), String> {
         while self.worktrees.len() + count > HISTORY_LIMIT {
@@ -686,6 +1194,110 @@ mod tests {
         let mut second = mailbox();
         assert!(second.post(0, 5, "overflow".into()).is_err());
         assert!(second.post(0, 1, "after the trip".into()).is_err());
+    }
+
+    #[test]
+    fn orca_ide_is_found_when_orca_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(pick_program(&[dir.path().to_owned()]), None);
+        std::fs::write(dir.path().join("orca-ide"), b"").unwrap();
+        assert_eq!(pick_program(&[PathBuf::from("relative"), dir.path().to_owned()]), Some(dir.path().join("orca-ide")));
+        std::fs::write(dir.path().join("orca"), b"").unwrap();
+        assert_eq!(pick_program(&[dir.path().to_owned()]), Some(dir.path().join("orca")));
+    }
+
+    #[test]
+    fn ps_rows_become_agent_rows_and_match_the_card_worktree() {
+        let value = serde_json::json!({"ok": true, "result": {"truncated": false, "totalCount": 3, "worktrees": [
+            {"worktreeId": "r::/w/bridge-wk-1", "path": "/w/bridge-wk-1", "status": "working", "lastActivityAt": 2000, "preview": "on it",
+             "agents": [
+                {"paneKey": "a", "state": "done", "agentType": "codex", "prompt": ""},
+                {"paneKey": "b", "state": "working", "orcaSessionId": "s-1", "address": "term-7", "agentType": "codex", "prompt": ""}
+             ]},
+            {"worktreeId": "r::/w/old", "path": "/w/old", "status": "permission", "lastActivityAt": 3000, "agents": []},
+            {"worktreeId": "r::/w/idle", "path": "/w/idle", "status": "inactive", "agents": []},
+            {"broken": true}
+        ]}});
+        let rows = parse_ps(&value).unwrap();
+        assert_eq!(rows.len(), 3);
+        let row = agent_for(&rows, None, Path::new("/w/bridge-wk-1")).unwrap();
+        assert_eq!((row.state.as_str(), row.address.as_deref()), ("working", Some("term-7")));
+        assert_eq!((row.preview.as_deref(), row.updated_at), (Some("on it"), 2000.0));
+        let old = agent_for(&rows, Some("r::/w/old"), Path::new("/elsewhere")).unwrap();
+        assert_eq!(old.state, "blocked");
+        assert!(agent_for(&rows, None, Path::new("/w/idle")).is_none());
+        assert!(parse_ps(&serde_json::json!({"result": {}})).is_err());
+    }
+
+    #[test]
+    fn caps_come_from_the_command_schema() {
+        let schema = serde_json::json!({"schemaVersion": 1, "commands": [
+            {"path": ["worktree", "create"], "allowedFlags": ["json", "agent", "prompt"]},
+            {"path": ["terminal", "send"], "flags": [{"name": "terminal"}, {"name": "text"}]},
+            {"nested": {"path": ["status"], "allowedFlags": []}}
+        ]});
+        let caps = parse_caps(&schema);
+        assert!(caps.has("worktree create") && caps.flag("worktree create", "agent"));
+        assert!(!caps.flag("worktree create", "surface"));
+        assert!(caps.flag("terminal send", "text") && caps.has("status"));
+        assert!(!caps.has("agent send"));
+    }
+
+    /// 对着本机真的 Orca 跑两条只读命令：`cargo test --lib -- --ignored live_orca`。
+    #[tokio::test]
+    #[ignore]
+    async fn live_orca_answers_the_read_only_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let orca = Orca::new(dir.path());
+        assert!(orca.cli_path().is_some(), "没找到 orca 或 orca-ide");
+        let caps = orca.caps(dir.path()).await;
+        assert!(caps.has("worktree create") && caps.flag("worktree create", "agent"));
+        assert!(caps.has("worktree ps") && caps.has("open") && caps.has("status"));
+        eprintln!(
+            "chat send: {} · terminal send: {} · surface: {} · activate: {}",
+            caps.has("agent send"),
+            caps.has("terminal send"),
+            caps.flag("worktree create", "surface"),
+            caps.has("worktree activate")
+        );
+        let rows = orca.agents(dir.path()).await.unwrap();
+        eprintln!("rows with a live state: {}", rows.len());
+    }
+
+    #[test]
+    fn launch_results_give_the_terminal_handle_old_and_new() {
+        let old = serde_json::json!({"worktree": {"id": "x"}, "agentTerminalHandle": "term-1"});
+        assert_eq!(launched_terminal(&old).as_deref(), Some("term-1"));
+        let chat = serde_json::json!({"launch": {"outcome": {"kind": "chat", "handle": "c-1"}}});
+        assert_eq!(launched_terminal(&chat), None);
+        let terminal = serde_json::json!({"launch": {"outcome": {"kind": "terminal", "handle": "term-2"}}});
+        assert_eq!(launched_terminal(&terminal).as_deref(), Some("term-2"));
+    }
+
+    #[test]
+    fn claim_candidates_come_from_worktree_names_and_branches() {
+        let listed = "worktree /r\0HEAD aa\0branch refs/heads/main\0\0worktree /w/bridge-wk-9-2\0HEAD bb\0branch refs/heads/x\0\0worktree /w/other\0HEAD cc\0branch refs/heads/orca/bridge-wk-9\0\0";
+        assert_eq!(worktree_candidates(listed, "bridge-wk-9"), vec!["/w/bridge-wk-9-2", "/w/other"]);
+        assert!(worktree_candidates(listed, "bridge-wk-7").is_empty());
+    }
+
+    #[test]
+    fn hook_status_is_read_from_the_result() {
+        assert!(hooks_enabled(&serde_json::json!({"result": {"enabled": true, "statuses": []}})));
+        assert!(!hooks_enabled(&serde_json::json!({"result": {"enabled": false}})));
+        assert!(!hooks_enabled(&serde_json::json!({"result": {}})));
+    }
+
+    #[test]
+    fn send_outcomes_never_guess_delivery() {
+        assert_eq!(
+            send_outcome(true, br#"{"result":{"status":"accepted","requestId":"r-1"}}"#),
+            Sent::Accepted("r-1".into())
+        );
+        assert_eq!(send_outcome(true, b"not json"), Sent::Accepted(String::new()));
+        assert_eq!(send_outcome(false, br#"{"error":{"code":"terminal_agent"}}"#), Sent::Refused);
+        assert_eq!(send_outcome(false, br#"{"error":{"code":"runtime_timeout"}}"#), Sent::Unknown);
+        assert_eq!(send_outcome(false, b""), Sent::Unknown);
     }
 
     #[test]

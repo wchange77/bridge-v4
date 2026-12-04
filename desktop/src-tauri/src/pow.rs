@@ -1,4 +1,4 @@
-use crate::{git, process::capture};
+use crate::{git, process::capture_tail};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use tokio::process::Command;
@@ -134,7 +134,7 @@ pub async fn verify(
     }
     let mut test = suite_command(suite);
     test.current_dir(root).env_remove("SSH_AUTH_SOCK");
-    let (status, output) = capture(&mut test, Duration::from_secs(300), 128 * 1024).await?;
+    let (status, output) = capture_tail(&mut test, Duration::from_secs(300), 64 * 1024).await?;
     require_head(root, &head).await?;
     let proof = Proof {
         work_id: work_id.into(),

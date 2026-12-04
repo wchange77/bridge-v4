@@ -57,6 +57,64 @@ pub(crate) async fn capture_input(
     result
 }
 
+/// 跑测试用：stdout 和 stderr 都收，各留最后 `limit` 字节。输出再长也不算错，失败时要的正是最后几行。
+pub(crate) async fn capture_tail(
+    command: &mut Command,
+    timeout: Duration,
+    limit: usize,
+) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut child = command.spawn().map_err(|_| "本机工具启动失败")?;
+    let stdout = child.stdout.take().ok_or("本机工具未打开输出流")?;
+    let stderr = child.stderr.take().ok_or("本机工具未打开输出流")?;
+    let work = async {
+        let (mut bytes, err) = tokio::try_join!(read_tail(stdout, limit), read_tail(stderr, limit))?;
+        let status = child.wait().await.map_err(|_| "本机工具退出状态不可读")?;
+        if !err.is_empty() {
+            if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+                bytes.push(b'\n');
+            }
+            bytes.extend_from_slice(&err);
+        }
+        Ok((status, bytes))
+    };
+    let result = tokio::time::timeout(timeout, work)
+        .await
+        .unwrap_or_else(|_| Err("本机工具已超时".into()));
+    if result.is_err() {
+        let _ = child.kill().await;
+    }
+    result
+}
+
+async fn read_tail(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, String> {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = reader
+            .read(&mut chunk)
+            .await
+            .map_err(|_| "本机工具输出不可读")?;
+        if read == 0 {
+            break;
+        }
+        kept.extend_from_slice(&chunk[..read]);
+        if kept.len() > limit.saturating_mul(2) {
+            kept.drain(..kept.len() - limit);
+        }
+    }
+    if kept.len() > limit {
+        kept.drain(..kept.len() - limit);
+    }
+    Ok(kept)
+}
+
 async fn read_limited(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     reader
@@ -68,6 +126,23 @@ async fn read_limited(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Ve
         return Err("本机工具输出超过上限".into());
     }
     Ok(body)
+}
+
+#[cfg(all(test, unix))]
+mod tail_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_runs_keep_stderr_and_only_the_last_bytes() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf 'out\\n'; i=0; while [ $i -lt 3000 ]; do printf 'line %04d\\n' $i >&2; i=$((i+1)); done; exit 3"]);
+        let (status, bytes) = capture_tail(&mut command, Duration::from_secs(20), 1024).await.unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert!(text.starts_with("out\n"), "{text}");
+        assert!(text.ends_with("line 2999\n"), "{text}");
+        assert!(text.len() <= 4 + 1024);
+    }
 }
 
 #[cfg(windows)]

@@ -17,19 +17,20 @@ use bridge_v4_desktop::{
         self, CurrentEgress, LocalNetStatus, ProxyDelayResult, ProxySelectResult,
         TailscaleHealResult, TailscaleProbeResult,
     },
-    orca::{Partner, WorkRequest, Worktree},
+    orca::{Partner, SetupItem, WorkRequest, Worktree},
     pow::Suite,
     prisoner::{Provider, UPDATE_INTERVAL},
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
     vessel::{
-        Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle, Vessel, View as VesselView,
-        discover_local_join_bundle, parse_join_bundle,
+        Attention, CardBoard, CardView, Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle,
+        Vessel, View as VesselView, discover_local_join_bundle, parse_join_bundle,
     },
     vessel_client::{
         Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
     },
 };
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -64,6 +65,7 @@ struct Desktop {
     desk: Arc<Desk>,
     control: ControlInfo,
     vessel: Arc<Vessel>,
+    cards: Arc<CardBoard>,
     cleaner: Arc<Cleaner>,
     guard: Arc<LocalGuard>,
     recall: Arc<LocalRecall>,
@@ -895,6 +897,165 @@ async fn local_tailscale_heal(
     net::local_tailscale_heal(&action, state.desk.agentd_url().as_ref()).await
 }
 
+#[tauri::command]
+fn cards_view(state: State<Desktop>) -> Vec<CardView> {
+    state.cards.views()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_create(
+    state: State<'_, Desktop>,
+    project: String,
+    goal: String,
+    agent: Option<String>,
+) -> Result<CardView, String> {
+    let agent = agent.unwrap_or_else(|| "codex".into());
+    let result = state
+        .cards
+        .create(&state.vessel, &state.desk, &project, &goal, &agent)
+        .await;
+    state.dirty.emit();
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_start(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+    agent: Option<String>,
+) -> Result<CardView, String> {
+    let agent = agent.unwrap_or_else(|| "codex".into());
+    let result = state
+        .cards
+        .start(&state.vessel, &state.desk, &project, &work_id, &agent)
+        .await;
+    state.dirty.emit();
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_hand_back(state: State<'_, Desktop>, work_id: String) -> Result<CardView, String> {
+    let result = state.cards.hand_back(&state.vessel, &work_id).await;
+    state.dirty.emit();
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_nudge(
+    state: State<'_, Desktop>,
+    work_id: String,
+    text: Option<String>,
+) -> Result<CardView, String> {
+    let result = state.cards.nudge(&state.desk, &work_id, text).await;
+    state.dirty.emit();
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn card_verify(state: State<Desktop>, work_id: String) -> Result<CardView, String> {
+    let view = state.cards.verify(&work_id)?;
+    state.dirty.emit();
+    Ok(view)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn card_retry(state: State<Desktop>, work_id: String) -> Result<CardView, String> {
+    let view = state.cards.retry(&work_id)?;
+    state.dirty.emit();
+    Ok(view)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn card_seen(state: State<Desktop>, work_id: String) -> Result<(), String> {
+    state.cards.seen(&work_id)?;
+    state.dirty.emit();
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_open_orca(state: State<'_, Desktop>, work_id: Option<String>) -> Result<(), String> {
+    let worktree = work_id.and_then(|work| state.cards.worktree(&work));
+    state
+        .desk
+        .orca
+        .show(state.desk.state_dir(), worktree.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn orca_setup_view(state: State<'_, Desktop>) -> Result<Vec<SetupItem>, String> {
+    let repos = state.vessel.project_paths();
+    Ok(state.desk.orca.setup_view(state.desk.state_dir(), &repos).await)
+}
+
+#[tauri::command]
+async fn orca_set_up(state: State<'_, Desktop>) -> Result<Vec<SetupItem>, String> {
+    let repos = state.vessel.project_paths();
+    let items = state.desk.orca.set_up(state.desk.state_dir(), &repos).await;
+    state.dirty.emit();
+    Ok(items)
+}
+
+/// 卡的两条循环：每 5 秒看一眼 Orca，每 2 秒做验收和交回。有卡新等你时发一次通知。
+fn card_loops(
+    app: tauri::AppHandle,
+    cards: Arc<CardBoard>,
+    vessel: Arc<Vessel>,
+    desk: Arc<Desk>,
+    dirty: Dirty,
+) {
+    let told = Arc::new(parking_lot::Mutex::new(waiting_for_you(&cards)));
+    let (watch_cards, watch_vessel, watch_dirty, watch_app, watch_told) = (
+        cards.clone(),
+        vessel.clone(),
+        dirty.clone(),
+        app.clone(),
+        told.clone(),
+    );
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if watch_cards.watch(&watch_vessel, &desk).await {
+                watch_dirty.emit();
+                tell(&watch_app, &watch_cards, &watch_told);
+            }
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if cards.work(&vessel).await {
+                dirty.emit();
+                tell(&app, &cards, &told);
+            }
+        }
+    });
+}
+
+fn waiting_for_you(cards: &CardBoard) -> BTreeSet<String> {
+    cards
+        .views()
+        .into_iter()
+        .filter(|view| matches!(view.attention, Attention::You | Attention::Error))
+        .map(|view| view.work_id)
+        .collect()
+}
+
+fn tell(app: &tauri::AppHandle, cards: &CardBoard, told: &parking_lot::Mutex<BTreeSet<String>>) {
+    let now = waiting_for_you(cards);
+    let mut told = told.lock();
+    if now.difference(&told).next().is_some() {
+        let _ = app
+            .notification()
+            .builder()
+            .title("舰桥 · 等你拍板")
+            .body("有一张卡等你看")
+            .show();
+    }
+    *told = now;
+}
+
 fn background(desk: Arc<Desk>, dirty: Dirty) {
     let update = desk.clone();
     let update_dirty = dirty.clone();
@@ -1016,7 +1177,18 @@ fn main() {
             local_proxy_delay,
             local_proxy_select,
             local_tailscale_probe,
-            local_tailscale_heal
+            local_tailscale_heal,
+            cards_view,
+            card_create,
+            card_start,
+            card_hand_back,
+            card_nudge,
+            card_verify,
+            card_retry,
+            card_seen,
+            card_open_orca,
+            orca_setup_view,
+            orca_set_up
         ])
         .setup(|app| {
             let dirty = Dirty::new(app.handle().clone());
@@ -1045,6 +1217,7 @@ fn main() {
                     .map_err(std::io::Error::other)?,
             );
             let vessel = Arc::new(Vessel::open(&state_dir));
+            let cards = Arc::new(CardBoard::open(&state_dir));
             let notice = app.handle().clone();
             let notice_dirty = dirty.clone();
             let desk = Arc::new(
@@ -1070,6 +1243,7 @@ fn main() {
                 control: loopback.info.clone(),
                 desk: desk.clone(),
                 vessel: vessel.clone(),
+                cards: cards.clone(),
                 cleaner: cleaner.clone(),
                 guard: guard.clone(),
                 recall: recall.clone(),
@@ -1077,6 +1251,13 @@ fn main() {
                 dirty: dirty.clone(),
             });
             background(desk.clone(), dirty.clone());
+            card_loops(
+                app.handle().clone(),
+                cards.clone(),
+                vessel.clone(),
+                desk.clone(),
+                dirty.clone(),
+            );
             let auto_vessel = vessel.clone();
             let auto_cleaner = cleaner.clone();
             let auto_dirty = dirty.clone();
