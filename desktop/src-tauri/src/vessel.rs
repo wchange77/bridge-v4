@@ -593,6 +593,15 @@ impl Vessel {
         }
     }
 
+    /// 舰艇网页（项目舱）的地址。项目只认舰艇给你授权过的。
+    pub fn web_page(&self, project: Option<&str>) -> Result<String, String> {
+        let session = self.session()?;
+        if project.is_some_and(|project| !session.projects.contains_key(project)) {
+            return Err("这个项目不在舰艇给你的授权里".into());
+        }
+        Ok(web_url(&session.endpoint, project))
+    }
+
     pub fn project_paths(&self) -> Vec<PathBuf> {
         let Ok(session) = self.session() else {
             return Vec::new();
@@ -1481,9 +1490,27 @@ async fn fetch_base(repo: &Path, branch: &str) -> Result<String, String> {
     git::resolve(repo, "FETCH_HEAD").await
 }
 
+fn web_url(endpoint: &str, project: Option<&str>) -> String {
+    let mut url = format!("{}/vessel.html", endpoint.trim_end_matches('/'));
+    if let Some(project) = project {
+        url.push_str("#pod?project=");
+        url.push_str(project);
+    }
+    url
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_page_is_the_pod_on_the_vessel_origin() {
+        assert_eq!(web_url("vessel.test:8790/", None), "vessel.test:8790/vessel.html");
+        assert_eq!(
+            web_url("vessel.test", Some("alpha")),
+            "vessel.test/vessel.html#pod?project=alpha"
+        );
+    }
 
     fn help() -> Help {
         Help {

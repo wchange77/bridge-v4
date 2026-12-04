@@ -168,8 +168,14 @@ pub struct CardView {
     pub project: String,
     pub work_id: String,
     pub goal: String,
+    /// 交给智能体的说明；和目标一样时不重复。
+    pub prompt: Option<String>,
+    /// 锁定的验收命令。
+    pub criteria: Vec<String>,
     pub agent: String,
     pub phase: Phase,
+    /// 交回做到哪一步。
+    pub step: Option<Step>,
     pub attention: Attention,
     pub advice: Option<Advice>,
     pub risk: Option<Risk>,
@@ -886,8 +892,11 @@ fn view(run: &Run) -> CardView {
         project: run.card.project_id.clone(),
         work_id: run.card.work_id.clone(),
         goal: run.card.goal.clone(),
+        prompt: (run.card.prompt.trim() != run.card.goal.trim()).then(|| run.card.prompt.clone()),
+        criteria: run.card.criteria.clone(),
         agent: run.agent.clone(),
         phase: run.phase,
+        step: run.step,
         attention,
         advice,
         risk,

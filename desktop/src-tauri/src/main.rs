@@ -430,17 +430,27 @@ fn cage_release() -> Result<(), String> {
     let manifest: serde_json::Value = serde_json::from_str(include_str!("../../cage-release.json"))
         .map_err(|_| "Cage 发布清单损坏")?;
     let release = manifest["release"].as_str().ok_or("Cage 发布地址缺失")?;
+    open_url(release).map_err(|_| "无法打开 Cage 官方发布页".into())
+}
+
+/// 在浏览器里打开舰艇的网页项目舱；给了项目就直接打开那个项目。
+#[tauri::command]
+fn vessel_open_web(state: State<Desktop>, project: Option<String>) -> Result<(), String> {
+    let url = state.vessel.web_page(project.as_deref())?;
+    open_url(&url).map_err(|_| "无法打开舰艇网页".into())
+}
+
+fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
-    let (program, args) = ("xdg-open", [release]);
+    let (program, args) = ("xdg-open", [url]);
     #[cfg(target_os = "macos")]
-    let (program, args) = ("open", [release]);
+    let (program, args) = ("open", [url]);
     #[cfg(windows)]
-    let (program, args) = ("rundll32.exe", ["url.dll,FileProtocolHandler", release]);
+    let (program, args) = ("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
     std::process::Command::new(program)
         .args(args)
         .spawn()
         .map(|_| ())
-        .map_err(|_| "无法打开 Cage 官方发布页".into())
 }
 
 #[tauri::command]
@@ -1188,7 +1198,8 @@ fn main() {
             card_seen,
             card_open_orca,
             orca_setup_view,
-            orca_set_up
+            orca_set_up,
+            vessel_open_web
         ])
         .setup(|app| {
             let dirty = Dirty::new(app.handle().clone());

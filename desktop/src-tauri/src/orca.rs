@@ -757,7 +757,7 @@ fn hooks_enabled(value: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Linux 上 Orca 的命令行叫 `orca-ide`（bridge-v4 issue #1）。先找 `~/.local/bin`，再找 PATH，两个名字都认。
+/// Linux 上 Orca 的命令行叫 `orca-ide`（bridge-v4 issue #1）。先找主目录下的 .local/bin，再找 PATH，两个名字都认。
 fn find_program() -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("HOME")
         .map(PathBuf::from)

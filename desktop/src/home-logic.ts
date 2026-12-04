@@ -1,0 +1,397 @@
+// 今天页、本机页和卡片抽屉要显示的东西都在这里算好：只算，不碰页面。
+
+export type Phase = 'starting' | 'working' | 'waiting' | 'verifying' | 'ready' | 'failed' | 'returning' | 'returned' | 'merged' | 'broken';
+export type Attention = 'quiet' | 'you' | 'unseen' | 'error';
+export type Advice = 'hand_back' | 'nudge' | 'open_orca' | 'retry';
+export type Risk = 'safe' | 'risky';
+export type Step = 'push' | 'handback' | 'test' | 'return' | 'merge';
+export type Tone = 'blue' | 'green' | 'orange' | 'red' | 'muted';
+
+export interface FileChange { path: string; insertions: number; deletions: number }
+export interface Checked {
+  commit: string; exit_code: number | null; passed: boolean; files: FileChange[];
+  output_sha256: string; tail: string; test_config: string[]; at: number;
+}
+export type Delivery = { outcome: 'sent'; request: string } | { outcome: 'refused' } | { outcome: 'unknown' };
+export interface Said { text: string; at: number; delivery: Delivery }
+export interface CardView {
+  project: string; work_id: string; goal: string; prompt: string | null; criteria: string[]; agent: string;
+  phase: Phase; step: Step | null; attention: Attention; advice: Advice | null; risk: Risk | null;
+  reason: string | null; note: string | null; worktree: string | null; checked: Checked | null;
+  said: Said | null; updated_at: number;
+}
+/** 舰艇出给你、还没开工的卡。 */
+export interface Offer {
+  project_id: string; work_id: string; repo: string; branch: string; goal: string;
+  prompt: string; criteria: string[]; to_member: string;
+}
+/** 舰艇请你清理的一批文件。 */
+export interface CleanOffer { id: string; targets: Array<{ path: string }> }
+export interface VesselView {
+  connected: boolean; configured: boolean; endpoint?: string | null; projects: string[];
+  help: Offer[]; cleanup?: CleanOffer[]; notice?: string | null; auth_expired?: boolean;
+}
+export interface SetupItem { key: string; ok: boolean; text: string }
+
+export type Act = Advice | 'accept' | 'workbench' | 'clean';
+export interface Gate {
+  key: string;
+  kind: 'card' | 'offer' | 'clean';
+  project: string;
+  workId: string;
+  title: string;
+  line: string;
+  source: string;
+  since: string;
+  act: Act;
+  label: string;
+  why: string;
+  other: string;
+  risk: Risk | null;
+  /** 「全部按推荐」会不会带上它。 */
+  bulk: boolean;
+  error: boolean;
+}
+
+const PHASES: Record<Phase, { label: string; tone: Tone }> = {
+  starting: { label: '正在交给 Orca', tone: 'blue' },
+  working: { label: '在做', tone: 'green' },
+  waiting: { label: '等你', tone: 'orange' },
+  verifying: { label: '在验收', tone: 'blue' },
+  ready: { label: '可以交回', tone: 'orange' },
+  failed: { label: '验收没过', tone: 'red' },
+  returning: { label: '在交回', tone: 'blue' },
+  returned: { label: '已交回', tone: 'muted' },
+  merged: { label: '已合并', tone: 'muted' },
+  broken: { label: '出错', tone: 'red' },
+};
+
+export const ACT_LABEL: Record<Act, string> = {
+  hand_back: '交回',
+  nudge: '让它接着改',
+  open_orca: '去 Orca 看',
+  retry: '再试一次',
+  accept: '接卡，交给 Orca',
+  workbench: '在工作台接单',
+  clean: '在工作台处理',
+};
+
+const WHY: Record<Act, string> = {
+  hand_back: '本机验收过了，交回后舰艇再复核一遍。',
+  nudge: '把没过的输出发给它，在原来的工作树里接着改。',
+  open_orca: '它停在 Orca 里，要你回一句或看一眼。',
+  retry: '上一步没做成，再试一次；还不行就点开看原因。',
+  accept: '接下后在 Orca 里起 Codex 来办，用的是你的订阅。',
+  workbench: '这张卡走的是旧流程，新的执行器还接不了。',
+  clean: '清理每次都要你点头：在工作台先看清单，再确认。',
+};
+
+const DONE: Phase[] = ['returned', 'merged'];
+const STEPS: Array<[Step, string]> = [['push', '推送'], ['handback', '交回证据'], ['test', '测试证据'], ['return', '交卡'], ['merge', '合并']];
+
+export function phaseLabel(phase: Phase): string { return PHASES[phase].label; }
+export function phaseTone(phase: Phase): Tone { return PHASES[phase].tone; }
+export function isDone(card: CardView): boolean { return DONE.includes(card.phase); }
+
+export function agentName(agent: string): string {
+  if (agent === 'codex') return 'Codex';
+  if (agent === 'claude') return 'Claude';
+  return agent ? agent[0].toUpperCase() + agent.slice(1) : '智能体';
+}
+
+/** 秒级时间戳离现在多久。 */
+export function ago(at: number, now: number): string {
+  const seconds = Math.max(0, now - at);
+  if (seconds < 60) return '刚刚';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  return `${Math.floor(seconds / 86400)} 天前`;
+}
+
+/** 新流程能直接开工的卡：交回分支是 handback/<你>/<工作号>。 */
+export function isKernelOffer(offer: Offer): boolean {
+  return offer.branch === `handback/${offer.to_member}/${offer.work_id}`;
+}
+
+/** 「等你拍板」：出错的在前，再是等你的卡、舰艇出给你的卡，最后是清理请求。 */
+export function gates(cards: readonly CardView[], offers: readonly Offer[], now: number, cleanups: readonly CleanOffer[] = []): Gate[] {
+  const mine = cards.filter((card) => card.attention === 'error' || card.attention === 'you');
+  mine.sort((a, b) => Number(b.attention === 'error') - Number(a.attention === 'error') || b.updated_at - a.updated_at);
+  const started = new Set(cards.map((card) => card.project + '/' + card.work_id));
+  const list: Gate[] = mine.map((card) => {
+    const act: Act = card.advice ?? 'open_orca';
+    const risky = card.risk === 'risky';
+    return {
+      key: 'card:' + card.work_id,
+      kind: 'card',
+      project: card.project,
+      workId: card.work_id,
+      title: card.goal,
+      line: card.reason ?? card.note ?? phaseLabel(card.phase),
+      source: 'Orca · ' + agentName(card.agent),
+      since: ago(card.updated_at, now),
+      act,
+      label: ACT_LABEL[act],
+      why: risky ? '先点开看它改了什么，确认没动验收标准再交回。' : WHY[act],
+      other: '看一眼',
+      risk: card.risk,
+      bulk: card.risk === 'safe' && (act === 'hand_back' || act === 'nudge'),
+      error: card.attention === 'error',
+    };
+  });
+  for (const offer of offers) {
+    if (started.has(offer.project_id + '/' + offer.work_id)) continue;
+    const kernel = isKernelOffer(offer);
+    const act: Act = kernel ? 'accept' : 'workbench';
+    list.push({
+      key: 'offer:' + offer.project_id + '/' + offer.work_id,
+      kind: 'offer',
+      project: offer.project_id,
+      workId: offer.work_id,
+      title: offer.goal,
+      line: kernel ? '验收命令：' + offer.criteria.join(' ') : '验收条件：' + offer.criteria.join('；'),
+      source: '舰艇 · ' + offer.project_id,
+      since: '',
+      act,
+      label: ACT_LABEL[act],
+      why: WHY[act],
+      other: '',
+      risk: null,
+      bulk: false,
+      error: false,
+    });
+  }
+  for (const cleanup of cleanups) {
+    const count = cleanup.targets.length;
+    const first = cleanup.targets[0]?.path ?? '';
+    list.push({
+      key: 'clean:' + cleanup.id,
+      kind: 'clean',
+      project: '',
+      workId: cleanup.id,
+      title: `舰艇请你清理 ${count} 个文件`,
+      line: count > 1 ? `${first} 等 ${count} 个` : first,
+      source: '舰艇 · 清理请求',
+      since: '',
+      act: 'clean',
+      label: ACT_LABEL.clean,
+      why: WHY.clean,
+      other: '',
+      risk: null,
+      bulk: false,
+      error: false,
+    });
+  }
+  return list;
+}
+
+export interface Bulk { count: number; skipped: number; summary: string }
+
+/** 「全部按推荐」只批安全的、在这里就能办的：交回和让它接着改。 */
+export function bulkPlan(list: readonly Gate[]): Bulk {
+  const picked = list.filter((gate) => gate.bulk);
+  const skipped = list.filter((gate) => gate.kind === 'card' && gate.risk === 'risky').length;
+  const handBack = picked.filter((gate) => gate.act === 'hand_back').length;
+  const nudge = picked.length - handBack;
+  const parts = [handBack ? `交回 ${handBack} 件` : '', nudge ? `让 ${nudge} 件接着改` : ''].filter(Boolean);
+  return { count: picked.length, skipped, summary: parts.join('，') };
+}
+
+export interface Stats { gates: number; doing: number; back: number; broken: number }
+
+export function stats(cards: readonly CardView[], list: readonly Gate[]): Stats {
+  return {
+    gates: list.length,
+    doing: cards.filter((card) => !isDone(card)).length,
+    back: cards.filter(isDone).length,
+    broken: cards.filter((card) => card.phase === 'broken').length,
+  };
+}
+
+/** 侧栏「今天」的角标：只数等你和出错。 */
+export function badge(list: readonly Gate[]): string {
+  return list.length ? String(list.length) : '';
+}
+
+export function headline(vessel: VesselView | null, numbers: Stats): string {
+  if (!vessel?.configured) return '还没连上舰艇。连上后，一句话就能出卡交给 Orca。';
+  if (vessel.auth_expired) return '舰艇的设备令牌失效了，去本机页重新连接。';
+  const doing = numbers.doing ? `${numbers.doing} 张卡在做` : '没有在做的卡';
+  return numbers.gates ? `${numbers.gates} 件事等你拍板，${doing}` : `没有等你拍板的事，${doing}`;
+}
+
+export type Tab = 'doing' | 'back';
+export interface Row {
+  key: string; workId: string; title: string; sub: string; state: string; tone: Tone;
+  unseen: boolean; risky: boolean; act: Advice | null; label: string;
+}
+
+export function rows(cards: readonly CardView[], tab: Tab, now: number): Row[] {
+  return cards.filter((card) => isDone(card) === (tab === 'back')).map((card) => ({
+    key: 'row:' + card.work_id,
+    workId: card.work_id,
+    title: card.goal,
+    sub: [card.project, agentName(card.agent), ago(card.updated_at, now)].join(' · '),
+    state: phaseLabel(card.phase),
+    tone: phaseTone(card.phase),
+    unseen: card.attention === 'unseen',
+    risky: card.risk === 'risky',
+    act: card.advice,
+    label: card.advice ? ACT_LABEL[card.advice] : '',
+  }));
+}
+
+export interface SheetLine { text: string; note: string }
+export interface SheetFile { path: string; stat: string; risky: boolean }
+export interface Check { label: string; note: string; state: 'ok' | 'bad' | 'wait' }
+export interface StepView { label: string; state: 'done' | 'now' | 'todo' }
+export type DrawerAct = Advice | 'verify' | 'web';
+export interface Sheet {
+  title: string;
+  state: string;
+  tone: Tone;
+  given: SheetLine[];
+  bounds: SheetLine[];
+  actual: string;
+  files: SheetFile[];
+  more: number;
+  risk: string;
+  checks: Check[];
+  passed: string;
+  steps: StepView[];
+  said: { text: string; when: string; delivery: string; tone: Tone } | null;
+  output: string;
+  acts: Array<{ act: DrawerAct; label: string; primary: boolean }>;
+}
+
+const FILE_LIMIT = 20;
+
+/** 点开一张卡：任务单（给了它什么、它能动什么、它实际动了什么）、验收、交回进度。 */
+export function sheet(card: CardView, now: number): Sheet {
+  const checked = card.checked;
+  const given: SheetLine[] = [
+    { text: card.goal, note: '目标' },
+    { text: card.criteria.join(' ') || '没有', note: '验收命令，出卡时锁定' },
+  ];
+  if (card.prompt) given.push({ text: card.prompt, note: '说明' });
+  given.push({ text: `${card.project} · ${card.work_id}`, note: '项目和工作号' });
+  const config = new Set(checked?.test_config ?? []);
+  const files = (checked?.files ?? []).map((file) => ({
+    path: file.path, stat: `+${file.insertions} −${file.deletions}`, risky: config.has(file.path),
+  }));
+  return {
+    title: card.goal,
+    state: [phaseLabel(card.phase), card.note].filter(Boolean).join(' · '),
+    tone: phaseTone(card.phase),
+    given,
+    bounds: [
+      { text: '这台电脑上的文件和命令', note: 'Orca 默认跳过确认' },
+      { text: '能推到舰艇，进不了主线', note: '合并前舰艇复核提交、测试和改动范围' },
+    ],
+    actual: actual(card),
+    files: files.slice(0, FILE_LIMIT),
+    more: Math.max(0, files.length - FILE_LIMIT),
+    risk: config.size ? `改了验收命令所在的文件：${[...config].join('、')}，标为有风险` : '',
+    ...verdict(card),
+    steps: steps(card),
+    said: said(card.said, now),
+    output: checked?.tail ?? '',
+    acts: drawerActs(card),
+  };
+}
+
+function actual(card: CardView): string {
+  const checked = card.checked;
+  if (checked) {
+    const add = checked.files.reduce((sum, file) => sum + file.insertions, 0);
+    const del = checked.files.reduce((sum, file) => sum + file.deletions, 0);
+    return `改了 ${checked.files.length} 个文件，+${add} −${del}，都已提交。`;
+  }
+  if (card.phase === 'starting') return '还没开工。';
+  if (card.phase === 'verifying') return '在验收，跑完就列出改了哪些文件。';
+  return '还在做。它停手后，舰桥列出改了哪些文件。';
+}
+
+function verdict(card: CardView): { checks: Check[]; passed: string } {
+  const checked = card.checked;
+  const back = card.phase === 'returned' || card.phase === 'merged';
+  const test: Check = !checked
+    ? { label: '锁定的验收测试', note: card.phase === 'verifying' ? '在跑' : '停手后自动跑', state: 'wait' }
+    : checked.passed
+      ? { label: '锁定的验收测试', note: '过了', state: 'ok' }
+      : { label: '锁定的验收测试', note: `没过，退出码 ${checked.exit_code ?? '未知'}`, state: 'bad' };
+  const checks: Check[] = [
+    test,
+    checked
+      ? { label: '改动', note: `${checked.files.length} 个文件`, state: 'ok' }
+      : { label: '改动', note: '验收时列出', state: 'wait' },
+    back
+      ? { label: '舰艇复核', note: '过了', state: 'ok' }
+      : { label: '舰艇复核', note: card.phase === 'returning' ? '在交回' : '交回后舰艇复核', state: 'wait' },
+    card.phase === 'merged'
+      ? { label: '合并', note: '已合并', state: 'ok' }
+      : { label: '合并', note: card.phase === 'returned' ? '等有合并权限的人' : '复核过了再合并', state: 'wait' },
+  ];
+  return { checks, passed: `${checks.filter((check) => check.state === 'ok').length} / ${checks.length}` };
+}
+
+function steps(card: CardView): StepView[] {
+  if (card.phase === 'merged') return STEPS.map(([, label]) => ({ label, state: 'done' }));
+  if (card.phase === 'returned') return STEPS.map(([step, label]) => ({ label, state: step === 'merge' ? 'todo' : 'done' }));
+  if (card.phase !== 'returning') return [];
+  const at = STEPS.findIndex(([step]) => step === (card.step ?? 'push'));
+  return STEPS.map(([, label], index) => ({ label, state: index < at ? 'done' : index === at ? 'now' : 'todo' }));
+}
+
+function said(value: Said | null, now: number): Sheet['said'] {
+  if (!value) return null;
+  const text = value.text.length > 300 ? value.text.slice(0, 300) + '…' : value.text;
+  const when = ago(value.at, now);
+  if (value.delivery.outcome === 'sent') return { text, when, delivery: '已送到', tone: 'green' };
+  if (value.delivery.outcome === 'refused') return { text, when, delivery: '没送到', tone: 'red' };
+  return { text, when, delivery: '不知道送到没有，去 Orca 看一眼', tone: 'orange' };
+}
+
+function drawerActs(card: CardView): Sheet['acts'] {
+  const acts: Sheet['acts'] = [];
+  if (card.advice) acts.push({ act: card.advice, label: ACT_LABEL[card.advice], primary: true });
+  if (card.worktree && ['waiting', 'ready', 'failed'].includes(card.phase)) acts.push({ act: 'verify', label: '重新验收', primary: false });
+  if (isDone(card)) acts.push({ act: 'web', label: '在舰艇里看', primary: false });
+  else if (card.advice !== 'open_orca' && card.phase !== 'starting') acts.push({ act: 'open_orca', label: '在 Orca 里打开', primary: false });
+  return acts;
+}
+
+export interface OrcaState { text: string; tone: Tone }
+
+/** 侧栏「干活的地方」里 Orca 的一句话。 */
+export function orcaState(items: readonly SetupItem[] | null, doing: number): OrcaState {
+  if (!items) return { text: '在查', tone: 'muted' };
+  const bad = (key: string) => items.some((item) => item.key === key && !item.ok);
+  if (bad('error')) return { text: '查不到', tone: 'orange' };
+  if (bad('cli')) return { text: '没装', tone: 'red' };
+  if (bad('running')) return { text: '没开', tone: 'orange' };
+  if (bad('hooks') || bad('repo')) return { text: '要配一下', tone: 'orange' };
+  return { text: doing ? `${doing} 张卡在这里做` : '开着，没有卡', tone: 'green' };
+}
+
+const SETUP_LABEL: Record<string, string> = {
+  cli: '命令行', running: '在运行', hooks: '状态钩子', repo: '项目仓库', tools: '舰桥的工具', error: '状态',
+};
+
+export interface SetupRow { label: string; text: string; state: 'ok' | 'bad' | 'later' }
+export interface SetupView { rows: SetupRow[]; summary: string; fixable: boolean }
+
+/** 「一键配好 Orca」：舰桥的工具这一步还没做，不算问题。 */
+export function setupView(items: readonly SetupItem[] | null): SetupView {
+  if (!items) return { rows: [], summary: '在查 Orca…', fixable: false };
+  const rows: SetupRow[] = items.map((item) => ({
+    label: SETUP_LABEL[item.key] ?? item.key,
+    text: item.text.replace(/^命令行：/, ''),
+    state: item.ok ? 'ok' : item.key === 'tools' ? 'later' : 'bad',
+  }));
+  const bad = items.filter((item) => !item.ok && item.key !== 'tools');
+  const fixable = bad.some((item) => item.key !== 'cli' && item.key !== 'error');
+  if (bad.some((item) => item.key === 'error')) return { rows, summary: '查不到 Orca 的状态', fixable: false };
+  if (bad.some((item) => item.key === 'cli')) return { rows, summary: '这台电脑上没找到 Orca，先装上它', fixable: false };
+  return { rows, summary: bad.length ? `${bad.length} 项要配` : '都配好了', fixable };
+}

@@ -31,6 +31,48 @@ export function installDesktopFixture() {
     prompt: '公开任务说明', criteria: ['检查引用', '验收通过'], to_member: 'desk',
   }));
   const offer = { id: 'fixture-cleanup', targets: [{ path: '/fixture/public/duplicate.bin', blake2b: 'a'.repeat(128) }] };
+  const now = Math.floor(Date.now() / 1000);
+  const run = (work_id, goal, phase, extra = {}) => ({
+    project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
+    attention: 'quiet', advice: null, risk: null, reason: null, note: null, worktree: `/fixture/orca/bridge-${work_id}`,
+    checked: null, said: null, updated_at: now - 120, ...extra,
+  });
+  const checked = (files, extra = {}) => ({ commit: 'd'.repeat(40), exit_code: 0, passed: true, files, output_sha256: 'e'.repeat(64),
+    tail: 'Ran 12 tests in 0.41s\n\nOK', test_config: [], at: now - 60, ...extra });
+  const file = (path, insertions, deletions) => ({ path, insertions, deletions });
+  const setup = [
+    { key: 'cli', ok: true, text: '命令行：/fixture/bin/orca' },
+    { key: 'running', ok: true, text: 'Orca 在运行' },
+    { key: 'hooks', ok: true, text: '智能体状态钩子已打开' },
+    { key: 'repo', ok: false, text: '/fixture/public/alpha：没登记' },
+    { key: 'tools', ok: false, text: '舰桥的工具还没装进 Orca（下一步做）' },
+  ];
+  let cards = [
+    run('wk-20261204-0900-a1f3', '改登录页的报错文案', 'ready', { attention: 'you', advice: 'hand_back', risk: 'safe',
+      reason: '验收通过，改了 3 个文件', updated_at: now - 360,
+      checked: checked([file('src/ui/login.ts', 18, 6), file('src/ui/login.css', 4, 1), file('src/i18n/zh.json', 20, 0)]) }),
+    run('wk-20261204-0905-b7c2', '把 CI 的测试命令换成 npm run test:ci', 'ready', { attention: 'you', advice: 'hand_back', risk: 'risky',
+      reason: '改了验收命令所在的文件：package.json，请先看一眼', updated_at: now - 600,
+      checked: checked([file('package.json', 2, 1), file('scripts/ci.mjs', 31, 0)], { test_config: ['package.json'] }) }),
+    run('wk-20261204-0910-c4d8', '查缓存的内存泄漏并修掉', 'failed', { attention: 'you', advice: 'nudge', risk: 'safe',
+      reason: '验收没过：npm test 退出码 1', updated_at: now - 900,
+      checked: checked([file('src/cache/lru.ts', 6, 2)], { passed: false, exit_code: 1,
+        tail: 'not ok 2 - evict_lru\n  expected 3, got 4\nnot ok 5 - evict_ttl\n# tests 12\n# fail 2' }) }),
+    run('wk-20261204-0915-d9e1', '给导出加 CSV 格式', 'waiting', { attention: 'you', advice: 'open_orca', risk: 'safe',
+      reason: '额度用完，19:00 恢复', note: '额度用完，19:00 恢复', updated_at: now - 1500 }),
+    run('wk-20261204-0920-e2f5', '补设置页的键盘导航', 'working', { updated_at: now - 200,
+      said: { text: '验收没过：`npm test` 退出码 1。请修好后提交，然后停下。', at: now - 240, delivery: { outcome: 'sent', request: 'r-1' } } }),
+    run('wk-20261204-0925-f6a7', '升级 xterm 小版本', 'returning', { step: 'test', updated_at: now - 30,
+      checked: checked([file('package.json', 1, 1), file('package-lock.json', 12, 12)]) }),
+    run('wk-20261203-1700-a8b9', '修复导出文件名乱码', 'merged', { attention: 'unseen', updated_at: now - 7200,
+      checked: checked([file('src/export/name.ts', 9, 3)]) }),
+  ];
+  const touch = (work_id, patch) => {
+    const index = cards.findIndex((item) => item.work_id === work_id);
+    if (index < 0) throw '本机没有这张卡的记录';
+    cards[index] = { ...cards[index], ...patch, updated_at: Math.floor(Date.now() / 1000) };
+    return cards[index];
+  };
   const proof = { work_id: help[0].work_id, commit: 'b'.repeat(40), ancestry: true, scope: true, exit_code: 0,
     review: true, diff_stat: { files: 1, insertions: 1, deletions: 0 } };
   const handovers = new Map([
@@ -101,11 +143,11 @@ export function installDesktopFixture() {
     isTauri: true,
     __bridgeSmoke: calls,
     __bridgeCounts: counts,
-    __bridgeEmit(event, payload) { events.get(event)?.({ payload }); },
+    __bridgeEmit(event, payload) { for (const listener of events.get(event) ?? []) listener({ payload }); },
     __TAURI_INTERNALS__: {
       transformCallback(callback) { const id = callbacks.size + 1; callbacks.set(id, callback); return id; },
       async invoke(command, args) {
-        if (command === 'plugin:event|listen') { events.set(args.event, callbacks.get(args.handler)); return 1; }
+        if (command === 'plugin:event|listen') { events.set(args.event, [...(events.get(args.event) ?? []), callbacks.get(args.handler)]); return 1; }
         switch (command) {
           case 'desktop_snapshot':
             counts.desktop_snapshot += 1;
@@ -364,6 +406,36 @@ export function installDesktopFixture() {
             calls.push([command, args.action]);
             if (args.action === 'clear_exit') exitNodeActive = false;
             return { action: args.action, ok: true, message: args.action === 'clear_exit' ? '已清除 Exit-Node' : '已重连 Tailscale' };
+          case 'cards_view': return cards;
+          case 'orca_setup_view': return setup;
+          case 'orca_set_up':
+            calls.push([command]);
+            setup.forEach((item) => { if (item.key === 'repo') Object.assign(item, { ok: true, text: '/fixture/public/alpha：已登记' }); });
+            return setup;
+          case 'card_create': {
+            calls.push([command, args.project, args.goal]);
+            const created = run('wk-20261204-1200-c0de', args.goal, 'working', { project: args.project, updated_at: Math.floor(Date.now() / 1000) });
+            cards = [created, ...cards];
+            return created;
+          }
+          case 'card_start': {
+            calls.push([command, args.project, args.work_id]);
+            const started = run(args.work_id, help.find((item) => item.work_id === args.work_id)?.goal ?? args.work_id, 'starting');
+            cards = [started, ...cards];
+            return started;
+          }
+          case 'card_hand_back': calls.push([command, args.work_id]);
+            return touch(args.work_id, { phase: 'returning', step: 'push', attention: 'quiet', advice: null, risk: null, reason: null });
+          case 'card_nudge': calls.push([command, args.work_id]);
+            return touch(args.work_id, { phase: 'working', attention: 'quiet', advice: null, risk: null, reason: null,
+              said: { text: '验收没过，请修好后提交。', at: Math.floor(Date.now() / 1000), delivery: { outcome: 'sent', request: 'r-2' } } });
+          case 'card_verify': calls.push([command, args.work_id]);
+            return touch(args.work_id, { phase: 'verifying', attention: 'quiet', advice: null, risk: null, reason: null });
+          case 'card_retry': calls.push([command, args.work_id]);
+            return touch(args.work_id, { phase: 'starting', attention: 'quiet', advice: null, reason: null });
+          case 'card_seen': calls.push([command, args.work_id]); touch(args.work_id, { attention: 'quiet' }); return null;
+          case 'card_open_orca': calls.push([command, args.work_id]); return null;
+          case 'vessel_open_web': calls.push([command, args.project]); return null;
           default: throw new Error(`Unexpected fixture command ${command}`);
         }
       },

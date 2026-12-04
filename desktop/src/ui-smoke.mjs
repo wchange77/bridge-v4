@@ -11,6 +11,7 @@ import { keyboardDesktop, panelDesktop } from './ui-keyboard.mjs';
 import { auditDesktopOnboarding, auditDialogDismissal, auditPodOnboarding, auditPodStates, installOnboardingFixture } from './ui-onboarding.mjs';
 import { assertBoundary, auditA11y, watchUiBoundaries } from './ui-guards.mjs';
 import { enduranceTargets } from './ui-endurance.mjs';
+import { auditHome } from './ui-home.mjs';
 
 const driver = process.env.BRIDGE_PLAYWRIGHT_MODULE;
 assert(isAbsolute(driver || ''), 'Set BRIDGE_PLAYWRIGHT_MODULE to the installed Playwright entry');
@@ -271,13 +272,22 @@ try {
   if (!baseline && (!only || only === '--matrix-only')) for (const viewport of viewports) {
     const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
     try {
-      const page = await usePage(context,'/',true);
+      const page = await usePage(context,'/#workbench',true);
       const layout = await auditDesktop(page,viewport);
       const a11y = await auditA11y(page);
       await assertBoundary(page);
       matrix.push({ ...layout,a11y });
     }
     finally { await context.close(); }
+  }
+  const home = [];
+  if (!baseline && (!only || only === '--home-only')) for (const [index, viewport] of viewports.entries()) {
+    const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
+    try {
+      const page = await usePage(context,'/',true);
+      home.push({ ...viewport, ...await auditHome(page, { timed:index === 2 }) });
+      await assertBoundary(page);
+    } finally { await context.close(); }
   }
   const keyboard = [];
   let panels;
@@ -288,7 +298,7 @@ try {
   if (!baseline && (!only || only === '--keyboard-only')) for (const viewport of viewports) {
     const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
     try {
-      const page = await usePage(context,'/',true);
+      const page = await usePage(context,'/#workbench',true);
       keyboard.push({ ...viewport,tree:await keyboardDesktop(page) });
       await assertBoundary(page);
     } finally { await context.close(); }
@@ -296,7 +306,7 @@ try {
   if (!baseline && (!only || only === '--panels-only')) {
     const context = await browser.newContext({ viewport:{ width:1440,height:900 }, reducedMotion:'reduce', serviceWorkers:'block' });
     try {
-      const page = await usePage(context,'/',true);
+      const page = await usePage(context,'/#workbench',true);
       panels = await panelDesktop(page);
       await assertBoundary(page);
     } finally { await context.close(); }
@@ -304,7 +314,7 @@ try {
   if (!baseline && (!only || only === '--dialog-close-only')) for (const viewport of viewports) {
     const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
     try {
-      const page = await usePage(context,'/',true);
+      const page = await usePage(context,'/#workbench',true);
       dialogDismissal.push({ ...viewport, ...await auditDialogDismissal(page) });
       await assertBoundary(page);
     } finally { await context.close(); }
@@ -321,7 +331,7 @@ try {
       podOnboarding.push({ ...viewport, role:project.access, ...audit });
       await assertBoundary(pod);
       if (index === viewports.length - 1) {
-        const desktop = await usePage(context, '/', 'onboarding');
+        const desktop = await usePage(context, '/#workbench', 'onboarding');
         desktopOnboarding = await auditDesktopOnboarding(desktop, json);
         await assertBoundary(desktop);
       }
@@ -336,10 +346,10 @@ try {
   if (only && only !== '--perf-only') {
     assert.deepEqual(errors,[]);
     assert.deepEqual(foreign,[]);
-    console.log(JSON.stringify({ matrix,keyboard,panels,podOnboarding,desktopOnboarding,podStates,dialogDismissal,errors,foreign }));
+    console.log(JSON.stringify({ matrix,home,keyboard,panels,podOnboarding,desktopOnboarding,podStates,dialogDismissal,errors,foreign }));
   } else {
     const context = await browser.newContext({ viewport:{ width:1440,height:900 }, reducedMotion:'reduce', serviceWorkers:'block' });
-    const desktop = await usePage(context,'/',true);
+    const desktop = await usePage(context,'/#workbench',true);
     const perf = await testDiff(desktop);
     const pod = await usePage(context,'/pod#pod?project=alpha');
     await pod.getByRole('tab', { name:'项目群聊' }).click();
@@ -365,7 +375,7 @@ try {
     assert.deepEqual(errors,[]);
     assert.deepEqual(foreign,[]);
     console.log(JSON.stringify({ chromium:browser.version(), baseline, lines:50000, files:200, messages:2000,
-      chatRows, perf, memory, matrix, keyboard, panels, podOnboarding, desktopOnboarding, podStates, dialogDismissal, errors, foreign, unsafeDom:0, csp:0 }));
+      chatRows, perf, memory, matrix, home, keyboard, panels, podOnboarding, desktopOnboarding, podStates, dialogDismissal, errors, foreign, unsafeDom:0, csp:0 }));
   }
 } finally {
   await browser.close();

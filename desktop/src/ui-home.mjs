@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { documentContrast } from '../scripts/e2e-contrast.mjs';
+import { auditA11y } from './ui-guards.mjs';
+
+const calls = (page) => page.evaluate(() => window.__bridgeSmoke.map(([command, ...args]) => [command, ...args]));
+const called = async (page, command) => (await calls(page)).filter(([name]) => name === command);
+
+// 首页：今天、抽屉、交回可撤销、全部按推荐、出卡、本机页一键配好 Orca。
+export async function auditHome(page, { timed = false } = {}) {
+  const gates = page.locator('#home-gate-list .home-gate');
+  await gates.first().waitFor();
+  assert.match(await page.locator('#home-headline').textContent(), /件事等你拍板/);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll');
+  const a11y = await auditA11y(page);
+  const contrast = await page.evaluate(documentContrast);
+  // 金卡是渐变底，量不了；量得了的都要够 4.5。
+  assert(contrast.count > 30 && contrast.minimum >= 4.5, JSON.stringify(contrast.failures));
+  assert.deepEqual(contrast.failures.filter((failure) => !failure.reason), []);
+
+  const first = gates.first();
+  const title = await first.locator('h3').textContent();
+  const look = first.getByRole('button', { name: '看一眼' });
+  await look.click();
+  const drawer = page.locator('#home-drawer');
+  await drawer.waitFor();
+  assert.equal(await page.locator('#home-drawer-title').textContent(), title);
+  assert.match(await page.locator('#home-sheet-bounds').textContent(), /Orca 默认跳过确认/);
+  assert.match(await page.locator('#home-sheet-bounds').textContent(), /进不了主线/);
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), '看一眼');
+
+  const undo = page.locator('#home-toast-undo');
+  await first.getByRole('button', { name: /^交回/ }).click();
+  await undo.waitFor();
+  assert.match(await page.locator('#home-toast-text').textContent(), /5 秒后交回/);
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '已撤销' }).waitFor();
+  assert.deepEqual(await called(page, 'card_hand_back'), []);
+
+  let delay = null;
+  if (timed) {
+    const start = Date.now();
+    await first.getByRole('button', { name: /^交回/ }).click();
+    await page.waitForFunction(() => window.__bridgeSmoke.some(([name]) => name === 'card_hand_back'), null, { timeout: 9000 });
+    delay = Date.now() - start;
+    assert(delay >= 4500, `handed back after ${delay} ms`);
+    await page.locator('#home-toast-text', { hasText: '已交回' }).waitFor();
+  }
+
+  const bulk = page.locator('#home-bulk');
+  await bulk.click();
+  assert.equal(await bulk.getAttribute('data-armed'), 'true');
+  assert.match(await bulk.textContent(), /再点一下/);
+  await bulk.click();
+  await undo.waitFor();
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '已撤销' }).waitFor();
+  assert.deepEqual(await called(page, 'card_nudge'), []);
+
+  await page.locator('#home-goal').fill('补一条冒烟测试');
+  await page.locator('#home-goal').press('Enter');
+  await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor();
+  assert.deepEqual((await called(page, 'card_create')).at(-1), ['card_create', 'alpha', '补一条冒烟测试']);
+  assert.equal(await page.locator('#home-goal').inputValue(), '');
+
+  await page.locator('.home-nav[data-page=local]').click();
+  await page.locator('#home-setup-rows li').nth(3).waitFor();
+  await page.locator('#home-setup', { hasText: '一键配好' }).click();
+  await page.locator('#home-setup-summary', { hasText: '都配好了' }).waitFor();
+  assert.equal((await called(page, 'orca_set_up')).length, 1);
+  const local = await auditA11y(page);
+  await page.locator('.home-nav[data-page=today]').click();
+  await gates.first().waitFor();
+  return { gates: await gates.count(), a11y: a11y.violations + local.violations, contrast: Number(contrast.minimum.toFixed(2)), delay };
+}

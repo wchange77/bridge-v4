@@ -451,7 +451,7 @@ async function exercise(browser, base, out, row, native) {
     page.on('console', (message) => { if (message.type() === 'error') row.consoleErrors.push(message.text()); });
     page.on('pageerror', (error) => row.consoleErrors.push(error.message));
     if (native) await page.addInitScript(installDesktopFixture);
-    await page.goto(base.href);
+    await page.goto(new URL('#workbench', base).href);
     if (native) {
       await page.getByText('Cage 0.2.4 可更新').waitFor();
       await page.getByText('fixture native PTY', { exact: true }).last().waitFor();

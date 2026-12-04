@@ -43,6 +43,7 @@ import { readCurrentEgress, setupNetPanel } from './net-panel.ts';
 import { setupAgyPanel, setupCallsPanel, setupDiffAndToolSummary, setupHandoverPanel } from './inc-panels.ts';
 import { canUseNativeDiffModel } from './panel-logic.ts';
 import { setupVessel } from './vessel-panel.ts';
+import { setupHome } from './home.ts';
 
 const DIFF_PADDING_Y = 8;
 const DIFF_OVERSCAN = 16;
@@ -75,6 +76,11 @@ const diffNavigation = setupDiffNavigation((line) => {
   onDiffScroll();
 });
 const native = isTauri();
+const home = setupHome({
+  native,
+  showWorkbench: () => switchView('workbench'),
+  openLegacy: (id) => button(id).click(),
+});
 const sessions = new Map<number, TerminalState>();
 const pane = new TerminalPane(el('terminal'), report);
 let selectedSkill = '';
@@ -1036,12 +1042,19 @@ function showProof(result?: TestView, loading = false) {
   syncVerifyPrimary();
 }
 
-function switchView(view: 'workbench' | 'terminal') {
+type View = 'home' | 'workbench' | 'terminal';
+
+function viewOf(name: string | undefined): View {
+  return name === 'terminal' || name === 'workbench' ? name : 'home';
+}
+
+function switchView(view: View) {
   app.dataset.view = view;
   app.querySelectorAll<HTMLButtonElement>('nav [data-view]').forEach((control) => {
     control.setAttribute('aria-pressed', String(control.dataset.view === view));
   });
   if (view === 'terminal') expanded = true;
+  home.show(view === 'home');
   render();
 }
 
@@ -1072,13 +1085,14 @@ app.querySelectorAll<HTMLButtonElement>('[data-quick]').forEach((control) => {
 });
 app.querySelectorAll<HTMLButtonElement>('nav [data-view]').forEach((control) => {
   control.onclick = (event) => {
-    switchView(control.dataset.view === 'terminal' ? 'terminal' : 'workbench');
-    if (control.dataset.view === 'terminal' && event.detail > 0) pane.focus();
+    const view = viewOf(control.dataset.view);
+    switchView(view);
+    if (view === 'terminal' && event.detail > 0) pane.focus();
   };
 });
 app.querySelector<HTMLAnchorElement>('.brand')!.onclick = (event) => {
   event.preventDefault();
-  switchView('workbench');
+  switchView('home');
 };
 button('settings').onclick = () => { void settings().catch(report); };
 button('shortcuts').onclick = () => { void present('shortcut-dialog'); };
@@ -1501,4 +1515,4 @@ if (native) {
   renderDiscovery();
 }
 renderContext();
-render();
+switchView(viewOf(location.hash.slice(1)));
