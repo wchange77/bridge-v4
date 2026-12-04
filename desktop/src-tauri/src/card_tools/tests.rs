@@ -80,7 +80,7 @@ fn card_files_live_only_in_a_linked_worktree_git_dir() {
     assert_eq!(admin.parent().unwrap().file_name().unwrap(), "worktrees");
     assert!(git_dir(&main).is_none(), "主检出不算卡的工作树");
 
-    write_card_file(&tree, &sample()).unwrap();
+    write_card_file(&main, &tree, &sample()).unwrap();
     assert_eq!(read_card_file(&tree), Some(sample()));
     #[cfg(unix)]
     {
@@ -105,7 +105,7 @@ fn card_files_live_only_in_a_linked_worktree_git_dir() {
     assert_eq!(worktree_root(&tree.join("src/deep")), Some(tree.clone()));
 
     // 主检出写不进去；坏令牌、不是本机的地址、坏工作号不写。
-    assert!(write_card_file(&main, &sample()).is_err());
+    assert!(write_card_file(&main, &main, &sample()).is_err());
     for bad in [
         CardFile {
             token: "zz".repeat(32),
@@ -129,7 +129,7 @@ fn card_files_live_only_in_a_linked_worktree_git_dir() {
         },
         CardFile { v: 2, ..sample() },
     ] {
-        assert!(write_card_file(&tree, &bad).is_err(), "{bad:?}");
+        assert!(write_card_file(&main, &tree, &bad).is_err(), "{bad:?}");
     }
     // 纸条被改坏了就当没有。
     std::fs::write(admin.join(CARD_FILE), b"{\"v\":1}").unwrap();
@@ -138,6 +138,64 @@ fn card_files_live_only_in_a_linked_worktree_git_dir() {
     extra["more"] = json!(1);
     std::fs::write(admin.join(CARD_FILE), serde_json::to_vec(&extra).unwrap()).unwrap();
     assert_eq!(read_card_file(&tree), None);
+
+    // 撤销后小纸条被删掉。
+    write_card_file(&main, &tree, &sample()).unwrap();
+    remove_card_file(&main, &tree);
+    assert!(!admin.join(CARD_FILE).exists());
+}
+
+#[test]
+fn malicious_dot_git_redirection_is_rejected() {
+    let (dir, main, tree) = worktree();
+    let other_repo = dir.path().join("foreign");
+    std::fs::create_dir(&other_repo).unwrap();
+    git(&other_repo, &["init", "-q", "-b", "main"]);
+    git(
+        &other_repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "foreign",
+        ],
+    );
+
+    // 1. 指向工作树内部的伪造 ./worktrees/evil（就算放了反向 gitdir 也不认）。
+    let inside = tree.join("worktrees/evil");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::write(inside.join("gitdir"), format!("{}\n", tree.join(".git").display())).unwrap();
+    std::fs::write(tree.join(".git"), "gitdir: ./worktrees/evil\n").unwrap();
+    assert!(git_dir(&tree).is_none(), "工作树内部的 worktrees 目录必须拒绝");
+    assert!(git_dir_in_repo(&main, &tree).is_none());
+    assert!(write_card_file(&main, &tree, &sample()).is_err());
+    assert!(!inside.join(CARD_FILE).exists());
+
+    // 2. 指向外部无关目录（缺反向 gitdir，或反向 gitdir 指向别处）。
+    let outside = dir.path().join("outside/worktrees/evil");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(tree.join(".git"), format!("gitdir: {}\n", outside.display())).unwrap();
+    assert!(git_dir(&tree).is_none(), "没有反向 gitdir 必须拒绝");
+    std::fs::write(outside.join("gitdir"), format!("{}\n", main.join(".git").display())).unwrap();
+    assert!(git_dir(&tree).is_none(), "反向 gitdir 指向别处必须拒绝");
+
+    // 3. 指向外部目录且伪造了反向 gitdir：git_dir_in_repo 仍因不属于 run.repo 的 git-common-dir/worktrees/ 拒绝。
+    let foreign_wt = other_repo.join(".git/worktrees/spoof");
+    std::fs::create_dir_all(&foreign_wt).unwrap();
+    std::fs::write(
+        foreign_wt.join("gitdir"),
+        format!("{}\n", tree.join(".git").display()),
+    )
+    .unwrap();
+    std::fs::write(tree.join(".git"), format!("gitdir: {}\n", foreign_wt.display())).unwrap();
+    assert!(git_dir_in_repo(&main, &tree).is_none(), "别仓的 worktrees 目录必须拒绝");
+    assert!(write_card_file(&main, &tree, &sample()).is_err());
+    assert!(!foreign_wt.join(CARD_FILE).exists());
 }
 
 #[test]
@@ -206,6 +264,9 @@ fn codex_registration_is_read_from_its_own_json() {
         registered(b"Error: No MCP server named 'bridge' found.", &exe),
         None
     );
+    // 反序括号不能越界 panic。
+    assert_eq!(registered(b"} {", &exe), None);
+    assert_eq!(registered(b"}{", &exe), None);
     let command = install_command(&exe);
     assert!(
         command.starts_with("codex mcp add bridge -- \""),
@@ -322,6 +383,7 @@ async fn the_shim_speaks_mcp_and_refuses_outside_a_card() {
     let port = closed.local_addr().unwrap().port();
     drop(closed);
     write_card_file(
+        &main,
         &tree,
         &CardFile {
             address: local(port),

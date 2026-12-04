@@ -322,6 +322,26 @@ pub(crate) fn merged(repo: &Repo, project: &str, work: &str) -> Option<String> {
     repo.direct_commit(&merged_ref(project, work))
 }
 
+pub(crate) fn merged_heads(repo: &Repo, project: &str) -> std::collections::HashMap<String, String> {
+    let namespace = format!("{MERGED_REFS}{}", sign::hex(&Sha256::digest(project)));
+    let prefix = format!("{namespace}/");
+    repo.stdout(&[
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)%09%(objecttype)%09%(symref)",
+        &namespace,
+    ])
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|row| {
+        let mut parts = row.split('\t');
+        let (reference, head, kind, symref) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        let work = reference.strip_prefix(&prefix)?;
+        (symref.is_empty() && kind == "commit" && valid_work_id(work) && oid(head))
+            .then(|| (work.to_owned(), head.to_owned()))
+    })
+    .collect()
+}
+
 fn recorded_merge(repo: &Repo, marker: &str, target_ref: &str, head: &str) -> Result<String, MergeError> {
     let sha = repo.direct_commit(marker).filter(|sha| sha == head).ok_or(MergeError::HeadChanged)?;
     let target = repo.head(target_ref).ok_or(MergeError::HeadChanged)?;

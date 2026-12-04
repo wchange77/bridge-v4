@@ -83,10 +83,54 @@ impl CardFile {
     }
 }
 
-/// 工作树自己的 git 目录：`.git` 是个文件，指到主仓库的 `.git/worktrees/<名>`。
+/// 解析仓库的规范 `git-common-dir`（普通仓库是 `.git`，链接工作树经 `commondir` 找回主仓库 `.git`）。
+fn git_common_dir(repo: &Path) -> Option<PathBuf> {
+    let dot = repo.join(".git");
+    let meta = std::fs::symlink_metadata(&dot).ok()?;
+    if meta.is_dir() {
+        return dot.canonicalize().ok();
+    }
+    if !meta.is_file() || meta.len() > FILE_LIMIT {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let target = Path::new(target);
+    let dir = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        repo.join(target)
+    };
+    let dir = dir.canonicalize().ok()?;
+    let common = dir.join("commondir");
+    if let Ok(common_meta) = std::fs::symlink_metadata(&common)
+        && common_meta.is_file()
+        && common_meta.len() <= FILE_LIMIT
+        && let Ok(raw) = std::fs::read_to_string(&common)
+    {
+        let rel = raw.lines().next().map(str::trim).unwrap_or_default();
+        if !rel.is_empty() {
+            let rel = Path::new(rel);
+            let resolved = if rel.is_absolute() {
+                rel.to_path_buf()
+            } else {
+                dir.join(rel)
+            };
+            return resolved.canonicalize().ok().filter(|path| path.is_dir());
+        }
+    }
+    dir.is_dir().then_some(dir)
+}
+
+/// 工作树自己的 git 目录：`.git` 是个文件，指到主仓库的 `.git/worktrees/<名>`，
+/// 且不在工作树内部、其 `gitdir` 文件必须指回这个工作树的 `.git`。
 /// 主检出（`.git` 是目录）不算：卡只在 Orca 建的工作树里跑。
 pub fn git_dir(root: &Path) -> Option<PathBuf> {
-    let dot = root.join(".git");
+    let canon_root = root.canonicalize().ok()?;
+    let dot = canon_root.join(".git");
     let meta = std::fs::symlink_metadata(&dot).ok()?;
     if !meta.is_file() || meta.len() > FILE_LIMIT {
         return None;
@@ -100,14 +144,42 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
     let path = if target.is_absolute() {
         target.to_path_buf()
     } else {
-        root.join(target)
+        canon_root.join(target)
     };
     let path = path.canonicalize().ok()?;
     let linked = path
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == "worktrees");
-    (path.is_dir() && linked).then_some(path)
+    if !path.is_dir() || !linked || path.starts_with(&canon_root) {
+        return None;
+    }
+    // 反向校验：<gitdir>/gitdir 必须指回本工作树的 `.git`，拦住工作树内改写 `.git` 重定向到别处。
+    let back = path.join("gitdir");
+    let back_meta = std::fs::symlink_metadata(&back).ok()?;
+    if !back_meta.is_file() || back_meta.len() > FILE_LIMIT {
+        return None;
+    }
+    let back_text = std::fs::read_to_string(&back).ok()?;
+    let back_target = back_text.lines().next()?.trim();
+    if back_target.is_empty() {
+        return None;
+    }
+    let back_target = Path::new(back_target);
+    let back_dot = if back_target.is_absolute() {
+        back_target.to_path_buf()
+    } else {
+        path.join(back_target)
+    };
+    let canon_dot = dot.canonicalize().ok()?;
+    (back_dot.canonicalize().ok()? == canon_dot).then_some(path)
+}
+
+/// 工作树自己的 git 目录，且必须严格落在 `repo` 规范 `git-common-dir/worktrees/` 下。
+pub fn git_dir_in_repo(repo: &Path, root: &Path) -> Option<PathBuf> {
+    let dir = git_dir(root)?;
+    let worktrees = git_common_dir(repo)?.join("worktrees").canonicalize().ok()?;
+    (dir.parent() == Some(worktrees.as_path())).then_some(dir)
 }
 
 /// 从一个目录往上，找到工作树的根（有 `.git` 的那一层）。
@@ -119,18 +191,36 @@ pub fn worktree_root(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// 舰桥写小纸条：先写临时文件再改名，只有本人能读。
-pub fn write_card_file(root: &Path, file: &CardFile) -> Result<(), String> {
+/// 舰桥写小纸条：先校验工作树属于 `repo` 的 `worktrees/` 且反向指回，再写临时文件、设 0600 权限并改名。
+pub fn write_card_file(repo: &Path, root: &Path, file: &CardFile) -> Result<(), String> {
     if !file.valid() {
         return Err("工具令牌无效".into());
     }
-    let dir = git_dir(root).ok_or("这不是 Orca 建的工作树")?;
+    let dir = git_dir_in_repo(repo, root).ok_or("这不是 Orca 建的工作树")?;
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|_| "工具令牌写不进去")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| "工具令牌权限设置失败")?;
+    }
     serde_json::to_writer(&mut temp, file).map_err(|_| "工具令牌写不进去")?;
     temp.as_file().sync_all().map_err(|_| "工具令牌写不进去")?;
     temp.persist(dir.join(CARD_FILE))
         .map_err(|_| "工具令牌写不进去")?;
     Ok(())
+}
+
+/// 撤掉工作树 git 目录里的小纸条（只删归属 `repo` 且反向指回校验通过的普通文件）。
+pub fn remove_card_file(repo: &Path, root: &Path) {
+    let Some(dir) = git_dir_in_repo(repo, root) else {
+        return;
+    };
+    let path = dir.join(CARD_FILE);
+    if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// 小程序读小纸条。不是普通文件、太大、格式不对，都当没有。
@@ -212,8 +302,20 @@ fn answer(status: StatusCode, result: Result<Value, String>) -> Response {
 
 // ---------- 智能体那头：标准输入输出上的 MCP 小程序 ----------
 
-/// `bridge-mcp`，或舰桥主程序带 `--card-tools`：一行一条消息，把工具调用转给舰桥。
+/// 舰桥主程序带 `--card-tools`：一行一条消息，把工具调用转给舰桥。
 pub fn run_stdio() -> i32 {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let cwd = std::env::current_dir().ok();
+    run_stdio_inner(stdin.lock(), stdout.lock(), cwd.as_deref())
+}
+
+/// 在指定的输入输出流和工作目录上跑一行一条的 MCP 服务（给测试复用，不再单独编 `bridge-mcp` 二进制）。
+pub fn run_stdio_with(input: impl BufRead, output: impl Write, cwd: &Path) -> i32 {
+    run_stdio_inner(input, output, Some(cwd))
+}
+
+fn run_stdio_inner(mut input: impl BufRead, mut output: impl Write, cwd: Option<&Path>) -> i32 {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -228,8 +330,6 @@ pub fn run_stdio() -> i32 {
     else {
         return 1;
     };
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
     let mut line = String::new();
     loop {
         line.clear();
@@ -241,19 +341,22 @@ pub fn run_stdio() -> i32 {
         let reply = if line.len() > LINE_LIMIT {
             Some(rpc_error(Value::Null, -32600, "请求太大"))
         } else {
-            runtime.block_on(handle(line.trim(), &client))
+            runtime.block_on(handle_in(line.trim(), &client, cwd))
         };
-        if let Some(reply) = reply {
-            let mut out = std::io::stdout().lock();
-            if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
-                return 1;
-            }
+        if let Some(reply) = reply
+            && writeln!(output, "{reply}").and_then(|()| output.flush()).is_err()
+        {
+            return 1;
         }
     }
 }
 
 /// 处理一条消息。通知和回应不回话。
 pub async fn handle(line: &str, client: &reqwest::Client) -> Option<String> {
+    handle_in(line, client, None).await
+}
+
+async fn handle_in(line: &str, client: &reqwest::Client, cwd: Option<&Path>) -> Option<String> {
     if line.is_empty() {
         return None;
     }
@@ -275,7 +378,7 @@ pub async fn handle(line: &str, client: &reqwest::Client) -> Option<String> {
         "initialize" => initialize(&params),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": definitions() }),
-        "tools/call" => call_tool(&params, client).await,
+        "tools/call" => call_tool(&params, client, cwd).await,
         _ => return Some(rpc_error(id, -32601, "Method not found")),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string())
@@ -385,7 +488,7 @@ pub fn definitions() -> Value {
     ])
 }
 
-async fn call_tool(params: &Value, client: &reqwest::Client) -> Value {
+async fn call_tool(params: &Value, client: &reqwest::Client, cwd: Option<&Path>) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return tool_error("缺工具名");
     };
@@ -397,7 +500,9 @@ async fn call_tool(params: &Value, client: &reqwest::Client) -> Value {
         .filter(|value| !value.is_null())
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let dir = sandbox_dir(params.get("_meta")).or_else(|| std::env::current_dir().ok());
+    let dir = sandbox_dir(params.get("_meta"))
+        .or_else(|| cwd.map(Path::to_path_buf))
+        .or_else(|| std::env::current_dir().ok());
     let Some((root, card)) = dir.as_deref().and_then(locate) else {
         return tool_error(NOT_A_CARD);
     };
@@ -552,7 +657,12 @@ fn tools_item(ok: bool, fix: bool, text: String) -> SetupItem {
 /// `codex mcp get bridge --json` 的回答里，命令是不是这个舰桥。
 fn registered(out: &[u8], exe: &Path) -> Option<bool> {
     let text = String::from_utf8_lossy(out);
-    let json = &text[text.find('{')?..=text.rfind('}')?];
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    if start > end {
+        return None;
+    }
+    let json = &text[start..=end];
     let value: Value = serde_json::from_str(json).ok()?;
     let transport = value.get("transport")?;
     let command = transport.get("command")?.as_str()?;

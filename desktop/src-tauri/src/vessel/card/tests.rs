@@ -445,14 +445,30 @@ async fn tools_only_answer_their_own_card() {
     // 多给参数、没有的工具：拒绝。
     refusal(board.tool(WORK, &key, &tree, "card_get", json!({ "all": true })).await);
     assert_eq!(refusal(board.tool(WORK, &key, &tree, "pod_merge", json!({})).await), "没有这个工具");
-    // 交回以后只能看，不能写。
-    let mut done = board.get(WORK).unwrap();
-    done.phase = Phase::Merged;
-    board.store(&done).unwrap();
+    // 正在交回时还能看卡，但不能写进展。
+    let mut returning = board.get(WORK).unwrap();
+    returning.phase = Phase::Returning;
+    board.store(&returning).unwrap();
     assert!(board.tool(WORK, &key, &tree, "card_get", json!({})).await.is_ok());
     assert_eq!(
         refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "还在改" })).await),
         "这张卡已经交回了，工具停用"
+    );
+    // 进入已合并终态后：令牌立即撤销、小纸条删掉，连 card_get 也拒绝。
+    let mut done = board.get(WORK).unwrap();
+    done.phase = Phase::Merged;
+    board.store(&done).unwrap();
+    assert!(crate::card_tools::read_card_file(&tree).is_none());
+    assert_eq!(
+        board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap_err(),
+        ToolError::Unknown
+    );
+    assert_eq!(
+        board
+            .tool(WORK, &key, &tree, "card_progress", json!({ "text": "还在改" }))
+            .await
+            .unwrap_err(),
+        ToolError::Unknown
     );
 }
 
@@ -661,7 +677,7 @@ async fn the_shim_reaches_the_bridge_only_through_the_loopback_endpoint() {
     // 纸条上的令牌被换了：舰桥不认。
     let mut file = card_tools::read_card_file(&tree).unwrap();
     file.token = "0".repeat(64);
-    card_tools::write_card_file(&tree, &file).unwrap();
+    card_tools::write_card_file(repo.path(), &tree, &file).unwrap();
     let forged = reply(call(&tree, "card_get", json!({}))).await;
     assert_eq!(forged["result"]["isError"], true);
     assert!(text(&forged).contains("认不出"));
@@ -1236,4 +1252,460 @@ async fn used_up_worktrees_are_offered_for_cleanup_only_when_nothing_would_be_lo
     again.tidy_scan(&desk).await;
     assert!(again.tidy_view().ready.is_empty() && again.tidy_view().kept.is_empty());
     assert!(CardBoard::open(state.path()).tidy_view().ready.is_empty());
+}
+
+async fn mock_vessel(
+    endpoint: &str,
+    projects: BTreeMap<String, (String, Option<PathBuf>)>,
+) -> (Vessel, Arc<Session>) {
+    let client = crate::vessel_client::VesselClient::with_intel(
+        endpoint,
+        None,
+        format!("bvl_{}", "A".repeat(43)),
+        Some(format!("bm_{}", "B".repeat(43))),
+    )
+    .unwrap();
+    let who = client.whoami().await.unwrap();
+    let (auth_expired_tx, _) = tokio::sync::watch::channel(false);
+    let session = Arc::new(Session {
+        endpoint: endpoint.to_owned(),
+        member: who.member.clone(),
+        launch_binding: client.help_binding(&who),
+        clean: crate::local_clean::CleanLink::new(client.clone(), who, None).unwrap(),
+        client,
+        projects,
+        clean_ops: Default::default(),
+        health: Default::default(),
+        health_request: Default::default(),
+        inbox: Default::default(),
+        team_now: Default::default(),
+        auth_expired_tx,
+    });
+    let vessel = Vessel::default();
+    let task = tokio::spawn(std::future::pending::<()>());
+    *vessel.runtime.lock() = Some((session.clone(), task));
+    (vessel, session)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tidy_protects_reused_review_worktrees_blocked_waiting_truncated_and_open_asks() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, base) = repo();
+    let state = tempfile::tempdir().unwrap();
+    let tree = state.path().join("bridge-review-wk");
+    git(dir.path(), &["worktree", "add", "-q", "--detach", tree.to_str().unwrap(), &base]);
+    let tree = tree.canonicalize().unwrap();
+    let script = state.path().join("orca");
+    let ps = state.path().join("orca-ps.json");
+    let idle = r#"{"ok":true,"result":{"truncated":false,"worktrees":[]}}"#;
+    std::fs::write(&ps, idle).unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'agent-context --json') echo '{{\"commands\":[{{\"path\":[\"worktree\",\"rm\"],\"allowedFlags\":[]}},{{\"path\":[\"worktree\",\"ps\"],\"allowedFlags\":[]}}]}}' ;;\n  'worktree ps') cat '{}' ;;\n  'worktree rm') p=\"${{4#path:}}\"; git -C \"$p\" worktree remove \"$p\" >/dev/null 2>&1 && echo '{{\"ok\":true,\"result\":{{}}}}' || exit 1 ;;\nesac\n",
+            ps.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut desk = Desk::open(
+        state.path().join("desk"),
+        &state.path().join("prison"),
+        Arc::new(crate::terminal::Terminals::new(|_| {})),
+        format!("{}:0", std::net::Ipv4Addr::LOCALHOST),
+        |_| {},
+    )
+    .unwrap();
+    desk.orca = Arc::new(orca::Orca::with_program(state.path(), script));
+    let board = CardBoard::open(state.path());
+
+    // (a) Broken 审查卡被重启并复用同一棵工作树：即使此前 retire 进 leftovers，活跃运行持有它时不得被清理，且 unretire 会清掉旧记录。
+    let mut broken_review = run(WORK, dir.path(), &base, Phase::Broken);
+    broken_review.kind = Kind::Review;
+    broken_review.worktree = Some(tree.clone());
+    broken_review.review = Some(Review {
+        reviewer: "bob".into(),
+        head_sha: base.clone(),
+        base_sha: base.clone(),
+        verdict: None,
+        text: String::new(),
+        at: 100,
+        sent: false,
+        refused: false,
+    });
+    board.retire(&[broken_review.clone()], true);
+    let mut restarted = broken_review.clone();
+    restarted.phase = Phase::Working;
+    board.store(&restarted).unwrap();
+    board.tidy_soon();
+    board.tidy_scan(&desk).await;
+    assert!(board.tidy_view().ready.is_empty() && board.tidy_view().kept.is_empty());
+    let res = board.tidy(&desk).await.unwrap();
+    assert_eq!(res.removed, 0);
+    assert!(tree.exists(), "重启中的审查工作树绝不能被删");
+    board.unretire(&tree);
+    assert!(board.leftovers.lock().is_empty());
+
+    // (b) blocked / waiting 状态和 truncated: true 的 ps 都必须保守保留工作树。
+    let mut done = run(WORK, dir.path(), &base, Phase::Merged);
+    done.worktree = Some(tree.clone());
+    done.checked = Some(passed_at(&base));
+    board.store(&done).unwrap();
+
+    for state_name in ["blocked", "waiting"] {
+        let payload = json!({"ok": true, "result": {"truncated": false, "worktrees": [
+            {"worktreeId": format!("repo::{}", tree.display()), "path": tree, "status": "active",
+             "agents": [{"paneKey": "p1", "state": state_name}]}
+        ]}});
+        std::fs::write(&ps, payload.to_string()).unwrap();
+        board.tidy_soon();
+        board.tidy_scan(&desk).await;
+        assert!(board.tidy_view().ready.is_empty(), "{state_name} 不得可清");
+        assert_eq!(board.tidy_view().kept[0].kept.as_deref(), Some("智能体还在跑"));
+    }
+
+    let truncated = json!({"ok": true, "result": {"truncated": true, "worktrees": []}});
+    std::fs::write(&ps, truncated.to_string()).unwrap();
+    board.tidy_soon();
+    board.tidy_scan(&desk).await;
+    assert!(board.tidy_view().ready.is_empty(), "truncated ps 不得放行清理");
+    assert!(
+        board.tidy_view().kept[0]
+            .kept
+            .as_deref()
+            .is_some_and(|why| why.contains("截断"))
+    );
+    let kept = board.tidy(&desk).await.unwrap();
+    assert_eq!((kept.removed, kept.kept.len()), (0, 1));
+    assert!(tree.exists());
+
+    // (c) 带未决 asks 的卡不被 trim 淘汰；即便被替换 retire 进 Leftover，open_asks 也会拦住清理。
+    let mut runs = BTreeMap::new();
+    let oldest_id = "wk-20261204-0100-0000";
+    let second_id = "wk-20261204-0100-0001";
+    for n in 0..=RUN_LIMIT {
+        let work = format!("wk-20261204-0100-{n:04x}");
+        let mut item = run(&work, dir.path(), &base, Phase::Merged);
+        item.updated_at = n as i64;
+        if n == 0 {
+            item.asks.push(Ask {
+                id: 1,
+                what: AskKind::Question { text: "要不要顺手改文档？".into(), options: Vec::new() },
+                at: 1,
+                reply: None,
+            });
+        }
+        runs.insert(work, item);
+    }
+    let dropped = trim(&mut runs);
+    assert!(runs.contains_key(oldest_id), "带未决提问的卡不能被 trim 裁掉");
+    assert!(!runs.contains_key(second_id), "应淘汰最早且没有未决提问的已结束卡");
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(dropped[0].card.work_id, second_id);
+
+    // 被替换 retire 的旧审查卡若带未决提问，Leftover 也拦住清理。
+    std::fs::write(&ps, idle).unwrap();
+    let state2 = tempfile::tempdir().unwrap();
+    let board2 = CardBoard::open(state2.path());
+    let mut ask_review = broken_review;
+    ask_review.asks.push(Ask {
+        id: 1,
+        what: AskKind::Question { text: "要改吗？".into(), options: Vec::new() },
+        at: 1,
+        reply: None,
+    });
+    board2.retire(&[ask_review], true);
+    board2.tidy_soon();
+    board2.tidy_scan(&desk).await;
+    assert!(board2.tidy_view().ready.is_empty());
+    assert_eq!(
+        board2.tidy_view().kept[0].kept.as_deref(),
+        Some("它问你的话、想出的卡还没定")
+    );
+}
+
+#[tokio::test]
+async fn catch_up_refuses_dirty_worktree_and_handles_rebase_base_and_receipt_reset() {
+    use axum::{Json, Router, routing::{get, post}};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (origin_dir, base) = repo();
+    let origin = origin_dir.path();
+    // 造一个本机 clone，带有 origin 远端，方便测试 fetch/merge。
+    let clone_dir = tempfile::tempdir().unwrap();
+    let work_path = clone_dir.path().join("clone");
+    git(origin, &["clone", "-q", origin.to_str().unwrap(), work_path.to_str().unwrap()]);
+    git(&work_path, &["config", "user.name", "tester"]);
+    git(&work_path, &["config", "user.email", "tester@example.invalid"]);
+    git(&work_path, &["checkout", "-q", "-b", "card"]);
+    std::fs::write(work_path.join("card.txt"), "card\n").unwrap();
+    git(&work_path, &["add", "-A"]);
+    git(&work_path, &["commit", "-q", "-m", "card"]);
+    let card_head = git(&work_path, &["rev-parse", "HEAD"]);
+
+    // origin/work 前进一步（M1），再前进一步（M2，模拟 pod_rebase 返回 base != main）。
+    std::fs::write(origin.join("main1.txt"), "m1\n").unwrap();
+    git(origin, &["add", "-A"]);
+    git(origin, &["commit", "-q", "-m", "main 1"]);
+    let m1 = git(origin, &["rev-parse", "HEAD"]);
+
+    // 先把 M1 拉进 clone，准备测脏工作树和正常 catch_up。
+    git(&work_path, &["fetch", "-q", "origin", "refs/heads/work"]);
+
+    std::fs::write(origin.join("main2.txt"), "m2\n").unwrap();
+    git(origin, &["add", "-A"]);
+    git(origin, &["commit", "-q", "-m", "main 2"]);
+    let m2 = git(origin, &["rev-parse", "HEAD"]);
+
+    let rebase_hits = Arc::new(AtomicUsize::new(0));
+    let rebase_base = Arc::new(Mutex::new(m2.clone()));
+    let hits_for_route = rebase_hits.clone();
+    let base_for_route = rebase_base.clone();
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/api/vessel/link/whoami",
+            get(|| async {
+                Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+            }),
+        )
+        .route(
+            "/api/vessel/pod/rebase",
+            post(move || {
+                let hits = hits_for_route.clone();
+                let target = base_for_route.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let sha = target.lock().clone();
+                    Json(json!({"ok": true, "base_sha": sha}))
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+    let (_vessel, session) = mock_vessel(
+        &endpoint,
+        BTreeMap::from([("alpha".into(), ("demo".into(), Some(work_path.clone())))]),
+    )
+    .await;
+
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+
+    // 1. 验收后工作树出现未提交脏改动：catch_up 必须拒绝自动合并/提交，清 resume，转 Verifying 等人重审。
+    std::fs::write(work_path.join("unverified.txt"), "dirty\n").unwrap();
+    let mut dirty_run = run(WORK, &work_path, &base, Phase::Returning);
+    dirty_run.worktree = Some(work_path.clone());
+    dirty_run.checked = Some(passed_at(&card_head));
+    dirty_run.step = Some(Step::Merge);
+    dirty_run.resume = true;
+    dirty_run.receipt = true;
+    board.store(&dirty_run).unwrap();
+    board
+        .catch_up(&session, &mut dirty_run, &work_path, "refs/heads/work", &m1)
+        .await
+        .unwrap();
+    assert_eq!(dirty_run.phase, Phase::Verifying);
+    assert!(!dirty_run.resume, "脏工作树绝对不能设 resume=true 自动交回");
+    assert_eq!(dirty_run.step, None);
+    assert_eq!(dirty_run.note.as_deref(), Some("验收后又有改动，重新验收"));
+    assert_eq!(git(&work_path, &["rev-parse", "HEAD"]), card_head, "不得自动合并或提交");
+    assert!(work_path.join("unverified.txt").exists());
+    assert_eq!(rebase_hits.load(Ordering::SeqCst), 0);
+
+    // 2. 清理脏文件后：catch_up 合入 M1，pod_rebase 返回更新的 M2 (!= M1)，应拉取并合入 M2，同时重置 receipt=false。
+    std::fs::remove_file(work_path.join("unverified.txt")).unwrap();
+    let mut clean_run = run(WORK, &work_path, &base, Phase::Returning);
+    clean_run.worktree = Some(work_path.clone());
+    clean_run.checked = Some(passed_at(&card_head));
+    clean_run.step = Some(Step::Merge);
+    clean_run.receipt = true;
+    board.store(&clean_run).unwrap();
+    board
+        .catch_up(&session, &mut clean_run, &work_path, "refs/heads/work", &m1)
+        .await
+        .unwrap();
+    assert_eq!(clean_run.phase, Phase::Verifying);
+    assert!(clean_run.resume);
+    assert!(!clean_run.receipt, "rebase 后必须重置 receipt=false 以便重新交回 H2 证据");
+    assert_eq!(clean_run.base, m2);
+    assert_eq!(clean_run.step, None);
+    assert!(work_path.join("main1.txt").exists() && work_path.join("main2.txt").exists());
+    assert_eq!(rebase_hits.load(Ordering::SeqCst), 1);
+
+    // 3. 若 pod_rebase 返回的 base != main 与当前卡改动冲突：转 Phase::Failed、列出冲突文件、resume=false。
+    let clash_head = git(&work_path, &["rev-parse", "HEAD"]);
+    std::fs::write(origin.join("card.txt"), "conflict-from-main\n").unwrap();
+    git(origin, &["add", "-A"]);
+    git(origin, &["commit", "-q", "-m", "main conflict"]);
+    let m3 = git(origin, &["rev-parse", "HEAD"]);
+    *rebase_base.lock() = m3.clone();
+    let mut conflict_run = run(WORK, &work_path, &m2, Phase::Returning);
+    conflict_run.worktree = Some(work_path.clone());
+    conflict_run.checked = Some(passed_at(&clash_head));
+    conflict_run.step = Some(Step::Merge);
+    conflict_run.receipt = true;
+    board.store(&conflict_run).unwrap();
+    board
+        .catch_up(&session, &mut conflict_run, &work_path, "refs/heads/work", &m2)
+        .await
+        .unwrap();
+    assert_eq!(conflict_run.phase, Phase::Failed);
+    assert!(!conflict_run.resume);
+    assert!(!conflict_run.receipt);
+    assert!(conflict_run.note.as_deref().unwrap().contains("card.txt"));
+    assert_eq!(git(&work_path, &["rev-parse", "HEAD"]), clash_head);
+    assert!(git(&work_path, &["status", "--porcelain"]).is_empty());
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn card_tokens_are_revoked_on_terminal_phases_and_knowledge_and_notes_honor_revocation() {
+    use axum::{Json, Router, routing::{get, post}};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // 1. Returned / Merged / Broken 任一阶段都必须立即撤销令牌并删掉 bridge-card.json，serve_tools 也不重新发牌。
+    for phase in [Phase::Returned, Phase::Merged, Phase::Broken] {
+        let (_repo, _state, tree, board) = armed(&local(9));
+        let key = token(&tree);
+        assert!(board.tool(WORK, &key, &tree, "card_get", json!({})).await.is_ok());
+
+        let mut card = board.get(WORK).unwrap();
+        card.phase = phase;
+        board.store(&card).unwrap();
+        assert!(
+            crate::card_tools::read_card_file(&tree).is_none(),
+            "{phase:?} 必须删除 bridge-card.json"
+        );
+        assert_eq!(
+            board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap_err(),
+            ToolError::Unknown,
+            "{phase:?} 后旧令牌必须被拒绝"
+        );
+        // 重启 serve_tools 也不给终态/出错卡发令牌。
+        board.serve_tools(&local(9));
+        assert!(
+            crate::card_tools::read_card_file(&tree).is_none(),
+            "serve_tools 不得给 {phase:?} 重新发牌"
+        );
+    }
+
+    // 2. Broken 卡经 retry 回到 Working 后重新发牌。
+    {
+        let (_repo, _state, tree, board) = armed(&local(9));
+        let mut card = board.get(WORK).unwrap();
+        card.phase = Phase::Broken;
+        board.store(&card).unwrap();
+        assert!(crate::card_tools::read_card_file(&tree).is_none());
+        board.retry(WORK).unwrap();
+        let fresh = token(&tree);
+        assert!(board.tool(WORK, &fresh, &tree, "card_get", json!({})).await.is_ok());
+    }
+
+    // 3. knowledge() 和 post_notes() 在项目撤销或令牌过期时必须 fail-closed（0 次外发 HTTP）。
+    let mcp_hits = Arc::new(AtomicUsize::new(0));
+    let note_hits = Arc::new(AtomicUsize::new(0));
+    let m_hits = mcp_hits.clone();
+    let n_hits = note_hits.clone();
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/api/vessel/link/whoami",
+            get(|| async {
+                Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+            }),
+        )
+        .route(
+            "/mcp",
+            post(move || {
+                let hits = m_hits.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"jsonrpc":"2.0","id":1,"result":{"contents":[{"uri":"vessel://kb-docs/alpha","mimeType":"application/json","text":"{\"documents\":[]}"}]}}))
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/alpha/cards/{work}/notes",
+            post(move || {
+                let hits = n_hits.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"ok":true}))
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+    let (vessel, session) = mock_vessel(
+        &endpoint,
+        BTreeMap::from([("alpha".into(), ("demo".into(), None))]),
+    )
+    .await;
+
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+
+    // 阶段非活跃（Returning）时 knowledge 必须拒绝。
+    let mut card = board.get(WORK).unwrap();
+    card.phase = Phase::Returning;
+    board.store(&card).unwrap();
+    assert_eq!(
+        refusal(board.knowledge(&vessel, WORK, &key, &tree, json!({"op": "list"})).await),
+        "这张卡已经交回了，工具停用"
+    );
+    card.phase = Phase::Working;
+    board.store(&card).unwrap();
+
+    // 项目被撤销：knowledge 拒绝，post_notes 不发任何 HTTP。
+    board
+        .tool(WORK, &key, &tree, "card_progress", json!({"text": "普通进展"}))
+        .await
+        .unwrap();
+    session.inbox.lock().revoked_projects.insert("alpha".into());
+    assert!(
+        refusal(board.knowledge(&vessel, WORK, &key, &tree, json!({"op": "list"})).await)
+            .contains("授权已变更")
+    );
+    assert!(!board.post_notes(&vessel).await);
+    assert_eq!(mcp_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(note_hits.load(Ordering::SeqCst), 0);
+
+    // auth_expired：knowledge 拒绝，post_notes 不发任何 HTTP。
+    session.inbox.lock().revoked_projects.clear();
+    session.inbox.lock().auth_expired = true;
+    assert!(
+        refusal(board.knowledge(&vessel, WORK, &key, &tree, json!({"op": "list"})).await)
+            .contains("令牌已失效")
+    );
+    assert!(!board.post_notes(&vessel).await);
+    assert_eq!(mcp_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(note_hits.load(Ordering::SeqCst), 0);
+
+    // 恢复授权后：含敏感内容的进展本地直接标记 Share::Kept，0 次发往网络；普通进展成功外发为 Share::Posted。
+    session.inbox.lock().auth_expired = false;
+    let sensitive_note = ["读了 /", "home", "/alice/.env"].concat();
+    board
+        .tool(
+            WORK,
+            &key,
+            &tree,
+            "card_progress",
+            json!({"text": sensitive_note}),
+        )
+        .await
+        .unwrap();
+    assert!(board.post_notes(&vessel).await);
+    let after = board.get(WORK).unwrap();
+    assert_eq!(after.progress[0].team, Share::Posted);
+    assert_eq!(after.progress[1].team, Share::Kept);
+    assert_eq!(note_hits.load(Ordering::SeqCst), 1, "敏感进展不得外发");
+
+    server.abort();
 }

@@ -317,7 +317,8 @@ impl TaskFactory for NativeTasks {
         reviewer: Option<&str>) -> Result<NewTask> {
         let _member_lock = self.access.members.intel_write_lock().map_err(|_| Error::Unavailable)?;
         let data = self.access.members.intel_registry().map_err(|_| Error::Unavailable)?;
-        let made = self.pod().create_card(&data, issuer, project, worker, title, command, reviewer).map_err(pod_error)?;
+        let made = self.pod().create_card(&data, issuer, project, worker, title, command, reviewer, &self.access.privacy)
+            .map_err(pod_error)?;
         let text = |key: &str| made[key].as_str().map(str::to_owned).ok_or(Error::Storage);
         let branch = text("source_ref")?.strip_prefix("refs/heads/").ok_or(Error::Storage)?.to_owned();
         let command = made["command"].as_array().ok_or(Error::Storage)?.iter()
@@ -325,12 +326,12 @@ impl TaskFactory for NativeTasks {
         Ok(NewTask { work_id: text("work_id")?, repo: text("repo")?, branch, base_sha: text("base_sha")?, command })
     }
 
-    fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
-        -> Result<()> {
+    fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str,
+        is_link: bool) -> Result<()> {
         let _member_lock = self.access.members.intel_write_lock().map_err(|_| Error::Unavailable)?;
         let data = self.access.members.intel_registry().map_err(|_| Error::Unavailable)?;
-        let body = json!({"type":"review","head_sha":head_sha,"verdict":verdict,"report_sha256":report_sha256});
-        self.pod().evidence(&data, reviewer, project, work_id, body).map(drop).map_err(pod_error)
+        self.pod().review_card(&data, reviewer, project, work_id, head_sha, verdict, report_sha256, is_link)
+            .map_err(pod_error)
     }
 
     fn merged(&self, project: &str, work_id: &str) -> bool {
@@ -552,5 +553,186 @@ mod tests {
         assert!(!confirm_token_domain_allowed(&headers_with(&[bm, bm]), "bvl"));
         assert!(!confirm_token_domain_allowed(&headers_with(&[bm]), "bm"));
         assert!(!confirm_token_domain_allowed(&headers_with(&[bm]), "brf"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn v4_cards_review_link_isolation_and_rebase_re_return_e2e() {
+        use axum::body::Body;
+        use http_body_util::BodyExt;
+        use hyper_util::{client::legacy::Client, rt::TokioExecutor};
+        use crate::{git_gate::receive::server_git, members::store::write_private, proc};
+
+        let root = crate::platform::preferred_tmp_dir().join(format!("intel-e2e-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir_all(root.join("members")).unwrap();
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        let git_root = root.join("git");
+        let repo_dir = git_root.join("alpha.git");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        struct Fixture(PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+
+        let git = |args: &[&str], data: &[u8]| {
+            let result = proc::run_input(server_git().current_dir(&repo_dir)
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]).args(args), data, 8)
+                .unwrap().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.err));
+            String::from_utf8(result.out).unwrap().trim().to_owned()
+        };
+        git(&["init", "--bare", "-b", "main"], b"");
+        let b0 = git(&["hash-object", "-w", "--stdin"], b"[package]\n");
+        let t0 = git(&["mktree"], format!("100644 blob {b0}\tCargo.toml\n").as_bytes());
+        let base = git(&["commit-tree", &t0, "-m", "base"], b"");
+        git(&["update-ref", "refs/heads/main", &base], b"");
+
+        let alice_bm = concat!("bm_", "e2e_alice_member_token_0123456789abcdef0123");
+        let alice_bvl = concat!("bvl_", "e2e_alice_link_token_0123456789abcdef012345");
+        let rev1_bm = concat!("bm_", "e2e_rev1_member_token_0123456789abcdef01234");
+        let rev1_bvl = concat!("bvl_", "e2e_rev1_link_token_0123456789abcdef0123456");
+        let exp = sign::now() as f64 + 3600.0;
+        let active = json!({"role": "member", "status": "active"});
+        let members_json = json!({
+            "projects": {"alpha": {"repo": "alpha", "public_engineering": true}},
+            "members": {"alice": {"role": "owner", "status": "active"}, "bob": active, "rev1": active, "rev2": active},
+            "grants": {"bob": {"alpha": "handback"}, "rev1": {"alpha": "merge"}, "rev2": {"alpha": "ro"}}
+        });
+        let sessions_json = json!({
+            "sessions": {},
+            "tokens": {
+                vessel_intel::digest(alice_bm): {"id": "t1", "member": "alice", "label": "bm", "created": 1.0, "exp": exp},
+                vessel_intel::digest(alice_bvl): {"id": "t2", "member": "alice", "label": "bvl", "device": "dev-a", "created": 1.0, "exp": exp},
+                vessel_intel::digest(rev1_bm): {"id": "t3", "member": "rev1", "label": "bm", "created": 1.0, "exp": exp},
+                vessel_intel::digest(rev1_bvl): {"id": "t4", "member": "rev1", "label": "bvl", "device": "dev-r1", "created": 1.0, "exp": exp},
+            }
+        });
+        write_private(&root.join("members/members.json"), &members_json.to_string()).unwrap();
+        write_private(&root.join("members/sessions.json"), &sessions_json.to_string()).unwrap();
+
+        let db = root.join("vessel.db");
+        crate::vessel::decisions::initialize(&db).unwrap();
+        crate::vessel::pod::initialize(&db).unwrap();
+        vessel_intel::guard::initialize(&db).unwrap();
+
+        let mut raw = serde_json::Map::new();
+        raw.insert("members_git_root".into(), json!(git_root.to_str().unwrap()));
+        raw.insert("vessel_shared_root".into(), json!(root.join("shared").to_str().unwrap()));
+        let cfg = Config { raw, app: root.clone() };
+        let members = Arc::new(Members::new(&cfg, &root, db.clone(), None));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(&cfg, &db, addr, None, members.clone(), None).unwrap();
+        let server = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
+
+        let send = |method: Method, path: &str, token: &str, payload: Option<Value>| {
+            let client = client.clone();
+            let uri = format!("http://{addr}{path}");
+            let token = token.to_owned();
+            async move {
+                let req = Request::builder()
+                    .method(method)
+                    .uri(&uri)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("x-bridge", "1")
+                    .header("content-type", "application/json")
+                    .body(payload.map_or_else(Body::empty, |v| Body::from(v.to_string())))
+                    .unwrap();
+                let resp = client.request(req).await.unwrap();
+                let code = resp.status().as_u16();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                (code, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        let pod = crate::vessel::pod::Pod { db: &db, shared_root: &root.join("shared"), git_root: &git_root };
+        let data = members.intel_registry().unwrap();
+
+        // --- S-P1-4 端到端：bvl_ 不能借 /cards/{work}/review 写严格档任务审查证据 ---
+        let strict = pod.create(&data, "alice", "alpha", json!({
+            "title": "严格档任务", "worker": "bob", "tester": "alice",
+            "command": ["cargo", "test", "--locked"], "paths": ["Cargo.toml"], "max_files": 2,
+            "reviewers": [{"member": "rev1", "provider": "openai"}, {"member": "rev2", "provider": "anthropic"}]
+        })).unwrap();
+        let strict_w = strict["work_id"].as_str().unwrap().to_owned();
+        let b1 = git(&["hash-object", "-w", "--stdin"], b"[package]\nname = \"strict\"\n");
+        let t1 = git(&["mktree"], format!("100644 blob {b1}\tCargo.toml\n").as_bytes());
+        let h_strict = git(&["commit-tree", &t1, "-p", &base, "-m", "strict commit"], b"");
+        git(&["update-ref", &format!("refs/heads/handback/bob/{strict_w}"), &h_strict], b"");
+        pod.evidence(&data, "bob", "alpha", &strict_w, json!({"type":"handback","head_sha":h_strict})).unwrap();
+        assert_eq!(send(Method::POST, "/v1/projects/alpha/threads", alice_bm, Some(json!({"title":"Strict","request_id":"strict-1"}))).await.0, 201);
+        assert_eq!(send(Method::POST, "/v1/projects/alpha/threads/1/help", alice_bm, Some(json!({
+            "work_id": strict_w, "repo": "alpha", "branch": format!("handback/bob/{strict_w}"),
+            "goal": "Strict work", "prompt": "Check", "criteria": ["cargo", "test", "--locked"], "to_member": "bob"
+        }))).await.0, 201);
+
+        let rev_payload = json!({"head_sha": h_strict, "verdict": "pass", "report": "严格档审查通过"});
+        let (code, body) = send(Method::POST, &format!("/v1/projects/alpha/cards/{strict_w}/review"), rev1_bvl, Some(rev_payload.clone())).await;
+        assert_eq!(code, 403, "{body}");
+        let strict_doc: Value = serde_json::from_str(&task_document(&Connection::open(&db).unwrap(), "alpha", &strict_w).unwrap().unwrap()).unwrap();
+        assert!(strict_doc["evidence"]["reviews"].as_object().unwrap().is_empty());
+
+        let (code, body) = send(Method::POST, &format!("/v1/projects/alpha/cards/{strict_w}/review"), rev1_bm, Some(rev_payload)).await;
+        assert_eq!(code, 200, "{body}");
+
+        // 标准档卡片：bvl_ 可以正常审查。
+        let (code, std_card) = send(Method::POST, "/v1/projects/alpha/cards", alice_bm, Some(json!({"goal":"标准档任务","to_member":"bob"}))).await;
+        assert_eq!(code, 201, "{std_card}");
+        let std_w = std_card["work_id"].as_str().unwrap().to_owned();
+        git(&["update-ref", &format!("refs/heads/handback/bob/{std_w}"), &h_strict], b"");
+        pod.evidence(&data, "bob", "alpha", &std_w, json!({"type":"handback","head_sha":h_strict})).unwrap();
+        let (code, body) = send(Method::POST, &format!("/v1/projects/alpha/cards/{std_w}/review"), alice_bvl,
+            Some(json!({"head_sha": h_strict, "verdict": "pass", "report": "标准档审查通过"}))).await;
+        assert_eq!(code, 200, "{body}");
+
+        // --- S-P1-5 端到端：轻档卡交回 H1 -> main 推进 -> rebase 重置 help_cards -> 重交 H2 不重复发回执 ---
+        let (code, light_card) = send(Method::POST, "/v1/projects/alpha/cards", alice_bm, Some(json!({"goal":"轻档变基重交"}))).await;
+        assert_eq!(code, 201, "{light_card}");
+        let light_w = light_card["work_id"].as_str().unwrap().to_owned();
+        let light_thread = light_card["thread_id"].as_i64().unwrap();
+        let cmd_sha = pow::command_digest(&["cargo".into(), "test".into(), "--locked".into()]);
+
+        let b_h1 = git(&["hash-object", "-w", "--stdin"], b"[package]\nname = \"h1\"\n");
+        let t_h1 = git(&["mktree"], format!("100644 blob {b_h1}\tCargo.toml\n").as_bytes());
+        let h1 = git(&["commit-tree", &t_h1, "-p", &base, "-m", "h1"], b"");
+        git(&["update-ref", &format!("refs/heads/handback/alice/{light_w}"), &h1], b"");
+        pod.evidence(&data, "alice", "alpha", &light_w, json!({"type":"handback","head_sha":h1})).unwrap();
+        pod.evidence(&data, "alice", "alpha", &light_w, json!({"type":"test","head_sha":h1,"command_sha256":cmd_sha,
+            "exit_code":0,"output_sha256":"a".repeat(64)})).unwrap();
+        let (code, ret1) = send(Method::POST, &format!("/v1/projects/alpha/help/{light_w}/return"), alice_bvl, Some(json!({
+            "base_sha": base, "head_sha": h1, "test_exit_code": 0,
+            "diff_stat": [{"path": "Cargo.toml", "insertions": 1, "deletions": 0}],
+            "review": "pass", "summary": "First return"
+        }))).await;
+        assert_eq!((code, ret1["status"].as_str()), (200, Some("returned")), "{ret1}");
+
+        let b_main = git(&["hash-object", "-w", "--stdin"], b"readme\n");
+        let t_main = git(&["mktree"], format!("100644 blob {b0}\tCargo.toml\n100644 blob {b_main}\tREADME.md\n").as_bytes());
+        let ahead = git(&["commit-tree", &t_main, "-p", &base, "-m", "main moved"], b"");
+        git(&["update-ref", "refs/heads/main", &ahead], b"");
+        let rebased = pod.rebase(&data, "alice", "alpha", &light_w).unwrap();
+        assert_eq!((&rebased["changed"], &rebased["base_sha"]), (&json!(true), &json!(ahead)));
+
+        let t_h2 = git(&["mktree"], format!("100644 blob {b_h1}\tCargo.toml\n100644 blob {b_main}\tREADME.md\n").as_bytes());
+        let h2 = git(&["commit-tree", &t_h2, "-p", &ahead, "-m", "h2"], b"");
+        git(&["update-ref", &format!("refs/heads/handback/alice/{light_w}"), &h2], b"");
+        pod.evidence(&data, "alice", "alpha", &light_w, json!({"type":"handback","head_sha":h2})).unwrap();
+        pod.evidence(&data, "alice", "alpha", &light_w, json!({"type":"test","head_sha":h2,"command_sha256":cmd_sha,
+            "exit_code":0,"output_sha256":"b".repeat(64)})).unwrap();
+        let (code, ret2) = send(Method::POST, &format!("/v1/projects/alpha/help/{light_w}/return"), alice_bvl, Some(json!({
+            "base_sha": ahead, "head_sha": h2, "test_exit_code": 0,
+            "diff_stat": [{"path": "Cargo.toml", "insertions": 1, "deletions": 0}],
+            "review": "pass", "summary": "Rebased return"
+        }))).await;
+        assert_eq!(code, 200, "{ret2}");
+        assert_eq!((ret2["status"].as_str(), ret2["proof"]["head_sha"].as_str()), (Some("returned"), Some(h2.as_str())));
+        let receipts: i64 = Connection::open(&db).unwrap().query_row(
+            "SELECT count(*) FROM chat_messages WHERE project_id='alpha' AND thread_id=?1 AND kind='receipt'",
+            params![light_thread],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(receipts, 1);
+
+        server.abort();
     }
 }

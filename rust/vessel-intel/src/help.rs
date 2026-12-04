@@ -724,15 +724,22 @@ fn commit_return(
         "UPDATE help_cards SET status='returned',proof=? WHERE project_id=? AND work_id=?",
         params![stored, project, id],
     )?;
-    append(
-        &tx,
-        project,
-        card.thread_id,
-        "receipt",
-        SYSTEM,
-        &text,
-        None,
+    let has_receipt: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND kind='receipt')",
+        params![project, card.thread_id],
+        |row| row.get(0),
     )?;
+    if !has_receipt {
+        append(
+            &tx,
+            project,
+            card.thread_id,
+            "receipt",
+            SYSTEM,
+            &text,
+            None,
+        )?;
+    }
     tell_participants(&tx, project, &card, LinkKind::HelpReturned)?;
     tell_project(
         app,
@@ -1157,5 +1164,122 @@ mod tests {
         .await;
         assert_eq!(code, 403);
         assert!(blk["risk_flags"].as_array().unwrap().iter().any(|f| f == "sensitive_probe_escalation"));
+    }
+
+    #[tokio::test]
+    async fn re_return_after_rebase_does_not_duplicate_receipt_message() {
+        use std::sync::Arc;
+        use axum::{body::Body, http::Request};
+        use http_body_util::BodyExt;
+        use serde_json::json;
+        use tower::ServiceExt;
+
+        struct PassProof;
+        impl ProofVerifier for PassProof {
+            fn verify(&self, _: &ProofScope<'_>, _: &Proof) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let alice_bm = concat!("bm_", "help_rebase_alice_member_0123456789abc");
+        let bob_bvl = concat!("bvl_", "help_rebase_bob_link_0123456789abcdef");
+        let cfg: crate::AccessConfig = serde_json::from_value(json!({
+            "projects": { "alpha": { "public_engineering": true, "repos": ["demo/alpha"] } },
+            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" } },
+            "tokens": [
+                { "kind": "member", "member": "alice", "sha256": crate::digest(alice_bm) },
+                { "kind": "link", "member": "bob", "sha256": crate::digest(bob_bvl) }
+            ]
+        }))
+        .unwrap();
+        let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default())
+            .unwrap()
+            .with_proof_verifier(Arc::new(PassProof))
+            .unwrap();
+        let ui = crate::router(app.clone());
+        let send = |method: &str, uri: &str, token: &str, payload: Option<Value>| {
+            let ui = ui.clone();
+            let method = method.to_owned();
+            let uri = uri.to_owned();
+            let token = token.to_owned();
+            async move {
+                let req = Request::builder()
+                    .method(method.as_str())
+                    .uri(&uri)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("x-bridge", "1")
+                    .header("content-type", "application/json");
+                let body = payload.map_or_else(Body::empty, |v| Body::from(v.to_string()));
+                let resp = ui.oneshot(req.body(body).unwrap()).await.unwrap();
+                let code = resp.status().as_u16();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                (code, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        assert_eq!(send("POST", "/v1/projects/alpha/threads", alice_bm, Some(json!({"title":"T","request_id":"t1"}))).await.0, 201);
+        let work_id = "wk-20261204-1200-beef";
+        assert_eq!(
+            send(
+                "POST",
+                "/v1/projects/alpha/threads/1/help",
+                alice_bm,
+                Some(json!({
+                    "work_id": work_id,
+                    "repo": "demo/alpha",
+                    "branch": "handback/bob/wk-20261204-1200-beef",
+                    "goal": "Fix issue",
+                    "prompt": "Check guide",
+                    "criteria": ["cargo test"],
+                    "to_member": "bob"
+                })),
+            )
+            .await
+            .0,
+            201
+        );
+        assert_eq!(send("POST", &format!("/v1/projects/alpha/help/{work_id}/accept"), bob_bvl, None).await.0, 200);
+
+        let return_uri = format!("/v1/projects/alpha/help/{work_id}/return");
+        let proof_h1 = json!({
+            "base_sha": "1".repeat(40),
+            "head_sha": "2".repeat(40),
+            "test_exit_code": 0,
+            "diff_stat": [{"path": "src/lib.rs", "insertions": 2, "deletions": 1}],
+            "review": "pass",
+            "summary": "First attempt"
+        });
+        let (code, first) = send("POST", &return_uri, bob_bvl, Some(proof_h1)).await;
+        assert_eq!((code, first["status"].as_str()), (200, Some("returned")), "{first}");
+
+        let receipt_count = || -> i64 {
+            app.0.database.lock().unwrap().query_row(
+                "SELECT count(*) FROM chat_messages WHERE project_id='alpha' AND thread_id=1 AND kind='receipt'",
+                [],
+                |row| row.get(0),
+            ).unwrap()
+        };
+        assert_eq!(receipt_count(), 1);
+
+        // 模拟 Pod::rebase 将已交回的卡重置回 accepted / proof=NULL。
+        app.0.database.lock().unwrap().execute(
+            "UPDATE help_cards SET status='accepted', proof=NULL WHERE project_id='alpha' AND work_id=?1 AND status='returned'",
+            params![work_id],
+        ).unwrap();
+
+        let proof_h2 = json!({
+            "base_sha": "3".repeat(40),
+            "head_sha": "4".repeat(40),
+            "test_exit_code": 0,
+            "diff_stat": [{"path": "src/lib.rs", "insertions": 2, "deletions": 1}],
+            "review": "pass",
+            "summary": "Rebased attempt"
+        });
+        let (code, second) = send("POST", &return_uri, bob_bvl, Some(proof_h2)).await;
+        assert_eq!(code, 200, "{second}");
+        assert_eq!(second["status"], "returned");
+        assert_eq!(second["proof"]["head_sha"], "4".repeat(40));
+        // 重交后话题里依然只有 1 条回执，不重复刷屏。
+        assert_eq!(receipt_count(), 1);
     }
 }

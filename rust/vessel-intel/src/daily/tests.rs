@@ -42,7 +42,7 @@ impl TaskFactory for Board {
         Err(Error::Unavailable)
     }
 
-    fn review(&self, _: &str, _: &str, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+    fn review(&self, _: &str, _: &str, _: &str, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
         Err(Error::Unavailable)
     }
 

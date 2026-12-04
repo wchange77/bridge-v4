@@ -327,3 +327,72 @@ fn a_page_reads_back_in_order_and_long_sections_go_to_recall() {
     ]));
     assert_eq!(docs["truncated"], false);
 }
+
+#[tokio::test]
+async fn concurrent_follow_re_reads_tree_inside_lock_without_overwriting_newer_index() {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}};
+    use tokio::sync::Notify;
+
+    struct VersionedRepo {
+        current: Mutex<Option<String>>,
+        snapshots: BTreeMap<String, Vec<(String, String)>>,
+        probed: Notify,
+        t1_reads: AtomicUsize,
+    }
+
+    impl KnowledgeSource for VersionedRepo {
+        fn knowledge_tree(&self, _: &str) -> Option<(String, Option<String>)> {
+            let tree = self.current.lock().unwrap().clone();
+            self.probed.notify_one();
+            Some(("alpha-repo".into(), tree))
+        }
+
+        fn knowledge_documents(&self, _: &str, tree: &str) -> Result<Vec<(String, String)>> {
+            if tree == "t1" {
+                self.t1_reads.fetch_add(1, Ordering::SeqCst);
+            }
+            self.snapshots.get(tree).cloned().ok_or(Error::NotFound)
+        }
+    }
+
+    let mut snapshots = BTreeMap::new();
+    snapshots.insert("t1".into(), vec![("v1.md".into(), "# V1\nstale".into())]);
+    snapshots.insert("t2".into(), vec![("v2.md".into(), "# V2\nnewer".into())]);
+    let repo = Arc::new(VersionedRepo {
+        current: Mutex::new(Some("t1".into())),
+        snapshots,
+        probed: Notify::new(),
+        t1_reads: AtomicUsize::new(0),
+    });
+    let app = app(Database::memory().unwrap()).with_knowledge_source(repo.clone()).unwrap();
+
+    // 占住 kb_follow 锁：模拟另一个并发请求正在把更新的 t2 写进索引。
+    let hold = app.0.kb_follow.lock().await;
+    let waiter = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            app.follow_repository("alpha").await;
+        })
+    };
+    // 等慢请求在锁外读完旧树 t1，再切换仓库到 t2 并写入 t2 索引。
+    repo.probed.notified().await;
+    *repo.current.lock().unwrap() = Some("t2".into());
+    let policy = app.import_policy("alpha").unwrap();
+    let key_t2 = format!("t2:{policy}");
+    app.index_markdown("alpha", "alpha-repo/docs/knowledge/v2.md", "# V2\nnewer", &[]).unwrap();
+    app.0.database.lock().unwrap().execute(
+        "INSERT INTO kb_git_sources(project_id,repo,tree) VALUES ('alpha','alpha-repo',?1)",
+        [&key_t2],
+    ).unwrap();
+    drop(hold);
+    waiter.await.unwrap();
+
+    // 慢请求拿锁后重读到 t2，直接跳过：既不读旧树 t1，也不把 t2 覆写回 v1。
+    assert_eq!(repo.t1_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(paths(&app), ["alpha-repo/docs/knowledge/v2.md"]);
+    let recorded: String = app.0.database.lock().unwrap()
+        .query_row("SELECT tree FROM kb_git_sources WHERE project_id='alpha' AND repo='alpha-repo'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(recorded, key_t2);
+}

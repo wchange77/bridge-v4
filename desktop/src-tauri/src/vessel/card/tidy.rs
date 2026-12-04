@@ -29,6 +29,8 @@ pub struct Leftover {
     pub repo: PathBuf,
     /// 工作树上应该是这个提交：交回的、审的那一个。
     pub head: String,
+    #[serde(default)]
+    pub open_asks: bool,
 }
 
 /// 一棵用完的工作树。
@@ -85,7 +87,19 @@ pub(super) fn leftover(run: &Run, replaced: bool) -> Option<Leftover> {
         worktree,
         repo: run.repo.clone(),
         head,
+        open_asks: run.asks.iter().any(|ask| ask.reply.is_none()),
     })
+}
+
+/// 比较两个工作树路径是否相同：两边都规范化失败时不把 `None == None` 误判为相等。
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize().ok(), b.canonicalize().ok()) {
+        (Some(ca), Some(cb)) => ca == cb,
+        _ => false,
+    }
 }
 
 fn spent(left: Leftover, kept: Option<String>) -> Spent {
@@ -102,10 +116,7 @@ fn spent(left: Leftover, kept: Option<String>) -> Spent {
 
 /// `git worktree list --porcelain` 里这棵是不是被锁住了。
 fn locked(listed: &str, worktree: &Path) -> bool {
-    let same = |path: &str| {
-        let path = Path::new(path);
-        path == worktree || path.canonicalize().ok() == worktree.canonicalize().ok()
-    };
+    let same = |path: &str| same_path(Path::new(path), worktree);
     listed
         .split("\n\n")
         .filter(|entry| entry.lines().next().and_then(|line| line.strip_prefix("worktree ")).is_some_and(same))
@@ -114,11 +125,14 @@ fn locked(listed: &str, worktree: &Path) -> bool {
 
 /// 这棵能不能清；不能就说为什么。
 async fn check(spent: &Spent, rows: &Result<Vec<AgentRow>, String>) -> Result<(), String> {
-    let Ok(rows) = rows else {
-        return Err("Orca 没开，看不出智能体还在不在跑".into());
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(why) if why.contains("截断") => return Err(why.clone()),
+        Err(_) => return Err("Orca 没开，看不出智能体还在不在跑".into()),
     };
     if let Some(row) = orca::agent_for(rows, None, &spent.worktree)
-        && (row.state == "working" || row.preview.as_deref().is_some_and(|screen| screen.contains("esc to interrupt")))
+        && (matches!(row.state.as_str(), "working" | "blocked" | "waiting")
+            || row.preview.as_deref().is_some_and(|screen| screen.contains("esc to interrupt")))
     {
         return Err("智能体还在跑".into());
     }
@@ -175,7 +189,7 @@ impl CardBoard {
         }
         let mut leftovers = self.leftovers.lock();
         for left in fresh {
-            if !leftovers.iter().any(|known| known.worktree == left.worktree) {
+            if !leftovers.iter().any(|known| same_path(&known.worktree, &left.worktree)) {
                 leftovers.push(left);
             }
         }
@@ -187,23 +201,47 @@ impl CardBoard {
         self.tidy.lock().stale = true;
     }
 
+    /// 这棵工作树又被活跃卡领用或复用：从待清理列表里移出。
+    pub(super) fn unretire(&self, worktree: &Path) {
+        let mut leftovers = self.leftovers.lock();
+        let before = leftovers.len();
+        leftovers.retain(|left| !same_path(&left.worktree, worktree));
+        if leftovers.len() != before {
+            if let Some(dir) = self.file.parent() {
+                let _ = save(dir, &leftovers);
+            }
+            self.tidy.lock().stale = true;
+        }
+    }
+
     /// 卡合并了、审查交了：下一轮马上再核一遍。
     pub(super) fn tidy_soon(&self) {
         self.tidy.lock().stale = true;
     }
 
-    /// 用完的工作树，还没核过。
+    /// 用完的工作树，还没核过。仍在 `runs` 里的活跃/在册工作树不从 `leftovers` 重复出列。
     fn candidates(&self) -> Vec<Spent> {
-        let mut list: Vec<Spent> = self
-            .runs
-            .lock()
+        let runs = self.runs.lock();
+        let held: Vec<PathBuf> = runs.values().filter_map(|run| run.worktree.clone()).collect();
+        let mut list: Vec<Spent> = runs
             .values()
             .filter_map(|run| {
                 let open = run.asks.iter().any(|ask| ask.reply.is_none());
                 leftover(run, false).map(|left| spent(left, open.then(|| "它问你的话、想出的卡还没定".to_owned())))
             })
             .collect();
-        list.extend(self.leftovers.lock().iter().cloned().map(|left| spent(left, None)));
+        drop(runs);
+        list.extend(
+            self.leftovers
+                .lock()
+                .iter()
+                .filter(|left| !held.iter().any(|path| same_path(path, &left.worktree)))
+                .cloned()
+                .map(|left| {
+                    let kept = left.open_asks.then(|| "它问你的话、想出的卡还没定".to_owned());
+                    spent(left, kept)
+                }),
+        );
         list
     }
 
@@ -281,7 +319,7 @@ impl CardBoard {
         }
         let mut leftovers = self.leftovers.lock();
         let before = leftovers.len();
-        leftovers.retain(|left| left.worktree != spent.worktree);
+        leftovers.retain(|left| !same_path(&left.worktree, &spent.worktree));
         if leftovers.len() != before
             && let Some(dir) = self.file.parent()
         {

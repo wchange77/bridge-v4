@@ -21,7 +21,7 @@ impl CardBoard {
             .runs
             .lock()
             .values()
-            .filter(|run| !matches!(run.phase, Phase::Returned | Phase::Merged))
+            .filter(|run| !matches!(run.phase, Phase::Returned | Phase::Merged | Phase::Broken))
             .cloned()
             .collect();
         for run in live {
@@ -46,10 +46,18 @@ impl CardBoard {
             token,
             address,
         };
-        if card_tools::write_card_file(path, &file).is_ok() {
+        if card_tools::write_card_file(&run.repo, path, &file).is_ok() {
             self.keys
                 .lock()
                 .insert(run.card.work_id.clone(), digest(&file.token));
+        }
+    }
+
+    /// 撤销这张卡的工具令牌：删掉内存摘要，并尽量删掉工作树 git 目录里的小纸条。
+    pub(super) fn disarm(&self, work: &str, repo: Option<&Path>, worktree: Option<&Path>) {
+        self.keys.lock().remove(work);
+        if let (Some(repo), Some(path)) = (repo, worktree) {
+            card_tools::remove_card_file(repo, path);
         }
     }
 

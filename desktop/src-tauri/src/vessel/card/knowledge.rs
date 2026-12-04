@@ -2,7 +2,7 @@
 //! 只开三个入口：search 搜、list 列、read 读。Skill 和收起来的长段落也走 read。
 
 use super::{
-    CardBoard, ToolError, Used, UsedKind, now,
+    CardBoard, Phase, ToolError, Used, UsedKind, now,
     tools::{clean, refused},
 };
 use crate::{vessel::Vessel, vessel_client::VesselClient};
@@ -56,13 +56,26 @@ impl CardBoard {
         self.recognize(work, token, worktree)?;
         let args: Args = serde_json::from_value(if args.is_null() { json!({}) } else { args })
             .map_err(|_| refused("参数不对：op 填 search、list 或 read"))?;
-        let project = self.get(work).ok_or(ToolError::Unknown)?.card.project_id;
-        let session = vessel
-            .session()
-            .map_err(|_| refused("舰桥没连上舰艇，取不了知识"))?;
-        if !session.projects.contains_key(&project) {
-            return Err(refused("舰艇没给这个项目的授权"));
+        let run = self.get(work).ok_or(ToolError::Unknown)?;
+        if !matches!(
+            run.phase,
+            Phase::Working | Phase::Waiting | Phase::Verifying | Phase::Ready | Phase::Failed
+        ) {
+            return Err(refused(match run.phase {
+                Phase::Starting => "舰桥还在把卡交给 Orca，过一会儿再试",
+                Phase::Returning | Phase::Returned | Phase::Merged => "这张卡已经交回了，工具停用",
+                Phase::Broken => "这张卡出错了，等机主处理",
+                _ => "这张卡现在不能取知识",
+            }));
         }
+        let project = run.card.project_id;
+        let session = vessel.authorized_session(&project).map_err(|error| {
+            if error.contains("尚未配置") {
+                refused("舰桥没连上舰艇，取不了知识")
+            } else {
+                ToolError::Refused(error)
+            }
+        })?;
         let (reply, used) = fetch(&session.client, &project, work, args)
             .await
             .map_err(ToolError::Refused)?;

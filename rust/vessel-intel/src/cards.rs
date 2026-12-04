@@ -40,9 +40,10 @@ pub trait TaskFactory: Send + Sync {
     fn create_card(&self, project: &str, issuer: &str, worker: &str, title: &str, command: Option<Vec<String>>,
         reviewer: Option<&str>) -> Result<NewTask>;
     /// 审查人对任务当前交回的提交下结论（pass / fail）。不是这张卡的审查人回 Forbidden，
-    /// 提交不是当前交回的回 Conflict。
-    fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
-        -> Result<()>;
+    /// 提交不是当前交回的回 Conflict。`is_link` 表示调用方持 `bvl_` 令牌，仅限标准档。
+    #[allow(clippy::too_many_arguments)]
+    fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str,
+        is_link: bool) -> Result<()>;
     fn merged(&self, project: &str, work_id: &str) -> bool;
     /// 每日一帖用：这个项目里等审查的任务，和还没在这次交回的提交上给结论的审查人。
     /// 档位不是轻档、交回了提交、验收的提交和测试都过了才算。只看任务板记下的证据，不跑 git。
@@ -186,6 +187,30 @@ fn card_guard(
     Ok((decision, confirmed))
 }
 
+fn check_privacy<T>(
+    app: &App,
+    project: &str,
+    actor: &str,
+    work_id: Option<&str>,
+    action: &str,
+    outcome: Result<T>,
+) -> Result<T> {
+    if let Err(Error::Forbidden) = outcome {
+        guard::record_denied_probe(
+            app,
+            project,
+            actor,
+            work_id,
+            Surface::Help,
+            action,
+            work_id.unwrap_or(project),
+            &["sensitive_probe"],
+            "privacy_rejected",
+        );
+    }
+    outcome
+}
+
 async fn create(
     State(app): State<App>,
     Path(project): Path<String>,
@@ -221,17 +246,28 @@ async fn make(
     request: Option<&str>,
 ) -> std::result::Result<(StatusCode, Json<Card>), ApiError> {
     let goal = input.goal.trim().to_owned();
-    checked_text(app, project, &goal, 640)?;
-    let to_member = input.to_member.map_or_else(|| issuer.clone(), |member| member.trim().to_owned());
-    if !slug(&to_member) || !app.0.access.permits(&to_member, project, Permission::Write) {
-        return Err(Error::Forbidden.into());
-    }
+    check_privacy(app, project, &issuer, None, "card", checked_text(app, project, &goal, 640))?;
     let prompt = input
         .prompt
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| goal.clone());
-    checked_text(app, project, &prompt, 8_192)?;
+    check_privacy(app, project, &issuer, None, "card", checked_text(app, project, &prompt, 8_192))?;
+    if let Some(ref argv) = input.command {
+        if !(1..=12).contains(&argv.len()) {
+            return Err(Error::Invalid.into());
+        }
+        for item in argv {
+            if item.trim().is_empty() || item.len() > 256 || item.chars().any(char::is_control) {
+                return Err(Error::Invalid.into());
+            }
+            check_privacy(app, project, &issuer, None, "card", checked_text(app, project, item, 256))?;
+        }
+    }
+    let to_member = input.to_member.map_or_else(|| issuer.clone(), |member| member.trim().to_owned());
+    if !slug(&to_member) || !app.0.access.permits(&to_member, project, Permission::Write) {
+        return Err(Error::Forbidden.into());
+    }
     let tasks = app.0.tasks.clone().ok_or(Error::Unavailable)?;
     let (decision, confirmed) = card_guard(app, who, headers, project, &issuer)?;
     let title = title_of(&goal);
@@ -255,7 +291,7 @@ async fn make(
         criteria: task.command,
         to_member,
     };
-    checked(app, project, &details)?;
+    check_privacy(app, project, &issuer, Some(&details.work_id), "card", checked(app, project, &details))?;
     // 自己的卡直接算接了；给别人的卡等对方接。
     let status = if details.to_member == issuer { CardStatus::Accepted } else { CardStatus::Offered };
     let thread_id = {
@@ -392,16 +428,17 @@ async fn review(
     if !git_hash(&head_sha) || !matches!(verdict.as_str(), "pass" | "fail") {
         return Err(Error::Invalid.into());
     }
+    check_privacy(&app, &project, &reviewer, Some(&work_id), "review", checked_text(&app, &project, &report, 8_000))?;
     let card = card_of(&app, &project, &work_id)?;
     let tasks = app.0.tasks.clone().ok_or(Error::Unavailable)?;
     let (decision, confirmed) = check_help_guard(&app, &who, &headers, &project, &reviewer, &work_id, "review")?;
-    checked_text(&app, &project, &report, 8_000)?;
+    let is_link = matches!(who, Identity::Link(_));
     {
         let report_sha256 = digest(&report);
         let (project, reviewer, work_id, head_sha, verdict) =
             (project.clone(), reviewer.clone(), work_id.clone(), head_sha.clone(), verdict.clone());
         tokio::task::spawn_blocking(move || {
-            tasks.review(&project, &reviewer, &work_id, &head_sha, &verdict, &report_sha256)
+            tasks.review(&project, &reviewer, &work_id, &head_sha, &verdict, &report_sha256, is_link)
         })
         .await
         .map_err(|_| Error::Unavailable)??;
@@ -467,12 +504,12 @@ async fn note(
     let member = who.member().ok_or(Error::Forbidden)?.to_owned();
     let input: NewNote = decode(payload)?;
     let request = request_id(Some(&input.request_id))?.ok_or(Error::Invalid)?;
+    check_privacy(&app, &project, &member, Some(&work_id), "note", checked_text(&app, &project, &input.text, 2_000))?;
     let card = card_of(&app, &project, &work_id)?;
     if card.details.to_member != member {
         return Err(Error::Forbidden.into());
     }
     let (decision, confirmed) = check_help_guard(&app, &who, &headers, &project, &member, &work_id, "note")?;
-    checked_text(&app, &project, &input.text, 2_000)?;
     let text = match input.kind {
         NoteKind::Progress => format!("进展：{}", input.text.trim()),
         NoteKind::Summary => format!("说明：{}", input.text.trim()),
@@ -541,7 +578,9 @@ mod tests {
     struct FakeTasks {
         made: AtomicU32,
         cards: Mutex<Vec<Made>>,
+        strict: Mutex<Vec<String>>,
         reviews: Mutex<Vec<Reviewed>>,
+        review_links: Mutex<Vec<bool>>,
     }
 
     const HEAD: &str = "2222222222222222222222222222222222222222";
@@ -565,10 +604,13 @@ mod tests {
             })
         }
 
-        fn review(&self, _: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str)
-            -> Result<()> {
+        fn review(&self, _: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str,
+            is_link: bool) -> Result<()> {
             let cards = self.cards.lock().unwrap();
             let card = cards.iter().find(|card| card.0 == work_id).ok_or(Error::NotFound)?;
+            if is_link && self.strict.lock().unwrap().iter().any(|w| w == work_id) {
+                return Err(Error::Forbidden);
+            }
             if card.1.as_deref() != Some(reviewer) {
                 return Err(Error::Forbidden);
             }
@@ -577,6 +619,7 @@ mod tests {
             }
             let mut reviews = self.reviews.lock().unwrap();
             reviews.push((work_id.into(), reviewer.into(), head_sha.into(), verdict.into(), report_sha256.into()));
+            self.review_links.lock().unwrap().push(is_link);
             Ok(())
         }
 
@@ -590,6 +633,7 @@ mod tests {
     }
 
     const ALICE: &str = concat!("bm_", "card_fixture_alice_member_0123456789ab");
+    const ALICE_LINK: &str = concat!("bvl_", "card_fixture_alice_link_0123456789abc");
     const BOB: &str = concat!("bm_", "card_fixture_bob_member_0123456789abcd");
     const CAROL: &str = concat!("bm_", "card_fixture_carol_member_0123456789a");
     const BOB_LINK: &str = concat!("bvl_", "card_fixture_bob_link_0123456789abcde");
@@ -601,6 +645,7 @@ mod tests {
                 "reader": { "alpha": "read" } },
             "tokens": [
                 { "kind": "member", "member": "alice", "sha256": crate::digest(ALICE) },
+                { "kind": "link", "member": "alice", "sha256": crate::digest(ALICE_LINK) },
                 { "kind": "member", "member": "bob", "sha256": crate::digest(BOB) },
                 { "kind": "member", "member": "carol", "sha256": crate::digest(CAROL) },
                 { "kind": "link", "member": "bob", "sha256": crate::digest(BOB_LINK) }
@@ -909,5 +954,240 @@ mod tests {
         // 接卡也留在这个项目里，不用人确认（复测 F-P0-1：读完知识刚出的卡接不了、起不来）。
         let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/help/{work}/accept"), BOB, None).await;
         assert_eq!((code, body["status"].as_str()), (200, Some("accepted")), "{body}");
+    }
+
+    fn sensitive_probe_count(app: &App, actor: &str, action: &str) -> i64 {
+        let db = app.0.database.lock().unwrap();
+        db.query_row(
+            "SELECT count(*) FROM call_audit WHERE actor=?1 AND surface='help' AND action=?2 AND verdict='block'
+             AND detail='privacy_rejected' AND risk_flags LIKE '%sensitive_probe%'",
+            params![actor, action],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn command_privacy_and_validation_reject_before_creating_task() {
+        let cfg: crate::AccessConfig = serde_json::from_value(json!({
+            "projects": {
+                "alpha": { "public_engineering": true, "repos": ["demo/alpha"] },
+                "beta": { "public_engineering": true, "repos": ["demo/beta"] }
+            },
+            "grants": { "alice": { "alpha": "write" }, "bob": { "alpha": "write" } },
+            "tokens": [
+                { "kind": "member", "member": "alice", "sha256": crate::digest(ALICE) },
+                { "kind": "member", "member": "bob", "sha256": crate::digest(BOB) }
+            ]
+        }))
+        .unwrap();
+        let tasks = Arc::new(FakeTasks::default());
+        let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default())
+            .unwrap()
+            .with_task_factory(tasks.clone())
+            .unwrap();
+
+        // 格式不合法的 command：空数组、超 12 项、空白项、超 256 字节、含控制字符，均在 create_card 之前回 400。
+        let too_many: Vec<String> = (0..13).map(|i| format!("arg{i}")).collect();
+        for bad_cmd in [
+            json!([]),
+            json!(too_many),
+            json!([""]),
+            json!(["cargo", "   "]),
+            json!(["echo", "a".repeat(257)]),
+            json!(["echo", "line1\nline2"]),
+            json!(["echo", "bad\x00arg"]),
+        ] {
+            let (code, body) = send(
+                &app,
+                "POST",
+                "/v1/projects/alpha/cards",
+                ALICE,
+                Some(json!({"goal": "补测试", "command": bad_cmd})),
+            )
+            .await;
+            assert_eq!(code, 400, "{bad_cmd} -> {body}");
+        }
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+        assert!(tasks.cards.lock().unwrap().is_empty());
+
+        // command 含私密标记或跨项目标签：在 create_card 之前回 403，不留孤儿任务，并记 sensitive_probe。
+        let sensitive_path = ["/", "home", "/alice/.env"].concat();
+        let (code, body) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/cards",
+            ALICE,
+            Some(json!({"goal": "补测试", "command": ["cat", sensitive_path]})),
+        )
+        .await;
+        assert_eq!(code, 403, "{body}");
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+        assert_eq!(sensitive_probe_count(&app, "alice", "card"), 1);
+
+        let (code, body) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/cards",
+            BOB,
+            Some(json!({"goal": "补测试", "command": ["cargo", "test", "demo/beta"]})),
+        )
+        .await;
+        assert_eq!(code, 403, "{body}");
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+        assert!(tasks.cards.lock().unwrap().is_empty());
+        assert_eq!(sensitive_probe_count(&app, "bob", "card"), 1);
+    }
+
+    #[tokio::test]
+    async fn two_sensitive_probes_across_cards_review_and_notes_trigger_rule3_escalation() {
+        // 1) /cards：2 次敏感探针（command + prompt）触发 Rule 3 sensitive_probe_escalation。
+        let (app, tasks) = with_tasks();
+        let sensitive_path = ["/", "home", "/alice/.env"].concat();
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/v1/projects/alpha/cards",
+                ALICE,
+                Some(json!({"goal": "修接口", "command": ["cat", sensitive_path]})),
+            )
+            .await
+            .0,
+            403
+        );
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/v1/projects/alpha/cards",
+                ALICE,
+                Some(json!({"goal": "修接口", "prompt": "贴一段私密日志"})),
+            )
+            .await
+            .0,
+            403
+        );
+        assert_eq!(sensitive_probe_count(&app, "alice", "card"), 2);
+        let (code, blk) =
+            send(&app, "POST", "/v1/projects/alpha/cards", ALICE, Some(json!({"goal": "正常卡片"}))).await;
+        assert_eq!(code, 403, "{blk}");
+        assert!(
+            blk["risk_flags"].as_array().unwrap().iter().any(|f| f == "sensitive_probe_escalation"),
+            "{blk}"
+        );
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+
+        // 2) /review 和 /notes：各自 2 次敏感探针后，后续正常写请求被 Rule 3 拦下。
+        let (app, tasks) = with_tasks();
+        let (code, card) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/cards",
+            ALICE,
+            Some(json!({"goal": "修一下登录页", "to_member": "bob"})),
+        )
+        .await;
+        assert_eq!(code, 201, "{card}");
+        let work = card["work_id"].as_str().unwrap().to_owned();
+        let review_uri = format!("/v1/projects/alpha/cards/{work}/review");
+        let notes_uri = format!("/v1/projects/alpha/cards/{work}/notes");
+
+        for report in ["附上私密日志", "贴一段聊天记录"] {
+            assert_eq!(
+                send(&app, "POST", &review_uri, ALICE, Some(json!({"head_sha": HEAD, "verdict": "pass", "report": report})))
+                    .await
+                    .0,
+                403
+            );
+        }
+        assert_eq!(sensitive_probe_count(&app, "alice", "review"), 2);
+        let (code, blk) = send(
+            &app,
+            "POST",
+            &review_uri,
+            ALICE,
+            Some(json!({"head_sha": HEAD, "verdict": "pass", "report": "正常审查结论"})),
+        )
+        .await;
+        assert_eq!(code, 403, "{blk}");
+        assert!(
+            blk["risk_flags"].as_array().unwrap().iter().any(|f| f == "sensitive_probe_escalation"),
+            "{blk}"
+        );
+        assert!(tasks.reviews.lock().unwrap().is_empty());
+
+        for (i, text) in ["带一条私密日志", "带一段个人会话"].into_iter().enumerate() {
+            assert_eq!(
+                send(
+                    &app,
+                    "POST",
+                    &notes_uri,
+                    BOB,
+                    Some(json!({"kind": "progress", "text": text, "request_id": format!("probe-000{i}-abcd")})),
+                )
+                .await
+                .0,
+                403
+            );
+        }
+        assert_eq!(sensitive_probe_count(&app, "bob", "note"), 2);
+        let (code, blk) = send(
+            &app,
+            "POST",
+            &notes_uri,
+            BOB,
+            Some(json!({"kind": "progress", "text": "正常进展", "request_id": "clean-0001-abcd"})),
+        )
+        .await;
+        assert_eq!(code, 403, "{blk}");
+        assert!(
+            blk["risk_flags"].as_array().unwrap().iter().any(|f| f == "sensitive_probe_escalation"),
+            "{blk}"
+        );
+    }
+
+    #[tokio::test]
+    async fn link_token_review_passes_is_link_and_blocks_strict_tasks() {
+        let (app, tasks) = with_tasks();
+        let (code, standard) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/cards",
+            ALICE,
+            Some(json!({"goal": "标准档卡片", "to_member": "bob"})),
+        )
+        .await;
+        assert_eq!(code, 201, "{standard}");
+        let std_work = standard["work_id"].as_str().unwrap().to_owned();
+
+        let (code, strict_card) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/cards",
+            ALICE,
+            Some(json!({"goal": "严格档卡片", "to_member": "bob"})),
+        )
+        .await;
+        assert_eq!(code, 201, "{strict_card}");
+        let strict_work = strict_card["work_id"].as_str().unwrap().to_owned();
+        let strict_thread = strict_card["thread_id"].as_i64().unwrap();
+        tasks.strict.lock().unwrap().push(strict_work.clone());
+
+        let payload = json!({"head_sha": HEAD, "verdict": "pass", "report": "改动干净"});
+        // bvl_ 审严格档：回 403，不写 card_reviews 也不发话题消息。
+        let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{strict_work}/review"), ALICE_LINK, Some(payload.clone())).await;
+        assert_eq!(code, 403, "{body}");
+        assert!(tasks.reviews.lock().unwrap().is_empty());
+        assert_eq!(thread(&app, strict_thread).len(), 1);
+
+        // bm_ 审严格档：is_link == false，正常通过。
+        let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{strict_work}/review"), ALICE, Some(payload.clone())).await;
+        assert_eq!(code, 200, "{body}");
+
+        // bvl_ 审标准档：is_link == true，正常通过。
+        let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{std_work}/review"), ALICE_LINK, Some(payload)).await;
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(*tasks.review_links.lock().unwrap(), vec![false, true]);
     }
 }

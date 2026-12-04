@@ -911,7 +911,11 @@ fn parse_ps(value: &Value) -> Result<Vec<AgentRow>, String> {
 }
 
 fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
-    let rows = result_of(value)
+    let result = result_of(value);
+    if result.get("truncated").and_then(Value::as_bool) == Some(true) {
+        return Err("Orca 返回的工作树列表被截断，看不全智能体状态".into());
+    }
+    let rows = result
         .get("worktrees")
         .and_then(Value::as_array)
         .ok_or("Orca 没有返回工作树列表")?;
@@ -1324,6 +1328,11 @@ mod tests {
         assert_eq!(old.state, "blocked");
         assert!(agent_for(&rows, None, Path::new("/w/idle")).is_none());
         assert!(parse_ps(&serde_json::json!({"result": {}})).is_err());
+        assert!(
+            parse_ps(&serde_json::json!({"ok": true, "result": {"truncated": true, "worktrees": []}}))
+                .is_err(),
+            "truncated ps 必须报错，让清理保守保留工作树"
+        );
     }
 
     #[test]

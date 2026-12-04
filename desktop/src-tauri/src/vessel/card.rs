@@ -510,16 +510,28 @@ impl CardBoard {
     }
 
     /// 先落盘再改内存：写不进去就当没发生。记录太多被裁掉的卡，工作树另记下来等清理。
+    /// 卡进入终态/出错、更换工作树或被裁掉时，立即撤销对应工具令牌并清理小纸条。
     fn store(&self, run: &Run) -> Result<(), String> {
-        let dropped = {
+        let (replaced, dropped) = {
             let mut runs = self.runs.lock();
             let mut next = runs.clone();
-            next.insert(run.card.work_id.clone(), run.clone());
+            let replaced = next
+                .insert(run.card.work_id.clone(), run.clone())
+                .filter(|previous| previous.worktree != run.worktree);
             let dropped = trim(&mut next);
             save(&self.file, &next)?;
             *runs = next;
-            dropped
+            (replaced, dropped)
         };
+        if let Some(old) = replaced {
+            self.disarm(&old.card.work_id, Some(&old.repo), old.worktree.as_deref());
+        }
+        for old in &dropped {
+            self.disarm(&old.card.work_id, Some(&old.repo), old.worktree.as_deref());
+        }
+        if matches!(run.phase, Phase::Returned | Phase::Merged | Phase::Broken) {
+            self.disarm(&run.card.work_id, Some(&run.repo), run.worktree.as_deref());
+        }
         self.retire(&dropped, false);
         // 卡合并了、审查交了：用完的工作树多了一棵，提前核。
         if tidy::leftover(run, false).is_some() {
@@ -742,6 +754,7 @@ impl CardBoard {
                 (launched.path, launched.worktree_id, launched.terminal)
             }
         };
+        self.unretire(&path);
         run.worktree = Some(path);
         run.worktree_id = worktree_id;
         run.terminal = terminal.or(run.terminal.take());
@@ -1026,8 +1039,31 @@ impl CardBoard {
     }
 
     /// 把新主线合进这张卡的工作树。合得进：请舰艇换基线，本机重验，过了接着交回。
+    /// 合并前先核对工作树是否仍是上次通过验收的提交且干净；若有新增改动，转重新验收并交给人重审。
     /// 有冲突：退回合并前，转「验收没过」，推荐「让它接着改」，话里写明哪些文件冲突。
-    async fn catch_up(&self, session: &Session, run: &mut Run, path: &Path, main: &str) -> Result<(), String> {
+    async fn catch_up(
+        &self,
+        session: &Session,
+        run: &mut Run,
+        path: &Path,
+        default_ref: &str,
+        main: &str,
+    ) -> Result<(), String> {
+        let unchanged = match run.checked.as_ref().filter(|checked| checked.passed) {
+            Some(checked) => pow::require_head(path, &checked.commit).await.is_ok(),
+            None => false,
+        };
+        if !unchanged {
+            run.phase = Phase::Verifying;
+            run.resume = false;
+            run.step = None;
+            run.tries = 0;
+            run.retry_at = 0;
+            run.note = Some("验收后又有改动，重新验收".into());
+            run.updated_at = now();
+            self.store(run)?;
+            return Ok(());
+        }
         match merge_main(path, main).await? {
             Some(conflicts) => {
                 run.phase = Phase::Failed;
@@ -1045,6 +1081,25 @@ impl CardBoard {
                     .filter(|sha| git::sha(sha))
                     .ok_or("舰艇没有给出新的基线")?;
                 run.base = base.to_owned();
+                run.receipt = false;
+                if base != main {
+                    ensure_commit(path, default_ref, base).await?;
+                    if let Some(conflicts) = merge_main(path, base).await? {
+                        run.phase = Phase::Failed;
+                        run.checked = None;
+                        run.resume = false;
+                        run.note = Some(format!(
+                            "主线前进了，和这张卡的改动冲突（{}）：把舰艇上的主线合进来、解决冲突",
+                            conflicts.join("、")
+                        ));
+                        run.step = None;
+                        run.tries = 0;
+                        run.retry_at = 0;
+                        run.updated_at = now();
+                        self.store(run)?;
+                        return Ok(());
+                    }
+                }
                 run.phase = Phase::Verifying;
                 run.resume = true;
                 run.note = Some("主线前进了：新主线已经合进来，重新验收，过了接着交回".into());
@@ -1285,7 +1340,9 @@ impl CardBoard {
                             // 几张卡一起交回时，前一张合进去主线就往前走了：把新主线合进来、本机重验，
                             // 过了接着交回（真机 P1-5，用户 12-04 定）。
                             if let Some(main) = main_moved(&path, &locked).await {
-                                return self.catch_up(session, run, &path, &main).await;
+                                return self
+                                    .catch_up(session, run, &path, &locked.default_ref, &main)
+                                    .await;
                             }
                             return Err(error);
                         }
@@ -1399,6 +1456,9 @@ impl CardBoard {
         run.note = None;
         run.updated_at = now();
         self.store(&run)?;
+        if run.phase == Phase::Working {
+            self.arm(&run);
+        }
         Ok(view(&run))
     }
 }
@@ -1782,12 +1842,15 @@ async fn locked_task(session: &Session, help: &Help) -> Result<Locked, String> {
 
 /// 锁定的基线要在本机：没有就从 origin 拉默认分支。
 async fn ensure_base(repo: &Path, locked: &Locked) -> Result<(), String> {
-    let object = format!("{}^{{commit}}", locked.base);
+    ensure_commit(repo, &locked.default_ref, &locked.base).await
+}
+
+async fn ensure_commit(repo: &Path, default_ref: &str, commit: &str) -> Result<(), String> {
+    let object = format!("{commit}^{{commit}}");
     if git::git_text(repo, &["cat-file", "-e", &object], 1024).await.is_ok() {
         return Ok(());
     }
-    let branch = locked
-        .default_ref
+    let branch = default_ref
         .strip_prefix("refs/heads/")
         .ok_or("项目舱没有可验证的默认分支")?;
     fetch_base(repo, branch).await?;
@@ -1860,13 +1923,16 @@ fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
-/// 记录太多时，先丢最早结束的卡；还在走的卡不丢。回丢掉的卡。
+/// 记录太多时，先丢最早结束且没有未决提问/出卡的卡；还在走的卡和有未决事项的卡不丢。回丢掉的卡。
 fn trim(runs: &mut BTreeMap<String, Run>) -> Vec<Run> {
     let mut dropped = Vec::new();
     while runs.len() > RUN_LIMIT {
         let Some(oldest) = runs
             .values()
-            .filter(|run| matches!(run.phase, Phase::Merged | Phase::Returned | Phase::Broken))
+            .filter(|run| {
+                matches!(run.phase, Phase::Merged | Phase::Returned | Phase::Broken)
+                    && !run.asks.iter().any(Ask::open)
+            })
             .min_by_key(|run| run.updated_at)
             .map(|run| run.card.work_id.clone())
         else {

@@ -1,7 +1,7 @@
 //! 知识库跟着仓库走：项目仓库默认分支上 `docs/knowledge` 换了内容，查知识前就按新内容重建这个仓库那部分索引。
 //! 宿主（舰艇内核）负责从裸仓读出 Markdown；这里只认它给的路径和正文，照样过隐私检查和大小限制。
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -25,32 +25,44 @@ pub trait KnowledgeSource: Send + Sync {
 }
 
 impl App {
-    /// 查知识前先跟上仓库。跟不上（读不到仓库、出错、和别的导入撞车）就照用旧索引，不挡查询。
-    pub(crate) async fn follow_repository(&self, project: &str) {
-        let Some(source) = self.0.knowledge.clone() else {
-            return;
-        };
+    async fn current_tree(
+        &self,
+        source: &Arc<dyn KnowledgeSource>,
+        project: &str,
+    ) -> Option<(String, Option<String>, String, String)> {
         let (owned, probe) = (project.to_owned(), source.clone());
-        let Ok(Some((repo, tree))) = tokio::task::spawn_blocking(move || probe.knowledge_tree(&owned)).await
-        else {
-            return;
-        };
+        let (repo, tree) = tokio::task::spawn_blocking(move || probe.knowledge_tree(&owned))
+            .await
+            .ok()??;
         if !self
             .0
             .access
             .project(project)
             .is_some_and(|info| info.public_engineering && info.repos.contains(&repo))
         {
-            return;
+            return None;
         }
-        let Ok(policy) = self.import_policy(project) else {
+        let policy = self.import_policy(project).ok()?;
+        let key = format!("{}:{policy}", tree.as_deref().unwrap_or("none"));
+        Some((repo, tree, policy, key))
+    }
+
+    /// 查知识前先跟上仓库。跟不上（读不到仓库、出错、和别的导入撞车）就照用旧索引，不挡查询。
+    pub(crate) async fn follow_repository(&self, project: &str) {
+        let Some(source) = self.0.knowledge.clone() else {
             return;
         };
-        let key = format!("{}:{policy}", tree.as_deref().unwrap_or("none"));
+        let Some((repo, _, _, key)) = self.current_tree(&source, project).await else {
+            return;
+        };
         if self.followed(project, &repo).ok().flatten().as_deref() == Some(key.as_str()) {
             return;
         }
         let _serial = self.0.kb_follow.lock().await;
+        // 拿到锁后重读仓库树号，避免并发请求把更新的索引覆写回旧树。
+        let Some((repo, tree, policy, key)) = self.current_tree(&source, project).await else {
+            return;
+        };
         if self.followed(project, &repo).ok().flatten().as_deref() == Some(key.as_str()) {
             return;
         }

@@ -384,6 +384,10 @@ impl VesselClient {
     /// 舰桥的工具「取知识」：在项目知识库里检索，带工作号让舰艇按卡记账。
     pub async fn knowledge_search(&self, project: &str, query: &str, work: &str) -> Result<Value, String> {
         project_id(project)?;
+        let query = query.trim();
+        if query.is_empty() || query.len() > 256 || query.contains('\0') || private_marker(query) {
+            return Err("含本机敏感内容，已留在本地".into());
+        }
         let mut result = self
             .knowledge_rpc(
                 "tools/call",
@@ -395,6 +399,14 @@ impl VesselClient {
 
     /// 舰桥的工具「取知识」：读一份资源（文档目录、一篇文档、Skill 清单、一个 Skill），返回类型和正文。
     pub async fn knowledge_resource(&self, uri: &str, work: &str) -> Result<(String, String), String> {
+        let uri = uri.trim();
+        if !uri.starts_with("vessel://")
+            || uri.len() > 512
+            || uri.chars().any(char::is_control)
+            || private_marker(uri)
+        {
+            return Err("含本机敏感内容，已留在本地".into());
+        }
         let result = self
             .knowledge_rpc("resources/read", json!({"uri":uri,"work_id":work}))
             .await?;
@@ -411,6 +423,9 @@ impl VesselClient {
     /// 舰桥的工具「取知识」：一段收起来的长内容，从 offset 接着读。
     pub async fn knowledge_recall(&self, project: &str, id: &str, offset: usize, work: &str) -> Result<Value, String> {
         project_id(project)?;
+        if !git::safe_id(id, 80) || private_marker(id) {
+            return Err("含本机敏感内容，已留在本地".into());
+        }
         let mut result = self
             .knowledge_rpc(
                 "tools/call",
@@ -623,6 +638,57 @@ fn request_keeps_bearer_on_configured_origin() {
     assert!(request("//127.0.0.1:49153/status").is_err());
     assert!(request("http://fixture@127.0.0.1:49152/status").is_err());
     assert!(request("http://[").is_err());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn knowledge_outbound_calls_block_sensitive_inputs_locally_with_zero_http() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = hits.clone();
+    let server = tokio::spawn(async move {
+        while listener.accept().await.is_ok() {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let client =
+        VesselClient::new(&format!("http://{address}"), format!("bvl_{}", "A".repeat(43))).unwrap();
+    let work = "wk-20261204-0100-0009";
+    let path_probe = ["检查 /", "home", "/alice/secret"].concat();
+    let key_probe = ["token sk", "-1234567890abcdef"].concat();
+    let private_probe = ["private-", "repo", " 私有仓"].concat();
+    for query in [
+        path_probe.as_str(),
+        key_probe.as_str(),
+        "读取 .env 里的 api_key",
+        private_probe.as_str(),
+    ] {
+        let err = client.knowledge_search("demo", query, work).await.unwrap_err();
+        assert!(err.contains("敏感"), "{query}: {err}");
+    }
+    for uri in [
+        "vessel://kb/demo/.env",
+        "vessel://kb/demo/docs/private/notes.md",
+        "vessel://kb/demo/sk-secret.md",
+        "vessel://kb/demo/a\nb.md",
+        "not-vessel://kb/demo/a.md",
+    ] {
+        let err = client.knowledge_resource(uri, work).await.unwrap_err();
+        assert!(err.contains("敏感"), "{uri}: {err}");
+    }
+    assert!(
+        client
+            .knowledge_recall("demo", "private-chunk", 0, work)
+            .await
+            .is_err()
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "敏感内容不得发往网络");
+    server.abort();
 }
 
 fn is_non_loopback_lan_http(url: &Url) -> bool {

@@ -318,12 +318,29 @@ pub struct RadarItem {
 }
 
 impl RadarItem {
-    /// 只认 https 的链接；标题不空；摘要太长就截短。
+    /// 只认 https 的链接；拒绝控制符、空白和 URL 内嵌凭证，并规范化保存；标题不空；摘要太长就截短。
     fn fit(mut self) -> Option<Self> {
-        let url = reqwest::Url::parse(&self.url).ok()?;
-        if url.scheme() != "https" || url.host_str().is_none() || self.url.len() > 2048 || !shown_text(&self.title, 600) {
+        if self.url.is_empty()
+            || self.url.len() > 2048
+            || self
+                .url
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace())
+        {
             return None;
         }
+        let url = reqwest::Url::parse(&self.url).ok()?;
+        let normalized = url.to_string();
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || normalized.len() > 2048
+            || !shown_text(&self.title, 600)
+        {
+            return None;
+        }
+        self.url = normalized;
         if self.summary.contains('\0') {
             self.summary.clear();
         }
@@ -862,6 +879,9 @@ impl VesselClient {
         if report.trim().is_empty() || report.len() > REPORT_LIMIT || report.contains('\0') {
             return Err(Posted::Refused("审查报告为空或太长".into()));
         }
+        if private_marker(report) {
+            return Err(Posted::Refused("含本机敏感内容，已留在本地".into()));
+        }
         let body = json!({ "head_sha": head_sha, "verdict": verdict, "report": report });
         let route = format!("/v1/projects/{project}/cards/{work_id}/review");
         receive_once::<Value>(self.intel(Method::POST, &route).json(&body))
@@ -891,6 +911,9 @@ impl VesselClient {
         }
         if !shown_text(text, 2000) {
             return Err(Posted::Refused("这句话为空或太长".into()));
+        }
+        if private_marker(text) {
+            return Err(Posted::Refused("含本机敏感内容，已留在本地".into()));
         }
         let body = json!({ "kind": kind, "text": text, "request_id": request_id });
         let route = format!("/v1/projects/{project}/cards/{work_id}/notes");
@@ -1400,6 +1423,13 @@ mod loopback_tests {
         assert!(item(&format!("http://{}/a", "news.example"), String::new()).fit().is_none());
         assert!(item("javascript:alert(1)", String::new()).fit().is_none());
         assert!(item("https://", String::new()).fit().is_none());
+        assert!(item(&format!(" https://{}/a", "news.example"), String::new()).fit().is_none());
+        assert!(item(&format!("https://{}/a\nb", "news.example"), String::new()).fit().is_none());
+        assert!(item(&format!("https://{}/a\tb", "news.example"), String::new()).fit().is_none());
+        assert!(item(&format!("https://{}@{}/a", "user", "news.example"), String::new()).fit().is_none());
+        assert!(item(&format!("https://{}@{}/a", "user:pass", "news.example"), String::new()).fit().is_none());
+        let upper = item(&format!("https://{}/a", "NEWS.EXAMPLE"), String::new()).fit().unwrap();
+        assert_eq!(upper.url, link);
         let long = item(&link, "长".repeat(300)).fit().unwrap();
         assert!(long.summary.len() <= 600 && long.summary.chars().all(|ch| ch == '长'));
         let mut untitled = item(&link, String::new());
@@ -1471,6 +1501,59 @@ mod loopback_tests {
         assert!(matches!(client.card_note("demo", work, "progress", "x", "short").await, Err(Posted::Failed(_))));
         assert!(matches!(client.card_note("demo", work, "chat", "x", "p-0003-abcdef").await, Err(Posted::Failed(_))));
         assert_eq!(Posted::Failed("断线".into()).message(), "断线");
+    }
+
+    #[tokio::test]
+    async fn card_note_and_review_card_block_sensitive_text_locally_with_zero_http() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let client = client(&listener);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let server = tokio::spawn(async move {
+            while listener.accept().await.is_ok() {
+                seen.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let work = "wk-20261204-0100-0007";
+        let head = "1".repeat(40);
+        let tok_probe = format!("导出用 bvl_{}", "a".repeat(40));
+        let pem_probe = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
+        let path_probe = ["读了 /", "home", "/alice/.ssh/id_ed25519"].concat();
+        let key_probe = ["发现 sk", "-live-secret-value-12345"].concat();
+        let private_probe = ["private-", "repo", " 私有仓路径"].concat();
+        for sensitive in [
+            path_probe.as_str(),
+            tok_probe.as_str(),
+            key_probe.as_str(),
+            private_probe.as_str(),
+            pem_probe.as_str(),
+        ] {
+            let note = client
+                .card_note("demo", work, "progress", sensitive, "p-0009-abcdef")
+                .await;
+            assert_eq!(
+                note,
+                Err(Posted::Refused("含本机敏感内容，已留在本地".into())),
+                "{sensitive}"
+            );
+            let review = client
+                .review_card("demo", work, &head, "fail", sensitive)
+                .await;
+            assert_eq!(
+                review,
+                Err(Posted::Refused("含本机敏感内容，已留在本地".into())),
+                "{sensitive}"
+            );
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "敏感文本不得发往网络");
+        server.abort();
     }
 
     #[tokio::test]

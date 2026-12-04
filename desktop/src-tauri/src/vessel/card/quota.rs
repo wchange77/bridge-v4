@@ -116,14 +116,16 @@ fn recovery(text: &str, now: i64) -> Option<i64> {
         let mut seconds = 0i64;
         for part in PART.as_ref()?.captures_iter(&found[1]) {
             let n: i64 = part[1].parse().ok()?;
-            seconds += n * match part[2].chars().next() {
-                Some('d') => 86_400,
+            let unit = match part[2].chars().next() {
+                Some('d') => 86_400i64,
                 Some('h') => 3600,
                 Some('m') => 60,
                 _ => 1,
             };
+            let add = n.checked_mul(unit)?;
+            seconds = seconds.checked_add(add)?;
         }
-        (seconds > 0).then_some(now + seconds)
+        (seconds > 0).then(|| now.checked_add(seconds)).flatten()
     } else if let Some(found) = find(&AT, &text) {
         let (hour, minute) = clock_of(&found[1], found.get(2).map(|m| m.as_str()), found.get(3).map(|m| m.as_str()))?;
         Some(next_clock(now, hour, minute))
@@ -141,9 +143,9 @@ fn clock_of(hour: &str, minute: Option<&str>, meridiem: Option<&str>) -> Option<
     let mut hour: i64 = hour.parse().ok()?;
     let minute: i64 = minute.map_or(Some(0), |m| m.parse().ok())?;
     match meridiem {
+        Some(_) if !(1..=12).contains(&hour) => return None,
         Some("am") if hour == 12 => hour = 0,
         Some("pm") if hour < 12 => hour += 12,
-        Some(_) if !(1..=12).contains(&hour) => return None,
         _ => {}
     }
     (hour < 24 && minute < 60).then_some((hour, minute))
@@ -361,6 +363,20 @@ mod tests {
         assert!(!near("All tests pass."));
         // 说的时间离谱就当没说。
         assert_eq!(limit("usage limit reached|4102444800", NOW).unwrap().until, None);
+        // 超大相对时间不溢出、不 panic；0pm/0am 按无效时间拒绝。
+        assert_eq!(
+            limit("usage limit reached, try again in 999999999999999 days", NOW).unwrap().until,
+            None
+        );
+        assert_eq!(
+            limit("usage limit reached, try again in 9223372036854775807 seconds", NOW)
+                .unwrap()
+                .until,
+            None
+        );
+        assert_eq!(clock_of("0", None, Some("pm")), None);
+        assert_eq!(clock_of("0", None, Some("am")), None);
+        assert_eq!(limit("usage limit reached, resets at 0pm", NOW).unwrap().until, None);
     }
 
     #[test]

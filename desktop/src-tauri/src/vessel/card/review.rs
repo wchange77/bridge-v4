@@ -28,7 +28,7 @@ impl CardBoard {
         if !orca::CARD_AGENTS.contains(&agent) {
             return Err("Orca 里不能起这个智能体".into());
         }
-        let session = vessel.session()?;
+        let session = vessel.authorized_session(project)?;
         let team = vessel.team(project).ok_or("还没取到这个项目的卡，稍后再试")?;
         let card = team
             .board
@@ -120,8 +120,9 @@ impl CardBoard {
             }),
             awaiting: None,
         };
-        // 上一轮的审查卡被这一轮替掉：它的工作树另记下来，等清理。
+        // 上一轮的审查卡被这一轮替掉：先撤销旧令牌，再把它的工作树另记下来等清理。
         if let Some(old) = self.get(work).filter(|old| old.kind == Kind::Review) {
+            self.disarm(&old.card.work_id, Some(&old.repo), old.worktree.as_deref());
             self.retire(&[old], true);
         }
         self.store(&run)?;
@@ -139,9 +140,9 @@ impl CardBoard {
         brief: bool,
         note: Option<&str>,
     ) -> Result<CardView, String> {
-        let session = vessel.session()?;
         let _lane = self.lane(work)?;
         let mut run = self.get(work).ok_or(MISSING)?;
+        let session = vessel.authorized_session(&run.card.project_id)?;
         let mut review = run
             .review
             .clone()
@@ -201,7 +202,12 @@ impl CardBoard {
             let Ok(_lane) = self.lane(&work) else { continue };
             let Some(mut run) = self.get(&work) else { continue };
             if settle(&mut run, &team, &me) {
-                changed |= self.store(&run).is_ok();
+                if self.store(&run).is_ok() {
+                    if run.phase == Phase::Failed {
+                        self.arm(&run);
+                    }
+                    changed = true;
+                }
             }
         }
         changed
@@ -226,10 +232,15 @@ impl CardBoard {
                     })
                     .collect::<Vec<_>>()
             })
-            .take(8)
             .collect();
         let mut changed = false;
+        let mut attempted = 0usize;
         for (project, work, kind, text, at) in pending {
+            if attempted >= 8 {
+                break;
+            }
+            let Ok(session) = vessel.authorized_session(&project) else { continue };
+            attempted += 1;
             let request = format!("{}-{work}-{at}-{}", &kind[..1], short_hash(&text));
             let share = match session.client.card_note(&project, &work, kind, &text, &request).await {
                 Ok(()) => Share::Posted,
@@ -377,11 +388,18 @@ fn clip(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_owned();
     }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
+    if limit < 3 {
+        let mut end = limit;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return text[..end].to_owned();
+    }
+    let mut end = limit.saturating_sub(3);
+    while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…", &text[..end.saturating_sub(3)])
+    format!("{}…", &text[..end])
 }
 
 /// 你补的一句最多几个字。
@@ -470,6 +488,20 @@ mod tests {
         let long = "审".repeat(100);
         let cut = clip(&long, 50);
         assert!(cut.len() <= 50 && cut.ends_with('…'));
+        // 中英文混排在每个字节上限都不应 panic：比如 "a审bc" (6 字节) limit=5 时，旧版 end=5 后减 3 落在「审」中间。
+        let mixed = "a审bc中文d!e";
+        assert_eq!(clip("a审bc", 5), "a…");
+        assert_eq!(clip(mixed, 0), "");
+        assert_eq!(clip(mixed, 1), "a");
+        assert_eq!(clip(mixed, 2), "a");
+        assert_eq!(clip(mixed, 3), "…");
+        for limit in 0..=mixed.len() + 2 {
+            let out = clip(mixed, limit);
+            assert!(out.len() <= limit, "limit={limit}, out={out:?}");
+            if limit >= 3 && mixed.len() > limit {
+                assert!(out.ends_with('…'), "limit={limit}, out={out:?}");
+            }
+        }
         assert_ne!(short_hash("加了 Esc"), short_hash("加了 Tab"));
         assert_eq!(short_hash("x").len(), 8);
     }

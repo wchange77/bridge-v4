@@ -716,7 +716,7 @@ export function setupHome(api: HomeApi) {
         line('给别人的卡', teamText(configured), null),
       ]),
       group('这台电脑报给舰艇的', [
-        line('卡的进度和证据', '交回时才送出，卡上点一下', null),
+        line('卡的进度和证据', '代码与验收交回时送出；卡的进展与说明过本机隐私检查后进讨论，敏感内容留本机', null),
         line('设备健康', healthText(configured),
           configured && health ? [busy.has('health') ? '在改…' : health.enabled ? '关掉' : '打开', () => void setHealth(!health!.enabled)] : null,
           configured ? ['看报了什么', panel.health] : null),
