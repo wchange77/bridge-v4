@@ -86,6 +86,7 @@
                 <button type="button" class="home-primary" id="home-setup">一键配好</button>
               </div>
               <ul class="home-list" id="home-setup-rows"></ul>
+              <p class="home-hint" id="home-tools-hint" hidden>「装进 Codex」用 Codex 自己的命令，在它的设置里加一条叫 bridge 的工具，指向这个舰桥；新开的 Codex 会话才有。工具只在舰桥派到 Orca 的卡里能用。</p>
               <p class="home-hint" id="home-setup-install" hidden>Orca 可以从 GitHub 上 stablyai/orca 的发布页下载安装，装好再点「再查一遍」。</p>
             </section>
             <div class="home-local-groups" id="home-local-groups"></div>
@@ -118,6 +119,15 @@
             <div class="home-drawer-part-head"><h3 id="home-check-title">验收</h3><span id="home-check-count"></span></div>
             <ul class="home-checks" id="home-checks"></ul>
             <details class="home-output" id="home-output" hidden><summary>看验收输出</summary><pre id="home-output-text" tabindex="0"></pre></details>
+          </section>
+          <section class="home-drawer-part" id="home-asks-box" aria-labelledby="home-asks-title" hidden>
+            <h3 id="home-asks-title">它问你、它想出的卡</h3>
+            <ul class="home-asks" id="home-asks"></ul>
+          </section>
+          <section class="home-drawer-part" id="home-notes-box" aria-labelledby="home-notes-title" hidden>
+            <h3 id="home-notes-title">它报的进展</h3>
+            <ul class="home-notes" id="home-notes"></ul>
+            <p class="home-said-text" id="home-summary" hidden></p>
           </section>
           <section class="home-drawer-part" id="home-steps-box" aria-labelledby="home-steps-title" hidden>
             <h3 id="home-steps-title">交回进度</h3>

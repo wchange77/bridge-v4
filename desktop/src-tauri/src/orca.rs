@@ -677,6 +677,7 @@ impl Orca {
             key: key.into(),
             ok,
             text,
+            fix: false,
         };
         let Some(cli) = self.cli_path() else {
             return vec![item("cli", false, "没找到 Orca 的命令行（orca 或 orca-ide），先装 Orca".into())];
@@ -713,7 +714,6 @@ impl Orca {
             let state = if registered { "已登记" } else { "没登记" };
             items.push(item("repo", registered, format!("{}：{state}", repo.display())));
         }
-        items.push(item("tools", false, "舰桥的工具还没装进 Orca（下一步做）".into()));
         items
     }
 
@@ -748,6 +748,8 @@ pub struct SetupItem {
     pub key: String,
     pub ok: bool,
     pub text: String,
+    /// 舰桥能不能用这一项自己的按钮补上（「装进 Codex」）。
+    pub fix: bool,
 }
 
 fn hooks_enabled(value: &Value) -> bool {

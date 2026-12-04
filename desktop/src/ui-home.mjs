@@ -58,6 +58,38 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.locator('#home-toast-text', { hasText: '已撤销' }).waitFor();
   assert.deepEqual(await called(page, 'card_nudge'), []);
 
+  // 它问你：点选项就是回答。
+  const question = gates.filter({ hasText: '快捷键用 Ctrl+K 还是 Ctrl+P？' });
+  await question.getByRole('button', { name: 'Ctrl+K' }).click();
+  await page.locator('#home-toast-text', { hasText: '记下了' }).waitFor();
+  assert.deepEqual((await called(page, 'card_answer')).at(-1), ['card_answer', 'wk-20261204-0920-e2f5', 1, 'Ctrl+K']);
+  await question.waitFor({ state: 'detached' });
+
+  // 没有选项的：「写回答…」打开抽屉，光标落在回答框里。
+  const open = gates.filter({ hasText: '要不要顺手把 TTL 的默认值改成 5 分钟？' });
+  await open.getByRole('button', { name: '写回答…' }).click();
+  await drawer.waitFor();
+  const input = page.locator('#home-asks .home-answer-input');
+  assert.equal(await input.evaluate((item) => item === document.activeElement), true);
+  await input.fill('改成 5 分钟');
+  await input.press('Enter');
+  await page.locator('#home-asks', { hasText: '你答：改成 5 分钟' }).waitFor();
+  assert.deepEqual((await called(page, 'card_answer')).at(-1), ['card_answer', 'wk-20261204-0910-c4d8', 1, '改成 5 分钟']);
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+
+  // 它想出卡：出，5 秒内可撤销；不出，马上记下。
+  const proposal = gates.filter({ hasText: '请 bob 看一下焦点框的样式' });
+  await proposal.getByRole('button', { name: /^出卡给 bob/ }).click();
+  await undo.waitFor();
+  assert.match(await page.locator('#home-toast-text').textContent(), /5 秒后出卡/);
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '没有出卡' }).waitFor();
+  assert.deepEqual(await called(page, 'card_decide'), []);
+  await proposal.getByRole('button', { name: '不出' }).click();
+  await page.locator('#home-toast-text', { hasText: '没出这张卡' }).waitFor();
+  assert.deepEqual(await called(page, 'card_decide'), [['card_decide', 'wk-20261204-0920-e2f5', 2, false]]);
+
   await page.locator('#home-goal').fill('补一条冒烟测试');
   await page.locator('#home-goal').press('Enter');
   await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor();
@@ -67,8 +99,13 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.locator('.home-nav[data-page=local]').click();
   await page.locator('#home-setup-rows li').nth(3).waitFor();
   await page.locator('#home-setup', { hasText: '一键配好' }).click();
-  await page.locator('#home-setup-summary', { hasText: '都配好了' }).waitFor();
+  // 一键配好不替你改 Codex 的设置：舰桥的工具要点它自己的按钮。
+  await page.locator('#home-setup-summary', { hasText: '1 项要配' }).waitFor();
   assert.equal((await called(page, 'orca_set_up')).length, 1);
+  assert.equal(await page.locator('#home-tools-hint').isVisible(), true);
+  await page.getByRole('button', { name: '装进 Codex' }).click();
+  await page.locator('#home-setup-summary', { hasText: '都配好了' }).waitFor();
+  assert.equal((await called(page, 'card_tools_install')).length, 1);
   const local = await auditA11y(page);
   await page.locator('.home-nav[data-page=today]').click();
   await gates.first().waitFor();

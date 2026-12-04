@@ -2,7 +2,7 @@
 import { invoke, listen } from './native.ts';
 import {
   bulkPlan, badge, gates, headline, orcaState, rows, setupView, sheet, stats,
-  type Act, type CardView, type DrawerAct, type Gate, type Row, type SetupItem, type Tab, type Tone, type VesselView,
+  type Act, type AskRow, type CardView, type DrawerAct, type Gate, type Row, type SetupItem, type Tab, type Tone, type VesselView,
 } from './home-logic.ts';
 
 export type HomePage = 'today' | 'local';
@@ -50,7 +50,8 @@ const PHASE_ICON: Record<CardView['phase'], string> = {
 
 /** 点了、还在 5 秒撤销期里的按钮上写什么。 */
 function soon(kind: Act | DrawerAct | null): string {
-  return kind === 'hand_back' ? '马上交回…' : '马上去做…';
+  if (kind === 'hand_back') return '马上交回…';
+  return kind === 'propose' ? '马上出卡…' : '马上去做…';
 }
 
 /** 照 index.html 里的图标模板复制一个，换上路径。 */
@@ -112,6 +113,8 @@ export function setupHome(api: HomeApi) {
   let armed = false;
   const busy = new Set<string>();
   const pending = new Map<string, number>();
+  /** 抽屉里写了一半的回答，按问题记着，重画也不丢。 */
+  const drafts = new Map<string, string>();
   /** 排在「全部按推荐」里、5 秒后才做的卡。 */
   const queued = new Set<string>();
   const held = (key: string) => pending.has(key) || queued.has(key);
@@ -212,7 +215,7 @@ export function setupHome(api: HomeApi) {
     window.clearTimeout(pending.get(last));
     pending.delete(last);
     if (last === 'bulk') queued.clear();
-    note(last === 'bulk' ? '已撤销，什么都没做' : '已撤销，没有交回');
+    note(last === 'bulk' ? '已撤销，什么都没做' : last.startsWith('ask:') ? '已撤销，没有出卡' : '已撤销，没有交回');
     render();
   }
 
@@ -233,7 +236,39 @@ export function setupHome(api: HomeApi) {
       case 'accept': return void call('offer:' + projectId + '/' + workId, 'card_start', { project: projectId, work_id: workId }, '已接卡，交给 Orca 了');
       case 'workbench':
       case 'clean': return api.showWorkbench();
+      // 它问你、它想出卡：金卡上有自己的按钮，见 answer、propose。
+      case 'answer':
+      case 'propose': return;
     }
+  }
+
+  /** 回答它问的话。它停着就马上送过去，在忙就等它停手。 */
+  async function answer(workId: string, ask: number, text: string) {
+    const key = `ask:${workId}:${ask}`;
+    const view = await call<CardView>(key, 'card_answer', { work_id: workId, ask, text });
+    if (!view) return;
+    drafts.delete(key);
+    // 在抽屉里写完：光标挪到标题上，抽屉才能重画出「你答：…」。
+    if (typing()) $('home-drawer-title').focus();
+    render();
+    const sent = view.asks?.find((item) => item.id === ask)?.reply?.sent;
+    note(sent ? '答复送过去了' : '记下了，它停手就送过去');
+  }
+
+  /** 它想出的卡：出，5 秒内可撤销；不出，马上记下。 */
+  function propose(gate: Gate, approve: boolean) {
+    const args = { work_id: gate.workId, ask: gate.ask, approve };
+    if (!approve) return void call(gate.key, 'card_decide', args, '没出这张卡');
+    later(gate.key, `5 秒后出卡「${short(gate.title)}」`, () => call(gate.key, 'card_decide', args, '卡出了'));
+  }
+
+  /** 「装进 Codex」：用 Codex 自己的命令在它的设置里加一条 bridge。 */
+  async function installTools() {
+    const item = await call<SetupItem>('tools', 'card_tools_install', {});
+    if (!item) return;
+    setup = [...(setup ?? []).filter((entry) => entry.key !== 'tools'), item];
+    note(item.ok ? '装好了：Codex 新开的会话里能用舰桥的工具' : item.text);
+    render();
   }
 
   function bulk(list: Gate[]) {
@@ -450,20 +485,43 @@ export function setupHome(api: HomeApi) {
   function gateCard(gate: Gate): HTMLElement {
     const card = node('article', 'home-gate');
     card.dataset.error = String(gate.error);
+    card.dataset.kind = gate.kind;
     const meta = node('p', 'home-gate-meta');
-    meta.append(node('span', 'home-gate-tag', gate.error ? '出错' : '等你拍板'), node('span', '', gate.source));
+    const tag = gate.error ? '出错' : gate.kind === 'ask' ? '等你回答' : gate.kind === 'propose' ? '等你点头' : '等你拍板';
+    meta.append(node('span', 'home-gate-tag', tag), node('span', '', gate.source));
     if (gate.since) meta.append(node('span', '', gate.since));
     if (gate.risk === 'risky') meta.append(node('span', 'home-gate-risk', '有风险'));
     const why = node('p', 'home-gate-why');
-    why.append(icon(PATH.spark, 16), node('span', '', `推荐「${gate.label}」：${gate.why}`));
+    why.append(icon(PATH.spark, 16), node('span', '', gate.rec ? `推荐「${gate.label}」：${gate.why}` : gate.why));
     const actions = node('div', 'home-gate-acts');
     const waiting = held(gate.key);
-    const main = knob('', 'home-gate-main', () => act(gate.act, gate.workId, gate.title, gate.project), gate.key + ':main');
-    main.disabled = busy.has(gate.key) || waiting;
-    main.append(node('span', '', waiting ? soon(gate.act) : busy.has(gate.key) ? '在做…' : gate.label), node('span', 'home-gate-rec', '推荐'));
-    actions.append(main);
+    const working = busy.has(gate.key);
+    if (gate.kind === 'ask') {
+      // 选项各是一个按钮，点了就是回答；要多写几句，去抽屉里写。
+      for (const option of gate.options) {
+        const pick = knob(option, 'home-gate-other', () => void answer(gate.workId, gate.ask, option), `${gate.key}:option:${option}`);
+        pick.disabled = working;
+        actions.append(pick);
+      }
+      const write: HTMLButtonElement = knob('', 'home-gate-main', () => openDrawer(gate.workId, write, gate.key), gate.key + ':main');
+      write.disabled = working;
+      write.append(node('span', '', working ? '在送…' : gate.label));
+      actions.append(write);
+    } else {
+      const run = gate.kind === 'propose' ? () => propose(gate, true) : () => act(gate.act, gate.workId, gate.title, gate.project);
+      const main = knob('', 'home-gate-main', run, gate.key + ':main');
+      main.disabled = working || waiting;
+      main.append(node('span', '', waiting ? soon(gate.act) : working ? '在做…' : gate.label));
+      if (gate.rec) main.append(node('span', 'home-gate-rec', '推荐'));
+      actions.append(main);
+    }
     if (gate.kind === 'card') {
       const other: HTMLButtonElement = knob(gate.other, 'home-gate-other', () => openDrawer(gate.workId, other), gate.key + ':other');
+      actions.append(other);
+    }
+    if (gate.kind === 'propose') {
+      const other = knob(gate.other, 'home-gate-other', () => propose(gate, false), gate.key + ':other');
+      other.disabled = working || waiting;
       actions.append(other);
     }
     card.append(meta, node('h3', '', gate.title), node('p', 'home-gate-line', gate.line), why, actions);
@@ -532,16 +590,24 @@ export function setupHome(api: HomeApi) {
     fix.textContent = settingUp ? '在配…' : view.fixable ? '一键配好' : '再查一遍';
     fix.onclick = () => { if (view.fixable) void setUpOrca(); else { setup = null; render(); void refreshSetup(); } };
     const setupRows = $('home-setup-rows');
-    setupRows.replaceChildren(...view.rows.map((row) => {
+    keepFocus(setupRows, () => setupRows.replaceChildren(...view.rows.map((row) => {
       const item = node('li', 'home-line');
       const dot = node('span', 'home-dot');
-      dot.dataset.tone = row.state === 'ok' ? 'green' : row.state === 'later' ? 'muted' : 'orange';
+      dot.dataset.tone = row.state === 'ok' ? 'green' : 'orange';
       const key = node('span', 'home-line-key');
       key.append(dot, node('span', '', row.label));
-      item.append(key, node('span', 'home-line-value', row.state === 'later' ? '下一步做' : row.text));
+      const value = node('span', 'home-line-value');
+      value.append(node('span', '', row.text));
+      if (row.fix) {
+        const install = knob(busy.has('tools') ? '在装…' : '装进 Codex', 'home-link', () => void installTools(), 'setup:' + row.key);
+        install.disabled = busy.has('tools');
+        value.append(install);
+      }
+      item.append(key, value);
       return item;
-    }));
+    })));
     $('home-setup-install').hidden = !setup?.some((item) => item.key === 'cli' && !item.ok);
+    $('home-tools-hint').hidden = !view.rows.some((row) => row.fix);
 
     const groups = $('home-local-groups');
     const list = inbox();
@@ -602,14 +668,17 @@ export function setupHome(api: HomeApi) {
 
   // ---------- 抽屉 ----------
 
-  function openDrawer(workId: string, from: HTMLElement | null) {
+  function openDrawer(workId: string, from: HTMLElement | null, ask = '') {
     drawer = workId;
     opener = from?.dataset.key ?? '';
     drawerSig = '';
     renderDrawer();
     if (!drawer) return;
     $('home-drawer').hidden = false;
-    $('home-drawer-title').focus();
+    // 从「写回答…」进来，光标直接落在那个问题的回答框里。
+    const input = ask ? root.querySelector<HTMLInputElement>(`[data-key="${CSS.escape('drawer:' + ask + ':input')}"]`) : null;
+    if (input) input.focus();
+    else $('home-drawer-title').focus();
     const card = cards.find((item) => item.work_id === workId);
     if (card?.attention === 'unseen') void invoke('card_seen', { work_id: workId }).then(refresh).catch(() => {});
   }
@@ -622,12 +691,20 @@ export function setupHome(api: HomeApi) {
     opener = '';
   }
 
+  /** 正在抽屉里写回答：先不重画，免得打断输入法。 */
+  function typing(): boolean {
+    const active = document.activeElement;
+    return active instanceof HTMLInputElement && active.classList.contains('home-answer-input') && $('home-drawer').contains(active);
+  }
+
   function renderDrawer() {
     if (!drawer) return;
     const card = cards.find((item) => item.work_id === drawer);
     if (!card) return closeDrawer();
+    if (typing()) return;
     const key = 'card:' + card.work_id;
-    const sig = JSON.stringify([card, busy.has(key), held(key), Math.floor(now() / 60)]);
+    const askBusy = (card.asks ?? []).map((ask) => busy.has(`ask:${card.work_id}:${ask.id}`) || held(`ask:${card.work_id}:${ask.id}`));
+    const sig = JSON.stringify([card, busy.has(key), held(key), askBusy, Math.floor(now() / 60)]);
     if (sig === drawerSig) return;
     drawerSig = sig;
     const view = sheet(card, now());
@@ -682,6 +759,72 @@ export function setupHome(api: HomeApi) {
       meta.dataset.tone = view.said.tone;
       $('home-said-text').textContent = view.said.text;
     }
+    $('home-asks-box').hidden = view.asks.length === 0;
+    const asks = $('home-asks');
+    keepFocus(asks, () => asks.replaceChildren(...view.asks.map((row) => askItem(card, row))));
+    $('home-notes-box').hidden = !view.notes.length && !view.summary;
+    $('home-notes').replaceChildren(...view.notes.map((entry) => {
+      const item = node('li', 'home-note');
+      item.append(node('span', 'home-note-text', entry.text), node('span', 'home-note-when', entry.when));
+      return item;
+    }));
+    const summary = $('home-summary');
+    summary.hidden = !view.summary;
+    summary.textContent = view.summary ? `它交的说明（${view.summary.when}）：${view.summary.text}` : '';
+  }
+
+  /** 抽屉里它问你的一句话、它想出的一张卡。没定的，就在这里答、在这里点头。 */
+  function askItem(card: CardView, row: AskRow): HTMLLIElement {
+    const item = node('li', 'home-ask');
+    const head = node('p', 'home-ask-head');
+    const dot = node('span', 'home-dot');
+    dot.dataset.tone = row.tone === 'blue' ? 'line' : row.tone;
+    const state = node('span', 'home-ask-state', row.state);
+    state.dataset.tone = row.tone;
+    head.append(dot, node('span', 'home-ask-label', row.label), state, node('span', 'home-ask-when', row.when));
+    item.append(head, node('p', 'home-ask-text', row.text));
+    if (row.reply) item.append(node('p', 'home-ask-reply', row.reply));
+    const working = busy.has(row.key);
+    if (row.open && row.kind === 'question') {
+      const form = node('form', 'home-answer');
+      for (const option of row.options) {
+        const pick = knob(option, 'home-button small', () => void answer(card.work_id, row.id, option), `drawer:${row.key}:option:${option}`);
+        pick.disabled = working;
+        form.append(pick);
+      }
+      const input = node('input', 'home-input home-answer-input');
+      input.type = 'text';
+      input.maxLength = 2000;
+      input.placeholder = '写一句回答';
+      input.setAttribute('aria-label', '回答：' + short(row.text, 40));
+      input.dataset.key = `drawer:${row.key}:input`;
+      input.value = drafts.get(row.key) ?? '';
+      input.oninput = () => drafts.set(row.key, input.value);
+      const send = node('button', 'home-primary', working ? '在送…' : '回答');
+      send.type = 'submit';
+      send.disabled = working;
+      send.dataset.key = `drawer:${row.key}:send`;
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (text) void answer(card.work_id, row.id, text);
+      };
+      form.append(input, send);
+      item.append(form);
+    }
+    if (row.open && row.kind === 'card') {
+      const gate = inbox().find((entry) => entry.key === row.key);
+      const acts = node('div', 'home-answer');
+      if (gate) {
+        const waiting = held(gate.key);
+        const yes = knob(waiting ? soon('propose') : gate.label, 'home-primary', () => propose(gate, true), `drawer:${row.key}:yes`);
+        const no = knob('不出', 'home-button', () => propose(gate, false), `drawer:${row.key}:no`);
+        yes.disabled = no.disabled = working || waiting;
+        acts.append(yes, no);
+      }
+      item.append(acts);
+    }
+    return item;
   }
 
   function sheetLine(entry: { text: string; note: string }) {

@@ -1,4 +1,6 @@
+use super::tools::{proposal, replies_text};
 use super::*;
+use serde_json::json;
 
 const WORK: &str = "wk-20261204-0100-abcd";
 
@@ -34,6 +36,9 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         checked: None,
         step: None,
         said: None,
+        progress: Vec::new(),
+        summary: None,
+        asks: Vec::new(),
         note: None,
         misses: 0,
         tries: 0,
@@ -340,4 +345,299 @@ fn small_rules() {
     });
     let message = failure_message(&failed);
     assert!(message.contains("退出码 1") && message.contains("AssertionError"));
+}
+
+// ---------- 舰桥的工具 ----------
+
+fn local(port: u16) -> String {
+    format!("{}:{port}", std::net::Ipv4Addr::LOCALHOST)
+}
+
+/// 一张在做的卡，工作树是 Orca 那样建出来的；舰桥的工具已经给它发了令牌。返回仓库、状态目录、工作树、看板。
+fn armed(address: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, CardBoard) {
+    let (dir, base) = repo();
+    let state = tempfile::tempdir().unwrap();
+    let tree = state.path().join("bridge-tree");
+    git(dir.path(), &["worktree", "add", "-q", tree.to_str().unwrap(), "-b", "side"]);
+    let tree = tree.canonicalize().unwrap();
+    let board = CardBoard::open(state.path());
+    let mut card = run(WORK, dir.path(), &base, Phase::Working);
+    card.worktree = Some(tree.clone());
+    board.store(&card).unwrap();
+    board.serve_tools(address);
+    (dir, state, tree, board)
+}
+
+fn token(tree: &Path) -> String {
+    crate::card_tools::read_card_file(tree).unwrap().token
+}
+
+fn refusal(result: Result<(Value, bool), ToolError>) -> String {
+    match result {
+        Err(ToolError::Refused(text)) => text,
+        other => panic!("应该拒绝：{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn tools_only_answer_their_own_card() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    let (brief, changed) = board.tool(WORK, &key, &tree, "card_get", Value::Null).await.unwrap();
+    assert!(!changed);
+    assert!(brief["text"].as_str().unwrap().contains("目标：修好导出按钮"));
+    assert_eq!(brief["criteria"][0], "python3");
+
+    // 令牌、工作树、工作号，哪样对不上都当不认识。
+    let other = tempfile::tempdir().unwrap();
+    for (work, key, tree) in [
+        (WORK, "0".repeat(64), tree.as_path()),
+        (WORK, key.clone(), other.path()),
+        ("wk-20261204-0100-ffff", key.clone(), tree.as_path()),
+    ] {
+        assert_eq!(
+            board.tool(work, &key, tree, "card_get", json!({})).await.unwrap_err(),
+            ToolError::Unknown
+        );
+    }
+    // 舰桥重起：旧令牌作废，换新的。
+    board.serve_tools(&local(9));
+    assert_eq!(
+        board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap_err(),
+        ToolError::Unknown
+    );
+    let key = token(&tree);
+    // 多给参数、没有的工具：拒绝。
+    refusal(board.tool(WORK, &key, &tree, "card_get", json!({ "all": true })).await);
+    assert_eq!(refusal(board.tool(WORK, &key, &tree, "pod_merge", json!({})).await), "没有这个工具");
+    // 交回以后只能看，不能写。
+    let mut done = board.get(WORK).unwrap();
+    done.phase = Phase::Merged;
+    board.store(&done).unwrap();
+    assert!(board.tool(WORK, &key, &tree, "card_get", json!({})).await.is_ok());
+    assert_eq!(
+        refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "还在改" })).await),
+        "这张卡已经交回了，工具停用"
+    );
+}
+
+#[tokio::test]
+async fn questions_wait_for_you_and_answers_wait_for_it_to_stop() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    let (reply, changed) = board
+        .tool(
+            WORK,
+            &key,
+            &tree,
+            "ask_owner",
+            json!({ "question": "导出用 CSV 还是 XLSX？", "options": ["CSV", "XLSX"] }),
+        )
+        .await
+        .unwrap();
+    assert!(changed);
+    assert!(reply["text"].as_str().unwrap().starts_with("已转给人"));
+    assert_eq!(reply["ask"], 1);
+    // 选项重复、太多：拒绝。
+    refusal(board.tool(WORK, &key, &tree, "ask_owner", json!({ "question": "再问", "options": ["A", "A"] })).await);
+    refusal(board.tool(WORK, &key, &tree, "ask_owner", json!({ "question": "再问", "options": ["A", "B", "C", "D", "E"] })).await);
+    // 问了没答，不能交证据。
+    assert_eq!(
+        refusal(board.tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "做完了" })).await),
+        "你问机主的话还没答复，先停下等答复"
+    );
+
+    // 它停手了：是在等你，不去验收。
+    let card = board.get(WORK).unwrap();
+    let stopped = board.observe(card, &[row(&tree, "done", now() + 5, None)]).await;
+    assert_eq!(stopped.phase, Phase::Waiting);
+    assert_eq!(stopped.note.as_deref(), Some("它在等你回答：导出用 CSV 还是 XLSX？"));
+    let (attention, advice, _, reason) = judge(&stopped);
+    assert_eq!((attention, advice), (Attention::You, None));
+    assert!(reason.unwrap().contains("CSV"));
+
+    // 你答了：先记下，还没送；这时它不算等你。
+    let answered = board.reply(WORK, 1, " CSV ").unwrap();
+    assert_eq!(answered.asks[0].reply.as_ref().unwrap().text, "CSV");
+    assert!(undelivered(&answered) && !open_question(&answered));
+    assert_eq!(judge(&answered).0, Attention::Quiet);
+    assert_eq!(replies_text(&answered), "你问：导出用 CSV 还是 XLSX？\n机主答：CSV");
+    assert!(board.reply(WORK, 1, "XLSX").is_err(), "答过的不能再答");
+    assert!(board.reply(WORK, 9, "XLSX").is_err());
+    // 它再停手：答复还没送到，照样停着等送，不去验收。
+    let again = board.observe(answered, &[row(&tree, "done", now() + 10, None)]).await;
+    assert_eq!(again.phase, Phase::Waiting);
+    assert_eq!(again.note.as_deref(), Some("你的答复还没送到，它停手就送"));
+    // 取卡能看到答复。
+    let (brief, _) = board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap();
+    assert!(brief["text"].as_str().unwrap().contains("机主答：CSV"));
+
+    // 同时最多 3 个没答的问题。
+    for n in 0..3 {
+        board.tool(WORK, &key, &tree, "ask_owner", json!({ "question": format!("问题 {n}") })).await.unwrap();
+    }
+    assert_eq!(
+        refusal(board.tool(WORK, &key, &tree, "ask_owner", json!({ "question": "第四个" })).await),
+        "还有 3 个问题没答，先停下等答复"
+    );
+}
+
+#[tokio::test]
+async fn evidence_starts_verification_and_progress_keeps_the_last_five() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    for n in 1..=7 {
+        board
+            .tool(WORK, &key, &tree, "card_progress", json!({ "text": format!("第 {n} 步") }))
+            .await
+            .unwrap();
+    }
+    let card = board.get(WORK).unwrap();
+    assert_eq!(card.progress.len(), 5);
+    assert_eq!(card.progress[0].text, "第 3 步");
+    refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "长".repeat(301) })).await);
+    refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "a\u{7}b" })).await);
+    refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "两行\n不行" })).await);
+
+    let (reply, changed) = board
+        .tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "加了导出按钮\n跑了单元测试" }))
+        .await
+        .unwrap();
+    assert!(changed);
+    assert!(reply["text"].as_str().unwrap().contains("python3 -B -m unittest discover"));
+    let card = board.get(WORK).unwrap();
+    assert_eq!(card.phase, Phase::Verifying);
+    assert_eq!(card.summary.as_ref().unwrap().text, "加了导出按钮\n跑了单元测试");
+    let shown = view(&card);
+    assert_eq!(shown.progress.len(), 5);
+    assert!(shown.summary.is_some());
+    // 在验收了再交：什么都不改，叫它停下等。
+    let (again, changed) = board
+        .tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "再交一次" }))
+        .await
+        .unwrap();
+    assert!(!changed);
+    assert!(again["text"].as_str().unwrap().contains("停下"));
+}
+
+#[tokio::test]
+async fn card_proposals_take_only_a_goal_and_who() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    // 想改档位、要合并权限：整个拒绝。
+    for extra in [
+        json!({ "goal": "拆出导出测试", "tier": "strict" }),
+        json!({ "goal": "拆出导出测试", "merge": true }),
+    ] {
+        assert!(refusal(board.tool(WORK, &key, &tree, "card_create", extra).await).contains("档位"));
+    }
+    refusal(board.tool(WORK, &key, &tree, "card_create", json!({ "goal": "帮忙看看", "to": "bob smith" })).await);
+    refusal(board.tool(WORK, &key, &tree, "card_create", json!({ "goal": "长".repeat(201) })).await);
+    // 写机主自己的 ID，和不写一样是给机主。
+    board.tool(WORK, &key, &tree, "card_create", json!({ "goal": "拆出导出测试", "to": "alice" })).await.unwrap();
+    let (reply, _) = board
+        .tool(WORK, &key, &tree, "card_create", json!({ "goal": "请 bob 看一下样式", "to": "bob" }))
+        .await
+        .unwrap();
+    assert!(reply["text"].as_str().unwrap().starts_with("已转给人"));
+    let card = board.get(WORK).unwrap();
+    assert_eq!(card.asks[0].what, AskKind::Card { goal: "拆出导出测试".into(), to: None });
+    assert_eq!(card.asks[1].what, AskKind::Card { goal: "请 bob 看一下样式".into(), to: Some("bob".into()) });
+    // 等你点头的卡不挡它：它停手照样去验收。
+    assert!(!awaiting(&card));
+    assert_eq!(proposal(&card, 2).unwrap(), ("请 bob 看一下样式".to_owned(), Some("bob".to_owned())));
+    assert!(proposal(&card, 9).is_err());
+    board.tool(WORK, &key, &tree, "ask_owner", json!({ "question": "问一句" })).await.unwrap();
+    assert!(proposal(&board.get(WORK).unwrap(), 3).is_err(), "问题不是出卡");
+    // 同时最多 3 张等点头。
+    board.tool(WORK, &key, &tree, "card_create", json!({ "goal": "第三张" })).await.unwrap();
+    assert_eq!(
+        refusal(board.tool(WORK, &key, &tree, "card_create", json!({ "goal": "第四张" })).await),
+        "还有 3 张卡等机主点头，先接着做手上的"
+    );
+}
+
+#[tokio::test]
+async fn the_shim_reaches_the_bridge_only_through_the_loopback_endpoint() {
+    use crate::{
+        card_tools::{self, ToolsState},
+        loopback::Loopback,
+        terminal::Terminals,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let server = Loopback::bind().unwrap();
+    let address = server.info.address.clone();
+    let (repo, _state, tree, board) = armed(&address);
+    let board = Arc::new(board);
+    let dirty = Arc::new(AtomicUsize::new(0));
+    let seen = dirty.clone();
+    let task = tokio::spawn(server.serve_with(
+        Arc::new(Terminals::new(|_| {})),
+        card_tools::router(ToolsState {
+            cards: board.clone(),
+            on_dirty: Arc::new(move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+            }),
+        }),
+        |_| {},
+    ));
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let call = |dir: &Path, name: &str, args: Value| {
+        json!({
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": args,
+                "_meta": { "codex/sandbox-state": { "sandboxCwd": reqwest::Url::from_file_path(dir).unwrap().to_string() } }
+            }
+        })
+        .to_string()
+    };
+    let reply = |line: String| {
+        let client = client.clone();
+        async move { serde_json::from_str::<Value>(&card_tools::handle(&line, &client).await.unwrap()).unwrap() }
+    };
+    let text = |value: &Value| value["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+
+    // 从工作树的子目录调也认得出。
+    let got = reply(call(&tree.join("tests"), "card_get", json!({}))).await;
+    assert_eq!(got["result"]["isError"], false, "{got}");
+    assert!(text(&got).contains("修好导出按钮"));
+    assert_eq!(got["result"]["structuredContent"]["work_id"], WORK);
+    assert_eq!(dirty.load(Ordering::SeqCst), 0, "只看不刷新界面");
+
+    let asked = reply(call(&tree, "ask_owner", json!({ "question": "要不要加表头？" }))).await;
+    assert!(text(&asked).starts_with("已转给人"), "{asked}");
+    assert_eq!(dirty.load(Ordering::SeqCst), 1);
+    assert_eq!(board.views()[0].asks.len(), 1);
+    let refused = reply(call(&tree, "card_create", json!({ "goal": "x", "tier": "strict" }))).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(text(&refused).contains("档位"));
+
+    // 主检出不是卡：小程序不转给舰桥。
+    let outside = reply(call(repo.path(), "card_get", json!({}))).await;
+    assert_eq!(outside["result"]["isError"], true);
+    // 纸条上的令牌被换了：舰桥不认。
+    let mut file = card_tools::read_card_file(&tree).unwrap();
+    file.token = "0".repeat(64);
+    card_tools::write_card_file(&tree, &file).unwrap();
+    let forged = reply(call(&tree, "card_get", json!({}))).await;
+    assert_eq!(forged["result"]["isError"], true);
+    assert!(text(&forged).contains("认不出"));
+    // 直接打本机端点、不带令牌：401；带了来源头：403。
+    let url = format!("http://{address}{}", card_tools::ROUTE);
+    let status = client.post(&url).json(&json!({})).send().await.unwrap().status();
+    assert_eq!(status.as_u16(), 401);
+    let status = client
+        .post(&url)
+        .header("Origin", "http://example.invalid")
+        .bearer_auth("0".repeat(64))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(status.as_u16(), 403);
+    task.abort();
 }

@@ -16,7 +16,7 @@ Thank you for your interest in contributing!
 cargo test --locked --manifest-path rust/Cargo.toml --workspace
 
 # Desktop Rust backend (Tauri 2 core)
-cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --test vessel_contract
+cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib --test vessel_contract --test bridge_mcp
 
 # Desktop TypeScript frontend & scripts
 cd desktop

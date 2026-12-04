@@ -14,11 +14,18 @@ export interface Checked {
 }
 export type Delivery = { outcome: 'sent'; request: string } | { outcome: 'refused' } | { outcome: 'unknown' };
 export interface Said { text: string; at: number; delivery: Delivery }
+/** 智能体经舰桥的工具写来的一句话。 */
+export interface Note { text: string; at: number }
+export type AskWhat = { kind: 'question'; text: string; options: string[] } | { kind: 'card'; goal: string; to: string | null };
+export interface Reply { text: string; at: number; sent: boolean; work_id: string | null }
+/** 智能体经舰桥的工具交给你的一件事：问你一句，或想出一张卡。 */
+export interface Ask { id: number; what: AskWhat; at: number; reply: Reply | null }
 export interface CardView {
   project: string; work_id: string; goal: string; prompt: string | null; criteria: string[]; agent: string;
   phase: Phase; step: Step | null; attention: Attention; advice: Advice | null; risk: Risk | null;
   reason: string | null; note: string | null; worktree: string | null; checked: Checked | null;
   said: Said | null; updated_at: number;
+  progress?: Note[]; summary?: Note | null; asks?: Ask[];
 }
 /** 舰艇出给你、还没开工的卡。 */
 export interface Offer {
@@ -31,14 +38,20 @@ export interface VesselView {
   connected: boolean; configured: boolean; endpoint?: string | null; projects: string[];
   help: Offer[]; cleanup?: CleanOffer[]; notice?: string | null; auth_expired?: boolean;
 }
-export interface SetupItem { key: string; ok: boolean; text: string }
+export interface SetupItem { key: string; ok: boolean; text: string; fix?: boolean }
 
-export type Act = Advice | 'accept' | 'workbench' | 'clean';
+export type Act = Advice | 'accept' | 'workbench' | 'clean' | 'answer' | 'propose';
 export interface Gate {
   key: string;
-  kind: 'card' | 'offer' | 'clean';
+  kind: 'card' | 'offer' | 'clean' | 'ask' | 'propose';
   project: string;
   workId: string;
+  /** 它问你的话、它想出的卡在这张卡里的序号；别的金卡是 0。 */
+  ask: number;
+  /** 它问你时给的选项。 */
+  options: string[];
+  /** 有没有推荐：它问你、它想出卡时，舰桥不替你推荐。 */
+  rec: boolean;
   title: string;
   line: string;
   source: string;
@@ -74,6 +87,8 @@ export const ACT_LABEL: Record<Act, string> = {
   accept: '接卡，交给 Orca',
   workbench: '在工作台接单',
   clean: '在工作台处理',
+  answer: '写回答…',
+  propose: '出卡',
 };
 
 const WHY: Record<Act, string> = {
@@ -84,6 +99,8 @@ const WHY: Record<Act, string> = {
   accept: '接下后在 Orca 里起 Codex 来办，用的是你的订阅。',
   workbench: '这张卡走的是旧流程，新的执行器还接不了。',
   clean: '清理每次都要你点头：在工作台先看清单，再确认。',
+  answer: '答复先记在舰桥，它停手就送过去，不打断它。',
+  propose: '出了就通知对方；给你自己的，出了就在 Orca 里开工。',
 };
 
 const DONE: Phase[] = ['returned', 'merged'];
@@ -113,32 +130,23 @@ export function isKernelOffer(offer: Offer): boolean {
   return offer.branch === `handback/${offer.to_member}/${offer.work_id}`;
 }
 
-/** 「等你拍板」：出错的在前，再是等你的卡、舰艇出给你的卡，最后是清理请求。 */
+function openAsks(card: CardView): Ask[] {
+  return (card.asks ?? []).filter((ask) => !ask.reply);
+}
+
+/** 「等你拍板」：出错的在前，再按卡的新旧：它问你的话、等你的卡、它想出的卡；然后是舰艇出给你的卡，最后是清理请求。 */
 export function gates(cards: readonly CardView[], offers: readonly Offer[], now: number, cleanups: readonly CleanOffer[] = []): Gate[] {
-  const mine = cards.filter((card) => card.attention === 'error' || card.attention === 'you');
-  mine.sort((a, b) => Number(b.attention === 'error') - Number(a.attention === 'error') || b.updated_at - a.updated_at);
+  const ordered = [...cards];
+  ordered.sort((a, b) => Number(b.attention === 'error') - Number(a.attention === 'error') || b.updated_at - a.updated_at);
   const started = new Set(cards.map((card) => card.project + '/' + card.work_id));
-  const list: Gate[] = mine.map((card) => {
-    const act: Act = card.advice ?? 'open_orca';
-    const risky = card.risk === 'risky';
-    return {
-      key: 'card:' + card.work_id,
-      kind: 'card',
-      project: card.project,
-      workId: card.work_id,
-      title: card.goal,
-      line: card.reason ?? card.note ?? phaseLabel(card.phase),
-      source: 'Orca · ' + agentName(card.agent),
-      since: ago(card.updated_at, now),
-      act,
-      label: ACT_LABEL[act],
-      why: risky ? '先点开看它改了什么，确认没动验收标准再交回。' : WHY[act],
-      other: '看一眼',
-      risk: card.risk,
-      bulk: card.risk === 'safe' && (act === 'hand_back' || act === 'nudge'),
-      error: card.attention === 'error',
-    };
-  });
+  const list: Gate[] = [];
+  for (const card of ordered) {
+    const open = openAsks(card);
+    for (const ask of open) if (ask.what.kind === 'question') list.push(questionGate(card, ask, ask.what, now));
+    const asking = open.some((ask) => ask.what.kind === 'question');
+    if ((card.attention === 'error' || card.attention === 'you') && (card.advice || !asking)) list.push(cardGate(card, now));
+    for (const ask of open) if (ask.what.kind === 'card') list.push(proposalGate(card, ask, ask.what, now));
+  }
   for (const offer of offers) {
     if (started.has(offer.project_id + '/' + offer.work_id)) continue;
     const kernel = isKernelOffer(offer);
@@ -148,6 +156,9 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
       kind: 'offer',
       project: offer.project_id,
       workId: offer.work_id,
+      ask: 0,
+      options: [],
+      rec: true,
       title: offer.goal,
       line: kernel ? '验收命令：' + offer.criteria.join(' ') : '验收条件：' + offer.criteria.join('；'),
       source: '舰艇 · ' + offer.project_id,
@@ -169,6 +180,9 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
       kind: 'clean',
       project: '',
       workId: cleanup.id,
+      ask: 0,
+      options: [],
+      rec: true,
       title: `舰艇请你清理 ${count} 个文件`,
       line: count > 1 ? `${first} 等 ${count} 个` : first,
       source: '舰艇 · 清理请求',
@@ -183,6 +197,79 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
     });
   }
   return list;
+}
+
+function cardGate(card: CardView, now: number): Gate {
+  const act: Act = card.advice ?? 'open_orca';
+  const risky = card.risk === 'risky';
+  return {
+    key: 'card:' + card.work_id,
+    kind: 'card',
+    project: card.project,
+    workId: card.work_id,
+    ask: 0,
+    options: [],
+    rec: true,
+    title: card.goal,
+    line: card.reason ?? card.note ?? phaseLabel(card.phase),
+    source: 'Orca · ' + agentName(card.agent),
+    since: ago(card.updated_at, now),
+    act,
+    label: ACT_LABEL[act],
+    why: risky ? '先点开看它改了什么，确认没动验收标准再交回。' : WHY[act],
+    other: '看一眼',
+    risk: card.risk,
+    bulk: card.risk === 'safe' && (act === 'hand_back' || act === 'nudge'),
+    error: card.attention === 'error',
+  };
+}
+
+/** 它问你的一句话：问题是标题，选项各是一个按钮；回答先记在舰桥，它停手才送。 */
+function questionGate(card: CardView, ask: Ask, what: { text: string; options: string[] }, now: number): Gate {
+  return {
+    key: `ask:${card.work_id}:${ask.id}`,
+    kind: 'ask',
+    project: card.project,
+    workId: card.work_id,
+    ask: ask.id,
+    options: what.options,
+    rec: false,
+    title: what.text,
+    line: '卡：' + card.goal,
+    source: `Orca · ${agentName(card.agent)} 问你`,
+    since: ago(ask.at, now),
+    act: 'answer',
+    label: ACT_LABEL.answer,
+    why: WHY.answer,
+    other: '',
+    risk: null,
+    bulk: false,
+    error: false,
+  };
+}
+
+/** 它想出的一张卡：出给别人的进对方的「待接」，出给你的出了就开工。 */
+function proposalGate(card: CardView, ask: Ask, what: { goal: string; to: string | null }, now: number): Gate {
+  return {
+    key: `ask:${card.work_id}:${ask.id}`,
+    kind: 'propose',
+    project: card.project,
+    workId: card.work_id,
+    ask: ask.id,
+    options: [],
+    rec: false,
+    title: what.goal,
+    line: (what.to ? `它想请 ${what.to} 帮忙` : '它想给你拆一张卡，出了就在 Orca 里开工') + ' · 来自「' + card.goal + '」',
+    source: `Orca · ${agentName(card.agent)} 想出卡`,
+    since: ago(ask.at, now),
+    act: 'propose',
+    label: what.to ? `出卡给 ${what.to}` : '出卡，交给 Orca',
+    why: what.to ? '出了就进对方的「待接」，对方点了才开工。' : '出了就在 Orca 里起 Codex 来办，用的是你的订阅。',
+    other: '不出',
+    risk: null,
+    bulk: false,
+    error: false,
+  };
 }
 
 export interface Bulk { count: number; skipped: number; summary: string }
@@ -246,6 +333,11 @@ export interface SheetFile { path: string; stat: string; risky: boolean }
 export interface Check { label: string; note: string; state: 'ok' | 'bad' | 'wait' }
 export interface StepView { label: string; state: 'done' | 'now' | 'todo' }
 export type DrawerAct = Advice | 'verify' | 'web';
+/** 抽屉里「它问你、它想出的卡」的一行。 */
+export interface AskRow {
+  key: string; id: number; kind: 'question' | 'card'; label: string; text: string; options: string[];
+  state: string; tone: Tone; reply: string; open: boolean; when: string;
+}
 export interface Sheet {
   title: string;
   state: string;
@@ -262,6 +354,9 @@ export interface Sheet {
   said: { text: string; when: string; delivery: string; tone: Tone } | null;
   output: string;
   acts: Array<{ act: DrawerAct; label: string; primary: boolean }>;
+  asks: AskRow[];
+  notes: Array<{ text: string; when: string }>;
+  summary: { text: string; when: string } | null;
 }
 
 const FILE_LIMIT = 20;
@@ -297,7 +392,34 @@ export function sheet(card: CardView, now: number): Sheet {
     said: said(card.said, now),
     output: checked?.tail ?? '',
     acts: drawerActs(card),
+    asks: askRows(card, now),
+    notes: (card.progress ?? []).map((note) => ({ text: note.text, when: ago(note.at, now) })).reverse(),
+    summary: card.summary ? { text: card.summary.text, when: ago(card.summary.at, now) } : null,
   };
+}
+
+/** 新的在前。问你的话：等你回答、答了还没送、送过去了；想出的卡：等你点头、出了、没出。 */
+function askRows(card: CardView, now: number): AskRow[] {
+  return (card.asks ?? []).map((ask): AskRow => {
+    const key = `ask:${card.work_id}:${ask.id}`;
+    const reply = ask.reply;
+    const when = ago(ask.at, now);
+    if (ask.what.kind === 'question') {
+      return {
+        key, id: ask.id, kind: 'question', label: '它问你', text: ask.what.text, options: ask.what.options,
+        state: !reply ? '等你回答' : reply.sent ? '送过去了' : '答了，它停手就送',
+        tone: !reply ? 'orange' : reply.sent ? 'green' : 'blue',
+        reply: reply ? '你答：' + reply.text : '', open: !reply, when,
+      };
+    }
+    return {
+      key, id: ask.id, kind: 'card', label: ask.what.to ? `它想请 ${ask.what.to} 帮忙` : '它想给你拆一张卡',
+      text: ask.what.goal, options: [],
+      state: !reply ? '等你点头' : reply.work_id ? `出了 · ${reply.work_id}` : '没出',
+      tone: !reply ? 'orange' : reply.work_id ? 'green' : 'muted',
+      reply: '', open: !reply, when,
+    };
+  }).reverse();
 }
 
 function actual(card: CardView): string {
@@ -378,19 +500,21 @@ const SETUP_LABEL: Record<string, string> = {
   cli: '命令行', running: '在运行', hooks: '状态钩子', repo: '项目仓库', tools: '舰桥的工具', error: '状态',
 };
 
-export interface SetupRow { label: string; text: string; state: 'ok' | 'bad' | 'later' }
+export interface SetupRow { key: string; label: string; text: string; state: 'ok' | 'bad'; fix: boolean }
 export interface SetupView { rows: SetupRow[]; summary: string; fixable: boolean }
 
-/** 「一键配好 Orca」：舰桥的工具这一步还没做，不算问题。 */
+/** 「一键配好 Orca」：舰桥的工具要改 Codex 的设置，不在一键里，要你点它自己那一行的按钮。 */
 export function setupView(items: readonly SetupItem[] | null): SetupView {
   if (!items) return { rows: [], summary: '在查 Orca…', fixable: false };
   const rows: SetupRow[] = items.map((item) => ({
+    key: item.key,
     label: SETUP_LABEL[item.key] ?? item.key,
     text: item.text.replace(/^命令行：/, ''),
-    state: item.ok ? 'ok' : item.key === 'tools' ? 'later' : 'bad',
+    state: item.ok ? 'ok' : 'bad',
+    fix: !item.ok && Boolean(item.fix),
   }));
-  const bad = items.filter((item) => !item.ok && item.key !== 'tools');
-  const fixable = bad.some((item) => item.key !== 'cli' && item.key !== 'error');
+  const bad = items.filter((item) => !item.ok);
+  const fixable = bad.some((item) => !['cli', 'error', 'tools'].includes(item.key));
   if (bad.some((item) => item.key === 'error')) return { rows, summary: '查不到 Orca 的状态', fixable: false };
   if (bad.some((item) => item.key === 'cli')) return { rows, summary: '这台电脑上没找到 Orca，先装上它', fixable: false };
   return { rows, summary: bad.length ? `${bad.length} 项要配` : '都配好了', fixable };

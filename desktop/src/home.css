@@ -293,6 +293,20 @@
 .home-step[data-state=done] { color: var(--h-green) }
 .home-step[data-state=now] { border-color: var(--h-blue); color: var(--h-ink); font-weight: 600 }
 .home-said-meta { font-size: 13px }
+.home-asks, .home-notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px }
+.home-ask { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-card) }
+.home-ask-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--h-muted) }
+.home-ask-label { color: var(--h-ink2); font-weight: 600 }
+.home-ask-state { font-weight: 600 }
+.home-ask-when { margin-left: auto }
+.home-ask-text { white-space: pre-wrap; overflow-wrap: anywhere }
+.home-ask-reply { color: var(--h-ink2); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere }
+.home-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.home-answer:empty { display: none }
+.home-answer-input { flex: 1 1 200px; min-width: 0 }
+.home-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 14px }
+.home-note-text { color: var(--h-ink2); overflow-wrap: anywhere }
+.home-note-when { color: var(--h-muted); font-size: 13px }
 .home-said-text { color: var(--h-ink2); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere }
 
 /* ---------- 提示条 ---------- */

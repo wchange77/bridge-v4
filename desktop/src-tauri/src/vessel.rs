@@ -1,7 +1,7 @@
 mod card;
 mod launch;
 
-pub use card::{Attention, CardBoard, CardView};
+pub use card::{Attention, CardBoard, CardView, ToolError};
 
 #[cfg(test)]
 mod join_tests;

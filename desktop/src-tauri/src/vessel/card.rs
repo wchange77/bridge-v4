@@ -94,6 +94,74 @@ pub struct Said {
     pub delivery: Delivery,
 }
 
+/// 智能体经舰桥的工具写来的一句话。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Note {
+    pub text: String,
+    pub at: i64,
+}
+
+/// 智能体经舰桥的工具交给你的一件事：问你一句，或想出一张卡。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Ask {
+    /// 这张卡里的序号，从 1 起。
+    pub id: u32,
+    pub what: AskKind,
+    pub at: i64,
+    #[serde(default)]
+    pub reply: Option<Reply>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AskKind {
+    /// 问你一句，可以带几个选项。
+    Question {
+        text: String,
+        #[serde(default)]
+        options: Vec<String>,
+    },
+    /// 想出一张卡：请别人帮忙，或给你拆一张。
+    Card {
+        goal: String,
+        #[serde(default)]
+        to: Option<String>,
+    },
+}
+
+/// 你的回答；出卡时是「出了」或「不出」。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Reply {
+    pub text: String,
+    pub at: i64,
+    /// 回答送到它那里没有（送过一次就算，出卡不用送）。
+    #[serde(default)]
+    pub sent: bool,
+    /// 出了卡时舰艇给的工作号。
+    #[serde(default)]
+    pub work_id: Option<String>,
+}
+
+impl Ask {
+    fn open(&self) -> bool {
+        self.reply.is_none()
+    }
+
+    fn question(&self) -> Option<&str> {
+        match &self.what {
+            AskKind::Question { text, .. } => Some(text),
+            AskKind::Card { .. } => None,
+        }
+    }
+}
+
+/// 舰桥的工具答不了：认不出卡（一律当不认识），或这一步现在不让做。
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolError {
+    Unknown,
+    Refused(String),
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Run {
     pub card: Help,
@@ -122,6 +190,15 @@ pub struct Run {
     pub step: Option<Step>,
     #[serde(default)]
     pub said: Option<Said>,
+    /// 它经舰桥的工具报的进展，新的在后，最多留 5 句。
+    #[serde(default)]
+    pub progress: Vec<Note>,
+    /// 它做完交的说明。只留在本机，不送舰艇。
+    #[serde(default)]
+    pub summary: Option<Note>,
+    /// 它问你的话、它想出的卡。
+    #[serde(default)]
+    pub asks: Vec<Ask>,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
@@ -184,6 +261,12 @@ pub struct CardView {
     pub worktree: Option<PathBuf>,
     pub checked: Option<Checked>,
     pub said: Option<Said>,
+    /// 它经舰桥的工具报的进展。
+    pub progress: Vec<Note>,
+    /// 它做完交的说明。
+    pub summary: Option<Note>,
+    /// 它问你的话、它想出的卡。
+    pub asks: Vec<Ask>,
     pub updated_at: i64,
 }
 
@@ -192,6 +275,10 @@ pub struct CardBoard {
     file: PathBuf,
     runs: Mutex<BTreeMap<String, Run>>,
     lanes: Mutex<BTreeSet<String>>,
+    /// 舰桥的工具在本机的地址；舰桥起来后才有。
+    tools: Mutex<Option<String>>,
+    /// 每张卡这一次的工具令牌，只存摘要。
+    keys: Mutex<BTreeMap<String, [u8; 32]>>,
 }
 
 /// 一张卡同一时间只做一件事。
@@ -221,6 +308,8 @@ impl CardBoard {
             runs: Mutex::new(load(&file)),
             file,
             lanes: Mutex::default(),
+            tools: Mutex::default(),
+            keys: Mutex::default(),
         }
     }
 
@@ -276,6 +365,20 @@ impl CardBoard {
         goal: &str,
         agent: &str,
     ) -> Result<CardView, String> {
+        let request = crate::random_token::<12>().map_err(|_| "出卡请求号生成失败")?;
+        self.create_with(vessel, desk, project, goal, agent, &request).await
+    }
+
+    /// 出给自己并开工。请求号由调用方给：同一个号舰艇只出一张卡。
+    async fn create_with(
+        &self,
+        vessel: &Vessel,
+        desk: &Desk,
+        project: &str,
+        goal: &str,
+        agent: &str,
+        request: &str,
+    ) -> Result<CardView, String> {
         if !orca::CARD_AGENTS.contains(&agent) {
             return Err("Orca 里不能起这个智能体".into());
         }
@@ -283,10 +386,9 @@ impl CardBoard {
         if !session.projects.contains_key(project) {
             return Err("这个项目不在舰艇给你的授权里".into());
         }
-        let request = crate::random_token::<12>().map_err(|_| "出卡请求号生成失败")?;
         let card = session
             .client
-            .create_card(project, goal, None, None, &request)
+            .create_card(project, goal, None, None, request)
             .await?;
         self.begin(vessel, desk, &session, card.help, agent).await
     }
@@ -353,6 +455,9 @@ impl CardBoard {
                 checked: None,
                 step: None,
                 said: None,
+                progress: Vec::new(),
+                summary: None,
+                asks: Vec::new(),
                 note: None,
                 misses: 0,
                 tries: 0,
@@ -435,6 +540,7 @@ impl CardBoard {
         run.tries = 0;
         run.updated_at = now();
         self.store(&run)?;
+        self.arm(&run);
         Ok(run)
     }
 
@@ -473,6 +579,12 @@ impl CardBoard {
                     Some(rows) => self.observe(run, rows).await,
                     None => continue,
                 },
+            };
+            // 你答过、还没送的话：它停着就送过去。
+            let after = if undelivered(&after) && idle(after.phase) {
+                self.deliver(desk, after).await
+            } else {
+                after
             };
             changed |= before != (after.phase, after.note.clone(), after.session.clone());
         }
@@ -561,6 +673,8 @@ impl CardBoard {
                 "blocked" | "waiting" => (Phase::Waiting, Some(waiting_note(row))),
                 // 刚发过话，列表里还是上一轮的「停手」：当它在做。
                 "done" if !fresh => (Phase::Working, None),
+                // 它问了你还没答（或答了还没送到）：停下是在等你，不去验收。
+                "done" if awaiting(&run) => (Phase::Waiting, Some(awaiting_note(&run))),
                 "done" => match quota(row) {
                     Some(note) => (Phase::Waiting, Some(note)),
                     None => match changed_from(&path, &run.base).await {
@@ -807,13 +921,23 @@ impl CardBoard {
     /// 给智能体发话（默认是「让它接着改」）。先记「要发」再发；说不清送没送到就停在「不知道」。
     pub async fn nudge(&self, desk: &Desk, work: &str, text: Option<String>) -> Result<CardView, String> {
         let _lane = self.lane(work)?;
-        let mut run = self.get(work).ok_or(MISSING)?;
+        let run = self.get(work).ok_or(MISSING)?;
         if !matches!(
             run.phase,
             Phase::Working | Phase::Waiting | Phase::Ready | Phase::Failed
         ) {
             return Err("这张卡现在不能发话".into());
         }
+        let text = text
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| failure_message(&run));
+        let run = self.say(desk, run, text).await?;
+        Ok(view(&run))
+    }
+
+    /// 发一句话给它：先记「要发」再发，说不清送没送到就停在「不知道」。调用方占着这张卡的车道。
+    async fn say(&self, desk: &Desk, mut run: Run, text: String) -> Result<Run, String> {
         if run.session.is_none() && run.terminal.is_none() {
             return Err("还没在 Orca 里找到它，去 Orca 里跟它说".into());
         }
@@ -822,10 +946,6 @@ impl CardBoard {
         if !chat && run.phase == Phase::Working {
             return Err("它在忙，等它停手再说".into());
         }
-        let text = text
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| failure_message(&run));
         run.said = Some(Said {
             text: text.clone(),
             at: now(),
@@ -859,7 +979,7 @@ impl CardBoard {
         }
         run.updated_at = now();
         self.store(&run)?;
-        Ok(view(&run))
+        Ok(run)
     }
 
     /// 出错的卡再试一次：从它停下的地方接着走。
@@ -905,6 +1025,9 @@ fn view(run: &Run) -> CardView {
         worktree: run.worktree.clone(),
         checked: run.checked.clone(),
         said: run.said.clone(),
+        progress: run.progress.clone(),
+        summary: run.summary.clone(),
+        asks: run.asks.clone(),
         updated_at: run.updated_at,
     }
 }
@@ -917,6 +1040,12 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
         .is_some_and(|said| said.delivery == Delivery::Unknown);
     match run.phase {
         Phase::Broken => (Attention::Error, Some(Advice::Retry), None, run.note.clone()),
+        // 它问了你还没答：主按钮在「它问你」那张金卡上。
+        Phase::Waiting if open_question(run) => {
+            (Attention::You, None, None, Some(awaiting_note(run)))
+        }
+        // 你答过了，等它停手就送过去。
+        Phase::Waiting if undelivered(run) => (Attention::Quiet, None, None, None),
         Phase::Ready => {
             let checked = run.checked.as_ref();
             let touched = checked.map(|c| c.test_config.clone()).unwrap_or_default();
@@ -970,6 +1099,9 @@ fn prompt(card: &Help) -> String {
     text.push_str(&format!("验收命令：{}\n", card.criteria.join(" ")));
     text.push_str(
         "做法：\n- 只在这个工作树里改，改完用 git commit 提交。\n- 不要推送，交回由舰桥来做。\n- 做完就停下，舰桥会自动跑上面的验收命令；没过会把输出发给你。\n",
+    );
+    text.push_str(
+        "舰桥的工具（MCP 服务 bridge）：card_get 看卡和机主的答复；card_progress 报一句进展；ask_owner 问机主，问完就停下，答复会在你停手后送来；submit_evidence 做完交一段说明，交完就停下；card_create 请别人帮忙或拆新卡，机主点头才出。没有这些工具就照上面做。\n",
     );
     text
 }
@@ -1278,6 +1410,10 @@ fn save(file: &Path, runs: &BTreeMap<String, Run>) -> Result<(), String> {
     temp.persist(file).map_err(|_| "卡的记录不可保存")?;
     Ok(())
 }
+
+mod tools;
+
+use tools::{awaiting, awaiting_note, idle, open_question, undelivered};
 
 #[cfg(test)]
 mod tests;

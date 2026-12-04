@@ -105,7 +105,8 @@ async fn request_limits(
     if bytes > MAX_HEADERS_BYTES {
         return Err(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
     }
-    let is_mcp = request.uri().path() == "/mcp";
+    // 舰桥的工具（/card/tool）和本机 MCP 一样：请求体大一些，并发少一些。
+    let is_mcp = matches!(request.uri().path(), "/mcp" | "/card/tool");
     let max_body = if is_mcp {
         MAX_MCP_REQUEST_BYTES
     } else {

@@ -215,7 +215,7 @@ test('Orca in the sidebar and the one-click setup', () => {
   const item = (key: string, ok: boolean): SetupItem => ({ key, ok, text: key + (ok ? ' ok' : ' bad') });
   assert.deepEqual(orcaState(null, 0), { text: '在查', tone: 'muted' });
   assert.deepEqual(orcaState([item('error', false)], 0), { text: '查不到', tone: 'orange' });
-  assert.deepEqual(setupView([item('error', false)]), { rows: [{ label: '状态', text: 'error bad', state: 'bad' }], summary: '查不到 Orca 的状态', fixable: false });
+  assert.deepEqual(setupView([item('error', false)]), { rows: [{ key: 'error', label: '状态', text: 'error bad', state: 'bad', fix: false }], summary: '查不到 Orca 的状态', fixable: false });
   assert.equal(orcaState([item('cli', false)], 0).text, '没装');
   assert.equal(orcaState([item('cli', true), item('running', false)], 0).text, '没开');
   assert.equal(orcaState([item('cli', true), item('running', true), item('hooks', false)], 0).text, '要配一下');
@@ -230,10 +230,77 @@ test('Orca in the sidebar and the one-click setup', () => {
   assert.match(missing.summary, /没找到 Orca/);
   const closed = setupView([item('cli', true), item('running', false)]);
   assert.deepEqual([closed.summary, closed.fixable], ['1 项要配', true]);
-  const done = setupView([...healthy, item('extra', true)]);
+  // 舰桥的工具没装：算一项要配，但不在「一键配好」里，要点它自己的按钮。
+  const tools = setupView(healthy);
+  assert.deepEqual([tools.summary, tools.fixable], ['1 项要配', false]);
+  assert.deepEqual(tools.rows.map((row) => row.state), ['ok', 'ok', 'ok', 'ok', 'bad']);
+  assert.equal(tools.rows[4].label, '舰桥的工具');
+  assert.equal(tools.rows[4].fix, false);
+  assert.equal(setupView([...healthy.slice(0, 4), { key: 'tools', ok: false, text: '还没装进 Codex', fix: true }]).rows[4].fix, true);
+  assert.equal(setupView([{ key: 'tools', ok: true, text: '装好了', fix: true }]).rows[0].fix, false);
+  const done = setupView([...healthy.slice(0, 4), item('tools', true), item('extra', true)]);
   assert.deepEqual([done.summary, done.fixable], ['都配好了', false]);
-  assert.deepEqual(done.rows.map((row) => row.state), ['ok', 'ok', 'ok', 'ok', 'later', 'ok']);
+  assert.deepEqual(done.rows.map((row) => row.state), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
   assert.equal(done.rows[0].label, '命令行');
   assert.equal(setupView([{ key: 'cli', ok: true, text: '命令行：/usr/bin/orca' }]).rows[0].text, '/usr/bin/orca');
   assert.equal(done.rows[5].label, 'extra');
+});
+
+test('what the agent asked you and the cards it wants to open', () => {
+  const asks = [
+    { id: 1, what: { kind: 'question' as const, text: '导出用 CSV 还是 XLSX？', options: ['CSV', 'XLSX'] }, at: NOW - 120, reply: null },
+    { id: 2, what: { kind: 'card' as const, goal: '请 bob 看一下样式', to: 'bob' }, at: NOW - 60, reply: null },
+    { id: 3, what: { kind: 'card' as const, goal: '拆出导出测试', to: null }, at: NOW - 30, reply: null },
+    { id: 4, what: { kind: 'question' as const, text: '要不要表头？', options: [] }, at: NOW - 500, reply: { text: '要', at: NOW - 400, sent: true, work_id: null } },
+  ];
+  // 它问了还在做，卡本身不等你：金卡只有它问你的话和它想出的卡。
+  const busy = card({ work_id: 'busy', asks, updated_at: NOW - 10 });
+  // 它停下等你回答：卡本身没有推荐动作，只出「它问你」那一张。
+  const asking = card({
+    work_id: 'asking', phase: 'waiting', attention: 'you', advice: null, reason: '它在等你回答：先做哪个？', updated_at: NOW - 20,
+    asks: [{ id: 1, what: { kind: 'question', text: '先做哪个？', options: [] }, at: NOW - 25, reply: null }],
+  });
+  const list = gates([asking, busy], [], NOW);
+  assert.deepEqual(list.map((gate) => [gate.workId, gate.kind, gate.ask]), [
+    ['busy', 'ask', 1], ['busy', 'propose', 2], ['busy', 'propose', 3], ['asking', 'ask', 1],
+  ]);
+  const [question, toBob, toMe, plain] = list;
+  assert.deepEqual([question.title, question.line, question.options, question.act, question.label, question.rec, question.bulk],
+    ['导出用 CSV 还是 XLSX？', '卡：改登录页的报错文案', ['CSV', 'XLSX'], 'answer', '写回答…', false, false]);
+  assert.equal(question.key, 'ask:busy:1');
+  assert.equal(question.source, 'Orca · Codex 问你');
+  assert.equal(question.since, '2 分钟前');
+  assert.deepEqual([toBob.title, toBob.label, toBob.other, toBob.rec], ['请 bob 看一下样式', '出卡给 bob', '不出', false]);
+  assert.match(toBob.line, /它想请 bob 帮忙/);
+  assert.match(toBob.why, /待接/);
+  assert.equal(toMe.label, '出卡，交给 Orca');
+  assert.match(toMe.why, /你的订阅/);
+  assert.deepEqual(plain.options, []);
+  assert.equal(bulkPlan(list).count, 0);
+  assert.equal(badge(list), '4');
+
+  const view = sheet({ ...busy, progress: [{ text: '第 1 步', at: NOW - 300 }, { text: '第 2 步', at: NOW - 100 }], summary: { text: '做完了', at: NOW - 5 } }, NOW);
+  assert.deepEqual(view.asks.map((row) => [row.id, row.kind, row.state, row.tone, row.open]), [
+    [4, 'question', '送过去了', 'green', false],
+    [3, 'card', '等你点头', 'orange', true],
+    [2, 'card', '等你点头', 'orange', true],
+    [1, 'question', '等你回答', 'orange', true],
+  ]);
+  assert.equal(view.asks[0].reply, '你答：要');
+  assert.equal(view.asks[1].label, '它想给你拆一张卡');
+  assert.equal(view.asks[2].label, '它想请 bob 帮忙');
+  assert.deepEqual(view.notes, [{ text: '第 2 步', when: '1 分钟前' }, { text: '第 1 步', when: '5 分钟前' }]);
+  assert.deepEqual(view.summary, { text: '做完了', when: '刚刚' });
+
+  const decided = sheet(card({ asks: [
+    { id: 1, what: { kind: 'question', text: 'Q', options: [] }, at: NOW, reply: { text: 'A', at: NOW, sent: false, work_id: null } },
+    { id: 2, what: { kind: 'card', goal: 'G', to: null }, at: NOW, reply: { text: '出了', at: NOW, sent: false, work_id: 'wk-20261204-1300-b0b0' } },
+    { id: 3, what: { kind: 'card', goal: 'H', to: 'bob' }, at: NOW, reply: { text: '不出', at: NOW, sent: false, work_id: null } },
+  ] }), NOW);
+  assert.deepEqual(decided.asks.map((row) => [row.state, row.tone]), [
+    ['没出', 'muted'], ['出了 · wk-20261204-1300-b0b0', 'green'], ['答了，它停手就送', 'blue'],
+  ]);
+  assert.deepEqual(gates([card({ asks: undefined })], [], NOW), []);
+  const quiet = sheet(card(), NOW);
+  assert.deepEqual([quiet.asks, quiet.notes, quiet.summary], [[], [], null]);
 });

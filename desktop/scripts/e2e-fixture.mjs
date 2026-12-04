@@ -35,7 +35,7 @@ export function installDesktopFixture() {
   const run = (work_id, goal, phase, extra = {}) => ({
     project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
     attention: 'quiet', advice: null, risk: null, reason: null, note: null, worktree: `/fixture/orca/bridge-${work_id}`,
-    checked: null, said: null, updated_at: now - 120, ...extra,
+    checked: null, said: null, progress: [], summary: null, asks: [], updated_at: now - 120, ...extra,
   });
   const checked = (files, extra = {}) => ({ commit: 'd'.repeat(40), exit_code: 0, passed: true, files, output_sha256: 'e'.repeat(64),
     tail: 'Ran 12 tests in 0.41s\n\nOK', test_config: [], at: now - 60, ...extra });
@@ -45,7 +45,7 @@ export function installDesktopFixture() {
     { key: 'running', ok: true, text: 'Orca 在运行' },
     { key: 'hooks', ok: true, text: '智能体状态钩子已打开' },
     { key: 'repo', ok: false, text: '/fixture/public/alpha：没登记' },
-    { key: 'tools', ok: false, text: '舰桥的工具还没装进 Orca（下一步做）' },
+    { key: 'tools', ok: false, text: '还没装进 Codex', fix: true },
   ];
   let cards = [
     run('wk-20261204-0900-a1f3', '改登录页的报错文案', 'ready', { attention: 'you', advice: 'hand_back', risk: 'safe',
@@ -57,11 +57,17 @@ export function installDesktopFixture() {
     run('wk-20261204-0910-c4d8', '查缓存的内存泄漏并修掉', 'failed', { attention: 'you', advice: 'nudge', risk: 'safe',
       reason: '验收没过：npm test 退出码 1', updated_at: now - 900,
       checked: checked([file('src/cache/lru.ts', 6, 2)], { passed: false, exit_code: 1,
-        tail: 'not ok 2 - evict_lru\n  expected 3, got 4\nnot ok 5 - evict_ttl\n# tests 12\n# fail 2' }) }),
+        tail: 'not ok 2 - evict_lru\n  expected 3, got 4\nnot ok 5 - evict_ttl\n# tests 12\n# fail 2' }),
+      asks: [{ id: 1, what: { kind: 'question', text: '要不要顺手把 TTL 的默认值改成 5 分钟？', options: [] }, at: now - 880, reply: null }] }),
     run('wk-20261204-0915-d9e1', '给导出加 CSV 格式', 'waiting', { attention: 'you', advice: 'open_orca', risk: 'safe',
       reason: '额度用完，19:00 恢复', note: '额度用完，19:00 恢复', updated_at: now - 1500 }),
-    run('wk-20261204-0920-e2f5', '补设置页的键盘导航', 'working', { updated_at: now - 200,
-      said: { text: '验收没过：`npm test` 退出码 1。请修好后提交，然后停下。', at: now - 240, delivery: { outcome: 'sent', request: 'r-1' } } }),
+    run('wk-20261204-0920-e2f5', '补设置页的键盘导航', 'working', { updated_at: now - 2000,
+      said: { text: '验收没过：`npm test` 退出码 1。请修好后提交，然后停下。', at: now - 2400, delivery: { outcome: 'sent', request: 'r-1' } },
+      progress: [{ text: '先把 Tab 的顺序理了一遍', at: now - 2300 }, { text: '加了 Esc 关闭弹窗', at: now - 2100 }],
+      asks: [
+        { id: 1, what: { kind: 'question', text: '快捷键用 Ctrl+K 还是 Ctrl+P？', options: ['Ctrl+K', 'Ctrl+P'] }, at: now - 2050, reply: null },
+        { id: 2, what: { kind: 'card', goal: '请 bob 看一下焦点框的样式', to: 'bob' }, at: now - 2020, reply: null },
+      ] }),
     run('wk-20261204-0925-f6a7', '升级 xterm 小版本', 'returning', { step: 'test', updated_at: now - 30,
       checked: checked([file('package.json', 1, 1), file('package-lock.json', 12, 12)]) }),
     run('wk-20261203-1700-a8b9', '修复导出文件名乱码', 'merged', { attention: 'unseen', updated_at: now - 7200,
@@ -435,6 +441,27 @@ export function installDesktopFixture() {
             return touch(args.work_id, { phase: 'starting', attention: 'quiet', advice: null, reason: null });
           case 'card_seen': calls.push([command, args.work_id]); touch(args.work_id, { attention: 'quiet' }); return null;
           case 'card_open_orca': calls.push([command, args.work_id]); return null;
+          case 'card_answer': {
+            calls.push([command, args.work_id, args.ask, args.text]);
+            const at = Math.floor(Date.now() / 1000);
+            const asks = cards.find((item) => item.work_id === args.work_id).asks
+              .map((ask) => ask.id === args.ask ? { ...ask, reply: { text: args.text, at, sent: false, work_id: null } } : ask);
+            return touch(args.work_id, { asks });
+          }
+          case 'card_decide': {
+            calls.push([command, args.work_id, args.ask, args.approve]);
+            const at = Math.floor(Date.now() / 1000);
+            const reply = { text: args.approve ? '出了' : '不出', at, sent: false, work_id: args.approve ? 'wk-20261204-1300-b0b0' : null };
+            const asks = cards.find((item) => item.work_id === args.work_id).asks
+              .map((ask) => ask.id === args.ask ? { ...ask, reply } : ask);
+            return touch(args.work_id, { asks });
+          }
+          case 'card_tools_install': {
+            calls.push([command]);
+            const tools = setup.find((item) => item.key === 'tools');
+            Object.assign(tools, { ok: true, text: '装好了：Codex 新开的会话里能用', fix: false });
+            return { ...tools };
+          }
           case 'vessel_open_web': calls.push([command, args.project]); return null;
           default: throw new Error(`Unexpected fixture command ${command}`);
         }

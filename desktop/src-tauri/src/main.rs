@@ -4,6 +4,7 @@ use bridge_v4_desktop::{
     agy::{self, AgyAcpRequest, AgyDelegateResult, AgyProbe},
     brain::{self, Brain, DiffExplain, Intent},
     bundle_handover::CHECKPOINT_INTERVAL,
+    card_tools::{self, ToolsState},
     cell_link,
     desk::{CageRequest, Desk, Snapshot, TestView},
     discover::{self, HostDiscovery},
@@ -996,15 +997,67 @@ async fn card_open_orca(state: State<'_, Desktop>, work_id: Option<String>) -> R
 #[tauri::command]
 async fn orca_setup_view(state: State<'_, Desktop>) -> Result<Vec<SetupItem>, String> {
     let repos = state.vessel.project_paths();
-    Ok(state.desk.orca.setup_view(state.desk.state_dir(), &repos).await)
+    let mut items = state.desk.orca.setup_view(state.desk.state_dir(), &repos).await;
+    items.push(tools_item().await);
+    Ok(items)
 }
 
 #[tauri::command]
 async fn orca_set_up(state: State<'_, Desktop>) -> Result<Vec<SetupItem>, String> {
     let repos = state.vessel.project_paths();
-    let items = state.desk.orca.set_up(state.desk.state_dir(), &repos).await;
+    let mut items = state.desk.orca.set_up(state.desk.state_dir(), &repos).await;
+    items.push(tools_item().await);
     state.dirty.emit();
     Ok(items)
+}
+
+/// 「舰桥的工具」这一项：Codex 里装没装好。「一键配好」不替你装，要你点它自己的按钮。
+async fn tools_item() -> SetupItem {
+    match card_tools::shim() {
+        Some(exe) => card_tools::codex_item(&exe).await,
+        None => SetupItem {
+            key: "tools".into(),
+            ok: false,
+            text: "找不到舰桥程序自己的路径".into(),
+            fix: false,
+        },
+    }
+}
+
+/// 你点了「装进 Codex」：用 Codex 自己的命令在它的设置里加一条 bridge。
+#[tauri::command]
+async fn card_tools_install() -> Result<SetupItem, String> {
+    let exe = card_tools::shim().ok_or("找不到舰桥程序自己的路径")?;
+    card_tools::codex_install(&exe).await
+}
+
+/// 你回答智能体经工具问你的话。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_answer(
+    state: State<'_, Desktop>,
+    work_id: String,
+    ask: u32,
+    text: String,
+) -> Result<CardView, String> {
+    let result = state.cards.answer(&state.desk, &work_id, ask, &text).await;
+    state.dirty.emit();
+    result
+}
+
+/// 智能体想出的卡：出，或不出。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_decide(
+    state: State<'_, Desktop>,
+    work_id: String,
+    ask: u32,
+    approve: bool,
+) -> Result<CardView, String> {
+    let result = state
+        .cards
+        .decide(&state.vessel, &state.desk, &work_id, ask, approve)
+        .await;
+    state.dirty.emit();
+    result
 }
 
 /// 卡的两条循环：每 5 秒看一眼 Orca，每 2 秒做验收和交回。有卡新等你时发一次通知。
@@ -1122,6 +1175,13 @@ fn background(desk: Arc<Desk>, dirty: Dirty) {
 }
 
 fn main() {
+    // Codex 起舰桥的工具时，舰桥只当标准输入输出上的小程序用，不开窗口。
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == card_tools::SHIM_FLAG)
+    {
+        std::process::exit(card_tools::run_stdio());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
@@ -1199,7 +1259,10 @@ fn main() {
             card_open_orca,
             orca_setup_view,
             orca_set_up,
-            vessel_open_web
+            vessel_open_web,
+            card_answer,
+            card_decide,
+            card_tools_install
         ])
         .setup(|app| {
             let dirty = Dirty::new(app.handle().clone());
@@ -1229,6 +1292,7 @@ fn main() {
             );
             let vessel = Arc::new(Vessel::open(&state_dir));
             let cards = Arc::new(CardBoard::open(&state_dir));
+            cards.serve_tools(&loopback.info.address);
             let notice = app.handle().clone();
             let notice_dirty = dirty.clone();
             let desk = Arc::new(
@@ -1290,6 +1354,7 @@ fn main() {
                     .await;
             });
             let mcp_dirty = dirty.clone();
+            let tools_dirty = dirty.clone();
             let extra = cell_link::router(
                 loopback.info.address.clone(),
                 desk.prison.clone(),
@@ -1302,6 +1367,10 @@ fn main() {
                 guard: guard.clone(),
                 extra_roots: Vec::new(),
                 on_dirty: Arc::new(move || mcp_dirty.emit()),
+            }))
+            .merge(card_tools::router(ToolsState {
+                cards: cards.clone(),
+                on_dirty: Arc::new(move || tools_dirty.emit()),
             }));
             let handle = app.handle().clone();
             let stop_dirty = dirty.clone();
