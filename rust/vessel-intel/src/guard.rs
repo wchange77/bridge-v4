@@ -359,6 +359,17 @@ fn parse_bytes(detail: &str) -> usize {
     0
 }
 
+/// Handing work back (git push, help return, PoW merge) and opening cards (card, help offer) land in
+/// one project; reads of that same project are not taken out of it. Accepting or launching a help
+/// card, chat and bot posts, handovers and clean requests keep the rule.
+fn stays_in_project(current: &ActionContext<'_>) -> bool {
+    let handback_or_card = matches!(
+        (current.surface, current.action),
+        (Surface::GitGate, "git_push") | (Surface::Pod, "merge") | (Surface::Help, "card" | "offer" | "return")
+    );
+    handback_or_card && !current.project_id.is_empty() && !current.project_id.starts_with('_')
+}
+
 fn is_mcp_export_action(action: &str) -> bool {
     action.starts_with("resources/read")
         || action.starts_with("tools/call:")
@@ -375,6 +386,8 @@ struct WindowSignals {
     distinct_projects: BTreeSet<String>,
     kb_recall_reads: usize,
     recalled_bytes: usize,
+    /// The same reads per project: (count, bytes).
+    kb_by_project: BTreeMap<String, (usize, usize)>,
     burst_reads: usize,
     backoff: bool,
     fragments: Fragments,
@@ -427,6 +440,9 @@ impl WindowSignals {
             if age <= WINDOW_SECS {
                 self.kb_recall_reads += 1;
                 self.recalled_bytes = self.recalled_bytes.saturating_add(bytes);
+                let tally = self.kb_by_project.entry(event.project_id.clone()).or_default();
+                tally.0 += 1;
+                tally.1 = tally.1.saturating_add(bytes);
             }
         }
         if age > WINDOW_SECS {
@@ -494,15 +510,19 @@ fn evaluate_signals(signals: &WindowSignals, current: &ActionContext<'_>) -> Gua
 
     // Rule 2: bulk_read_then_egress — >=5 KB/recall reads or >=64 KiB recalled in window
     // followed by write/push/handover/clean -> Confirm (409 unless human bm_ confirms).
-    if current.is_write_or_egress
-        && (signals.kb_recall_reads >= BULK_READ_COUNT
-            || signals.recalled_bytes >= BULK_RECALL_BYTES)
-    {
+    // A handback push or a card that stays in the project whose knowledge was read is not egress:
+    // the same members already see both, so those reads do not count (owner decision 2026-12-04).
+    let (reads, recalled) = match signals.kb_by_project.get(current.project_id) {
+        Some((count, bytes)) if stays_in_project(current) => {
+            (signals.kb_recall_reads - count, signals.recalled_bytes.saturating_sub(*bytes))
+        }
+        _ => (signals.kb_recall_reads, signals.recalled_bytes),
+    };
+    if current.is_write_or_egress && (reads >= BULK_READ_COUNT || recalled >= BULK_RECALL_BYTES) {
         flags.insert("bulk_read_then_egress".into());
         verdict = verdict.max(Verdict::Confirm);
         reasons.push(format!(
-            "bulk read ({} reads, {} bytes) before egress requires confirmation",
-            signals.kb_recall_reads, signals.recalled_bytes
+            "bulk read ({reads} reads, {recalled} bytes) before egress requires confirmation"
         ));
     }
 
@@ -1470,6 +1490,51 @@ mod tests {
             .map(|i| mk_event(now - WINDOW_SECS - 10 - i, "alpha", Surface::Mcp, "tools/call:search_kb", &[], Verdict::Allow, "bytes=20000"))
             .collect();
         assert_eq!(evaluate_trajectory(&expired, &egress).verdict, Verdict::Allow);
+    }
+
+    #[test]
+    fn rule2_reads_of_the_same_project_do_not_block_its_handback_or_cards() {
+        let now = 1_700_000_000;
+        let reads = |project: &'static str, n: i64| -> Vec<AuditEvent> {
+            (0..n).map(|i| mk_event(now - 10 - i, project, Surface::Mcp, "resources/read:kb", &[], Verdict::Allow, "bytes=400")).collect()
+        };
+        let act = |surface: Surface, action: &'static str| ActionContext {
+            ts: now,
+            actor: "alice",
+            project_id: "alpha",
+            work_id: Some("wk-20261204-1505-6a16"),
+            surface,
+            action,
+            target: "refs/heads/handback/alice/wk-20261204-1505-6a16",
+            is_write_or_egress: true,
+            is_read: false,
+            is_authorized_project: true,
+            confirmed: false,
+        };
+        let push = act(Surface::GitGate, "git_push");
+        let card = act(Surface::Help, "card");
+        let merge = act(Surface::Pod, "merge");
+        // A card that read its own project's knowledge five times still hands back, merges and opens cards.
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &push).verdict, Verdict::Allow);
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &merge).verdict, Verdict::Allow);
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &card).verdict, Verdict::Allow);
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(Surface::Help, "return")).verdict, Verdict::Allow);
+        assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(Surface::Help, "offer")).verdict, Verdict::Allow);
+        // Accepting a help card and chat posts keep the rule.
+        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act(Surface::Help, "accept")).verdict, Verdict::Confirm);
+        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &act(Surface::Pod, "chat_new_message")).verdict, Verdict::Confirm);
+        // Reading another project and pushing here still needs a human.
+        let other = evaluate_trajectory(&reads("beta", 5), &push);
+        assert!(other.has_flag("bulk_read_then_egress") && other.verdict >= Verdict::Confirm);
+        let mut mixed = reads("alpha", 3);
+        mixed.extend(reads("beta", 5));
+        assert!(evaluate_trajectory(&mixed, &card).has_flag("bulk_read_then_egress"));
+        let mut under = reads("alpha", 6);
+        under.extend(reads("beta", 4));
+        assert!(!evaluate_trajectory(&under, &card).has_flag("bulk_read_then_egress"));
+        // Handover and clean keep the original rule even inside one project.
+        let handover = act(Surface::Handover, "create");
+        assert_eq!(evaluate_trajectory(&reads("alpha", 5), &handover).verdict, Verdict::Confirm);
     }
 
     #[test]

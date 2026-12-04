@@ -449,23 +449,30 @@ fn git_guard_extracts_work_id_ignores_missing_db_and_blocks_escalations() {
     assert!(bob_flags.contains("sensitive_probe_escalation"));
 
     // P1-1: Bulk-read Confirm verdict must also reject git push (non-Allow denies).
+    // Reading the pushed project's own knowledge is not egress (owner decision 2026-12-04):
+    // the handback goes through; reads of another project before the push still stop it.
     let carol_line = format!("{old} {new} refs/heads/handback/carol/wk-20261202-1200-cf01\n");
-    for i in 0..5 {
-        vessel_intel::guard::insert_audit_event(
-            &conn,
-            now - i,
-            Some("wk-20261202-1200-cf01"),
-            "alpha",
-            "carol",
-            vessel_intel::guard::Surface::Mcp,
-            "tools/call:search_kb",
-            "query",
-            &[],
-            vessel_intel::guard::Verdict::Allow,
-            "bytes=100",
-        )
-        .unwrap();
-    }
+    let carol_reads = |project: &str, from: i64| {
+        for i in 0..5 {
+            vessel_intel::guard::insert_audit_event(
+                &conn,
+                from - i,
+                Some("wk-20261202-1200-cf01"),
+                project,
+                "carol",
+                vessel_intel::guard::Surface::Mcp,
+                "tools/call:search_kb",
+                "query",
+                &[],
+                vessel_intel::guard::Verdict::Allow,
+                "bytes=100",
+            )
+            .unwrap();
+        }
+    };
+    carol_reads("alpha", now);
+    check_vessel_guard(Some(&dir), "alpha", "carol", &carol_line).unwrap();
+    carol_reads("beta", now - 10);
     let err_carol = check_vessel_guard(Some(&dir), "alpha", "carol", &carol_line).unwrap_err();
     assert!(err_carol.to_string().contains("bulk_read_then_egress"));
 

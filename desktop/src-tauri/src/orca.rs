@@ -504,6 +504,10 @@ impl Caps {
 
 const SEND_UNKNOWN: [&str; 3] = ["runtime_timeout", "runtime_unavailable", "operation_unknown"];
 const SESSION_PREFIX: &str = "orca_session_id:";
+/// 敲进终端的话和回车分两次送，中间隔这么久（真机 P1-7）。
+const ENTER_AFTER: Duration = Duration::from_millis(400);
+/// 只报「active」的工作树：终端安静这么久、又不在忙，算它停手了（真机 P0-2）。
+const QUIET_MS: f64 = 10_000.0;
 
 impl Orca {
     async fn caps(&self, dir: &Path) -> Caps {
@@ -613,14 +617,14 @@ impl Orca {
         }
         let caps = self.caps(dir).await;
         let fits = |id: &&str| !id.is_empty() && id.len() <= 160;
-        let args: Vec<String> = match (session.filter(fits), terminal.filter(fits)) {
+        let (args, enter): (Vec<String>, Option<&str>) = match (session.filter(fits), terminal.filter(fits)) {
             (Some(session), _) if caps.has("agent send") => {
                 let address = if session.starts_with(SESSION_PREFIX) {
                     session.to_owned()
                 } else {
                     format!("{SESSION_PREFIX}{session}")
                 };
-                vec!["agent".into(), "send".into(), address, text.into(), "--json".into()]
+                (vec!["agent".into(), "send".into(), address, text.into(), "--json".into()], None)
             }
             (_, Some(handle)) if caps.has("terminal send") => {
                 // 终端里换行就是回车：压成一行，免得只送出第一行。
@@ -630,18 +634,32 @@ impl Orca {
                     .filter(|line| !line.is_empty())
                     .collect::<Vec<_>>()
                     .join(" / ");
-                vec![
+                let args = vec![
                     "terminal".into(), "send".into(), "--terminal".into(), handle.into(),
-                    "--text".into(), line, "--enter".into(), "--json".into(),
-                ]
+                    "--text".into(), line, "--json".into(),
+                ];
+                (args, Some(handle))
             }
             _ => return Sent::Refused,
         };
+        let sent = self.run_send(dir, &args).await;
+        let (Some(handle), Sent::Accepted(_)) = (enter, &sent) else { return sent };
+        // 字和回车分两次送：一起送的话，长的一段会被 Codex 当成粘贴，紧跟着的回车也算进粘贴里，话就停在输入框里（真机 P1-7）。
+        tokio::time::sleep(ENTER_AFTER).await;
+        let enter = ["terminal", "send", "--terminal", handle, "--enter", "--json"].map(String::from);
+        match self.run_send(dir, &enter).await {
+            Sent::Accepted(_) => sent,
+            // 字已经在输入框里、回车没送上：不知道它收到没有，不能自动重发。
+            _ => Sent::Unknown,
+        }
+    }
+
+    async fn run_send(&self, dir: &Path, args: &[String]) -> Sent {
         let mut cmd = Command::new(&self.program);
         cmd.current_dir(dir)
             .env_remove("ORCA_PAIRING_CODE")
             .env_remove("ORCA_ENVIRONMENT")
-            .args(&args);
+            .args(args);
         match capture(&mut cmd, Duration::from_secs(45), 64 * 1024).await {
             Err(_) => Sent::Unknown,
             Ok((status, output)) => send_outcome(status.success(), &output),
@@ -668,7 +686,7 @@ impl Orca {
     }
 
     async fn running(&self, dir: &Path) -> bool {
-        self.call(dir, &["status", "--json"]).await.is_ok()
+        self.call(dir, &["status", "--json"]).await.is_ok_and(|value| app_running(&value))
     }
 
     /// 配好 Orca 要的几样：命令行、在运行、状态钩子、这台电脑上舰艇项目的仓库都登记。
@@ -750,6 +768,13 @@ pub struct SetupItem {
     pub text: String,
     /// 舰桥能不能用这一项自己的按钮补上（「装进 Codex」）。
     pub fix: bool,
+}
+
+/// Orca 没开时 `status --json` 照样退出码 0、`ok: true`，要看里面的 `app.running` 和 `runtime.reachable`（真机 P1-8）。
+fn app_running(value: &Value) -> bool {
+    let result = result_of(value);
+    let no = Some(&Value::Bool(false));
+    value.get("ok") != no && result.pointer("/app/running") != no && result.pointer("/runtime/reachable") != no
 }
 
 fn hooks_enabled(value: &Value) -> bool {
@@ -838,6 +863,13 @@ fn launched_terminal(result: &Value) -> Option<String> {
 
 /// `worktree ps` 的每个工作树：有智能体行就按智能体，没有就按工作树自己的状态。
 fn parse_ps(value: &Value) -> Result<Vec<AgentRow>, String> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64() * 1000.0);
+    parse_ps_at(value, now_ms)
+}
+
+fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
     let rows = result_of(value)
         .get("worktrees")
         .and_then(Value::as_array)
@@ -848,6 +880,11 @@ fn parse_ps(value: &Value) -> Result<Vec<AgentRow>, String> {
         let Some(worktree_id) = text(row, "worktreeId") else {
             continue;
         };
+        // 终端型的智能体只有终端输出在动，`lastActivityAt` 停在建树那一刻：两个取晚的。
+        let last_output = row.get("lastOutputAt").and_then(Value::as_f64);
+        let updated_at = last_output
+            .unwrap_or(0.0)
+            .max(row.get("lastActivityAt").and_then(Value::as_f64).unwrap_or(0.0));
         let base = AgentRow {
             worktree_id,
             path: text(row, "path"),
@@ -855,14 +892,22 @@ fn parse_ps(value: &Value) -> Result<Vec<AgentRow>, String> {
             orca_session_id: None,
             address: None,
             preview: text(row, "preview"),
-            updated_at: row.get("lastActivityAt").and_then(Value::as_f64).unwrap_or(0.0),
+            updated_at,
         };
         let listed = row.get("agents").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         if listed.is_empty() {
+            let live = row.get("liveTerminalCount").and_then(Value::as_u64).unwrap_or(0) > 0;
             let state = match row.get("status").and_then(Value::as_str) {
                 Some("working") => "working",
                 Some("permission") => "blocked",
                 Some("done") => "done",
+                // Orca 1.4.184 加 Codex 共享后台时，状态钩子够不着终端，工作树只报「active」、没有智能体行（真机 P0-2）。
+                // 看终端：画面上有「esc to interrupt」或刚有输出算在做，安静 10 秒算停手。
+                Some("active") if live => {
+                    let quiet = last_output.is_some_and(|at| now_ms - at >= QUIET_MS);
+                    let busy = base.preview.as_deref().is_some_and(|screen| screen.contains("esc to interrupt"));
+                    if quiet && !busy { "done" } else { "working" }
+                }
                 _ => continue,
             };
             agents.push(AgentRow { state: state.into(), ..base });
@@ -1281,6 +1326,61 @@ mod tests {
         let listed = "worktree /r\0HEAD aa\0branch refs/heads/main\0\0worktree /w/bridge-wk-9-2\0HEAD bb\0branch refs/heads/x\0\0worktree /w/other\0HEAD cc\0branch refs/heads/orca/bridge-wk-9\0\0";
         assert_eq!(worktree_candidates(listed, "bridge-wk-9"), vec!["/w/bridge-wk-9-2", "/w/other"]);
         assert!(worktree_candidates(listed, "bridge-wk-7").is_empty());
+    }
+
+    #[test]
+    fn active_terminal_worktrees_are_judged_by_their_output() {
+        let value = serde_json::json!({"ok": true, "result": {"worktrees": [
+            {"worktreeId": "r::/w/busy", "path": "/w/busy", "status": "active", "liveTerminalCount": 1,
+             "lastActivityAt": 1000, "lastOutputAt": 95_000, "preview": "Working (5s • esc to interrupt)", "agents": []},
+            {"worktreeId": "r::/w/talking", "path": "/w/talking", "status": "active", "liveTerminalCount": 1,
+             "lastActivityAt": 1000, "lastOutputAt": 95_000, "preview": "writing tests", "agents": []},
+            {"worktreeId": "r::/w/quiet", "path": "/w/quiet", "status": "active", "liveTerminalCount": 1,
+             "lastActivityAt": 1000, "lastOutputAt": 80_000, "preview": "Worked for 50s", "agents": []},
+            {"worktreeId": "r::/w/stuck", "path": "/w/stuck", "status": "active", "liveTerminalCount": 1,
+             "lastActivityAt": 1000, "lastOutputAt": 80_000, "preview": "Thinking (esc to interrupt)", "agents": []},
+            {"worktreeId": "r::/w/closed", "path": "/w/closed", "status": "active", "liveTerminalCount": 0,
+             "lastActivityAt": 1000, "lastOutputAt": 80_000, "agents": []}
+        ]}});
+        let rows = parse_ps_at(&value, 100_000.0).unwrap();
+        let state = |path: &str| agent_for(&rows, None, Path::new(path)).map(|row| (row.state.clone(), row.updated_at));
+        assert_eq!(state("/w/busy"), Some(("working".into(), 95_000.0)));
+        assert_eq!(state("/w/talking"), Some(("working".into(), 95_000.0)));
+        assert_eq!(state("/w/quiet"), Some(("done".into(), 80_000.0)));
+        assert_eq!(state("/w/stuck"), Some(("working".into(), 80_000.0)));
+        assert_eq!(state("/w/closed"), None, "no live terminal, nothing to watch");
+    }
+
+    #[test]
+    fn orca_counts_as_running_only_when_the_app_is_up() {
+        let up = serde_json::json!({"ok": true, "result": {"app": {"running": true}, "runtime": {"state": "ready", "reachable": true}}});
+        let closed = serde_json::json!({"ok": true, "result": {"app": {"running": false}, "runtime": {"reachable": false}}});
+        let starting = serde_json::json!({"ok": true, "result": {"app": {"running": true}, "runtime": {"reachable": false}}});
+        assert!(app_running(&up));
+        assert!(!app_running(&closed));
+        assert!(!app_running(&starting));
+        assert!(!app_running(&serde_json::json!({"ok": false})));
+        assert!(app_running(&serde_json::json!({"ok": true, "result": {}})), "older status without the fields");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminal_text_and_enter_go_out_separately() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.log");
+        let script = dir.path().join("orca");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'agent-context --json') echo '{{\"commands\":[{{\"path\":[\"terminal\",\"send\"],\"allowedFlags\":[\"terminal\",\"text\",\"enter\"]}},{{\"path\":[\"worktree\",\"create\"],\"allowedFlags\":[]}}]}}' ;;\n  'terminal send') echo '{{\"ok\":true,\"result\":{{}}}}' ;;\nesac\n", log.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut orca = Orca::new(dir.path());
+        orca.program = script.into_os_string();
+        let long = "测试没过：".repeat(300) + "\n第二行";
+        assert!(matches!(orca.send(dir.path(), None, Some("term-1"), &long).await, Sent::Accepted(_)));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let sends: Vec<_> = calls.lines().filter(|line| line.starts_with("terminal send")).collect();
+        assert_eq!(sends.len(), 2, "{calls}");
+        assert!(sends[0].contains("--text") && !sends[0].contains("--enter") && sends[0].contains(" / 第二行"));
+        assert_eq!(sends[1], "terminal send --terminal term-1 --enter --json");
     }
 
     #[test]

@@ -489,8 +489,8 @@ async fn vessel_connect(
 }
 
 #[tauri::command]
-fn vessel_local_join_bundle() -> Option<JoinBundle> {
-    discover_local_join_bundle()
+fn vessel_local_join_bundle(state: State<Desktop>) -> Option<JoinBundle> {
+    discover_local_join_bundle(state.vessel.reads_user_config())
 }
 
 #[tauri::command]
@@ -1296,17 +1296,23 @@ fn main() {
             );
             let loopback = Loopback::bind()?;
             let user_dir = app.path().app_local_data_dir()?;
-            let state_dir = std::env::var_os("BRIDGE_DESKTOP_STATE_DIR")
+            let isolated = std::env::var_os("BRIDGE_DESKTOP_STATE_DIR")
                 .map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .unwrap_or_else(|| user_dir.clone());
+                .filter(|dir| dir.is_absolute());
+            let state_dir = isolated.clone().unwrap_or_else(|| user_dir.clone());
+            // 监区的锁也跟着状态目录走：隔离的测试版能和你日常用的舰桥同时开（真机 P1-3）。
+            let prison_dir = state_dir.join("prison");
             let guard = Arc::new(LocalGuard::open(&state_dir).map_err(std::io::Error::other)?);
             let recall = Arc::new(LocalRecall::open(&state_dir).map_err(std::io::Error::other)?);
             let cleaner = Arc::new(
                 Cleaner::open_with_guard(state_dir.join("clean"), guard.clone())
                     .map_err(std::io::Error::other)?,
             );
-            let vessel = Arc::new(Vessel::open(&state_dir));
+            let vessel = Arc::new(if isolated.is_some() {
+                Vessel::open_isolated(&state_dir)
+            } else {
+                Vessel::open(&state_dir)
+            });
             let cards = Arc::new(CardBoard::open(&state_dir));
             cards.serve_tools(&loopback.info.address);
             let notice = app.handle().clone();
@@ -1314,7 +1320,7 @@ fn main() {
             let desk = Arc::new(
                 Desk::open(
                     state_dir,
-                    &user_dir.join("prison"),
+                    &prison_dir,
                     terminals.clone(),
                     loopback.info.address.clone(),
                     move |message| {

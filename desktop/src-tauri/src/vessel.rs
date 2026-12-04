@@ -227,6 +227,8 @@ pub struct Vessel {
     launched: Mutex<BTreeMap<String, LocalApproval>>,
     config_dir: Option<PathBuf>,
     config: Mutex<VesselConfig>,
+    /// 读不读用户配置目录里的入舰文件（`user_bridge_config_dir`）；隔离的测试版不读。
+    user_config: bool,
 }
 
 const VESSEL_CONFIG: &str = "vessel-config.json";
@@ -278,12 +280,14 @@ fn user_bridge_config_dir() -> Option<PathBuf> {
     }
 }
 
-pub fn discover_local_join_bundle() -> Option<JoinBundle> {
+/// 本机的入舰文件。`user_config` 为假时（隔离的测试版）只认环境变量显式给的文件，
+/// 不读用户配置目录：免得测试版自己连上你的正式舰艇（真机 P1-4）。
+pub fn discover_local_join_bundle(user_config: bool) -> Option<JoinBundle> {
     let mut candidates = Vec::new();
     if let Some(explicit) = std::env::var_os("BRIDGE_VESSEL_JOIN_FILE").filter(|v| !v.is_empty()) {
         candidates.push(PathBuf::from(explicit));
     }
-    if let Some(dir) = user_bridge_config_dir() {
+    if user_config && let Some(dir) = user_bridge_config_dir() {
         candidates.push(dir.join("join-bundle.json"));
     }
     if let Some(state) = std::env::var_os("BRIDGE_VESSEL_STATE").filter(|v| !v.is_empty()) {
@@ -299,13 +303,13 @@ pub fn discover_local_join_bundle() -> Option<JoinBundle> {
     None
 }
 
-fn discover_local_device_token() -> Option<String> {
+fn discover_local_device_token(user_config: bool) -> Option<String> {
     let mut candidates = Vec::new();
     if let Some(explicit) = std::env::var_os("BRIDGE_VESSEL_TOKEN_FILE").filter(|v| !v.is_empty())
     {
         candidates.push(PathBuf::from(explicit));
     }
-    if let Some(dir) = user_bridge_config_dir() {
+    if user_config && let Some(dir) = user_bridge_config_dir() {
         candidates.push(dir.join("vessel-token"));
     }
     for path in candidates {
@@ -340,10 +344,21 @@ struct LocalApproval {
 
 impl Vessel {
     pub fn open(dir: &Path) -> Self {
+        let mut vessel = Self::open_isolated(dir);
+        vessel.user_config = true;
+        vessel
+    }
+
+    /// 设了 `BRIDGE_DESKTOP_STATE_DIR` 的测试版：数据只在那个目录里，不读用户配置目录里的入舰文件。
+    pub fn open_isolated(dir: &Path) -> Self {
         let mut vessel = Self::default();
         vessel.config_dir = Some(dir.to_owned());
         *vessel.config.get_mut() = read_config(dir, VESSEL_CONFIG).unwrap_or_default();
         vessel
+    }
+
+    pub fn reads_user_config(&self) -> bool {
+        self.user_config
     }
 
     pub fn local_llm_url(&self) -> Option<String> {
@@ -514,8 +529,8 @@ impl Vessel {
         {
             return Some(saved);
         }
-        let bundle = discover_local_join_bundle()?;
-        let token = discover_local_device_token()?;
+        let bundle = discover_local_join_bundle(self.user_config)?;
+        let token = discover_local_device_token(self.user_config)?;
         Some(Connect {
             endpoint: bundle.vessel_url,
             intel_endpoint: bundle.intel_url,
@@ -1609,6 +1624,22 @@ fn web_url(endpoint: &str, project: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_isolated_bridge_never_reads_the_users_join_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolated = Vessel::open_isolated(dir.path());
+        assert!(!isolated.reads_user_config());
+        let explicit = ["BRIDGE_VESSEL_JOIN_FILE", "BRIDGE_VESSEL_TOKEN_FILE", "BRIDGE_VESSEL_STATE"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some());
+        if !explicit {
+            // 这台的用户配置目录里有没有入舰文件都一样：测试版不读。
+            assert!(isolated.load_auto_connect_request().is_none());
+            assert!(discover_local_join_bundle(false).is_none());
+        }
+        assert!(Vessel::open(dir.path()).reads_user_config());
+    }
 
     #[test]
     fn the_web_page_is_the_pod_on_the_vessel_origin() {

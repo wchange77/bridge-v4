@@ -1095,7 +1095,8 @@ mod tests {
             200
         );
 
-        // Return also requires confirmation under bulk_read_then_egress and succeeds with Bob's bm_.
+        // Returning the work hands it back into the same project whose knowledge Bob read: not egress,
+        // no confirmation needed (owner decision 2026-12-04).
         let return_uri = format!("/v1/projects/alpha/help/{work_id}/return");
         let proof = json!({
             "base_sha": "a".repeat(40),
@@ -1105,20 +1106,7 @@ mod tests {
             "review": "pass",
             "summary": "All tests pass"
         });
-        assert_eq!(
-            send("POST", &return_uri, bob_bvl, Some(proof.clone()), &[("x-bridge-confirm", "1")])
-                .await
-                .0,
-            409
-        );
-        let (code, returned) = send(
-            "POST",
-            &return_uri,
-            bob_bvl,
-            Some(proof.clone()),
-            &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", bob_bm)],
-        )
-        .await;
+        let (code, returned) = send("POST", &return_uri, bob_bvl, Some(proof.clone()), &[]).await;
         assert_eq!(code, 200);
         assert_eq!(returned["status"], "returned");
 

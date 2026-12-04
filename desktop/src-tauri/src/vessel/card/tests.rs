@@ -46,6 +46,8 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         retry_at: 0,
         updated_at: 100,
         seen_at: 100,
+        resume: false,
+        receipt: false,
     }
 }
 
@@ -195,8 +197,15 @@ async fn orca_states_move_the_card_without_replaying_anything() {
     });
     let older = board.observe(ready.clone(), &[row(root, "working", 120, None)]).await;
     assert_eq!(older.phase, Phase::Ready);
-    let again = board.observe(ready, &[row(root, "working", 200, None)]).await;
+    let again = board.observe(ready.clone(), &[row(root, "working", 200, None)]).await;
     assert_eq!(again.phase, Phase::Working);
+
+    // 交完证据它又在终端里打一句总结：工作树没变，不算又在改，验收结果留着。
+    std::fs::remove_file(root.join("notes.txt")).unwrap();
+    let chatter = board.observe(ready.clone(), &[row(root, "working", 200, None)]).await;
+    assert_eq!(chatter.phase, Phase::Ready);
+    let quiet = board.observe(ready, &[row(root, "done", 210, None)]).await;
+    assert_eq!(quiet.phase, Phase::Ready);
 
     // Orca 里连着找不到它：记次数，到了上限才算出错。
     let mut lost = run(WORK, root, &base, Phase::Working);
@@ -205,6 +214,27 @@ async fn orca_states_move_the_card_without_replaying_anything() {
         assert_eq!(lost.phase, Phase::Working);
     }
     assert_eq!(board.observe(lost, &[]).await.phase, Phase::Broken);
+
+    // Orca 关了、连不上：一样记次数，出错时写明是 Orca 的事；交回了的卡不算。
+    let mut down = run(WORK, root, &base, Phase::Waiting);
+    for _ in 0..MISS_LIMIT - 1 {
+        down = board.unseen(down, ORCA_DOWN);
+        assert_eq!(down.phase, Phase::Waiting);
+    }
+    let broken = board.unseen(down, ORCA_DOWN);
+    assert_eq!((broken.phase, broken.note.as_deref()), (Phase::Broken, Some(ORCA_DOWN)));
+    assert_eq!(board.unseen(run(WORK, root, &base, Phase::Ready), ORCA_DOWN).misses, 0);
+    assert!(watched(Phase::Ready) && watched(Phase::Starting));
+    assert!(!watched(Phase::Returning) && !watched(Phase::Merged) && !watched(Phase::Returned));
+}
+
+#[test]
+fn push_failures_say_why() {
+    let gate = "remote: 多步越界门卫拒绝推送（bulk_read_then_egress）\nTo ssh://vessel/practice.git\n ! [remote rejected] abc -> handback/owner/wk (pre-receive hook declined)\nerror: failed to push some refs\n";
+    assert_eq!(push_failure(gate.as_bytes()), "舰艇门卫拦下了推送：多步越界门卫拒绝推送（bulk_read_then_egress）");
+    let other = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\n";
+    assert_eq!(push_failure(other.as_bytes()), "推不上交回分支：fatal: Could not read from remote repository.");
+    assert_eq!(push_failure(b""), "推不上交回分支：看看本机仓库的 origin 是不是舰艇");
 }
 
 #[test]
@@ -646,4 +676,70 @@ async fn the_shim_reaches_the_bridge_only_through_the_loopback_endpoint() {
         .status();
     assert_eq!(status.as_u16(), 403);
     task.abort();
+}
+
+#[tokio::test]
+async fn a_card_catches_up_with_main_or_stops_on_conflicts() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    // 舰艇的主线往前走了一步：另一张卡改了 README.md。
+    std::fs::write(root.join("README.md"), "main\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "other card"]);
+    let main = git(root, &["rev-parse", "HEAD"]);
+    // 这张卡从原来的基线出发，改的是别的文件：合得进来。
+    git(root, &["checkout", "-q", "-b", "card", base.as_str()]);
+    std::fs::write(root.join("notes.txt"), "card\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "card"]);
+    let head = git(root, &["rev-parse", "HEAD"]);
+    assert_eq!(merge_main(root, &main).await.unwrap(), None);
+    let parents = git(root, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert!(parents.contains(&head) && parents.contains(&main), "{parents}");
+    assert_eq!(merge_main(root, &main).await.unwrap(), None, "already merged is fine");
+
+    // 两边改了同一个文件：退回合并前，报出冲突的文件。
+    git(root, &["checkout", "-q", "-b", "clash", base.as_str()]);
+    std::fs::write(root.join("README.md"), "card\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "clash"]);
+    let before = git(root, &["rev-parse", "HEAD"]);
+    assert_eq!(merge_main(root, &main).await.unwrap(), Some(vec!["README.md".to_owned()]));
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), before);
+    assert!(git(root, &["status", "--porcelain"]).is_empty());
+    assert!(merge_main(root, "not-a-commit").await.is_err());
+}
+
+#[tokio::test]
+async fn a_card_that_caught_up_hands_back_again_once_it_passes() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+    std::fs::write(root.join("notes.txt"), "card\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "card"]);
+
+    // 新主线合进来、重验过了：接着交回，从推送开始。
+    let mut caught = run(WORK, root, &base, Phase::Verifying);
+    caught.resume = true;
+    let passed = board.check(caught).await;
+    assert_eq!((passed.phase, passed.step, passed.resume), (Phase::Returning, Some(Step::Push), false));
+    assert!(passed.checked.as_ref().is_some_and(|checked| checked.passed));
+
+    // 重验没过：停在「验收没过」，写明是合进新主线以后没过；不自动交回。
+    std::fs::write(
+        root.join("tests/test_ok.py"),
+        "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(False)\n",
+    )
+    .unwrap();
+    let mut broke = run(WORK, root, &base, Phase::Verifying);
+    broke.resume = true;
+    let failed = board.check(broke).await;
+    assert_eq!((failed.phase, failed.step, failed.resume), (Phase::Failed, None, false));
+    assert_eq!(failed.note.as_deref(), Some("新主线合进来以后验收没过"));
+
+    // 平常的验收不带这句。
+    let plain = board.check(run(WORK, root, &base, Phase::Verifying)).await;
+    assert_eq!((plain.phase, plain.note.as_deref()), (Phase::Failed, None));
 }

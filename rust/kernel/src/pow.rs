@@ -254,7 +254,7 @@ impl Repo {
         oid(head.trim()).then(|| head.trim().to_string())
     }
 
-    fn ancestry(&self, base: &str, head: &str) -> bool {
+    pub(crate) fn ancestry(&self, base: &str, head: &str) -> bool {
         oid(base) && oid(head) && self.git(&["merge-base", "--is-ancestor", base, head]).is_some_and(|p| p.status.success())
     }
 
@@ -305,7 +305,7 @@ pub(crate) fn safe_prefixes(paths: &[String]) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MergeError { HeadChanged, Unverified, Git }
 
-fn merged_ref(project: &str, work: &str) -> String {
+pub(crate) fn merged_ref(project: &str, work: &str) -> String {
     format!("{MERGED_REFS}{}/{work}", sign::hex(&Sha256::digest(project)))
 }
 

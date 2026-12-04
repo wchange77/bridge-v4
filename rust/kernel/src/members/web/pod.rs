@@ -54,6 +54,8 @@ impl Members {
                 "/api/vessel/pod/merge" => pod.merge(&data, &id, project,
                     value["work_id"].as_str().ok_or(PodError::Invalid)?,
                     value["head_sha"].as_str().ok_or(PodError::Invalid)?).map(|row| (200, row)),
+                "/api/vessel/pod/rebase" => pod.rebase(&data, &id, project,
+                    value["work_id"].as_str().ok_or(PodError::Invalid)?).map(|row| (200, row)),
                 _ => Err(PodError::Missing),
             }
         });

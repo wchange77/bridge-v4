@@ -315,6 +315,30 @@ impl Pod<'_> {
         Ok(json!({"ok":true,"work_id":work}))
     }
 
+    /// 主线在这张卡交回之前往前走了：把锁定的基线换成现在的主线头，旧的证据作废，等舰桥在新主线上重验再交
+    /// （用户 12-04 定：自动在新主线上重验）。只有干这张卡的人能换；主线只能是往前走；合并过的不能换。
+    pub(crate) fn rebase(&self, data: &Value, id: &str, requested: &str, work: &str) -> Result<Value, Error> {
+        let (project, _) = scope(data, id, requested)?;
+        let mut db = db::open(self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut task = get(&tx, project, work)?;
+        if !task.has_members(data, project) || task.worker != id { return Err(Error::Denied); }
+        let repo = self.repo(data, project).ok_or(Error::Missing)?;
+        if pow::merged(&repo, project, work).is_some() { return Err(Error::Conflict); }
+        let target = repo.head(&task.policy.target_ref).ok_or(Error::Missing)?;
+        if target == task.policy.base_sha {
+            return Ok(json!({"ok":true,"work_id":work,"base_sha":target,"changed":false}));
+        }
+        if !repo.ancestry(&task.policy.base_sha, &target) { return Err(Error::Conflict); }
+        task.policy.base_sha.clone_from(&target);
+        task.evidence = Evidence::default();
+        task.verification = Verification::default();
+        tx.execute("UPDATE vessel_pod_tasks SET document=?1 WHERE project=?2 AND work_id=?3", params![encode(&task)?, project, work])?;
+        tx.commit()?;
+        let _ = vessel_intel::guard::record_pod_event(self.db, project, id, work, "rebase", &target);
+        Ok(json!({"ok":true,"work_id":work,"base_sha":target,"changed":true}))
+    }
+
     pub(crate) fn merge(&self, data: &Value, id: &str, requested: &str, work: &str, expected_head: &str) -> Result<Value, Error> {
         let (project, access) = scope(data, id, requested)?;
         if !matches!(access, Level::Merge | Level::Owner) { return Err(Error::Denied); }
@@ -393,6 +417,65 @@ mod tests {
         let bare = git(&["commit-tree", &empty, "-p", &base, "-m", "no suite"], b"");
         git(&["update-ref", "refs/heads/main", &bare], b"");
         assert!(matches!(pod.create_light(&registry, "alice", "alpha", "alice", "x", None), Err(Error::Missing)));
+    }
+
+    #[test]
+    fn rebase_follows_main_forward_for_the_worker_only() {
+        let root = crate::platform::preferred_tmp_dir().join(format!("pod-rebase-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir(&root).unwrap();
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _fixture = Fixture(root.clone());
+        let repo = root.join("alpha.git");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str], data: &[u8]| {
+            let result = proc::run_input(server_git().current_dir(&repo)
+                .args(["-c","user.name=Fixture","-c","user.email=fixture@example.invalid"]).args(args), data, 8)
+                .unwrap().unwrap();
+            assert!(result.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&result.err));
+            String::from_utf8(result.out).unwrap().trim().to_owned()
+        };
+        git(&["init", "--bare", "-b", "main"], b"");
+        let blob = git(&["hash-object", "-w", "--stdin"], b"[package]\n");
+        let tree = git(&["mktree"], format!("100644 blob {blob}\tCargo.toml\n").as_bytes());
+        let base = git(&["commit-tree", &tree, "-m", "base"], b"");
+        git(&["update-ref", "refs/heads/main", &base], b"");
+        let db = root.join("vessel.db");
+        initialize(&db).unwrap();
+        let active = json!({"role":"member","status":"active"});
+        let registry = json!({"projects":{"alpha":{}}, "members":{"alice":active, "bob":active},
+            "grants":{"alice":{"alpha":"handback"}, "bob":{"alpha":"merge"}}});
+        let pod = Pod { db:&db, shared_root:&root, git_root:&root };
+        let made = pod.create_light(&registry, "alice", "alpha", "alice", "补一条测试", None).unwrap();
+        let work = made["work_id"].as_str().unwrap();
+
+        // 主线没动：什么都不换。
+        assert_eq!(pod.rebase(&registry, "alice", "alpha", work).unwrap()["changed"], false);
+        // 别人的卡换不了。
+        assert!(matches!(pod.rebase(&registry, "bob", "alpha", work), Err(Error::Denied)));
+
+        // 主线往前走了一步：基线跟上，旧证据作废。
+        let mut task = get(&Connection::open(&db).unwrap(), "alpha", work).unwrap();
+        task.evidence.head_sha = "2".repeat(40);
+        Connection::open(&db).unwrap().execute("UPDATE vessel_pod_tasks SET document=?1 WHERE project='alpha' AND work_id=?2",
+            params![encode(&task).unwrap(), work]).unwrap();
+        let ahead = git(&["commit-tree", &tree, "-p", &base, "-m", "someone else merged"], b"");
+        git(&["update-ref", "refs/heads/main", &ahead], b"");
+        let moved = pod.rebase(&registry, "alice", "alpha", work).unwrap();
+        assert_eq!((moved["changed"].clone(), moved["base_sha"].clone()), (json!(true), json!(ahead)));
+        let task = get(&Connection::open(&db).unwrap(), "alpha", work).unwrap();
+        assert_eq!(task.policy.base_sha, ahead);
+        assert!(task.evidence.head_sha.is_empty());
+
+        // 主线被改写（新头不包含原来的基线）：不换。
+        let rewritten = git(&["commit-tree", &tree, "-m", "rewritten history"], b"");
+        git(&["update-ref", "refs/heads/main", &rewritten], b"");
+        assert!(matches!(pod.rebase(&registry, "alice", "alpha", work), Err(Error::Conflict)));
+
+        // 合并过的卡不能换。
+        git(&["update-ref", "refs/heads/main", &ahead], b"");
+        git(&["update-ref", &pow::merged_ref("alpha", work), &ahead], b"");
+        assert!(matches!(pod.rebase(&registry, "alice", "alpha", work), Err(Error::Conflict)));
     }
 
     #[test]

@@ -32,9 +32,15 @@ fn twenty_policy_boundaries_and_normal_flow() {
         "resources/read:recall", "recall_read"].into_iter().map(|action| {
         mk_event(NOW - WINDOW_SECS, "alpha", Surface::Mcp, action, &[], Verdict::Allow, "bytes=512")
     }).collect();
-    check(&mixed_reads, &egress, Verdict::Confirm, "bulk_read_then_egress");
+    // Reads followed by a handback or card in the same project are not egress (2026-12-04);
+    // a handover out of that project still is.
+    let handover_out = ActionContext {
+        surface: Surface::Handover, action: "create", is_write_or_egress: true, is_read: false, ..read.clone()
+    };
+    check(&mixed_reads, &handover_out, Verdict::Confirm, "bulk_read_then_egress");
     let bytes = vec![events_for_test(NOW - 10, "bytes=65536", Verdict::Allow)];
-    check(&bytes, &egress, Verdict::Confirm, "bulk_read_then_egress");
+    check(&bytes, &handover_out, Verdict::Confirm, "bulk_read_then_egress");
+    assert_both(&mixed_reads, &egress, Verdict::Allow, None);
 
     let enumerations: Vec<_> = (0..39).map(|n| {
         let (surface, action) = [ (Surface::Mcp, "resources/read:skills"), (Surface::Handover, "handover_get"),

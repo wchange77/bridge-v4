@@ -52,7 +52,7 @@ impl Route {
             "/api/vessel/link/whoami" if get => Some(Self::LinkWhoami),
             "/api/vessel/files" if get || matches!(r.method.as_str(), "PUT" | "DELETE") => Some(Self::Files),
             "/api/vessel/pod" if get => Some(Self::Pod),
-            "/api/vessel/pod/task" | "/api/vessel/pod/evidence" | "/api/vessel/pod/merge" if post => Some(Self::Pod),
+            "/api/vessel/pod/task" | "/api/vessel/pod/evidence" | "/api/vessel/pod/merge" | "/api/vessel/pod/rebase" if post => Some(Self::Pod),
             "/api/vessel/clean/files" | "/api/vessel/clean/search" | "/api/vessel/clean/copies" | "/api/vessel/clean/space"
             | "/api/vessel/clean/space/summary" | "/api/vessel/clean/dups" | "/api/vessel/clean/dups/pair"
             | "/api/vessel/clean/card" | CLEAN_PUBLIC_KEY if get => Some(Self::Clean),

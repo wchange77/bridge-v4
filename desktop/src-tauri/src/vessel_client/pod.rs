@@ -126,6 +126,15 @@ impl VesselClient {
             .await
     }
 
+    /// 主线在这张卡之前往前走了：请舰艇把锁定的基线换成现在的主线头（舰艇只认往前走，旧证据作废）。
+    pub async fn pod_rebase(&self, project: &str, work_id: &str) -> Result<Value, String> {
+        if !git::is_work_id(work_id) {
+            return Err("工作号无效".into());
+        }
+        self.pod_write(project, "/api/vessel/pod/rebase", &serde_json::json!({ "work_id": work_id }))
+            .await
+    }
+
     pub async fn handover_list(&self, project: &str) -> Result<Value, String> {
         project_id(project)?;
         receive(self.intel_member_or_device(

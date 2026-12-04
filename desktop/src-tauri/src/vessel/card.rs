@@ -9,7 +9,7 @@ use crate::{
     git,
     orca::{self, AgentLaunch, AgentRow, Sent},
     pow::{self, Suite},
-    process::capture,
+    process::{capture, capture_tail},
     vessel_client::{self as wire, Help, HelpProof, PodEvidence, PodMerge, ProofDiff},
 };
 use parking_lot::Mutex;
@@ -30,6 +30,12 @@ const RETRY_SECS: i64 = 30;
 const RETRY_LIMIT: u8 = 5;
 const MISS_LIMIT: u8 = 6;
 const MISSING: &str = "本机没有这张卡的记录";
+const ORCA_DOWN: &str = "Orca 没在运行或连不上：打开 Orca 后点「再试一次」";
+
+/// 舰桥盯着 Orca 看的卡：起动中、在做、等你，和验收过但还没交回的。
+fn watched(phase: Phase) -> bool {
+    matches!(phase, Phase::Starting | Phase::Working | Phase::Waiting | Phase::Ready | Phase::Failed)
+}
 
 /// 卡在本机走到哪一步。
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -231,6 +237,12 @@ pub struct Run {
     pub updated_at: i64,
     #[serde(default)]
     pub seen_at: i64,
+    /// 主线前进后，新主线已经合进来、在重新验收：过了就接着交回。
+    #[serde(default)]
+    pub resume: bool,
+    /// 帮忙卡的回执已经交过：再交回时不再交，舰艇只认同一份回执。
+    #[serde(default)]
+    pub receipt: bool,
 }
 
 /// 四种关注态：无事、等你、没看过、出错。
@@ -488,6 +500,8 @@ impl CardBoard {
                 retry_at: 0,
                 updated_at: at,
                 seen_at: at,
+                resume: false,
+                receipt: false,
             })?;
         }
         let run = self.get(&help.work_id).ok_or(MISSING)?;
@@ -574,12 +588,7 @@ impl CardBoard {
             .runs
             .lock()
             .values()
-            .filter(|run| {
-                matches!(
-                    run.phase,
-                    Phase::Starting | Phase::Working | Phase::Waiting | Phase::Ready | Phase::Failed
-                )
-            })
+            .filter(|run| watched(run.phase))
             .map(|run| run.card.work_id.clone())
             .collect();
         if live.is_empty() {
@@ -588,11 +597,15 @@ impl CardBoard {
         let Ok(session) = vessel.session() else {
             return false;
         };
-        let rows = desk.orca.agents(desk.state_dir()).await.ok();
+        let rows = desk.orca.agents(desk.state_dir()).await;
         let mut changed = false;
         for work in live {
             let Ok(_lane) = self.lane(&work) else { continue };
             let Some(run) = self.get(&work) else { continue };
+            // 等 Orca 回话的这几秒里，这张卡可能已经交回、合并了：只看还在干活的（真机 P1-6）。
+            if !watched(run.phase) {
+                continue;
+            }
             let before = (run.phase, run.note.clone(), run.session.clone());
             let after = match run.phase {
                 Phase::Starting if run.retry_at <= now() => {
@@ -600,8 +613,9 @@ impl CardBoard {
                 }
                 Phase::Starting => continue,
                 _ => match &rows {
-                    Some(rows) => self.observe(run, rows).await,
-                    None => continue,
+                    Ok(rows) => self.observe(run, rows).await,
+                    // Orca 关了或连不上，也算没看到，连着 6 次就转「出错」（真机 P2-9）。
+                    Err(_) => self.unseen(run, ORCA_DOWN),
                 },
             };
             // 你答过、还没送的话：它停着就送过去。
@@ -641,21 +655,26 @@ impl CardBoard {
         }
     }
 
+    /// 这一轮没看到它的智能体：在做、等你的卡记一次，连着 6 次转「出错」。
+    fn unseen(&self, mut run: Run, why: &str) -> Run {
+        if matches!(run.phase, Phase::Working | Phase::Waiting) {
+            run.misses = run.misses.saturating_add(1);
+            if run.misses >= MISS_LIMIT {
+                run.phase = Phase::Broken;
+                run.note = Some(why.into());
+                run.updated_at = now();
+            }
+            let _ = self.store(&run);
+        }
+        run
+    }
+
     async fn observe(&self, mut run: Run, rows: &[AgentRow]) -> Run {
         let Some(path) = run.worktree.clone() else {
             return run;
         };
         let Some(row) = orca::agent_for(rows, run.worktree_id.as_deref(), &path) else {
-            if matches!(run.phase, Phase::Working | Phase::Waiting) {
-                run.misses = run.misses.saturating_add(1);
-                if run.misses >= MISS_LIMIT {
-                    run.phase = Phase::Broken;
-                    run.note = Some("Orca 里找不到这张卡的智能体".into());
-                    run.updated_at = now();
-                }
-                let _ = self.store(&run);
-            }
-            return run;
+            return self.unseen(run, "Orca 里找不到这张卡的智能体");
         };
         run.misses = 0;
         if let Some(id) = &row.orca_session_id {
@@ -676,20 +695,16 @@ impl CardBoard {
         let fresh = reported > since;
         let state = row.state.as_str();
         let (phase, note) = if matches!(run.phase, Phase::Ready | Phase::Failed) {
-            // 验收之后你在 Orca 里又让它改：结果作废，重新盯。
+            // 验收之后你在 Orca 里又让它改：结果作废，重新盯。只认工作树真的变了：
+            // 它交完证据又在终端里打一句总结，不算又在改（真机报告第 5 部分第 3 条）。
+            let changed = fresh
+                && match run.checked.as_ref() {
+                    Some(checked) => moved(&path, &checked.commit).await,
+                    None => false,
+                };
             match state {
-                "working" if fresh => (Phase::Working, None),
-                "done" if fresh => {
-                    let moved = match run.checked.as_ref() {
-                        Some(checked) => moved(&path, &checked.commit).await,
-                        None => false,
-                    };
-                    if moved {
-                        (Phase::Verifying, None)
-                    } else {
-                        (run.phase, run.note.clone())
-                    }
-                }
+                "working" if changed => (Phase::Working, None),
+                "done" if changed => (Phase::Verifying, None),
                 _ => (run.phase, run.note.clone()),
             }
         } else {
@@ -752,11 +767,55 @@ impl CardBoard {
         changed
     }
 
+    /// 把新主线合进这张卡的工作树。合得进：请舰艇换基线，本机重验，过了接着交回。
+    /// 有冲突：退回合并前，转「验收没过」，推荐「让它接着改」，话里写明哪些文件冲突。
+    async fn catch_up(&self, session: &Session, run: &mut Run, path: &Path, main: &str) -> Result<(), String> {
+        match merge_main(path, main).await? {
+            Some(conflicts) => {
+                run.phase = Phase::Failed;
+                run.checked = None;
+                run.resume = false;
+                run.note = Some(format!(
+                    "主线前进了，和这张卡的改动冲突（{}）：把舰艇上的主线合进来、解决冲突",
+                    conflicts.join("、")
+                ));
+            }
+            None => {
+                let rebased = session.client.pod_rebase(&run.card.project_id, &run.card.work_id).await?;
+                let base = rebased["base_sha"]
+                    .as_str()
+                    .filter(|sha| git::sha(sha))
+                    .ok_or("舰艇没有给出新的基线")?;
+                run.base = base.to_owned();
+                run.phase = Phase::Verifying;
+                run.resume = true;
+                run.note = Some("主线前进了：新主线已经合进来，重新验收，过了接着交回".into());
+            }
+        }
+        run.step = None;
+        run.tries = 0;
+        run.retry_at = 0;
+        run.updated_at = now();
+        self.store(run)?;
+        Ok(())
+    }
+
     async fn check(&self, mut run: Run) -> Run {
+        // 在新主线上重验的：过了接着交回，不用你再点一次（交回你已经点过了）。
+        let resume = std::mem::take(&mut run.resume);
         match verify_run(&run).await {
             Ok(checked) => {
-                run.phase = if checked.passed { Phase::Ready } else { Phase::Failed };
-                run.note = None;
+                run.phase = match (checked.passed, resume) {
+                    (true, true) => {
+                        run.step = Some(Step::Push);
+                        run.tries = 0;
+                        run.retry_at = 0;
+                        Phase::Returning
+                    }
+                    (true, false) => Phase::Ready,
+                    (false, _) => Phase::Failed,
+                };
+                run.note = (resume && !checked.passed).then(|| "新主线合进来以后验收没过".into());
                 run.checked = Some(checked);
             }
             Err((phase, error)) => {
@@ -899,23 +958,29 @@ impl CardBoard {
                     Some(Step::Return)
                 }
                 Step::Return => {
-                    session
-                        .client
-                        .submit_pow(
-                            &card,
-                            &HelpProof {
-                                base_sha: run.base.clone(),
-                                head_sha: commit.clone(),
-                                test_exit_code: 0,
-                                diff_stat: checked.files.clone(),
-                                review: "pass".into(),
-                                summary: "本机锁定测试通过".into(),
-                            },
-                        )
-                        .await?;
+                    // 帮忙卡的回执只交一次：主线前进后重验再交回时，舰艇只认第一份。
+                    if !run.receipt {
+                        session
+                            .client
+                            .submit_pow(
+                                &card,
+                                &HelpProof {
+                                    base_sha: run.base.clone(),
+                                    head_sha: commit.clone(),
+                                    test_exit_code: 0,
+                                    diff_stat: checked.files.clone(),
+                                    review: "pass".into(),
+                                    summary: "本机锁定测试通过".into(),
+                                },
+                            )
+                            .await?;
+                        run.receipt = true;
+                    }
                     Some(Step::Merge)
                 }
                 Step::Merge => {
+                    // 走到合并，回执一定交过了（旧版舰桥留下的卡没有这个记号）。
+                    run.receipt = true;
                     let locked = locked_task(session, &card).await?;
                     if matches!(locked.access.as_str(), "merge" | "owner") {
                         let merge = PodMerge {
@@ -925,6 +990,11 @@ impl CardBoard {
                         if let Err(error) = session.client.pod_merge(&card.project_id, &merge).await
                             && !merged_on_board(session, &card).await
                         {
+                            // 几张卡一起交回时，前一张合进去主线就往前走了：把新主线合进来、本机重验，
+                            // 过了接着交回（真机 P1-5，用户 12-04 定）。
+                            if let Some(main) = main_moved(&path, &locked).await {
+                                return self.catch_up(session, run, &path, &main).await;
+                            }
                             return Err(error);
                         }
                         run.phase = Phase::Merged;
@@ -1302,7 +1372,7 @@ async fn push(path: &Path, commit: &str, branch: &str) -> Result<(), String> {
         return Err("交回分支无效".into());
     }
     let target = format!("{commit}:refs/heads/{branch}");
-    let (status, _) = capture(
+    let (status, output) = capture_tail(
         git::command(path)
             .env("GIT_ALLOW_PROTOCOL", "ssh:https:file")
             .args(["push", "--quiet", "--no-verify", "origin", target.as_str()]),
@@ -1312,9 +1382,39 @@ async fn push(path: &Path, commit: &str, branch: &str) -> Result<(), String> {
     .await
     .map_err(|_| "推送交回分支超时")?;
     if !status.success() {
-        return Err("推不上交回分支：看看本机仓库的 origin 是不是舰艇".into());
+        return Err(push_failure(&output));
     }
     Ok(())
+}
+
+/// git 输出里给人看的行：去掉 `remote:` 前缀和控制字符，每行最多 200 字。
+fn git_lines(output: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .map(|line| {
+            let line = line.trim().trim_start_matches("remote:").trim();
+            line.chars().filter(|ch| !ch.is_control()).take(200).collect::<String>()
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// 最后一行报错（`error:`、`fatal:`、`!`、`CONFLICT` 开头的）。
+fn last_error_line(output: &[u8]) -> Option<String> {
+    git_lines(output).into_iter().rev().find(|line| {
+        line.starts_with("error:") || line.starts_with("fatal:") || line.starts_with('!') || line.starts_with("CONFLICT")
+    })
+}
+
+/// 推不上时说清为什么：舰艇门卫拦下的照它的原话；别的取 git 最后一行报错（真机 P0-1）。
+fn push_failure(output: &[u8]) -> String {
+    if let Some(line) = git_lines(output).into_iter().find(|line| line.contains("门卫")) {
+        return format!("舰艇门卫拦下了推送：{line}");
+    }
+    match last_error_line(output) {
+        Some(line) => format!("推不上交回分支：{line}"),
+        None => "推不上交回分支：看看本机仓库的 origin 是不是舰艇".into(),
+    }
 }
 
 async fn locked_task(session: &Session, help: &Help) -> Result<Locked, String> {
@@ -1362,6 +1462,42 @@ async fn ensure_base(repo: &Path, locked: &Locked) -> Result<(), String> {
         .await
         .map(|_| ())
         .map_err(|_| "舰艇锁定的基线在本机拉不到，请稍后再试".into())
+}
+
+/// 主线是不是离开了这张卡锁的基线：拉一下默认分支看它的头。拉不到就当没动，照原来的错重试。
+async fn main_moved(path: &Path, locked: &Locked) -> Option<String> {
+    let branch = locked.default_ref.strip_prefix("refs/heads/")?;
+    let head = fetch_base(path, branch).await.ok()?;
+    (head != locked.base).then_some(head)
+}
+
+/// 把主线合进工作树：合得进回 `None`；有冲突就退回合并前，回冲突的文件（最多 8 个）。
+async fn merge_main(path: &Path, main: &str) -> Result<Option<Vec<String>>, String> {
+    if !git::sha(main) {
+        return Err("主线提交无效".into());
+    }
+    let (status, output) = capture_tail(
+        git::command(path).args(["merge", "--no-edit", "-m", "合进舰艇的主线", main]),
+        Duration::from_secs(120),
+        16 * 1024,
+    )
+    .await
+    .map_err(|_| "把主线合进来超时")?;
+    if status.success() {
+        return Ok(None);
+    }
+    let listed = git::git_text(path, &["diff", "--name-only", "--diff-filter=U", "-z"], 64 * 1024)
+        .await
+        .unwrap_or_default();
+    let conflicts: Vec<String> = listed.split('\0').filter(|file| !file.is_empty()).take(8).map(str::to_owned).collect();
+    let _ = capture(git::command(path).args(["merge", "--abort"]), Duration::from_secs(60), 1024).await;
+    if conflicts.is_empty() {
+        return Err(match last_error_line(&output) {
+            Some(line) => format!("没能把主线合进来：{line}"),
+            None => "没能把主线合进来".into(),
+        });
+    }
+    Ok(Some(conflicts))
 }
 
 async fn merged_on_board(session: &Session, card: &Help) -> bool {
