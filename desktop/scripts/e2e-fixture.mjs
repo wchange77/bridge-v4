@@ -71,8 +71,11 @@ export function installDesktopFixture() {
       checked: checked([file('src/cache/lru.ts', 6, 2)], { passed: false, exit_code: 1,
         tail: 'not ok 2 - evict_lru\n  expected 3, got 4\nnot ok 5 - evict_ttl\n# tests 12\n# fail 2' }),
       asks: [{ id: 1, what: { kind: 'question', text: '要不要顺手把 TTL 的默认值改成 5 分钟？', options: [] }, at: now - 880, reply: null }] }),
-    run('wk-20261204-0915-d9e1', '给导出加 CSV 格式', 'waiting', { attention: 'you', advice: 'open_orca', risk: 'safe',
-      reason: '额度用完，19:00 恢复', note: '额度用完，19:00 恢复', updated_at: now - 1500 }),
+    // 停在额度上：Codex 说 3 小时后恢复，到点舰桥自己让它接着做。
+    run('wk-20261204-0915-d9e1', '给导出加 CSV 格式', 'waiting', { updated_at: now - 1500,
+      note: `额度用完，${new Date((now + 3 * 3600) * 1000).toTimeString().slice(0, 5)} 恢复，到时候自动接着做`,
+      quota: { until: now + 3 * 3600, resume_at: now + 3 * 3600 + 5, tries: 0, resumed_at: 0,
+        line: "■ You've hit your usage limit. Upgrade to Pro or try again in 3 hours." } }),
     run('wk-20261204-0920-e2f5', '补设置页的键盘导航', 'working', { updated_at: now - 2000,
       said: { text: '验收没过：`npm test` 退出码 1。请修好后提交，然后停下。', at: now - 2400, delivery: { outcome: 'sent', request: 'r-1' } },
       progress: [{ text: '先把 Tab 的顺序理了一遍', at: now - 2300 }, { text: '加了 Esc 关闭弹窗', at: now - 2100 }],
@@ -162,6 +165,8 @@ export function installDesktopFixture() {
     __bridgeSmoke: calls,
     __bridgeCounts: counts,
     __bridgeEmit(event, payload) { for (const listener of events.get(event) ?? []) listener({ payload }); },
+    // 界面测试改一张卡（比如额度恢复了、它接着做了），再 __bridgeEmit('desktop-dirty') 让首页刷新。
+    __bridgeTouch: (work_id, patch) => touch(work_id, patch),
     __TAURI_INTERNALS__: {
       transformCallback(callback) { const id = callbacks.size + 1; callbacks.set(id, callback); return id; },
       async invoke(command, args) {

@@ -243,6 +243,9 @@ pub struct Run {
     /// 帮忙卡的回执已经交过：再交回时不再交，舰艇只认同一份回执。
     #[serde(default)]
     pub receipt: bool,
+    /// 停在额度上：几点恢复、几点自动接着做、已经自动接了几次。
+    #[serde(default)]
+    pub quota: Option<quota::Hold>,
 }
 
 /// 四种关注态：无事、等你、没看过、出错。
@@ -302,6 +305,8 @@ pub struct CardView {
     pub asks: Vec<Ask>,
     /// 它取过的知识。
     pub used: Vec<Used>,
+    /// 停在额度上：几点恢复、几点自动接着做。
+    pub quota: Option<quota::Hold>,
     pub updated_at: i64,
 }
 
@@ -314,6 +319,9 @@ pub struct CardBoard {
     tools: Mutex<Option<String>>,
     /// 每张卡这一次的工具令牌，只存摘要。
     keys: Mutex<BTreeMap<String, [u8; 32]>>,
+    /// 要弹给你的额度提醒；同一件事只提醒一次。
+    notices: Mutex<Vec<String>>,
+    told: Mutex<BTreeSet<String>>,
 }
 
 /// 一张卡同一时间只做一件事。
@@ -345,6 +353,45 @@ impl CardBoard {
             lanes: Mutex::default(),
             tools: Mutex::default(),
             keys: Mutex::default(),
+            notices: Mutex::default(),
+            told: Mutex::default(),
+        }
+    }
+
+    /// 记一条要弹给你的提醒；同一个 `key` 只记一次。
+    fn notice(&self, key: String, text: String) {
+        if self.told.lock().insert(key) {
+            self.notices.lock().push(text);
+        }
+    }
+
+    /// 取走还没弹的提醒。
+    pub fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notices.lock())
+    }
+
+    /// 这种智能体的额度用完了没有：有卡停在额度上、它说的恢复时间还没到，就到那时为止。
+    /// 只按智能体分：Orca 不告诉舰桥它用的是哪个账号。
+    pub fn exhausted(&self, agent: &str) -> Option<i64> {
+        let now = now();
+        self.runs
+            .lock()
+            .values()
+            .filter(|run| run.agent == agent && run.phase == Phase::Waiting)
+            .filter_map(|run| run.quota.as_ref().and_then(|hold| hold.until))
+            .filter(|until| *until > now)
+            .max()
+    }
+
+    /// 额度用完时不派新卡：直接说几点恢复，不偷偷排队（参考项目第 9 节）。
+    fn refuse_when_spent(&self, agent: &str) -> Result<(), String> {
+        match self.exhausted(agent) {
+            Some(until) => Err(format!(
+                "{} 额度用完，{} 恢复；到时候再出卡，舰桥不替你排队",
+                quota::agent_name(agent),
+                quota::clock(until, now())
+            )),
+            None => Ok(()),
         }
     }
 
@@ -417,6 +464,7 @@ impl CardBoard {
         if !orca::CARD_AGENTS.contains(&agent) {
             return Err("Orca 里不能起这个智能体".into());
         }
+        self.refuse_when_spent(agent)?;
         let session = vessel.session()?;
         if !session.projects.contains_key(project) {
             return Err("这个项目不在舰艇给你的授权里".into());
@@ -437,6 +485,9 @@ impl CardBoard {
         work: &str,
         agent: &str,
     ) -> Result<CardView, String> {
+        if self.get(work).is_none() {
+            self.refuse_when_spent(agent)?;
+        }
         let session = vessel.session()?;
         let help = match self.get(work) {
             Some(run) => run.card,
@@ -502,6 +553,7 @@ impl CardBoard {
                 seen_at: at,
                 resume: false,
                 receipt: false,
+                quota: None,
             })?;
         }
         let run = self.get(&help.work_id).ok_or(MISSING)?;
@@ -608,7 +660,8 @@ impl CardBoard {
             }
             let before = (run.phase, run.note.clone(), run.session.clone());
             let after = match run.phase {
-                Phase::Starting if run.retry_at <= now() => {
+                // 额度用完时不起新的智能体，等它恢复。
+                Phase::Starting if run.retry_at <= now() && self.exhausted(&run.agent).is_none() => {
                     self.retry_launch(vessel, desk, &session, run).await
                 }
                 Phase::Starting => continue,
@@ -624,6 +677,8 @@ impl CardBoard {
             } else {
                 after
             };
+            // 额度恢复的时间到了：替你让它接着做。
+            let after = if resume_due(&after) { self.resume(desk, after).await } else { after };
             changed |= before != (after.phase, after.note.clone(), after.session.clone());
         }
         changed
@@ -655,6 +710,65 @@ impl CardBoard {
         }
     }
 
+    /// 停在额度上。已经在等额度的照旧；刚撞上的记下几点恢复、几点自动接着做，提醒一次。
+    fn hold(&self, run: &mut Run, limit: quota::Limit, now: i64) -> (Phase, Option<String>) {
+        if run.phase == Phase::Waiting && run.quota.is_some() {
+            return (run.phase, run.note.clone());
+        }
+        let hold = quota::hold(run.quota.as_ref(), limit, now);
+        let name = quota::agent_name(&run.agent);
+        match hold.until {
+            Some(until) => self.notice(
+                format!("{}:out:{}", run.agent, until / 60),
+                format!(
+                    "{name} 额度用完，{} 恢复{}",
+                    quota::clock(until, now),
+                    if hold.resume_at.is_some() { "，到时候舰桥让卡接着做" } else { "" }
+                ),
+            ),
+            None => self.notice(
+                format!("{}:out:{}", run.agent, now / 3600),
+                format!("{name} 额度用完，它没说几点恢复"),
+            ),
+        }
+        let note = quota::note(&hold, now);
+        run.quota = Some(hold);
+        (Phase::Waiting, Some(note))
+    }
+
+    /// 额度恢复的时间到了：替你跟它说一句接着做。说不上就停下，交给你。
+    async fn resume(&self, desk: &Desk, mut run: Run) -> Run {
+        let Some(mut hold) = run.quota.clone() else { return run };
+        hold.tries = hold.tries.saturating_add(1);
+        hold.resumed_at = now();
+        hold.resume_at = None;
+        run.quota = Some(hold.clone());
+        let fallback = run.clone();
+        match self.say(desk, run, RESUME.into()).await {
+            Ok(run) if run.phase == Phase::Working => {
+                self.notice(
+                    format!("{}:back:{}", run.agent, hold.until.unwrap_or(hold.resumed_at) / 60),
+                    format!("{} 额度恢复了，舰桥让停在额度上的卡接着做", quota::agent_name(&run.agent)),
+                );
+                run
+            }
+            // 没送到：额度已经恢复，照普通的「等你」处理，卡上写着去 Orca 看。
+            Ok(run) => self.unhold(run),
+            Err(error) => {
+                let mut run = fallback;
+                run.note = Some(format!("额度恢复了，但没能让它接着做（{error}）：去 Orca 里跟它说"));
+                run.updated_at = now();
+                self.unhold(run)
+            }
+        }
+    }
+
+    fn unhold(&self, mut run: Run) -> Run {
+        run.quota = None;
+        let _ = self.store(&run);
+        run
+    }
+
     /// 这一轮没看到它的智能体：在做、等你的卡记一次，连着 6 次转「出错」。
     fn unseen(&self, mut run: Run, why: &str) -> Run {
         if matches!(run.phase, Phase::Working | Phase::Waiting) {
@@ -677,6 +791,13 @@ impl CardBoard {
             return self.unseen(run, "Orca 里找不到这张卡的智能体");
         };
         run.misses = 0;
+        // 它说额度快用完了：提醒一次（同一个 5 小时里只提醒一次）。
+        if row.preview.as_deref().is_some_and(quota::near) {
+            self.notice(
+                format!("{}:near:{}", run.agent, now() / (5 * 3600)),
+                format!("{} 额度快用完了：它说用了 90% 以上", quota::agent_name(&run.agent)),
+            );
+        }
         if let Some(id) = &row.orca_session_id {
             run.session = Some(id.clone());
         }
@@ -708,19 +829,27 @@ impl CardBoard {
                 _ => (run.phase, run.note.clone()),
             }
         } else {
-            match state {
-                "blocked" | "waiting" => (Phase::Waiting, Some(waiting_note(row))),
-                // 刚发过话，列表里还是上一轮的「停手」：当它在做。
-                "done" if !fresh => (Phase::Working, None),
+            let now = now();
+            let limit = if matches!(state, "blocked" | "waiting" | "done") {
+                row.preview.as_deref().and_then(|text| quota::limit(text, now))
+            } else {
+                None
+            };
+            match (state, limit) {
+                // 刚发过话，列表里还是上一轮的画面（停手，或还是那句额度用完）：当它在做。
+                ("done", _) | (_, Some(_)) if !fresh => (Phase::Working, None),
+                // 停在额度上：照它说的几点恢复，到时候自动接着做（参考项目第 9 节）。
+                (_, Some(limit)) => self.hold(&mut run, limit, now),
+                ("blocked" | "waiting", None) => (Phase::Waiting, Some("它在 Orca 里等你".into())),
                 // 它问了你还没答（或答了还没送到）：停下是在等你，不去验收。
-                "done" if awaiting(&run) => (Phase::Waiting, Some(awaiting_note(&run))),
-                "done" => match quota(row) {
-                    Some(note) => (Phase::Waiting, Some(note)),
-                    None => match changed_from(&path, &run.base).await {
-                        Ok(true) => (Phase::Verifying, None),
-                        Ok(false) => (Phase::Waiting, Some("它停了，没有改动".into())),
-                        Err(error) => (Phase::Waiting, Some(error)),
-                    },
+                ("done", None) if awaiting(&run) => (Phase::Waiting, Some(awaiting_note(&run))),
+                ("done", None) => match changed_from(&path, &run.base).await {
+                    Ok(true) => {
+                        run.quota = None;
+                        (Phase::Verifying, None)
+                    }
+                    Ok(false) => (Phase::Waiting, Some("它停了，没有改动".into())),
+                    Err(error) => (Phase::Waiting, Some(error)),
                 },
                 _ => (Phase::Working, None),
             }
@@ -1022,11 +1151,22 @@ impl CardBoard {
         ) {
             return Err("这张卡现在不能发话".into());
         }
+        let mut run = run;
+        // 停在额度上的卡，你点「让它接着改」：替你说额度恢复了；重新数自动接着做的次数。
+        let held = run.phase == Phase::Waiting && run.quota.is_some();
+        if let Some(hold) = run.quota.as_mut().filter(|_| held) {
+            hold.tries = 0;
+            hold.resumed_at = now();
+            hold.resume_at = None;
+        }
         let text = text
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| failure_message(&run));
-        let run = self.say(desk, run, text).await?;
+            .unwrap_or_else(|| if held { RESUME.into() } else { failure_message(&run) });
+        let mut run = self.say(desk, run, text).await?;
+        if held && run.phase != Phase::Working {
+            run = self.unhold(run);
+        }
         Ok(view(&run))
     }
 
@@ -1123,6 +1263,7 @@ fn view(run: &Run) -> CardView {
         summary: run.summary.clone(),
         asks: run.asks.clone(),
         used: run.used.clone(),
+        quota: run.quota.clone(),
         updated_at: run.updated_at,
     }
 }
@@ -1141,6 +1282,17 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
         }
         // 你答过了，等它停手就送过去。
         Phase::Waiting if undelivered(run) => (Attention::Quiet, None, None, None),
+        // 停在额度上，到点舰桥自动让它接着做：不用你管。
+        Phase::Waiting if run.quota.as_ref().is_some_and(|hold| hold.resume_at.is_some()) => {
+            (Attention::Quiet, None, None, run.note.clone())
+        }
+        // 停在额度上、交给你了（没说几点恢复，或自动接着做了 3 次）：恢复后点「让它接着改」。
+        Phase::Waiting if run.quota.is_some() => (
+            Attention::You,
+            Some(Advice::Nudge),
+            Some(Risk::Safe),
+            run.note.clone(),
+        ),
         Phase::Ready => {
             let checked = run.checked.as_ref();
             let touched = checked.map(|c| c.test_config.clone()).unwrap_or_default();
@@ -1220,29 +1372,13 @@ fn failure_message(run: &Run) -> String {
     }
 }
 
-fn waiting_note(row: &AgentRow) -> String {
-    quota(row).unwrap_or_else(|| "它在 Orca 里等你".into())
-}
+/// 额度恢复后替你发给它的话。
+const RESUME: &str = "额度恢复了，接着做刚才没做完的事；做完提交（git commit）后停下。";
 
-/// 智能体停在额度上：照它自己说的写几点恢复，不自动接着做。
-fn quota(row: &AgentRow) -> Option<String> {
-    let said = row.preview.as_deref()?;
-    let lower = said.to_lowercase();
-    if !["usage limit", "rate limit", "quota", "额度"]
-        .iter()
-        .any(|key| lower.contains(key))
-    {
-        return None;
-    }
-    let line: String = said
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .chars()
-        .take(120)
-        .collect();
-    Some(format!("额度用完：{line}"))
+/// 停在额度上、自动接着做的时间到了。
+fn resume_due(run: &Run) -> bool {
+    run.phase == Phase::Waiting
+        && run.quota.as_ref().and_then(|hold| hold.resume_at).is_some_and(|at| at <= now())
 }
 
 fn suite_of(criteria: &[String]) -> Option<Suite> {
@@ -1573,6 +1709,7 @@ fn save(file: &Path, runs: &BTreeMap<String, Run>) -> Result<(), String> {
 }
 
 mod knowledge;
+mod quota;
 mod tools;
 
 use tools::{awaiting, awaiting_note, idle, open_question, undelivered};

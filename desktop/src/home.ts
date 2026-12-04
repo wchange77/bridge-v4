@@ -2,7 +2,7 @@
 import { invoke, listen } from './native.ts';
 import type { DiscoveredRepo } from './desk.ts';
 import {
-  bulkPlan, badge, gates, headline, hostOf, orcaState, rows, setupView, sheet, stats,
+  CARD_AGENT, agentName, bulkPlan, badge, clock, exhausted, gates, headline, hostOf, orcaState, quotaText, rows, setupView, sheet, stats,
   type Act, type AskRow, type CardView, type CleanSettings, type DrawerAct, type Gate, type Row, type SetupItem, type Tab, type Tone, type VesselView,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
@@ -208,7 +208,8 @@ export function setupHome(api: HomeApi) {
     const key = 'card:' + workId;
     switch (kind) {
       case 'hand_back': return handBack(workId, title);
-      case 'nudge': return void call(key, 'card_nudge', { work_id: workId, text: null }, '已把没过的输出发给它，让它接着改');
+      case 'nudge': return void call(key, 'card_nudge', { work_id: workId, text: null },
+        cards.find((card) => card.work_id === workId)?.quota ? '跟它说了额度恢复了，让它接着做' : '已把没过的输出发给它，让它接着改');
       case 'open_orca': return void call(key, 'card_open_orca', { work_id: workId });
       case 'retry': return void call(key, 'card_retry', { work_id: workId }, '在重试');
       case 'verify': return void call(key, 'card_verify', { work_id: workId }, '在重新验收');
@@ -426,8 +427,11 @@ export function setupHome(api: HomeApi) {
     else if (!vessel?.configured) reason = '先连上舰艇，才能出卡。';
     else if (vessel.auth_expired) reason = '舰艇的设备令牌失效了，重新连接后才能出卡。';
     else if (!projects.length) reason = '舰艇还没给你授权项目。';
+    // 额度用完不派新卡：说几点恢复，不替你排队。目标可以先写着。
+    const until = reason ? null : exhausted(cards, CARD_AGENT, now());
+    const spent = until === null ? '' : `${agentName(CARD_AGENT)} 额度用完，${clock(until, now())} 恢复；到时候再出卡，舰桥不替你排队。`;
     goal.disabled = Boolean(reason);
-    submit.disabled = Boolean(reason) || busy.has('create');
+    submit.disabled = Boolean(reason || spent) || busy.has('create');
     submit.textContent = busy.has('create') ? '在出卡…' : '出卡';
     const current = chosenProject();
     if (select.dataset.projects !== projects.join('\n')) {
@@ -441,11 +445,11 @@ export function setupHome(api: HomeApi) {
     select.value = current;
     select.hidden = projects.length < 2;
     select.disabled = Boolean(reason);
-    hint.hidden = !reason;
+    hint.hidden = !reason && !spent;
     keepFocus(hint, () => {
       hint.replaceChildren();
-      if (!reason) return;
-      hint.append(node('span', '', reason));
+      if (!reason && !spent) return;
+      hint.append(node('span', '', reason || spent));
       if (api.native && (!vessel?.configured || vessel.auth_expired)) {
         const link: HTMLButtonElement = knob(vessel?.auth_expired ? '重新连接' : '连接舰艇', 'home-link', () => panel.vessel(link), 'hint:vessel');
         hint.append(link);
@@ -606,6 +610,7 @@ export function setupHome(api: HomeApi) {
     keepFocus(groups, () => groups.replaceChildren(
       group('干活的地方', [
         line('Orca', api.native ? orca.text : '只在桌面端可用', api.native ? ['打开', () => void call('orca', 'card_open_orca', { work_id: null })] : null),
+        line('额度', api.native ? quotaText(cards, now()) : '只在桌面端可用', null),
         line('Claude Cage', cageText(), api.native ? ['在工作台里用', api.showWorkbench] : null),
       ]),
       group('舰艇', [

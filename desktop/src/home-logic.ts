@@ -24,12 +24,14 @@ export interface Reply { text: string; at: number; sent: boolean; work_id: strin
 export interface Ask { id: number; what: AskWhat; at: number; reply: Reply | null }
 /** 它经「取知识」读过的一篇文档或一个 Skill。 */
 export interface Used { kind: 'doc' | 'skill'; path: string; title: string; at: number }
+/** 卡停在额度上（智能体自己说的）：几点恢复、几点舰桥让它接着做、自动接着做了几次。时间都是秒。 */
+export interface Hold { until: number | null; resume_at: number | null; tries: number; resumed_at: number; line: string }
 export interface CardView {
   project: string; work_id: string; goal: string; prompt: string | null; criteria: string[]; agent: string;
   phase: Phase; step: Step | null; attention: Attention; advice: Advice | null; risk: Risk | null;
   reason: string | null; note: string | null; worktree: string | null; checked: Checked | null;
   said: Said | null; updated_at: number;
-  progress?: Note[]; summary?: Note | null; asks?: Ask[]; used?: Used[];
+  progress?: Note[]; summary?: Note | null; asks?: Ask[]; used?: Used[]; quota?: Hold | null;
 }
 /** 舰艇出给你、还没开工的卡。 */
 export interface Offer {
@@ -120,6 +122,51 @@ const STEPS: Array<[Step, string]> = [['push', '推送'], ['handback', '交回�
 export function phaseLabel(phase: Phase): string { return PHASES[phase].label; }
 export function phaseTone(phase: Phase): Tone { return PHASES[phase].tone; }
 export function isDone(card: CardView): boolean { return DONE.includes(card.phase); }
+
+/** 卡现在怎样。停在额度上、到点舰桥让它接着做的写「等额度恢复」：不算等你。 */
+export function cardState(card: CardView): { label: string; tone: Tone } {
+  if (card.phase === 'waiting' && card.quota?.resume_at) return { label: '等额度恢复', tone: 'blue' };
+  return PHASES[card.phase];
+}
+
+/** 出卡时交给的智能体：和舰桥后端 card_create 不写 agent 时一样。 */
+export const CARD_AGENT = 'codex';
+
+/** 本机时区的钟点：今天写「14:20」，明天写「明天 14:20」，再往后写「12月6日 14:20」。和舰桥后端一个写法。 */
+export function clock(at: number, now: number): string {
+  const when = new Date(at * 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const day = (date: Date) => Math.round(new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() / 86_400_000);
+  const days = day(when) - day(new Date(now * 1000));
+  if (days === 0) return time;
+  if (days === 1) return '明天 ' + time;
+  return `${when.getMonth() + 1}月${when.getDate()}日 ${time}`;
+}
+
+/** 这个智能体的额度用完了、几点恢复：有卡停在额度上、说了恢复时间、还没到。和舰桥后端拦新卡是一个算法。 */
+export function exhausted(cards: readonly CardView[], agent: string, now: number): number | null {
+  const until = cards
+    .filter((card) => card.agent === agent && card.phase === 'waiting')
+    .map((card) => card.quota?.until ?? 0)
+    .filter((at) => at > now);
+  return until.length ? Math.max(...until) : null;
+}
+
+/** 本机页「额度」那一行：只说智能体自己说过的，哪个用完了、几点恢复、停着的卡怎么办。 */
+export function quotaText(cards: readonly CardView[], now: number): string {
+  const held = cards.filter((card) => card.phase === 'waiting' && card.quota);
+  if (!held.length) return '智能体没说用完';
+  return [...new Set(held.map((card) => card.agent))].sort().map((agent) => {
+    const mine = held.filter((card) => card.agent === agent);
+    const until = Math.max(...mine.map((card) => card.quota?.until ?? 0));
+    const name = agentName(agent);
+    const head = until > now ? `${name} 用完，${clock(until, now)} 恢复` : until ? `${name} 恢复了` : `${name} 用完，它没说几点恢复`;
+    const auto = mine.filter((card) => card.quota?.resume_at).length;
+    const you = mine.length - auto;
+    return head + '；' + [auto ? `${auto} 张卡到点自动接着做` : '', you ? `${you} 张卡等你点「让它接着改」` : ''].filter(Boolean).join('，');
+  }).join('。');
+}
 
 export function agentName(agent: string): string {
   if (agent === 'codex') return 'Codex';
@@ -264,6 +311,8 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
 function cardGate(card: CardView, now: number): Gate {
   const act: Act = card.advice ?? 'open_orca';
   const risky = card.risk === 'risky';
+  // 停在额度上、交给你的卡：恢复了再点，不进「全部按推荐」。
+  const spent = card.phase === 'waiting' && Boolean(card.quota) && act === 'nudge';
   return {
     key: 'card:' + card.work_id,
     kind: 'card',
@@ -278,10 +327,10 @@ function cardGate(card: CardView, now: number): Gate {
     since: ago(card.updated_at, now),
     act,
     label: ACT_LABEL[act],
-    why: risky ? '先点开看它改了什么，确认没动验收标准再交回。' : WHY[act],
+    why: risky ? '先点开看它改了什么，确认没动验收标准再交回。' : spent ? '额度恢复了再点：替你跟它说接着做刚才没做完的事。' : WHY[act],
     other: '看一眼',
     risk: card.risk,
-    bulk: card.risk === 'safe' && (act === 'hand_back' || act === 'nudge'),
+    bulk: !spent && card.risk === 'safe' && (act === 'hand_back' || act === 'nudge'),
     error: card.attention === 'error',
   };
 }
@@ -384,8 +433,8 @@ export function rows(cards: readonly CardView[], tab: Tab, now: number): Row[] {
     workId: card.work_id,
     title: card.goal,
     sub: [card.project, agentName(card.agent), ago(card.updated_at, now)].join(' · '),
-    state: phaseLabel(card.phase),
-    tone: phaseTone(card.phase),
+    state: cardState(card).label,
+    tone: cardState(card).tone,
     unseen: card.attention === 'unseen',
     risky: card.risk === 'risky',
     act: card.advice,
@@ -443,8 +492,8 @@ export function sheet(card: CardView, now: number): Sheet {
   }));
   return {
     title: card.goal,
-    state: [phaseLabel(card.phase), card.note].filter(Boolean).join(' · '),
-    tone: phaseTone(card.phase),
+    state: [cardState(card).label, card.note].filter(Boolean).join(' · '),
+    tone: cardState(card).tone,
     given,
     used: [...(card.used ?? [])].reverse().map((item) => item.kind === 'skill'
       ? { text: item.path.replace(/^skills\//, ''), note: `Skill · ${ago(item.at, now)}` }

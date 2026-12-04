@@ -288,6 +288,26 @@ export async function auditHome(page, { timed = false } = {}) {
   await gates.filter({ hasText: 'desk（alice）的磁盘用了 91%' }).getByRole('button', { name: '看设备' }).click();
   await page.waitForFunction(() => window.__bridgeSmoke.some(([name, , where]) => name === 'vessel_open_web' && where === 'devices'));
 
+  // 额度：停在额度上的卡写「等额度恢复」，不进「等你拍板」；Codex 用完时出卡按钮灰着，说几点恢复，不替你排队。
+  const spent = page.locator('#home-rows .home-row', { hasText: '给导出加 CSV 格式' });
+  assert.equal(await spent.locator('.home-row-state').textContent(), '等额度恢复');
+  assert.equal(await gates.filter({ hasText: '给导出加 CSV 格式' }).count(), 0);
+  assert.match(await page.locator('#home-compose-hint').textContent(), /^Codex 额度用完，(明天 )?[0-9]{2}:[0-9]{2} 恢复；到时候再出卡，舰桥不替你排队。$/);
+  assert.equal(await page.locator('#home-create').isDisabled(), true);
+  assert.equal(await page.locator('#home-goal').isDisabled(), false, 'the goal can be written down while waiting');
+  await page.locator('.home-nav[data-page=local]').click();
+  await page.locator('#home-local-groups .home-line', { hasText: '额度' })
+    .getByText(/^Codex 用完，(明天 )?[0-9]{2}:[0-9]{2} 恢复；1 张卡到点自动接着做$/).waitFor();
+  await page.locator('.home-nav[data-page=today]').click();
+  // 到点舰桥让它接着做了：出卡按钮回来。
+  await page.evaluate(() => {
+    window.__bridgeTouch('wk-20261204-0915-d9e1', { phase: 'working', note: null });
+    window.__bridgeEmit('desktop-dirty', 1);
+  });
+  await page.locator('#home-create:enabled').waitFor();
+  assert.equal(await page.locator('#home-compose-hint').isHidden(), true);
+  assert.equal(await spent.locator('.home-row-state').textContent(), '在做');
+
   await page.locator('#home-goal').fill('补一条冒烟测试');
   await page.locator('#home-goal').press('Enter');
   await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor();
@@ -312,6 +332,7 @@ export async function auditHome(page, { timed = false } = {}) {
   await health.getByText(/关：舰艇看不到这台的磁盘/).waitFor();
   assert.deepEqual(await called(page, 'vessel_health_set'), [['vessel_health_set', true], ['vessel_health_set', false]]);
   await page.locator('#home-local-groups .home-line', { hasText: '设备告警' }).getByText('1 条没处理，在「今天」里').waitFor();
+  await page.locator('#home-local-groups .home-line', { hasText: '额度' }).getByText('智能体没说用完').waitFor();
   const local = await auditA11y(page);
   const count = await gates.count();
   const panels = await auditPanels(page, gates);

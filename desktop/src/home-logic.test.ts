@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ACT_LABEL, agentName, ago, alertGate, badge, bulkPlan, bytes, cleanLine, cleanPlan, deviceName, gates, headline, healthLine, healthRows,
-  hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, rows, setupView, sheet, stats, sweepView, vesselLine,
+  ACT_LABEL, CARD_AGENT, agentName, ago, alertGate, badge, bulkPlan, bytes, cardState, cleanLine, cleanPlan, clock, deviceName, exhausted, gates,
+  headline, healthLine, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet, stats,
+  sweepView, vesselLine,
   type CardView, type CleanPreview, type DeviceAlert, type Offer, type SetupItem,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
@@ -47,7 +48,7 @@ test('waiting for you: errors first, then your cards by time, then offers not st
   const cards = [
     card({ work_id: 'quiet', attention: 'quiet' }),
     card({ work_id: 'unseen', attention: 'unseen', phase: 'returned' }),
-    card({ work_id: 'old', attention: 'you', phase: 'waiting', advice: 'open_orca', risk: 'safe', note: '额度用完，19:00 恢复', updated_at: NOW - 900 }),
+    card({ work_id: 'old', attention: 'you', phase: 'waiting', advice: 'open_orca', risk: 'safe', note: '它在 Orca 里等你', updated_at: NOW - 900 }),
     card({ work_id: 'new', attention: 'you', phase: 'ready', advice: 'hand_back', risk: 'safe', reason: '验收通过，改了 1 个文件', updated_at: NOW - 60 }),
     card({ work_id: 'broken', attention: 'error', phase: 'broken', advice: 'retry', note: '推送失败', updated_at: NOW - 4000 }),
     card({ work_id: 'risky', attention: 'you', phase: 'ready', advice: 'hand_back', risk: 'risky', reason: '改了验收命令所在的文件：package.json', updated_at: NOW - 70 }),
@@ -71,7 +72,7 @@ test('waiting for you: errors first, then your cards by time, then offers not st
   assert.equal(failed.bulk, true);
   assert.equal(failed.line, '验收没过');
   assert.equal(unknown.act, 'open_orca');
-  assert.equal(waiting.line, '额度用完，19:00 恢复');
+  assert.equal(waiting.line, '它在 Orca 里等你');
   assert.equal(waiting.bulk, false);
   assert.equal(fresh.kind, 'offer');
   assert.equal(fresh.act, 'accept');
@@ -105,6 +106,55 @@ test('waiting for you: errors first, then your cards by time, then offers not st
   assert.deepEqual(numbers, { gates: 8, doing: 7, back: 1, broken: 1, alerts: 0, severe: false });
   assert.equal(badge(list), '8');
   assert.equal(badge([]), '');
+});
+
+test('the quota: cards stopped on it, when it comes back, and what the local page says', () => {
+  const today = new Date(NOW * 1000);
+  const local = (days: number, hour: number, minute: number) =>
+    Math.floor(new Date(today.getFullYear(), today.getMonth(), today.getDate() + days, hour, minute).getTime() / 1000);
+  const morning = local(0, 9, 0);
+  const until = local(0, 14, 20);
+  assert.equal(clock(until, morning), '14:20');
+  assert.equal(clock(local(1, 9, 5), morning), '明天 09:05');
+  const later = new Date(local(3, 0, 0) * 1000);
+  assert.equal(clock(local(3, 0, 0), morning), `${later.getMonth() + 1}月${later.getDate()}日 00:00`);
+
+  const hold = { until, resume_at: until + 5, tries: 0, resumed_at: 0, line: "You've hit your usage limit." };
+  const auto = card({ work_id: 'auto', phase: 'waiting', note: '额度用完，14:20 恢复，到时候自动接着做', quota: hold });
+  const handed = card({ work_id: 'handed', phase: 'waiting', attention: 'you', advice: 'nudge', risk: 'safe',
+    reason: '额度又用完了（14:20 恢复）：已经自动接着做了 3 次，交给你', quota: { ...hold, resume_at: null, tries: 3 } });
+  const resumed = card({ work_id: 'resumed', quota: { ...hold, resume_at: null, tries: 1, resumed_at: morning - 60 } });
+  const claude = card({ work_id: 'claude', agent: 'claude', phase: 'waiting', attention: 'you', advice: 'nudge', risk: 'safe',
+    quota: { ...hold, until: null, resume_at: null } });
+  const all = [auto, handed, resumed, claude];
+
+  // 到点舰桥自己接着做的写「等额度恢复」；交给你的照旧是「等你」。
+  assert.deepEqual(cardState(auto), { label: '等额度恢复', tone: 'blue' });
+  assert.deepEqual(rows(all, 'doing', morning).map((row) => [row.workId, row.state, row.tone]), [
+    ['auto', '等额度恢复', 'blue'], ['handed', '等你', 'orange'], ['resumed', '在做', 'green'], ['claude', '等你', 'orange']]);
+  assert.deepEqual([sheet(auto, morning).state, sheet(auto, morning).tone], ['等额度恢复 · 额度用完，14:20 恢复，到时候自动接着做', 'blue']);
+
+  // 只有交给你的进「等你拍板」：恢复了再点「让它接着改」，不进「全部按推荐」。
+  const list = gates(all, [], morning);
+  assert.deepEqual(list.map((gate) => gate.workId), ['handed', 'claude']);
+  assert.equal(list[0].label, '让它接着改');
+  assert.equal(list[0].line, '额度又用完了（14:20 恢复）：已经自动接着做了 3 次，交给你');
+  assert.match(list[0].why, /额度恢复了再点/);
+  assert.deepEqual(list.map((gate) => gate.bulk), [false, false]);
+  assert.equal(bulkPlan(list).count, 0);
+
+  // 用完了不派新卡：只认说了恢复时间、还没到的。
+  assert.equal(CARD_AGENT, 'codex');
+  assert.equal(exhausted(all, 'codex', morning), until);
+  assert.equal(exhausted(all, 'codex', until), null);
+  assert.equal(exhausted(all, 'claude', morning), null);
+  assert.equal(exhausted([resumed], 'codex', morning), null);
+
+  assert.equal(quotaText([], morning), '智能体没说用完');
+  assert.equal(quotaText([resumed], morning), '智能体没说用完');
+  assert.equal(quotaText(all, morning),
+    'Claude 用完，它没说几点恢复；1 张卡等你点「让它接着改」。Codex 用完，14:20 恢复；1 张卡到点自动接着做，1 张卡等你点「让它接着改」');
+  assert.equal(quotaText([handed], until + 60), 'Codex 恢复了；1 张卡等你点「让它接着改」');
 });
 
 test('the headline says what is waiting and what is running', () => {

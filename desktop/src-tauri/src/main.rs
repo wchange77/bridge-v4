@@ -1098,6 +1098,10 @@ fn card_loops(
                 watch_dirty.emit();
                 tell(&watch_app, &watch_cards, &watch_told);
             }
+            // 额度的三种提醒（快用完、用完、恢复），各只一次。
+            for text in watch_cards.take_notices() {
+                let _ = watch_app.notification().builder().title("舰桥 · 额度").body(text).show();
+            }
         }
     });
     tauri::async_runtime::spawn(async move {

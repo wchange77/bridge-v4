@@ -48,6 +48,7 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         seen_at: 100,
         resume: false,
         receipt: false,
+        quota: None,
     }
 }
 
@@ -742,4 +743,135 @@ async fn a_card_that_caught_up_hands_back_again_once_it_passes() {
     // 平常的验收不带这句。
     let plain = board.check(run(WORK, root, &base, Phase::Verifying)).await;
     assert_eq!((plain.phase, plain.note.as_deref()), (Phase::Failed, None));
+}
+
+#[tokio::test]
+async fn a_card_on_the_quota_waits_quietly_blocks_new_cards_and_says_so_once() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+    let said = "■ You've hit your usage limit. Upgrade to Pro or try again in 2 hours.";
+    let held = board.observe(run(WORK, root, &base, Phase::Working), &[row(root, "done", 200, Some(said))]).await;
+    assert_eq!(held.phase, Phase::Waiting);
+    let hold = held.quota.clone().unwrap();
+    let until = hold.until.unwrap();
+    assert!((until - now() - 2 * 3600).abs() <= 5, "{until}");
+    assert_eq!(hold.resume_at, Some(until + 5));
+    assert!(held.note.as_deref().unwrap().ends_with("恢复，到时候自动接着做"));
+    // 到点舰桥自己接着做，不算等你。
+    assert_eq!(judge(&held).0, Attention::Quiet);
+
+    // 下一轮还是那句话：照旧，不重新算。
+    let again = board.observe(held.clone(), &[row(root, "done", 200, Some(said))]).await;
+    assert_eq!(again.quota, held.quota);
+
+    // 用完了不派新卡，直接说几点恢复。
+    assert_eq!(board.exhausted("codex"), Some(until));
+    assert_eq!(board.exhausted("claude"), None);
+    let refused = board.refuse_when_spent("codex").unwrap_err();
+    assert!(refused.starts_with("Codex 额度用完，") && refused.contains("不替你排队"), "{refused}");
+    assert!(board.refuse_when_spent("claude").is_ok());
+
+    // 只提醒一次。
+    let notices = board.take_notices();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].starts_with("Codex 额度用完，") && notices[0].ends_with("到时候舰桥让卡接着做"));
+    assert!(board.take_notices().is_empty());
+
+    // 快用完的提醒：同一个窗口里只一次。
+    let warned = "⚠ Heads up, you've used over 90% of your 5h limit. Run /status for a breakdown.";
+    let busy = board.observe(run("wk-20261204-0101-bcde", root, &base, Phase::Working), &[row(root, "working", 300, Some(warned))]).await;
+    assert_eq!((busy.phase, busy.quota.clone()), (Phase::Working, None));
+    board.observe(busy, &[row(root, "working", 310, Some(warned))]).await;
+    assert_eq!(board.take_notices(), vec!["Codex 额度快用完了：它说用了 90% 以上".to_owned()]);
+
+    // 没说几点恢复：交给你，也不挡新卡。
+    let unknown = board
+        .observe(run("wk-20261204-0102-cdef", root, &base, Phase::Working), &[row(root, "done", 200, Some("You've hit your usage limit."))])
+        .await;
+    assert_eq!(unknown.quota.as_ref().unwrap().resume_at, None);
+    assert_eq!(judge(&unknown).0, Attention::You);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn at_recovery_the_bridge_tells_it_to_go_on_and_hands_over_after_three_tries() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, base) = repo();
+    let root = dir.path();
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+    let log = state.path().join("orca-calls.log");
+    let script = state.path().join("orca");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'agent-context --json') echo '{{\"commands\":[{{\"path\":[\"terminal\",\"send\"],\"allowedFlags\":[\"terminal\",\"text\",\"enter\"]}},{{\"path\":[\"worktree\",\"create\"],\"allowedFlags\":[]}}]}}' ;;\n  'terminal send') echo '{{\"ok\":true,\"result\":{{}}}}' ;;\nesac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut desk = Desk::open(
+        state.path().join("desk"),
+        &state.path().join("prison"),
+        Arc::new(crate::terminal::Terminals::new(|_| {})),
+        format!("{}:0", std::net::Ipv4Addr::LOCALHOST),
+        |_| {},
+    )
+    .unwrap();
+    desk.orca = Arc::new(orca::Orca::with_program(state.path(), script));
+
+    let mut waiting = run(WORK, root, &base, Phase::Waiting);
+    waiting.terminal = Some("term-1".into());
+    waiting.quota = Some(quota::Hold {
+        until: Some(now() - 10),
+        resume_at: Some(now() - 5),
+        tries: 0,
+        resumed_at: 0,
+        line: "usage limit".into(),
+    });
+    assert!(resume_due(&waiting));
+    let resumed = board.resume(&desk, waiting).await;
+    assert_eq!(resumed.phase, Phase::Working);
+    let hold = resumed.quota.clone().unwrap();
+    assert_eq!((hold.tries, hold.resume_at), (1, None));
+    assert!(!resume_due(&resumed));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("terminal send --terminal term-1 --text 额度恢复了，接着做刚才没做完的事"), "{calls}");
+    assert!(calls.contains("terminal send --terminal term-1 --enter --json"), "{calls}");
+    assert_eq!(board.take_notices(), vec!["Codex 额度恢复了，舰桥让停在额度上的卡接着做".to_owned()]);
+
+    // 接着做了 3 次还撞：不再自动接，交给你。
+    let mut tired = resumed;
+    tired.quota = Some(quota::Hold { tries: quota::MAX_TRIES, resumed_at: now() - 3600, ..hold });
+    let limit = row(root, "done", now() + 60, Some("You've hit your usage limit. Try again in 30 minutes."));
+    let handed = board.observe(tired, &[limit]).await;
+    assert_eq!(handed.quota.as_ref().unwrap().resume_at, None);
+    assert!(handed.note.as_deref().unwrap().contains("已经自动接着做了 3 次，交给你"));
+    let (attention, advice, _, _) = judge(&handed);
+    assert_eq!((attention, advice), (Attention::You, Some(Advice::Nudge)));
+
+    // 你点「让它接着改」：替你说额度恢复了，自动接着做的次数重新数。
+    let view = board.nudge(&desk, WORK, None).await.unwrap();
+    assert_eq!(view.phase, Phase::Working);
+    let again = board.get(WORK).unwrap().quota.unwrap();
+    assert_eq!((again.tries, again.resume_at), (0, None));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(calls.matches("--text 额度恢复了，接着做刚才没做完的事").count(), 2, "{calls}");
+
+    // 到点了却找不到它：不再挂着额度，卡上写去 Orca 里跟它说。
+    let mut lost = run("wk-20261204-0103-defa", root, &base, Phase::Waiting);
+    lost.quota = Some(quota::Hold {
+        until: Some(now() - 10),
+        resume_at: Some(now() - 5),
+        tries: 0,
+        resumed_at: 0,
+        line: "usage limit".into(),
+    });
+    let lost = board.resume(&desk, lost).await;
+    assert_eq!((lost.phase, lost.quota.is_none()), (Phase::Waiting, true));
+    assert!(lost.note.as_deref().unwrap().contains("去 Orca 里跟它说"), "{:?}", lost.note);
+    assert_eq!(judge(&lost).1, Some(Advice::OpenOrca));
 }

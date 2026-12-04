@@ -100,6 +100,14 @@ impl Orca {
         }
     }
 
+    /// 测试用：换成一个假的 Orca 命令行。
+    #[cfg(test)]
+    pub(crate) fn with_program(state_dir: &Path, program: PathBuf) -> Self {
+        let mut orca = Self::new(state_dir);
+        orca.program = program.into_os_string();
+        orca
+    }
+
     pub async fn start(
         &self,
         request: WorkRequest,
