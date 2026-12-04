@@ -3,6 +3,91 @@ use crate::git;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// 任务板（`GET /api/vessel/pod?project=`）上的一行（第 4 步）：档位、这次交回的提交、验收、审查、谁能合并。
+/// 旧舰艇没有的字段按空的读。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BoardTask {
+    pub work_id: String,
+    pub title: String,
+    /// light、standard、strict。
+    pub tier: String,
+    pub base_sha: String,
+    /// 交回的提交；还没交回是空的。
+    pub head_sha: String,
+    /// 验收各项都过了、分支头也对得上：能合并。
+    pub ready: bool,
+    /// 交回的提交从基线长出来。
+    pub commit: bool,
+    /// 接卡人交了这个提交上的测试证据。
+    pub test: bool,
+    pub worker: String,
+    pub reviewers: Vec<String>,
+    /// 审查人给的结论和审的提交。
+    pub reviews: BTreeMap<String, TaskReview>,
+    /// 接卡人和审查人里能合并的。
+    pub can_merge: Vec<String>,
+    pub merged: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TaskReview {
+    pub verdict: String,
+    pub head_sha: String,
+}
+
+/// 从任务板的回执里读出每张卡；格式不对的行、不认识的成员和提交都跳过。
+pub fn board_tasks(pod: &Value) -> Vec<BoardTask> {
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+    let sha = |row: &Value, key: &str| row[key].as_str().filter(|sha| git::sha(sha)).unwrap_or_default().to_owned();
+    let flag = |row: &Value, pointer: &str| row.pointer(pointer) == Some(&Value::Bool(true));
+    let ids = |row: &Value, key: &str| -> Vec<String> {
+        row[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|id| git::safe_id(id, 80))
+            .map(str::to_owned)
+            .collect()
+    };
+    pod["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let work_id = row["work_id"].as_str().filter(|id| git::is_work_id(id))?.to_owned();
+            let reviews = row["reviews"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(member, review)| {
+                    let verdict = review["verdict"].as_str().filter(|verdict| matches!(*verdict, "pass" | "fail"))?;
+                    let head_sha = review["head_sha"].as_str().filter(|sha| git::sha(sha))?;
+                    git::safe_id(member, 80).then(|| {
+                        (member.clone(), TaskReview { verdict: verdict.to_owned(), head_sha: head_sha.to_owned() })
+                    })
+                })
+                .collect();
+            Some(BoardTask {
+                work_id,
+                title: text(row, "title"),
+                tier: text(row, "tier"),
+                base_sha: sha(row, "base_sha"),
+                head_sha: sha(row, "head_sha"),
+                ready: flag(row, "/pow/ready"),
+                commit: flag(row, "/pow/checks/commit"),
+                test: flag(row, "/pow/checks/test"),
+                worker: row["worker"].as_str().filter(|id| git::safe_id(id, 80)).unwrap_or_default().to_owned(),
+                reviewers: ids(row, "reviewers"),
+                reviews,
+                can_merge: ids(row, "can_merge"),
+                merged: flag(row, "/merged"),
+            })
+        })
+        .collect()
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -377,5 +462,34 @@ impl VesselClient {
                 .json(body),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_tasks_read_tier_reviews_and_who_can_merge() {
+        let head = "1".repeat(40);
+        let pod = json!({"tasks": [
+            {"work_id": "wk-20261204-0100-0001", "title": "导出", "tier": "standard", "base_sha": "0".repeat(40),
+             "head_sha": head, "pow": {"ready": true, "checks": {"commit": true, "test": true}},
+             "worker": "alice", "reviewers": ["bob", "Bad Name"],
+             "reviews": {"bob": {"verdict": "pass", "head_sha": head}, "carol": {"verdict": "maybe", "head_sha": head}},
+             "can_merge": ["bob"], "merged": false},
+            // 旧舰艇：没有第 4 步的字段，按空的读。
+            {"work_id": "wk-20261204-0100-0002", "title": "旧", "tier": "light", "head_sha": ""},
+            {"work_id": "not-a-work-id"}
+        ]});
+        let tasks = board_tasks(&pod);
+        assert_eq!(tasks.len(), 2);
+        let task = &tasks[0];
+        assert_eq!((task.tier.as_str(), task.ready, task.commit, task.test), ("standard", true, true, true));
+        assert_eq!((task.reviewers.clone(), task.can_merge.clone()), (vec!["bob".to_owned()], vec!["bob".to_owned()]));
+        assert_eq!(task.reviews.len(), 1);
+        assert_eq!(task.reviews["bob"].verdict, "pass");
+        let old = &tasks[1];
+        assert!(old.head_sha.is_empty() && old.worker.is_empty() && old.reviewers.is_empty() && !old.ready && !old.merged);
     }
 }

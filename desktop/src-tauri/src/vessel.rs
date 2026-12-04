@@ -1,7 +1,9 @@
 mod card;
 mod launch;
+mod team;
 
-pub use card::{Attention, CardBoard, CardView, ToolError};
+pub use card::{Attention, CardBoard, CardView, ToolError, Verdict};
+pub use team::{GivenCard, Team, TeamAsk};
 
 #[cfg(test)]
 mod join_tests;
@@ -174,6 +176,14 @@ pub struct View {
     alerts: Vec<DeviceAlert>,
     /// 收不到设备告警时的原因。
     alerts_note: Option<String>,
+    /// 你在舰艇上的成员 ID。
+    member: Option<String>,
+    /// 等你审查、等你合并的卡（第 4 步）。
+    asks: Vec<TeamAsk>,
+    /// 你出给别人的卡走到哪了。
+    given: Vec<GivenCard>,
+    /// 看不到审查和合并时的原因。
+    team_note: Option<String>,
     pub local_llm_url: Option<String>,
     pub local_llm_model: Option<String>,
 }
@@ -187,6 +197,8 @@ struct Inbox {
     cleanup: BTreeMap<String, CleanCard>,
     alerts: Vec<DeviceAlert>,
     alerts_error: Option<String>,
+    /// 第 4 步：每个项目里和你有关的卡（看板和任务板）。
+    team: BTreeMap<String, Team>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -216,6 +228,8 @@ struct Session {
     health_request: tokio::sync::Mutex<()>,
     projects: BTreeMap<String, (String, Option<PathBuf>)>,
     inbox: Mutex<Inbox>,
+    /// 马上再取一次看板和任务板：收到舰艇的事件、舰桥自己交了审查或合了卡。
+    team_now: tokio::sync::Notify,
     auth_expired_tx: watch::Sender<bool>,
 }
 
@@ -489,6 +503,7 @@ impl Vessel {
             }),
             health_request: Default::default(),
             inbox: Mutex::default(),
+            team_now: Default::default(),
             auth_expired_tx,
         });
         let worker = session.clone();
@@ -682,6 +697,12 @@ impl Vessel {
         let approved = self.launched.lock();
         let inbox = session.inbox.lock();
         let auth_expired = inbox.auth_expired;
+        let teams: Vec<Team> = inbox
+            .team
+            .iter()
+            .filter(|(project, _)| !inbox.revoked_projects.contains(*project))
+            .map(|(_, team)| team.clone())
+            .collect();
         let revoked_projects: Vec<String> = inbox.revoked_projects.iter().cloned().collect();
         let projects: Vec<String> = if auth_expired {
             vec![]
@@ -734,6 +755,10 @@ impl Vessel {
             } else {
                 Some("要成员令牌（bm_）才收得到设备告警".into())
             },
+            member: Some(session.member.clone()),
+            asks: if auth_expired { Vec::new() } else { team::asks(&teams, &session.member) },
+            given: if auth_expired { Vec::new() } else { team::given(&teams, &session.member) },
+            team_note: teams.iter().find_map(|team| team.note.clone()),
             local_llm_url,
             local_llm_model,
         }
@@ -750,6 +775,71 @@ impl Vessel {
     fn still(&self, expected: &Arc<Session>) -> bool {
         self.session()
             .is_ok_and(|current| Arc::ptr_eq(&current, expected))
+    }
+
+    /// 你在舰艇上的成员 ID。
+    fn member(&self) -> Option<String> {
+        self.session().ok().map(|session| session.member.clone())
+    }
+
+    /// 一个项目里和你有关的卡（最近一次取到的）。
+    fn team(&self, project: &str) -> Option<Team> {
+        self.session().ok()?.inbox.lock().team.get(project).cloned()
+    }
+
+    /// 马上再取一次看板和任务板。
+    pub fn refresh_team_soon(&self) {
+        if let Ok(session) = self.session() {
+            session.team_now.notify_one();
+        }
+    }
+
+    /// 出卡给别人（第 4 步「帮忙」）：只在舰艇上出卡，标准档，由你审；对方在「等你拍板」里接，本机不开工。
+    pub async fn give_card(&self, project: &str, goal: &str, to: &str) -> Result<(), String> {
+        let session = self.authorized_session(project)?;
+        if to == session.member {
+            return Err("出给自己不用写 @，直接写目标".into());
+        }
+        let request = crate::random_token::<12>().map_err(|_| "出卡请求号生成失败")?;
+        session
+            .client
+            .create_card(project, goal, Some(to), None, &request)
+            .await
+            .map_err(|error| format!("没出成：{error}。给的人要是这个项目里能交回的成员"))?;
+        session.team_now.notify_one();
+        Ok(())
+    }
+
+    /// 「合并」卡：测试和审查都过了，替你合进主线（第 4 步）。先按舰艇现在的任务板再核一遍，谁先点算谁。
+    pub async fn merge_card(&self, project: &str, work: &str) -> Result<(), String> {
+        let session = self.authorized_session(project)?;
+        let pod = session.client.pod(Some(project)).await?;
+        let task = wire::board_tasks(&pod)
+            .into_iter()
+            .find(|task| task.work_id == work)
+            .ok_or("任务板上没有这张卡")?;
+        if !task.merged {
+            if !task.ready {
+                return Err("还没过验收：测试或审查还差一样，不能合并".into());
+            }
+            let merge = wire::PodMerge {
+                work_id: work.to_owned(),
+                head_sha: task.head_sha.clone(),
+            };
+            if let Err(error) = session.client.pod_merge(project, &merge).await {
+                // 别人先合了：当成合了。
+                let merged = session
+                    .client
+                    .pod(Some(project))
+                    .await
+                    .is_ok_and(|pod| wire::board_tasks(&pod).iter().any(|task| task.work_id == work && task.merged));
+                if !merged {
+                    return Err(error);
+                }
+            }
+        }
+        session.team_now.notify_one();
+        Ok(())
     }
 
     pub async fn accept(
@@ -1358,7 +1448,102 @@ impl Session {
         inbox.help.clear();
         inbox.cleanup.clear();
         inbox.alerts.clear();
+        inbox.team.clear();
         inbox.auth_expired = true;
+    }
+
+    /// 取一个项目的看板和任务板（第 4 步），只留和你有关的：你出的、给你的、等验收的。
+    /// 返回有没有变。任务板要成员令牌；没有就只看看板，写明原因。
+    async fn refresh_team(&self, project: &str) -> bool {
+        let board = self.client.cards(project).await;
+        let pod = if self.client.has_member_token() {
+            Some(self.client.pod(Some(project)).await)
+        } else {
+            None
+        };
+        if *self.auth_expired_tx.borrow() {
+            return false;
+        }
+        let mut inbox = self.inbox.lock();
+        let previous = inbox.team.get(project).cloned();
+        let mut team = previous.clone().unwrap_or_else(|| Team {
+            project: project.to_owned(),
+            ..Team::default()
+        });
+        team.note = None;
+        match board {
+            Ok(cards) => {
+                team.board = cards
+                    .into_iter()
+                    .filter(|card| {
+                        card.from_member == self.member
+                            || card.card.help.to_member == self.member
+                            || card.stage == "verify"
+                    })
+                    .map(|card| team::TeamCard {
+                        help: card.card.help,
+                        from_member: card.from_member,
+                        stage: card.stage,
+                        progress: card.progress,
+                        review: card.review,
+                    })
+                    .collect();
+            }
+            Err(error) => team.note = Some(format!("看板这次没取到：{error}")),
+        }
+        match pod {
+            Some(Ok(pod)) => {
+                team.access = pod
+                    .pointer("/project/access")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let kept: BTreeSet<String> = team.board.iter().map(|card| card.help.work_id.clone()).collect();
+                team.tasks = wire::board_tasks(&pod)
+                    .into_iter()
+                    .filter(|task| kept.contains(&task.work_id))
+                    .collect();
+            }
+            Some(Err(error)) => {
+                team.note.get_or_insert(format!("任务板这次没取到：{error}"));
+            }
+            None => {
+                team.tasks.clear();
+                team.note = Some("要成员令牌（bm_）才看得到审查和合并".into());
+            }
+        }
+        let changed = previous.as_ref() != Some(&team);
+        inbox.team.insert(project.to_owned(), team);
+        changed
+    }
+
+    fn team_asks(&self) -> BTreeSet<String> {
+        let teams: Vec<Team> = self.inbox.lock().team.values().cloned().collect();
+        team::asks(&teams, &self.member).iter().map(TeamAsk::key).collect()
+    }
+
+    /// 每 5 分钟取一次看板和任务板；收到舰艇的事件、舰桥自己交了审查或合了卡，马上再取。
+    /// 多了等你审查、等你合并的卡就提醒你。
+    async fn team_loop(&self, notify: &(dyn Fn(bool) + Send + Sync)) {
+        loop {
+            if *self.auth_expired_tx.borrow() {
+                return;
+            }
+            let before = self.team_asks();
+            let mut changed = false;
+            for project in self.projects.keys() {
+                if !self.inbox.lock().revoked_projects.contains(project) {
+                    changed |= self.refresh_team(project).await;
+                }
+            }
+            if changed {
+                notify(self.team_asks().difference(&before).next().is_some());
+            }
+            tokio::select! {
+                _ = self.team_now.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(300)) => {}
+            }
+        }
     }
 
     /// 连上就取一次设备告警，之后每 5 分钟一次；有新的一条就提醒你。取不到时留着上次的，说明原因。
@@ -1428,6 +1613,9 @@ impl Session {
             let notify = notify.clone();
             workers.spawn(async move { watcher.alerts_loop(&*notify).await });
         }
+        let team = self.clone();
+        let notify_team = notify.clone();
+        workers.spawn(async move { team.team_loop(&*notify_team).await });
         loop {
             if *stop.borrow() {
                 workers.abort_all();
@@ -1480,6 +1668,8 @@ impl Session {
                     if new_cards || became_online {
                         notify(new_cards);
                     }
+                    // 卡有动静（交回、审查、进展）：看板和任务板也马上再取一次。
+                    self.team_now.notify_one();
                 }
                 Err(LinkError::Forbidden(_)) => {
                     self.mark_project_revoked(project);
@@ -1691,6 +1881,7 @@ mod tests {
                 ("team/project".into(), Some(PathBuf::from("fixture"))),
             )]),
             inbox: Default::default(),
+            team_now: Default::default(),
             clean_ops: Default::default(),
             health: Default::default(),
             health_request: Default::default(),
@@ -1826,6 +2017,7 @@ mod tests {
             health: Default::default(),
             health_request: Default::default(),
             inbox: Default::default(),
+            team_now: Default::default(),
             auth_expired_tx,
         });
         let vessel = Vessel::default();

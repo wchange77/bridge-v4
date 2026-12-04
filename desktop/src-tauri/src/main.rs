@@ -24,7 +24,7 @@ use bridge_v4_desktop::{
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
     vessel::{
         Attention, CardBoard, CardView, Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle,
-        Vessel, View as VesselView, discover_local_join_bundle, parse_join_bundle,
+        Verdict, Vessel, View as VesselView, discover_local_join_bundle, parse_join_bundle,
     },
     vessel_client::{
         Catalog, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp, Help,
@@ -967,6 +967,63 @@ async fn card_hand_back(state: State<'_, Desktop>, work_id: String) -> Result<Ca
     result
 }
 
+/// 审别人交回的卡（第 4 步）：在 Orca 里起你的智能体只读地审一遍。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_review_start(
+    state: State<'_, Desktop>,
+    project: String,
+    work_id: String,
+) -> Result<CardView, String> {
+    let result = state
+        .cards
+        .start_review(&state.vessel, &state.desk, &project, &work_id, "codex")
+        .await;
+    state.dirty.emit();
+    result
+}
+
+/// 交审查：通过或要改；`brief` 只交结论（舰艇不收报告时）。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_review_submit(
+    state: State<'_, Desktop>,
+    work_id: String,
+    verdict: String,
+    brief: Option<bool>,
+) -> Result<CardView, String> {
+    let verdict = match verdict.as_str() {
+        "pass" => Verdict::Pass,
+        "fail" => Verdict::Fail,
+        _ => return Err("结论只能是通过或要改".into()),
+    };
+    let result = state
+        .cards
+        .submit_review(&state.vessel, &work_id, verdict, brief.unwrap_or(false))
+        .await;
+    state.dirty.emit();
+    result
+}
+
+/// 出卡给别人：对方在「等你拍板」里接，本机不开工。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_give(
+    state: State<'_, Desktop>,
+    project: String,
+    goal: String,
+    to_member: String,
+) -> Result<(), String> {
+    let result = state.vessel.give_card(&project, &goal, &to_member).await;
+    state.dirty.emit();
+    result
+}
+
+/// 「合并」卡：测试和审查都过了，合进主线。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_merge(state: State<'_, Desktop>, project: String, work_id: String) -> Result<(), String> {
+    let result = state.vessel.merge_card(&project, &work_id).await;
+    state.dirty.emit();
+    result
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn card_nudge(
     state: State<'_, Desktop>,
@@ -1094,7 +1151,11 @@ fn card_loops(
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            if watch_cards.watch(&watch_vessel, &desk).await {
+            let mut moved = watch_cards.watch(&watch_vessel, &desk).await;
+            // 第 4 步：交回了的卡跟着舰艇的任务板走（审查要改、接着合、别人合了）；进展和说明进卡的讨论。
+            moved |= watch_cards.sync_team(&watch_vessel);
+            moved |= watch_cards.post_notes(&watch_vessel).await;
+            if moved {
                 watch_dirty.emit();
                 tell(&watch_app, &watch_cards, &watch_told);
             }
@@ -1273,6 +1334,10 @@ fn main() {
             card_start,
             card_hand_back,
             card_nudge,
+            card_review_start,
+            card_review_submit,
+            card_merge,
+            card_give,
             card_verify,
             card_retry,
             card_seen,

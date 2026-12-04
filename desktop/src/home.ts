@@ -2,8 +2,12 @@
 import { invoke, listen } from './native.ts';
 import type { DiscoveredRepo } from './desk.ts';
 import {
-  CARD_AGENT, agentName, bulkPlan, badge, clock, exhausted, gates, headline, hostOf, orcaState, quotaText, rows, setupView, sheet, stats,
-  type Act, type AskRow, type CardView, type CleanSettings, type DrawerAct, type Gate, type Row, type SetupItem, type Tab, type Tone, type VesselView,
+  ACT_LABEL, CARD_AGENT, agentName, bulkPlan, badge, clock, exhausted, gates, giveTo, givenRows, headline, hostOf, liveAsks, orcaState, quotaText,
+  rows,
+  setupView,
+  sheet, stats,
+  type Act, type AskRow, type CardView, type CleanSettings, type DrawerAct, type Gate, type GivenRow, type Row, type SetupItem, type Tab,
+  type Tone, type VesselView,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
 import { icon, knob, message, node } from './home-dom.ts';
@@ -54,6 +58,8 @@ const PHASE_ICON: Record<CardView['phase'], string> = {
 /** 点了、还在 5 秒撤销期里的按钮上写什么。 */
 function soon(kind: Act | DrawerAct | null): string {
   if (kind === 'hand_back') return '马上交回…';
+  if (kind === 'merge') return '马上合并…';
+  if (kind === 'pass' || kind === 'rework') return '马上交审查…';
   return kind === 'propose' ? '马上出卡…' : '马上去做…';
 }
 
@@ -91,7 +97,9 @@ export function setupHome(api: HomeApi) {
   const queued = new Set<string>();
   const held = (key: string) => pending.has(key) || queued.has(key);
   const now = () => Math.floor(Date.now() / 1000);
-  const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? [], vessel?.alerts ?? []);
+  const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? [], vessel?.alerts ?? [], vessel?.asks ?? []);
+  /** 5 秒撤销期里的动作撤了以后说什么。 */
+  const undone = new Map<string, string>();
   const free = (gate: Gate) => !held(gate.key) && !busy.has(gate.key);
   const panel = setupPanel({
     root,
@@ -177,8 +185,9 @@ export function setupHome(api: HomeApi) {
   }
 
   /** 点了就算数，5 秒内可撤销；到点才真去做。 */
-  function later(key: string, text: string, run: () => Promise<unknown>) {
+  function later(key: string, text: string, run: () => Promise<unknown>, cancelled = '') {
     if (pending.has(key)) return;
+    if (cancelled) undone.set(key, cancelled);
     const timer = window.setTimeout(() => {
       pending.delete(key);
       syncUndo();
@@ -195,7 +204,9 @@ export function setupHome(api: HomeApi) {
     window.clearTimeout(pending.get(last));
     pending.delete(last);
     if (last === 'bulk') queued.clear();
-    note(last === 'bulk' ? '已撤销，什么都没做' : last.startsWith('ask:') ? '已撤销，没有出卡' : '已撤销，没有交回');
+    const said = undone.get(last);
+    undone.delete(last);
+    note(said ?? (last === 'bulk' ? '已撤销，什么都没做' : last.startsWith('ask:') ? '已撤销，没有出卡' : '已撤销，没有交回'));
     render();
   }
 
@@ -217,6 +228,20 @@ export function setupHome(api: HomeApi) {
       case 'accept': return void call('offer:' + projectId + '/' + workId, 'card_start', { project: projectId, work_id: workId }, '已接卡，交给 Orca 了');
       case 'ack': return void call('alert:' + workId, 'vessel_alert_ack', { id: workId }, '记下了，这条不再提醒你');
       case 'workbench': return api.showWorkbench();
+      // 第 4 步：审别人交回的卡、交审查、合并。交审查和合并都要出本机，5 秒内可撤销。
+      case 'review': return void call(`team:review:${projectId}/${workId}`, 'card_review_start', { project: projectId, work_id: workId },
+        '在 Orca 里起你的 Codex 审一遍了，写好报告会出现在「等你拍板」');
+      case 'merge': {
+        const team = `team:merge:${projectId}/${workId}`;
+        return later(team, `5 秒后合并「${short(title)}」`, () => call(team, 'card_merge', { project: projectId, work_id: workId }, '合并了'), '已撤销，没有合并');
+      }
+      case 'pass':
+      case 'rework': {
+        const brief = Boolean(cards.find((card) => card.work_id === workId)?.review?.refused);
+        const args = { work_id: workId, verdict: kind === 'pass' ? 'pass' : 'fail', brief };
+        return later(key, `5 秒后交审查：${ACT_LABEL[kind]}`, () => call(key, 'card_review_submit', args, `审查交了：${ACT_LABEL[kind]}`),
+          '已撤销，没有交审查');
+      }
       // 清理请求：在右侧抽屉里核对清单，清或不清。
       case 'clean': return panel.sweep(workId, title, from);
       // 它问你、它想出卡：金卡上有自己的按钮，见 answer、propose。
@@ -293,6 +318,14 @@ export function setupHome(api: HomeApi) {
     const goal = goalField.value.trim();
     const target = chosenProject();
     if (!goal || !target) return;
+    // 开头写 @成员：出给别人，对方在「等你拍板」里接，本机不开工。
+    const given = giveTo(goal);
+    if (given) {
+      const done = await call<null>('create', 'card_give', { project: target, goal: given.goal, to_member: given.member },
+        `卡出给 ${given.member} 了，等对方接；交回后请你审查`);
+      if (done !== undefined) goalField.value = '';
+      return;
+    }
     const view = await call<CardView>('create', 'card_create', { project: target, goal, agent: null });
     if (!view) return;
     goalField.value = '';
@@ -427,8 +460,8 @@ export function setupHome(api: HomeApi) {
     else if (!vessel?.configured) reason = '先连上舰艇，才能出卡。';
     else if (vessel.auth_expired) reason = '舰艇的设备令牌失效了，重新连接后才能出卡。';
     else if (!projects.length) reason = '舰艇还没给你授权项目。';
-    // 额度用完不派新卡：说几点恢复，不替你排队。目标可以先写着。
-    const until = reason ? null : exhausted(cards, CARD_AGENT, now());
+    // 额度用完不派新卡：说几点恢复，不替你排队。目标可以先写着；出给别人（@成员）不用你的额度。
+    const until = reason || giveTo(goal.value) ? null : exhausted(cards, CARD_AGENT, now());
     const spent = until === null ? '' : `${agentName(CARD_AGENT)} 额度用完，${clock(until, now())} 恢复；到时候再出卡，舰桥不替你排队。`;
     goal.disabled = Boolean(reason);
     submit.disabled = Boolean(reason || spent) || busy.has('create');
@@ -478,7 +511,8 @@ export function setupHome(api: HomeApi) {
     card.dataset.kind = gate.kind;
     const meta = node('p', 'home-gate-meta');
     const tag = gate.kind === 'alert' ? (gate.error ? '严重' : '提醒')
-      : gate.error ? '出错' : gate.kind === 'ask' ? '等你回答' : gate.kind === 'propose' ? '等你点头' : '等你拍板';
+      : gate.error ? '出错' : gate.kind === 'ask' ? '等你回答' : gate.kind === 'propose' ? '等你点头'
+        : gate.kind === 'review' ? '等你审查' : gate.kind === 'merge' ? '等你合并' : '等你拍板';
     meta.append(node('span', 'home-gate-tag', tag), node('span', '', gate.source));
     if (gate.since) meta.append(node('span', '', gate.since));
     if (gate.risk === 'risky') meta.append(node('span', 'home-gate-risk', '有风险'));
@@ -529,19 +563,44 @@ export function setupHome(api: HomeApi) {
   function renderRows() {
     const doing = rows(cards, 'doing', now());
     const back = rows(cards, 'back', now());
-    for (const [id, list] of [['doing', doing], ['back', back]] as const) {
+    const given = givenRows(vessel?.given ?? [], liveAsks(cards, vessel?.asks ?? []), now());
+    for (const [id, count] of [['doing', doing.length], ['back', back.length], ['given', given.length]] as const) {
       const control = $(`home-tab-${id}`);
       control.setAttribute('aria-selected', String(tab === id));
       control.tabIndex = tab === id ? 0 : -1;
-      control.querySelector('.home-count')!.textContent = String(list.length);
+      control.querySelector('.home-count')!.textContent = String(count);
     }
-    const list = tab === 'doing' ? doing : back;
     $('home-rows').setAttribute('aria-labelledby', `home-tab-${tab}`);
     const empty = $('home-rows-empty');
-    empty.hidden = list.length > 0;
-    empty.textContent = tab === 'doing' ? '没有在做的卡。写一句目标，出一张卡。' : '还没有交回的卡。';
+    const shown = tab === 'given' ? given.length : (tab === 'doing' ? doing : back).length;
+    empty.hidden = shown > 0;
+    empty.textContent = tab === 'doing' ? '没有在做的卡。写一句目标，出一张卡。'
+      : tab === 'back' ? '还没有交回的卡。' : vessel?.team_note ?? '还没有出给别人的卡。出卡时写上给谁就在这里。';
     const box = $('home-rows');
-    keepFocus(box, () => box.replaceChildren(...list.map(rowItem)));
+    keepFocus(box, () => box.replaceChildren(...(tab === 'given' ? given.map(givenItem) : (tab === 'doing' ? doing : back).map(rowItem))));
+  }
+
+  /** 「出给别人」的一行：点开在舰艇里看这张卡的项目；等你审查、等你合并的带按钮。 */
+  function givenItem(row: GivenRow): HTMLLIElement {
+    const item = node('li', 'home-row');
+    const open = knob('', 'home-row-open', () => void call('web', 'vessel_open_web', { project: row.project }), row.key);
+    const mark = icon(PATH.upload);
+    mark.dataset.tone = row.tone;
+    const text = node('span', 'home-row-text');
+    text.append(node('span', 'home-row-title', row.title), node('span', 'home-row-sub', row.sub));
+    open.append(mark, text);
+    open.setAttribute('aria-label', `${row.title}，${row.state}，在舰艇里看`);
+    const state = node('span', 'home-row-state', row.state);
+    state.dataset.tone = row.tone;
+    item.append(open, state);
+    if (row.act) {
+      const key = `team:${row.act}:${row.project}/${row.workId}`;
+      const waiting = held(key);
+      const button = knob(waiting ? soon(row.act) : row.label, 'home-button small', () => act(row.act!, row.workId, row.title, row.project), row.key + ':act');
+      button.disabled = busy.has(key) || waiting;
+      item.append(button);
+    }
+    return item;
   }
 
   function rowItem(row: Row): HTMLLIElement {
@@ -619,6 +678,7 @@ export function setupHome(api: HomeApi) {
         line('项目', configured ? `${vessel!.projects.length} 个` : '连上后显示',
           configured ? ['在浏览器里看', () => void call('web', 'vessel_open_web', { project: vessel!.projects[0] ?? null })] : null),
         line('设备告警', alertsText(configured), configured ? ['看设备', openDevices] : null),
+        line('给别人的卡', teamText(configured), null),
       ]),
       group('这台电脑报给舰艇的', [
         line('卡的进度和证据', '交回时才送出，卡上点一下', null),
@@ -639,6 +699,17 @@ export function setupHome(api: HomeApi) {
     if (!health) return '查不到';
     if (!health.enabled) return '关：舰艇看不到这台的磁盘，这台出事也不会提醒';
     return health.error ? `开着，这次没报上：${health.error}` : '开：每分钟报在线状态和主盘占用，不报路径和机器名';
+  }
+
+  /** 「舰艇」组里「给别人的卡」那一行：出给别人几张，几件等你审查、合并。 */
+  function teamText(configured: boolean): string {
+    if (!configured) return '连上后显示';
+    if (vessel?.team_note) return vessel.team_note;
+    const asks = liveAsks(cards, vessel?.asks ?? []);
+    const review = asks.filter((ask) => ask.kind === 'review').length;
+    const merge = asks.length - review;
+    const waiting = [review ? `${review} 张等你审查` : '', merge ? `${merge} 张等你合并` : ''].filter(Boolean).join('，');
+    return `出给别人 ${vessel?.given?.length ?? 0} 张` + (waiting ? `；${waiting}` : '');
   }
 
   function alertsText(configured: boolean): string {
@@ -790,6 +861,11 @@ export function setupHome(api: HomeApi) {
     $('home-asks-box').hidden = view.asks.length === 0;
     const asks = $('home-asks');
     keepFocus(asks, () => asks.replaceChildren(...view.asks.map((row) => askItem(card, row))));
+    $('home-review-box').hidden = !view.review;
+    $('home-review-title').textContent = view.review?.title ?? '审查';
+    $('home-review-meta').textContent = view.review?.meta ?? '';
+    $('home-review-text').textContent = view.review?.text ?? '';
+    $('home-check-box').hidden = card.kind === 'review';
     $('home-notes-box').hidden = !view.notes.length && !view.summary;
     $('home-notes').replaceChildren(...view.notes.map((entry) => {
       const item = node('li', 'home-note');
@@ -883,13 +959,18 @@ export function setupHome(api: HomeApi) {
   $('home-orca-open').onclick = () => void call('orca', 'card_open_orca', { work_id: null });
   $('home-workbench').onclick = api.showWorkbench;
   $<HTMLFormElement>('home-compose').onsubmit = (event) => void create(event);
+  // 写了 @成员 就不受你的额度限制：边写边看按钮能不能点。
+  $<HTMLInputElement>('home-goal').oninput = () => { if (page === 'today') renderCompose(); };
   $<HTMLSelectElement>('home-project').onchange = (event) => { project = (event.target as HTMLSelectElement).value; };
   $('home-tab-doing').onclick = () => pickTab('doing');
   $('home-tab-back').onclick = () => pickTab('back');
+  $('home-tab-given').onclick = () => pickTab('given');
   $('home-tabs').onkeydown = (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    pickTab(tab === 'doing' ? 'back' : 'doing', true);
+    const order: Tab[] = ['doing', 'back', 'given'];
+    const step = event.key === 'ArrowRight' ? 1 : order.length - 1;
+    pickTab(order[(order.indexOf(tab) + step) % order.length], true);
   };
   $('home-drawer-close').onclick = () => closeDrawer();
   $('home-toast-undo').onclick = undo;

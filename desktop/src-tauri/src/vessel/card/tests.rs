@@ -49,6 +49,9 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         resume: false,
         receipt: false,
         quota: None,
+        kind: Kind::Work,
+        review: None,
+        awaiting: None,
     }
 }
 
@@ -874,4 +877,176 @@ async fn at_recovery_the_bridge_tells_it_to_go_on_and_hands_over_after_three_tri
     assert_eq!((lost.phase, lost.quota.is_none()), (Phase::Waiting, true));
     assert!(lost.note.as_deref().unwrap().contains("去 Orca 里跟它说"), "{:?}", lost.note);
     assert_eq!(judge(&lost).1, Some(Advice::OpenOrca));
+}
+
+/// 一张审查卡：审 alice 交回的 `head`，审查人是 bob。
+fn reviewing(board: &CardBoard, head: &str) -> Run {
+    let mut card = board.get(WORK).unwrap();
+    card.kind = Kind::Review;
+    card.review = Some(Review {
+        reviewer: "bob".into(),
+        head_sha: head.into(),
+        base_sha: head.into(),
+        verdict: None,
+        text: String::new(),
+        at: 100,
+        sent: false,
+        refused: false,
+    });
+    board.store(&card).unwrap();
+    card
+}
+
+#[tokio::test]
+async fn a_review_card_drafts_a_report_and_waits_for_your_call() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    let base = board.get(WORK).unwrap().base;
+    reviewing(&board, &base);
+    // 审查卡上报的进展只留在本机。
+    board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "在看导出那段" })).await.unwrap();
+    assert_eq!(board.get(WORK).unwrap().progress[0].team, Share::Local);
+    // 看卡：说清楚审谁的哪个提交、只读、最后一行写结论。
+    let (brief, _) = board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap();
+    let text = brief["text"].as_str().unwrap();
+    assert!(text.contains("alice 交回的卡") && text.contains("只读") && text.contains("结论：通过"), "{text}");
+    assert_eq!(brief["kind"], "review");
+
+    // 交报告：不跑验收，等你定；最后一行是建议。
+    let (reply, changed) = board
+        .tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "看了 diff，导出按钮挪好了。\n结论：通过" }))
+        .await
+        .unwrap();
+    assert!(changed && reply["text"].as_str().unwrap().contains("机主看过"));
+    let card = board.get(WORK).unwrap();
+    assert_eq!(card.phase, Phase::Ready);
+    let review = card.review.clone().unwrap();
+    assert_eq!((review.verdict, review.text.as_str()), (Some(Verdict::Pass), "看了 diff，导出按钮挪好了。\n结论：通过"));
+    assert_eq!(card.summary.as_ref().unwrap().team, Share::Local);
+    let (attention, advice, _, note) = judge(&card);
+    assert_eq!((attention, advice, note.as_deref()), (Attention::You, Some(Advice::Pass), Some("它审完了，建议通过")));
+    // 改了主意再交一份：读不清的算要改。
+    board.tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "再看了一遍，大体可以" })).await.unwrap();
+    let card = board.get(WORK).unwrap();
+    assert_eq!(judge(&card).1, Some(Advice::Rework));
+    // 审查卡不跑验收、不交回；「让它接着改」是催它交报告。
+    assert_eq!(board.verify(WORK).unwrap_err(), "审查卡不跑验收");
+    assert!(nudge_message(&card).contains("submit_evidence"));
+    // 它在 Orca 里又动了：还是等你定（没有验收结果可比）。
+    let still = board.observe(card.clone(), &[row(&tree, "working", now() + 60, None)]).await;
+    assert_eq!(still.phase, Phase::Ready);
+    // 停了没交报告：等你，不去验收。
+    let mut idle = card;
+    idle.phase = Phase::Working;
+    idle.review.as_mut().unwrap().text.clear();
+    let idle = board.observe(idle, &[row(&tree, "done", now() + 60, None)]).await;
+    assert_eq!((idle.phase, idle.note.as_deref()), (Phase::Waiting, Some("它停了，还没交审查报告")));
+    // 工作树名带上审的提交，提示里有改动的范围。
+    let prompt = review::review_prompt(&idle);
+    assert!(prompt.contains(&format!("git diff {base}..{base}")) && prompt.contains("不要提交"), "{prompt}");
+}
+
+#[tokio::test]
+async fn work_notes_wait_to_go_to_the_card_discussion() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "先把 Tab 理了一遍" })).await.unwrap();
+    board.tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "改完了" })).await.unwrap();
+    let card = board.get(WORK).unwrap();
+    assert_eq!((card.progress[0].team, card.summary.as_ref().unwrap().team), (Share::Pending, Share::Pending));
+    // 以前记的进展没有这个字段：只留在本机，不补发。
+    let old: Note = serde_json::from_value(json!({ "text": "旧的", "at": 1 })).unwrap();
+    assert_eq!(old.team, Share::Local);
+}
+
+fn task_of(work: &str, head: &str) -> crate::vessel_client::BoardTask {
+    crate::vessel_client::BoardTask {
+        work_id: work.into(),
+        tier: "standard".into(),
+        head_sha: head.into(),
+        commit: true,
+        test: true,
+        worker: "alice".into(),
+        reviewers: vec!["bob".into()],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_returned_card_follows_the_review_and_the_merge() {
+    let head = "1".repeat(40);
+    let mut card = run(WORK, Path::new("/repo"), &"0".repeat(40), Phase::Returned);
+    card.checked = Some(Checked {
+        commit: head.clone(),
+        exit_code: Some(0),
+        passed: true,
+        files: Vec::new(),
+        output_sha256: "a".repeat(64),
+        tail: String::new(),
+        test_config: Vec::new(),
+        at: 100,
+    });
+    card.step = Some(Step::Merge);
+    card.awaiting = Some("bob".into());
+    let mut team = crate::vessel::Team {
+        project: "alpha".into(),
+        access: "merge".into(),
+        board: vec![crate::vessel::team::TeamCard {
+            help: help(WORK),
+            from_member: "bob".into(),
+            stage: "verify".into(),
+            progress: None,
+            review: Some(crate::vessel_client::BoardReview {
+                reviewer: "bob".into(),
+                head_sha: head.clone(),
+                verdict: "fail".into(),
+                text: "导出的文件名没转义。\n结论：要改".into(),
+                at: 200,
+            }),
+        }],
+        tasks: vec![task_of(WORK, &head)],
+        note: None,
+    };
+    // 还没审：不动。
+    assert!(!review::settle(&mut card.clone(), &team, "alice"));
+    // 任务板上还是上一次交回的提交：不动。
+    team.tasks[0].head_sha = "2".repeat(40);
+    assert!(!review::settle(&mut card.clone(), &team, "alice"));
+    team.tasks[0].head_sha = head.clone();
+    // 审查要改：退回来，带着报告，推荐「让它接着改」，替你说的话里有意见。
+    let review_fail = crate::vessel_client::TaskReview { verdict: "fail".into(), head_sha: head.clone() };
+    team.tasks[0].reviews.insert("bob".into(), review_fail);
+    let mut back = card.clone();
+    assert!(review::settle(&mut back, &team, "alice"));
+    assert_eq!((back.phase, back.step, back.note.as_deref()), (Phase::Failed, None, Some("bob 审查要改")));
+    assert_eq!(back.review.as_ref().unwrap().text, "导出的文件名没转义。\n结论：要改");
+    assert_eq!(judge(&back).1, Some(Advice::Nudge));
+    let said = nudge_message(&back);
+    assert!(said.starts_with("bob 审查要改") && said.contains("没转义"), "{said}");
+    // 审查过了：停在交回帮忙卡之前的，接着交回（能不能合都要交）。
+    team.tasks[0].reviews.insert("bob".into(), crate::vessel_client::TaskReview { verdict: "pass".into(), head_sha: head.clone() });
+    team.tasks[0].ready = true;
+    let mut on = card.clone();
+    on.step = Some(Step::Return);
+    assert!(review::settle(&mut on, &team, "alice"));
+    assert_eq!((on.phase, on.step, on.awaiting), (Phase::Returning, Some(Step::Return), None));
+    // 停在合并之前的、你能合：接着合。
+    team.tasks[0].can_merge = vec!["alice".into(), "bob".into()];
+    let mut go = card.clone();
+    assert!(review::settle(&mut go, &team, "alice"));
+    assert_eq!((go.phase, go.step, go.awaiting), (Phase::Returning, Some(Step::Merge), None));
+    // 你不能合：等出卡人合，不动。
+    team.tasks[0].can_merge = vec!["bob".into()];
+    assert!(!review::settle(&mut card.clone(), &team, "alice"));
+    let mut wait = card.clone();
+    wait.step = None;
+    assert!(!review::settle(&mut wait, &team, "alice"));
+    // 别人合了：已合并。
+    team.tasks[0].merged = true;
+    assert!(review::settle(&mut wait, &team, "alice"));
+    assert_eq!(wait.phase, Phase::Merged);
+    // 审查卡和没交回的卡不动。
+    let mut other = card.clone();
+    other.kind = Kind::Review;
+    assert!(!review::settle(&mut other, &team, "alice"));
 }

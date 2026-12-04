@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ACT_LABEL, CARD_AGENT, agentName, ago, alertGate, badge, bulkPlan, bytes, cardState, cleanLine, cleanPlan, clock, deviceName, exhausted, gates,
-  headline, healthLine, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet, stats,
-  sweepView, vesselLine,
-  type CardView, type CleanPreview, type DeviceAlert, type Offer, type SetupItem,
+  giveTo, givenRows, headline, healthLine, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet,
+  stats, sweepView, vesselLine,
+  type CardView, type CleanPreview, type DeviceAlert, type GivenCard, type Offer, type SetupItem, type TeamAsk,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
 
@@ -155,6 +155,113 @@ test('the quota: cards stopped on it, when it comes back, and what the local pag
   assert.equal(quotaText(all, morning),
     'Claude 用完，它没说几点恢复；1 张卡等你点「让它接着改」。Codex 用完，14:20 恢复；1 张卡到点自动接着做，1 张卡等你点「让它接着改」');
   assert.equal(quotaText([handed], until + 60), 'Codex 恢复了；1 张卡等你点「让它接着改」');
+});
+
+test('cards for others: review and merge asks, review cards and work sent back by a review', () => {
+  const head = '1'.repeat(40);
+  const asks: TeamAsk[] = [
+    { kind: 'review', project: 'alpha', work_id: 'wk-a', goal: '把导出按钮挪到右上角', worker: 'bob', reviewer: null, tier: 'standard', head_sha: head },
+    { kind: 'merge', project: 'alpha', work_id: 'wk-b', goal: '修文件名', worker: 'bob', reviewer: 'me', tier: 'standard', head_sha: head },
+    { kind: 'merge', project: 'alpha', work_id: 'wk-c', goal: '自己的小卡', worker: 'dan', reviewer: null, tier: 'light', head_sha: head },
+  ];
+  assert.deepEqual(gates([], [], NOW, [], [], asks).map((gate) => [gate.kind, gate.act, gate.label, gate.line, gate.bulk, gate.source]), [
+    ['review', 'review', '让智能体审一遍', 'bob 交回了，请你审一次', false, '舰艇 · 请你审查'],
+    ['merge', 'merge', '合并', 'me 审查过了，测试也过了', false, '舰艇 · 可以合并'],
+    ['merge', 'merge', '合并', 'dan 交回了，测试过了', false, '舰艇 · 可以合并'],
+  ]);
+  // 这次交回已经在本机审着：看审查卡自己的金卡，照它的建议推荐。
+  const reviewing = card({
+    work_id: 'wk-a', kind: 'review', worker: 'bob', phase: 'ready', attention: 'you', advice: 'pass', risk: 'safe', reason: '它审完了，建议通过',
+    review: { reviewer: 'me', head_sha: head, base_sha: '0'.repeat(40), verdict: 'pass', text: '看了 diff。\n结论：通过', at: NOW - 60, sent: false, refused: false },
+  });
+  const mine = gates([reviewing], [], NOW, [], [], asks);
+  assert.deepEqual([mine[0].kind, mine[0].title, mine[0].act, mine[0].other, mine[0].source, mine[0].bulk],
+    ['card', '审查「改登录页的报错文案」', 'pass', '看报告', 'Orca · Codex 审完了', false]);
+  assert.equal(mine.filter((gate) => gate.kind === 'review').length, 0);
+  assert.deepEqual(cardState(reviewing), { label: '审查写好了', tone: 'orange' });
+  const drawer = sheet(reviewing, NOW);
+  assert.equal(drawer.title, '审查「改登录页的报错文案」');
+  assert.deepEqual(drawer.acts.map((act) => [act.act, act.label, act.primary]),
+    [['pass', '通过', true], ['rework', '要改', false], ['open_orca', '在 Orca 里打开', false]]);
+  assert.deepEqual([drawer.checks, drawer.passed, drawer.steps, drawer.summary], [[], '', [], null]);
+  assert.deepEqual(drawer.review, { title: '它写的审查报告', meta: '它建议：通过 · 1 分钟前', text: '看了 diff。\n结论：通过' });
+  assert.match(drawer.given.map((line) => line.text).join('|'), /bob 交回的提交 11111111/);
+  assert.match(drawer.bounds[0].text, /只读/);
+  assert.match(drawer.actual, /报告写好了/);
+  // 它建议要改：「要改」在前。舰艇没收报告：只交结论。
+  const rework = sheet({ ...reviewing, advice: 'rework', review: { ...reviewing.review!, verdict: 'fail' } }, NOW);
+  assert.deepEqual(rework.acts.slice(0, 2).map((act) => [act.label, act.primary]), [['通过', false], ['要改', true]]);
+  const refused = sheet({ ...reviewing, review: { ...reviewing.review!, refused: true } }, NOW);
+  assert.deepEqual(refused.acts.slice(0, 2).map((act) => act.label), ['只交结论：通过', '只交结论：要改']);
+  // 交了：进「交回了」那一栏，写你定的结论。
+  const sent: CardView = { ...reviewing, phase: 'returned', attention: 'quiet', advice: null, review: { ...reviewing.review!, sent: true, verdict: 'fail' } };
+  assert.deepEqual(cardState(sent), { label: '审查交了 · 要改', tone: 'muted' });
+  assert.equal(rows([sent], 'back', NOW)[0].title, '审查「改登录页的报错文案」');
+  assert.match(sheet(sent, NOW).review!.meta, /^你交的：要改/);
+  assert.deepEqual(sheet(sent, NOW).acts, []);
+  // 还在审：没报告；停了没交报告：推荐去 Orca 看。
+  const working: CardView = { ...reviewing, phase: 'working', attention: 'quiet', advice: null, review: { ...reviewing.review!, text: '', verdict: null } };
+  assert.deepEqual(cardState(working), { label: '在审', tone: 'green' });
+  assert.deepEqual([sheet(working, NOW).review, sheet(working, NOW).actual], [null, '还在审。它只读，不改文件。']);
+  const stopped: CardView = { ...working, phase: 'waiting', attention: 'you', advice: 'open_orca', note: '它停了，还没交审查报告' };
+  assert.deepEqual(sheet(stopped, NOW).acts.map((act) => act.act), ['open_orca']);
+  assert.equal(gates([stopped], [], NOW)[0].source, 'Orca · Codex 在审');
+  // 做活的卡：交回了等审查；审查要改退回来，带着意见。
+  assert.deepEqual(cardState(card({ phase: 'returned', awaiting: 'alice' })), { label: '等审查', tone: 'blue' });
+  const back = card({
+    phase: 'failed', attention: 'you', advice: 'nudge', risk: 'safe', note: 'alice 审查要改',
+    review: { reviewer: 'alice', head_sha: head, base_sha: '', verdict: 'fail', text: '文件名没转义', at: NOW - 120, sent: false, refused: false },
+  });
+  assert.deepEqual(cardState(back), { label: '审查要改', tone: 'orange' });
+  assert.deepEqual(sheet(back, NOW).review, { title: 'alice 说要改', meta: '2 分钟前', text: '文件名没转义' });
+  assert.equal(sheet(card({ review: { ...back.review!, verdict: 'pass' } }), NOW).review, null);
+  // 进展进没进讨论：舰艇没收的标出来。
+  const noted = sheet(card({ progress: [{ text: '加了转义', at: NOW - 30, team: 'kept' }, { text: '在改', at: NOW - 20, team: 'posted' }] }), NOW);
+  assert.deepEqual(noted.notes.map((note) => note.when), ['刚刚', '刚刚 · 舰艇没收，只在本机']);
+});
+
+test('a leading @member gives the card to someone else', () => {
+  assert.deepEqual(giveTo('@bob 把导出按钮挪到右上角'), { member: 'bob', goal: '把导出按钮挪到右上角' });
+  assert.deepEqual(giveTo('  @alice.w   改两行\n再说明一下 '), { member: 'alice.w', goal: '改两行\n再说明一下' });
+  assert.equal(giveTo('把 @bob 写在中间'), null);
+  assert.equal(giveTo('@bob'), null);
+  assert.equal(giveTo('@ bob 目标'), null);
+  assert.equal(giveTo('@-bob 目标'), null);
+});
+
+test('the given tab says how far each card got', () => {
+  const card = (work_id: string, state: GivenCard['state'], extra: Partial<GivenCard> = {}): GivenCard =>
+    ({ project: 'alpha', work_id, goal: work_id, to_member: 'bob', state, progress: null, review: null, ...extra });
+  const given = [
+    card('a', 'open'),
+    card('b', 'doing', { progress: { text: '进展：加了 Esc 关闭弹窗', at: NOW - 180 } }),
+    card('c', 'review'),
+    card('d', 'rework', { review: { reviewer: 'me', head_sha: '1'.repeat(40), verdict: 'fail', text: '\n文件名没转义，导出的时候会把斜杠当成目录名\n结论：要改', at: NOW } }),
+    card('e', 'merge'),
+    card('f', 'merge'),
+    card('g', 'merged'),
+    card('h', 'checking'),
+    card('i', 'reviewing'),
+  ];
+  const asks: TeamAsk[] = [
+    { kind: 'review', project: 'alpha', work_id: 'c', goal: 'c', worker: 'bob', reviewer: null, tier: 'standard', head_sha: '1'.repeat(40) },
+    { kind: 'merge', project: 'alpha', work_id: 'e', goal: 'e', worker: 'bob', reviewer: 'me', tier: 'standard', head_sha: '1'.repeat(40) },
+  ];
+  // 在本机审着的：「你在审」。
+  assert.equal(givenRows([card('c', 'review')], [], NOW)[0].state, '你在审');
+  assert.deepEqual(givenRows(given, asks, NOW).map((row) => [row.state, row.sub, row.act, row.label]), [
+    ['等对方接', '给 bob', null, ''],
+    ['在做', '给 bob · 进展：加了 Esc 关闭弹窗 · 3 分钟前', null, ''],
+    ['等你审查', '给 bob', 'review', '让智能体审一遍'],
+    ['在改', '给 bob · 你说要改：文件名没转义，导出的时候会把斜杠当成目录名', null, ''],
+    ['可以合并', '给 bob', 'merge', '合并'],
+    ['等合并', '给 bob', null, ''],
+    ['已合并', '给 bob', null, ''],
+    ['在交回', '给 bob', null, ''],
+    ['在审查', '给 bob', null, ''],
+  ]);
+  const long = givenRows([card('x', 'doing', { progress: { text: '长'.repeat(60), at: NOW } })], [], NOW)[0].sub;
+  assert.equal(long, `给 bob · ${'长'.repeat(40)}… · 刚刚`);
 });
 
 test('the headline says what is waiting and what is running', () => {

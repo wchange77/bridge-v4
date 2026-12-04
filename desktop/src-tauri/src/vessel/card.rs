@@ -4,6 +4,7 @@
 //! 发给智能体的话只发一次，说不清送没送到就停在「不知道」，交给人去 Orca 看。
 
 use super::{Session, Vessel, fetch_base, launch::LaunchRecord};
+use review::{REVIEW_NUDGE, review_prompt, rework_message};
 use crate::{
     desk::Desk,
     git,
@@ -105,6 +106,78 @@ pub struct Said {
 pub struct Note {
     pub text: String,
     pub at: i64,
+    /// 进没进卡的讨论（第 4 步）。以前记的都只留在本机。
+    #[serde(default)]
+    pub team: Share,
+}
+
+/// 智能体报的进展、交的说明，进没进舰艇上卡的讨论。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Share {
+    /// 只留在本机：第 4 步以前记的，和审查卡上的。
+    #[default]
+    Local,
+    /// 等着发。
+    Pending,
+    Posted,
+    /// 舰艇没收（内容不能外送之类），留在本机。
+    Kept,
+}
+
+/// 卡是自己做的活，还是审别人交回的活（第 4 步）。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Work,
+    Review,
+}
+
+/// 审查的结论。
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Pass,
+    Fail,
+}
+
+impl Verdict {
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Pass => "通过",
+            Self::Fail => "要改",
+        }
+    }
+}
+
+/// 一次审查。审查卡上是自己的智能体起草的；做活的卡上是审查人退回来的意见。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Review {
+    pub reviewer: String,
+    /// 审的是哪次交回的提交。
+    pub head_sha: String,
+    /// 任务板锁定的基线：审查卡上用来看改动。
+    #[serde(default)]
+    pub base_sha: String,
+    /// 做活的卡上是审查人的结论；审查卡上先是智能体的建议，交了以后是你定的。
+    pub verdict: Option<Verdict>,
+    /// 报告原文。
+    pub text: String,
+    pub at: i64,
+    /// 审查卡上：交给舰艇了。
+    #[serde(default)]
+    pub sent: bool,
+    /// 审查卡上：舰艇没收这份报告（可以只交结论）。
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// 智能体经舰桥的工具交给你的一件事：问你一句，或想出一张卡。
@@ -246,6 +319,15 @@ pub struct Run {
     /// 停在额度上：几点恢复、几点自动接着做、已经自动接了几次。
     #[serde(default)]
     pub quota: Option<quota::Hold>,
+    /// 做活，还是审别人交回的活。
+    #[serde(default)]
+    pub kind: Kind,
+    /// 审查：审查卡上是起草的报告；做活的卡上是审查人退回的意见。
+    #[serde(default)]
+    pub review: Option<Review>,
+    /// 交回了，在等谁审查。
+    #[serde(default)]
+    pub awaiting: Option<String>,
 }
 
 /// 四种关注态：无事、等你、没看过、出错。
@@ -274,6 +356,10 @@ pub enum Advice {
     Nudge,
     OpenOrca,
     Retry,
+    /// 审查卡：交「通过」。
+    Pass,
+    /// 审查卡：交「要改」。
+    Rework,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -307,6 +393,12 @@ pub struct CardView {
     pub used: Vec<Used>,
     /// 停在额度上：几点恢复、几点自动接着做。
     pub quota: Option<quota::Hold>,
+    /// 做活，还是审别人交回的活。
+    pub kind: Kind,
+    /// 审查：审查卡上是起草的报告；做活的卡上是审查人退回的意见。
+    pub review: Option<Review>,
+    /// 交回了，在等谁审查。
+    pub awaiting: Option<String>,
     pub updated_at: i64,
 }
 
@@ -342,6 +434,8 @@ struct Locked {
     command_sha256: Option<String>,
     default_ref: String,
     access: String,
+    /// 任务板上这张卡：档位、审查、能不能合（第 4 步）。
+    task: Option<wire::BoardTask>,
 }
 
 impl CardBoard {
@@ -554,9 +648,15 @@ impl CardBoard {
                 resume: false,
                 receipt: false,
                 quota: None,
+                kind: Kind::Work,
+                review: None,
+                awaiting: None,
             })?;
         }
         let run = self.get(&help.work_id).ok_or(MISSING)?;
+        if run.kind != Kind::Work {
+            return Err("这张卡在本机是审查，不能接着做".into());
+        }
         if run.phase != Phase::Starting {
             return Ok(view(&run));
         }
@@ -603,11 +703,18 @@ impl CardBoard {
             return Err("舰艇连接已变更，智能体未启动".into());
         }
         // 2 Orca：先按名字认领，找不到才新建。提示只在新建时发一次。
-        let name = format!("bridge-{}", run.card.work_id);
+        // 审查卡的工作树从交回的提交长出来，名字带上提交，改了再交回就是新的一棵。
+        let name = match run.kind {
+            Kind::Work => format!("bridge-{}", run.card.work_id),
+            Kind::Review => format!("bridge-review-{}-{}", run.card.work_id, &run.base[..8]),
+        };
         let (path, worktree_id, terminal) = match desk.orca.find_worktree(&run.repo, &name, &run.base).await {
             Some(path) => (path, None, None),
             None => {
-                let text = prompt(&run.card);
+                let text = match run.kind {
+                    Kind::Work => prompt(&run.card),
+                    Kind::Review => review_prompt(&run),
+                };
                 let launched = desk
                     .orca
                     .launch(&AgentLaunch {
@@ -843,6 +950,14 @@ impl CardBoard {
                 ("blocked" | "waiting", None) => (Phase::Waiting, Some("它在 Orca 里等你".into())),
                 // 它问了你还没答（或答了还没送到）：停下是在等你，不去验收。
                 ("done", None) if awaiting(&run) => (Phase::Waiting, Some(awaiting_note(&run))),
+                // 审查卡：交了报告就等你定；没交就停了，去 Orca 看一眼。不跑验收。
+                ("done", None) if run.kind == Kind::Review => {
+                    if run.review.as_ref().is_some_and(|review| !review.text.is_empty()) {
+                        (Phase::Ready, None)
+                    } else {
+                        (Phase::Waiting, Some("它停了，还没交审查报告".into()))
+                    }
+                }
                 ("done", None) => match changed_from(&path, &run.base).await {
                     Ok(true) => {
                         run.quota = None;
@@ -962,6 +1077,9 @@ impl CardBoard {
     pub fn verify(&self, work: &str) -> Result<CardView, String> {
         let _lane = self.lane(work)?;
         let mut run = self.get(work).ok_or(MISSING)?;
+        if run.kind == Kind::Review {
+            return Err("审查卡不跑验收".into());
+        }
         if run.worktree.is_none() || !matches!(run.phase, Phase::Waiting | Phase::Ready | Phase::Failed) {
             return Err("这张卡现在不能验收".into());
         }
@@ -977,6 +1095,9 @@ impl CardBoard {
         let session = vessel.session()?;
         let _lane = self.lane(work)?;
         let mut run = self.get(work).ok_or(MISSING)?;
+        if run.kind == Kind::Review {
+            return Err("审查卡交的是审查：点「通过」或「要改」".into());
+        }
         match run.phase {
             Phase::Returning => {}
             Phase::Ready => {
@@ -998,6 +1119,9 @@ impl CardBoard {
                 run.tries = 0;
                 run.retry_at = 0;
                 run.note = None;
+                // 上次的审查意见改完了，这次交回等新的审查。
+                run.review = None;
+                run.awaiting = None;
                 run.updated_at = now();
                 self.store(&run)?;
             }
@@ -1089,6 +1213,18 @@ impl CardBoard {
                 Step::Return => {
                     // 帮忙卡的回执只交一次：主线前进后重验再交回时，舰艇只认第一份。
                     if !run.receipt {
+                        // 标准档、严格档：审查过了才交回帮忙卡（舰艇交回帮忙卡时要验收全部过）。先停在「已交回」，
+                        // 审查过了舰桥接着交回，审查要改就退回来（`review::settle`）。
+                        let locked = locked_task(session, &card).await?;
+                        if let Some(task) = locked.task.as_ref().filter(|task| review::waits(task)) {
+                            let reviewers = task.reviewers.join("、");
+                            run.phase = Phase::Returned;
+                            run.note = Some(format!("等 {reviewers} 审查"));
+                            run.awaiting = Some(reviewers);
+                            run.updated_at = now();
+                            self.store(run)?;
+                            return Ok(());
+                        }
                         session
                             .client
                             .submit_pow(
@@ -1111,7 +1247,20 @@ impl CardBoard {
                     // 走到合并，回执一定交过了（旧版舰桥留下的卡没有这个记号）。
                     run.receipt = true;
                     let locked = locked_task(session, &card).await?;
-                    if matches!(locked.access.as_str(), "merge" | "owner") {
+                    let can_merge = matches!(locked.access.as_str(), "merge" | "owner");
+                    // 标准档、严格档：审查过了才合并（第 4 步）。先停在「已交回」，审查过了你能合就接着合，
+                    // 不能合就等出卡人或有合并权限的人；审查要改就退回来。
+                    if let Some(task) = locked.task.as_ref().filter(|task| review::waits(task)) {
+                        let reviewers = task.reviewers.join("、");
+                        run.phase = Phase::Returned;
+                        run.note = Some(format!("等 {reviewers} 审查"));
+                        run.awaiting = Some(reviewers);
+                        run.step = can_merge.then_some(Step::Merge);
+                        run.updated_at = now();
+                        self.store(run)?;
+                        return Ok(());
+                    }
+                    if can_merge {
                         let merge = PodMerge {
                             work_id: card.work_id.clone(),
                             head_sha: commit.clone(),
@@ -1162,7 +1311,7 @@ impl CardBoard {
         let text = text
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| if held { RESUME.into() } else { failure_message(&run) });
+            .unwrap_or_else(|| if held { RESUME.into() } else { nudge_message(&run) });
         let mut run = self.say(desk, run, text).await?;
         if held && run.phase != Phase::Working {
             run = self.unhold(run);
@@ -1264,6 +1413,9 @@ fn view(run: &Run) -> CardView {
         asks: run.asks.clone(),
         used: run.used.clone(),
         quota: run.quota.clone(),
+        kind: run.kind,
+        review: run.review.clone(),
+        awaiting: run.awaiting.clone(),
         updated_at: run.updated_at,
     }
 }
@@ -1286,6 +1438,25 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
         Phase::Waiting if run.quota.as_ref().is_some_and(|hold| hold.resume_at.is_some()) => {
             (Attention::Quiet, None, None, run.note.clone())
         }
+        // 审查卡：报告写好了，照它的建议推荐，你看过再定。
+        Phase::Ready if run.kind == Kind::Review => {
+            let review = run.review.as_ref();
+            let pass = review.and_then(|review| review.verdict) == Some(Verdict::Pass);
+            let note = if review.is_some_and(|review| review.refused) {
+                "舰艇没收这份报告：可以只交结论".to_owned()
+            } else if pass {
+                "它审完了，建议通过".to_owned()
+            } else {
+                "它审完了，建议要改".to_owned()
+            };
+            (
+                Attention::You,
+                Some(if pass { Advice::Pass } else { Advice::Rework }),
+                Some(Risk::Safe),
+                Some(note),
+            )
+        }
+        Phase::Returned if run.kind == Kind::Review => (Attention::Quiet, None, None, None),
         // 停在额度上、交给你了（没说几点恢复，或自动接着做了 3 次）：恢复后点「让它接着改」。
         Phase::Waiting if run.quota.is_some() => (
             Attention::You,
@@ -1369,6 +1540,17 @@ fn failure_message(run: &Run) -> String {
             "请接着改，改完提交（git commit）后停下。验收命令：`{command}`。{}",
             run.note.as_deref().unwrap_or("")
         ),
+    }
+}
+
+/// 「让它接着改」替你说的话：审查卡催它交报告；审查要改的把意见给它；别的把验收的结果给它。
+fn nudge_message(run: &Run) -> String {
+    match (run.kind, &run.review) {
+        (Kind::Review, _) => REVIEW_NUDGE.into(),
+        (Kind::Work, Some(review)) if run.phase == Phase::Failed && review.verdict == Some(Verdict::Fail) => {
+            rework_message(run, review)
+        }
+        _ => failure_message(run),
     }
 }
 
@@ -1580,6 +1762,7 @@ async fn locked_task(session: &Session, help: &Help) -> Result<Locked, String> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        task: wire::board_tasks(&pod).into_iter().find(|task| task.work_id == help.work_id),
     })
 }
 
@@ -1710,6 +1893,7 @@ fn save(file: &Path, runs: &BTreeMap<String, Run>) -> Result<(), String> {
 
 mod knowledge;
 mod quota;
+mod review;
 mod tools;
 
 use tools::{awaiting, awaiting_note, idle, open_question, undelivered};

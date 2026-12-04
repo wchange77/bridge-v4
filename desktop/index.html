@@ -47,7 +47,7 @@
             <div class="home-stats" id="home-stats"></div>
             <form class="home-compose" id="home-compose" autocomplete="off">
               <label class="visually-hidden" for="home-goal">新卡的目标</label>
-              <input id="home-goal" class="home-input" maxlength="640" placeholder="写一句目标，出一张卡">
+              <input id="home-goal" class="home-input" maxlength="640" placeholder="写一句目标，出一张卡；开头写 @成员 就出给别人">
               <label class="visually-hidden" for="home-project">出到哪个项目</label>
               <select id="home-project" class="home-input home-select" hidden></select>
               <button type="submit" class="home-primary" id="home-create">出卡</button>
@@ -69,6 +69,7 @@
               <div class="home-tabs" id="home-tabs" role="tablist" aria-label="我的卡">
                 <button type="button" role="tab" class="home-tab" id="home-tab-doing" aria-selected="true" aria-controls="home-rows"><span>在做</span><span class="home-count">0</span></button>
                 <button type="button" role="tab" class="home-tab" id="home-tab-back" aria-selected="false" aria-controls="home-rows" tabindex="-1"><span>交回了</span><span class="home-count">0</span></button>
+                <button type="button" role="tab" class="home-tab" id="home-tab-given" aria-selected="false" aria-controls="home-rows" tabindex="-1"><span>出给别人</span><span class="home-count">0</span></button>
               </div>
               <p class="home-empty" id="home-rows-empty" hidden></p>
               <ul class="home-rows" id="home-rows" role="tabpanel" aria-labelledby="home-tab-doing"></ul>
@@ -120,7 +121,11 @@
               <div class="home-sheet-body"><h3>它实际动了什么</h3><p id="home-sheet-actual"></p><p class="home-risk" id="home-sheet-risk" hidden></p><ul class="home-files" id="home-sheet-files"></ul></div>
             </div>
           </section>
-          <section class="home-drawer-part" aria-labelledby="home-check-title">
+          <section class="home-drawer-part" id="home-review-box" aria-labelledby="home-review-title" hidden>
+            <div class="home-drawer-part-head"><h3 id="home-review-title">审查</h3><span id="home-review-meta"></span></div>
+            <p class="home-said-text" id="home-review-text"></p>
+          </section>
+          <section class="home-drawer-part" id="home-check-box" aria-labelledby="home-check-title">
             <div class="home-drawer-part-head"><h3 id="home-check-title">验收</h3><span id="home-check-count"></span></div>
             <ul class="home-checks" id="home-checks"></ul>
             <details class="home-output" id="home-output" hidden><summary>看验收输出</summary><pre id="home-output-text" tabindex="0"></pre></details>

@@ -288,6 +288,48 @@ export async function auditHome(page, { timed = false } = {}) {
   await gates.filter({ hasText: 'desk（alice）的磁盘用了 91%' }).getByRole('button', { name: '看设备' }).click();
   await page.waitForFunction(() => window.__bridgeSmoke.some(([name, , where]) => name === 'vessel_open_web' && where === 'devices'));
 
+  // 第 4 步：请你审查、可以合并、审查卡；「出给别人」一栏。
+  const askReview = gates.filter({ hasText: '给设置页加深色模式' });
+  assert.equal(await askReview.locator('.home-gate-tag').textContent(), '等你审查');
+  // 已经在本机审着的那张不再出「请你审查」，出它自己的金卡：报告写好了，推荐「通过」。
+  assert.equal(await gates.filter({ hasText: '给表格加排序' }).count(), 1);
+  const drafted = gates.filter({ hasText: '审查「给表格加排序」' });
+  await drafted.getByRole('button', { name: '看报告' }).click();
+  await drawer.waitFor();
+  assert.match(await page.locator('#home-review-text').textContent(), /结论：通过/);
+  assert.equal(await page.locator('#home-review-meta').textContent(), '它建议：通过 · 50 分钟前');
+  assert.equal(await page.locator('#home-check-box').isHidden(), true);
+  assert.deepEqual(await page.locator('#home-drawer-acts button').allTextContents(), ['通过', '要改', '在 Orca 里打开']);
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+  await drafted.getByRole('button', { name: /^通过/ }).click();
+  await undo.waitFor();
+  assert.match(await page.locator('#home-toast-text').textContent(), /5 秒后交审查：通过/);
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '已撤销，没有交审查' }).waitFor();
+  assert.deepEqual(await called(page, 'card_review_submit'), []);
+  // 可以合并：5 秒内可撤销。
+  const mergeGate = gates.filter({ hasText: '修导出文件名的转义' });
+  assert.equal(await mergeGate.locator('.home-gate-tag').textContent(), '等你合并');
+  await mergeGate.getByRole('button', { name: /^合并/ }).click();
+  await undo.waitFor();
+  await undo.click();
+  await page.locator('#home-toast-text', { hasText: '已撤销，没有合并' }).waitFor();
+  assert.deepEqual(await called(page, 'card_merge'), []);
+  // 请你审查：在 Orca 里起你的智能体审一遍，这一件就不在「等你拍板」里了。
+  await askReview.getByRole('button', { name: /^让智能体审一遍/ }).click();
+  await page.locator('#home-toast-text', { hasText: '审一遍了' }).waitFor();
+  assert.deepEqual(await called(page, 'card_review_start'), [['card_review_start', 'alpha', 'wk-20261204-0800-aa01']]);
+  await askReview.waitFor({ state: 'detached' });
+  // 出给别人：走到哪了、最新一句进展；在本机审着的写「你在审」。
+  await page.locator('#home-tab-given').click();
+  await page.locator('#home-rows .home-row').nth(4).waitFor();
+  assert.deepEqual(await page.locator('#home-rows .home-row-state').allTextContents(), ['你在审', '可以合并', '在做', '等对方接', '你在审']);
+  assert.equal(await page.locator('#home-rows .home-row-sub').nth(2).textContent(), '给 carol · 进展：目录写好了 · 3 分钟前');
+  assert.equal(await page.locator('#home-rows .home-row').nth(1).getByRole('button', { name: '合并', exact: true }).count(), 1);
+  await page.locator('#home-tab-given').press('ArrowRight');
+  assert.equal(await page.locator('#home-tab-doing').getAttribute('aria-selected'), 'true');
+
   // 额度：停在额度上的卡写「等额度恢复」，不进「等你拍板」；Codex 用完时出卡按钮灰着，说几点恢复，不替你排队。
   const spent = page.locator('#home-rows .home-row', { hasText: '给导出加 CSV 格式' });
   assert.equal(await spent.locator('.home-row-state').textContent(), '等额度恢复');
@@ -295,6 +337,12 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.match(await page.locator('#home-compose-hint').textContent(), /^Codex 额度用完，(明天 )?[0-9]{2}:[0-9]{2} 恢复；到时候再出卡，舰桥不替你排队。$/);
   assert.equal(await page.locator('#home-create').isDisabled(), true);
   assert.equal(await page.locator('#home-goal').isDisabled(), false, 'the goal can be written down while waiting');
+  // 出给别人（@成员）不用你的额度：写上就能点。
+  await page.locator('#home-goal').fill('@bob 给导出加一个进度条');
+  await page.locator('#home-create:enabled').waitFor();
+  assert.equal(await page.locator('#home-compose-hint').isHidden(), true);
+  await page.locator('#home-goal').fill('');
+  await page.locator('#home-create:disabled').waitFor();
   await page.locator('.home-nav[data-page=local]').click();
   await page.locator('#home-local-groups .home-line', { hasText: '额度' })
     .getByText(/^Codex 用完，(明天 )?[0-9]{2}:[0-9]{2} 恢复；1 张卡到点自动接着做$/).waitFor();
@@ -312,6 +360,13 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.locator('#home-goal').press('Enter');
   await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor();
   assert.deepEqual((await called(page, 'card_create')).at(-1), ['card_create', 'alpha', '补一条冒烟测试']);
+  assert.equal(await page.locator('#home-goal').inputValue(), '');
+  // 帮忙：开头写 @成员 就出给别人，本机不开工，进「出给别人」。
+  await page.locator('#home-goal').fill('@bob 给导出加一个进度条');
+  await page.locator('#home-goal').press('Enter');
+  await page.locator('#home-toast-text', { hasText: '卡出给 bob 了' }).waitFor();
+  assert.deepEqual(await called(page, 'card_give'), [['card_give', 'alpha', '给导出加一个进度条', 'bob']]);
+  assert.equal((await called(page, 'card_create')).length, 1);
   assert.equal(await page.locator('#home-goal').inputValue(), '');
 
   await page.locator('.home-nav[data-page=local]').click();

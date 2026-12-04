@@ -85,7 +85,9 @@ impl CardBoard {
                 let text = clean(&args.text, 300, false)
                     .ok_or_else(|| refused("进展写一句话，300 字以内"))?;
                 live(&run, &doing)?;
-                run.progress.push(Note { text, at });
+                // 做活的卡：进展也进舰艇上卡的讨论（第 4 步）；审查卡的只留在本机。
+                let team = if run.kind == Kind::Work { Share::Pending } else { Share::Local };
+                run.progress.push(Note { text, at, team });
                 if run.progress.len() > NOTE_KEEP {
                     run.progress.remove(0);
                 }
@@ -124,6 +126,29 @@ impl CardBoard {
                 let args: EvidenceArgs = parse(args)?;
                 let text = clean(&args.summary, 2000, true)
                     .ok_or_else(|| refused("说明写清楚，2000 字以内"))?;
+                // 审查卡交的是审查报告：不跑验收，等机主看过报告定通过还是要改。
+                if run.kind == Kind::Review {
+                    live(&run, &[Phase::Working, Phase::Waiting, Phase::Ready])?;
+                    if open_question(&run) {
+                        return Err(refused("你问机主的话还没答复，先停下等答复"));
+                    }
+                    let verdict = review::verdict_of(&text);
+                    if let Some(review) = run.review.as_mut() {
+                        review.text = text.clone();
+                        review.verdict = Some(verdict);
+                        review.at = at;
+                        review.refused = false;
+                    }
+                    run.summary = Some(Note { text, at, team: Share::Local });
+                    run.phase = Phase::Ready;
+                    run.note = None;
+                    run.updated_at = at;
+                    self.store(&run).map_err(ToolError::Refused)?;
+                    return Ok((
+                        json!({ "text": "交了。机主看过你的报告再定通过还是要改。现在停下。" }),
+                        true,
+                    ));
+                }
                 if run.phase == Phase::Verifying {
                     return Ok((json!({ "text": "舰桥已经在验收了，停下等结果。" }), false));
                 }
@@ -134,7 +159,7 @@ impl CardBoard {
                 if open_question(&run) {
                     return Err(refused("你问机主的话还没答复，先停下等答复"));
                 }
-                run.summary = Some(Note { text, at });
+                run.summary = Some(Note { text, at, team: Share::Pending });
                 run.phase = Phase::Verifying;
                 run.note = None;
                 run.updated_at = at;
@@ -514,6 +539,29 @@ pub(super) fn replies_text(run: &Run) -> String {
 /// 取卡：给智能体看的这张卡。
 fn brief(run: &Run) -> Value {
     let card = &run.card;
+    if run.kind == Kind::Review {
+        let review = run.review.as_ref();
+        let (base, head) = review.map_or(("", run.base.as_str()), |review| (review.base_sha.as_str(), review.head_sha.as_str()));
+        let text = format!(
+            "审查：{} 交回的卡。\n卡的目标：{}\n验收命令：{}\n交回的提交：{head}\n锁定的基线：{base}\n现在：{}\n规矩：只读，不要改文件、不要提交、不要推送；看 git diff {base}..{head}；审完用 submit_evidence 交审查报告，最后一行只写「结论：通过」或「结论：要改」，交完就停下。",
+            card.to_member,
+            card.goal,
+            card.criteria.join(" "),
+            phase_word(run.phase)
+        );
+        return json!({
+            "text": text,
+            "project": card.project_id,
+            "work_id": card.work_id,
+            "goal": card.goal,
+            "criteria": card.criteria,
+            "kind": "review",
+            "head": head,
+            "base": base,
+            "phase": run.phase,
+            "asks": run.asks,
+        });
+    }
     let mut text = format!("目标：{}\n", card.goal);
     if card.prompt.trim() != card.goal.trim() {
         text.push_str(&format!("说明：{}\n", card.prompt));

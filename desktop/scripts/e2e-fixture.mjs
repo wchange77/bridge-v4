@@ -40,6 +40,23 @@ export function installDesktopFixture() {
     { id: 'c'.repeat(32), device: '_vessel:host', hub: true, kind: 'disk', level: 'critical', item: 'repos', since: now - 300, used_pct: 96.2 },
     { id: 'd'.repeat(32), device: 'alice:desk', hub: false, kind: 'disk', level: 'warning', item: 'disk-1', since: now - 900, used_pct: 91 },
   ];
+  // 第 4 步：出给别人的卡、请你审查、可以合并。舰桥按舰艇的看板和任务板算好给首页。
+  const head = 'f'.repeat(40);
+  let asks = [
+    { kind: 'review', project: 'alpha', work_id: 'wk-20261204-0800-aa01', goal: '给设置页加深色模式', worker: 'bob', reviewer: null, tier: 'standard', head_sha: head },
+    { kind: 'merge', project: 'alpha', work_id: 'wk-20261204-0800-aa02', goal: '修导出文件名的转义', worker: 'bob', reviewer: 'desk', tier: 'standard', head_sha: head },
+    // 这一张已经在本机审着（见下面的审查卡），首页不再出「请你审查」。
+    { kind: 'review', project: 'alpha', work_id: 'wk-20261204-0800-aa05', goal: '给表格加排序', worker: 'carol', reviewer: null, tier: 'standard', head_sha: head },
+  ];
+  let given = [
+    { project: 'alpha', work_id: 'wk-20261204-0800-aa01', goal: '给设置页加深色模式', to_member: 'bob', state: 'review',
+      progress: { text: '说明：深色模式做完了，跑了 npm test', at: now - 400 }, review: null },
+    { project: 'alpha', work_id: 'wk-20261204-0800-aa02', goal: '修导出文件名的转义', to_member: 'bob', state: 'merge', progress: null, review: null },
+    { project: 'alpha', work_id: 'wk-20261204-0800-aa03', goal: '补一页使用说明', to_member: 'carol', state: 'doing',
+      progress: { text: '进展：目录写好了', at: now - 200 }, review: null },
+    { project: 'alpha', work_id: 'wk-20261204-0800-aa04', goal: '把日志改成按天切', to_member: 'carol', state: 'open', progress: null, review: null },
+    { project: 'alpha', work_id: 'wk-20261204-0800-aa05', goal: '给表格加排序', to_member: 'carol', state: 'review', progress: null, review: null },
+  ];
   const run = (work_id, goal, phase, extra = {}) => ({
     project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
     attention: 'quiet', advice: null, risk: null, reason: null, note: null, worktree: `/fixture/orca/bridge-${work_id}`,
@@ -87,6 +104,11 @@ export function installDesktopFixture() {
       checked: checked([file('package.json', 1, 1), file('package-lock.json', 12, 12)]) }),
     run('wk-20261203-1700-a8b9', '修复导出文件名乱码', 'merged', { attention: 'unseen', updated_at: now - 7200,
       checked: checked([file('src/export/name.ts', 9, 3)]) }),
+    // 审查卡：审 carol 交回的「给表格加排序」，报告写好了，它建议通过。
+    run('wk-20261204-0800-aa05', '给表格加排序', 'ready', { kind: 'review', worker: 'carol', attention: 'you', advice: 'pass', risk: 'safe',
+      reason: '它审完了，建议通过', updated_at: now - 3000,
+      review: { reviewer: 'desk', head_sha: head, base_sha: 'e'.repeat(40), verdict: 'pass',
+        text: '看了排序的改动和新加的测试。\n没发现改坏别的。\n结论：通过', at: now - 3000, sent: false, refused: false } }),
   ];
   const touch = (work_id, patch) => {
     const index = cards.findIndex((item) => item.work_id === work_id);
@@ -347,7 +369,8 @@ export function installDesktopFixture() {
           case 'local_calls_timeline':
             return args.work_id ? localCalls.filter((row) => row.work_id === args.work_id) : localCalls;
           case 'vessel_snapshot': return { configured: linked, connected: linked, endpoint, projects: linked ? ['alpha'] : [], help: linked ? help : [],
-            cleanup: linked && clean.enabled && !moved ? [offer] : [], alerts: linked ? alerts : [], alerts_note: null };
+            cleanup: linked && clean.enabled && !moved ? [offer] : [], alerts: linked ? alerts : [], alerts_note: null,
+            member: linked ? 'desk' : null, asks: linked ? asks : [], given: linked ? given : [], team_note: null };
           case 'vessel_local_join_bundle': return null;
           case 'vessel_connect': {
             // 令牌不进记录：只记格式对不对。
@@ -458,6 +481,32 @@ export function installDesktopFixture() {
             cards = [started, ...cards];
             return started;
           }
+          case 'card_review_start': {
+            calls.push([command, args.project, args.work_id]);
+            const ask = asks.find((item) => item.work_id === args.work_id);
+            const started = run(args.work_id, ask?.goal ?? args.work_id, 'working', { kind: 'review', worker: ask?.worker ?? 'bob',
+              updated_at: Math.floor(Date.now() / 1000),
+              review: { reviewer: 'desk', head_sha: ask?.head_sha ?? head, base_sha: 'e'.repeat(40), verdict: null, text: '',
+                at: Math.floor(Date.now() / 1000), sent: false, refused: false } });
+            cards = [started, ...cards];
+            return started;
+          }
+          case 'card_review_submit': {
+            calls.push([command, args.work_id, args.verdict, args.brief]);
+            const current = cards.find((item) => item.work_id === args.work_id);
+            return touch(args.work_id, { phase: 'returned', attention: 'quiet', advice: null, reason: null,
+              note: `审查交了：${args.verdict === 'pass' ? '通过' : '要改'}`, review: { ...current.review, verdict: args.verdict, sent: true } });
+          }
+          case 'card_give':
+            calls.push([command, args.project, args.goal, args.to_member]);
+            given = [{ project: args.project, work_id: 'wk-20261204-1200-9ive', goal: args.goal, to_member: args.to_member, state: 'open',
+              progress: null, review: null }, ...given];
+            return null;
+          case 'card_merge':
+            calls.push([command, args.project, args.work_id]);
+            asks = asks.filter((item) => item.work_id !== args.work_id);
+            given = given.map((item) => item.work_id === args.work_id ? { ...item, state: 'merged' } : item);
+            return null;
           case 'card_hand_back': calls.push([command, args.work_id]);
             return touch(args.work_id, { phase: 'returning', step: 'push', attention: 'quiet', advice: null, risk: null, reason: null });
           case 'card_nudge': calls.push([command, args.work_id]);

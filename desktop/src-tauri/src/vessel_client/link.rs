@@ -270,6 +270,27 @@ pub struct BoardCard {
     pub card: HelpCard,
     pub from_member: String,
     pub stage: String,
+    /// 接卡人在卡的讨论里报的最新一句（第 4 步）。旧舰艇不给。
+    pub progress: Option<BoardProgress>,
+    /// 这张卡最新的一次审查。
+    pub review: Option<BoardReview>,
+}
+
+/// 接卡人报的一句进展。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct BoardProgress {
+    pub text: String,
+    pub at: i64,
+}
+
+/// 一次审查：谁、审的哪个提交、通过还是要改、报告原文。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct BoardReview {
+    pub reviewer: String,
+    pub head_sha: String,
+    pub verdict: String,
+    pub text: String,
+    pub at: i64,
 }
 
 #[derive(Deserialize)]
@@ -278,9 +299,51 @@ struct BoardRow {
     card: Card,
     from_member: String,
     stage: String,
+    #[serde(default)]
+    progress: Option<BoardProgress>,
+    #[serde(default)]
+    review: Option<BoardReview>,
+}
+
+/// 舰艇给的讨论文字：不空、不带空字符、不超长；超了就不要。
+fn shown_text(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= limit && !text.contains('\0')
 }
 
 const STAGES: [&str; 4] = ["open", "doing", "verify", "merged"];
+/// 审查报告最长多少字节：舰艇的讨论一条最多 8 KB，前面还要加一行结论。
+pub const REPORT_LIMIT: usize = 8000;
+
+/// 往舰艇写讨论、交审查的结果：舰艇明说不收（不用再试），还是这次没写成（断线、舰艇忙，下次再试）。
+#[derive(Debug, PartialEq, Eq)]
+pub enum Posted {
+    Refused(String),
+    Failed(String),
+}
+
+impl Posted {
+    fn from_reply(error: ReplyError) -> Self {
+        match error {
+            ReplyError::Status(status) => match status.as_u16() {
+                400 => Self::Refused("舰艇说内容格式不对或太长".into()),
+                403 => Self::Refused(
+                    "舰艇不收：里面可能有不能外送的内容（私密路径、地址、密钥或别的项目名），或你没有这张卡的权限".into(),
+                ),
+                404 => Self::Refused("舰艇上没有这张卡".into()),
+                409 => Self::Refused("卡变了：又交回了新的提交，或同一个请求号写过别的内容".into()),
+                _ => Self::Failed(ReplyError::Status(status).message()),
+            },
+            ReplyError::GuardConfirm { .. } => Self::Refused(error.message()),
+            other => Self::Failed(other.message()),
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Refused(text) | Self::Failed(text) => text,
+        }
+    }
+}
 
 impl Card {
     fn scoped(self, project: &str) -> Result<HelpCard, String> {
@@ -717,9 +780,71 @@ impl VesselClient {
                     card: row.card.scoped(project).ok()?,
                     from_member: row.from_member,
                     stage: row.stage,
+                    progress: row.progress.filter(|note| shown_text(&note.text, 8192)),
+                    review: row.review.filter(|review| {
+                        git::safe_id(&review.reviewer, 80)
+                            && git::sha(&review.head_sha)
+                            && matches!(review.verdict.as_str(), "pass" | "fail")
+                            && shown_text(&review.text, 8192)
+                    }),
                 })
             })
             .collect())
+    }
+
+    /// 交审查：结论和报告进卡的讨论，舰艇按这次交回的提交记审查证据（第 4 步）。
+    /// 舰艇不收（报告里有不能外送的内容、你不是审查人、提交变了）回 `Refused`，别的错误回 `Failed`。
+    pub async fn review_card(
+        &self,
+        project: &str,
+        work_id: &str,
+        head_sha: &str,
+        verdict: &str,
+        report: &str,
+    ) -> Result<(), Posted> {
+        project_id(project).map_err(Posted::Failed)?;
+        if !git::is_work_id(work_id) || !git::sha(head_sha) || !matches!(verdict, "pass" | "fail") {
+            return Err(Posted::Failed("审查的卡、提交或结论无效".into()));
+        }
+        if report.trim().is_empty() || report.len() > REPORT_LIMIT || report.contains('\0') {
+            return Err(Posted::Refused("审查报告为空或太长".into()));
+        }
+        let body = json!({ "head_sha": head_sha, "verdict": verdict, "report": report });
+        let route = format!("/v1/projects/{project}/cards/{work_id}/review");
+        receive_once::<Value>(self.intel(Method::POST, &route).json(&body))
+            .await
+            .map(|_| ())
+            .map_err(Posted::from_reply)
+    }
+
+    /// 智能体报的进展、交的说明进卡的讨论（第 4 步）。同一个请求号舰艇只记一次，断线可以放心再发。
+    pub async fn card_note(
+        &self,
+        project: &str,
+        work_id: &str,
+        kind: &str,
+        text: &str,
+        request_id: &str,
+    ) -> Result<(), Posted> {
+        project_id(project).map_err(Posted::Failed)?;
+        if !git::is_work_id(work_id)
+            || !matches!(kind, "progress" | "summary")
+            || !(8..=64).contains(&request_id.len())
+            || !request_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(Posted::Failed("讨论的卡、种类或请求号无效".into()));
+        }
+        if !shown_text(text, 2000) {
+            return Err(Posted::Refused("这句话为空或太长".into()));
+        }
+        let body = json!({ "kind": kind, "text": text, "request_id": request_id });
+        let route = format!("/v1/projects/{project}/cards/{work_id}/notes");
+        receive_once::<Value>(self.intel(Method::POST, &route).json(&body))
+            .await
+            .map(|_| ())
+            .map_err(Posted::from_reply)
     }
 
     pub async fn accept(&self, help: &Help) -> Result<(), String> {
@@ -1191,6 +1316,86 @@ mod loopback_tests {
         assert!(client.create_card("demo", "   ", None, None, "req-0002-abcd").await.is_err());
         assert!(client.create_card("demo", "x", Some("Bad Name"), None, "req-0003-abcd").await.is_err());
         assert!(client.create_card("demo", "x", None, None, "short").await.is_err());
+    }
+
+    /// 读一个 POST 的请求体。
+    async fn posted(socket: &mut TcpStream, headers: &str) -> Value {
+        let length: usize = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut body = vec![0; length];
+        socket.read_exact(&mut body).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn reviews_and_notes_say_whether_the_vessel_refused() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let client = client(&listener);
+        let work = "wk-20261204-0100-0002";
+        let head = "1".repeat(40);
+        let server = async {
+            let route = format!("post /v1/projects/demo/cards/{work}/review http/1.1");
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with(&route), "{headers}");
+            assert!(headers.contains("\r\nx-bridge: 1\r\n"), "{headers}");
+            assert_eq!(posted(&mut socket, &headers).await,
+                json!({"head_sha": "1".repeat(40), "verdict": "fail", "report": "文件名没转义\n结论：要改"}));
+            reply_json(&mut socket, "200 OK", &json!({"ok":true})).await;
+            // 报告里有舰艇不收的内容：明说不收，不用再试。
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with(&route), "{headers}");
+            posted(&mut socket, &headers).await;
+            reply_json(&mut socket, "403 Forbidden", &json!({"error":"forbidden"})).await;
+            let route = format!("post /v1/projects/demo/cards/{work}/notes http/1.1");
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with(&route), "{headers}");
+            assert_eq!(posted(&mut socket, &headers).await,
+                json!({"kind":"progress","text":"先把 Tab 理了一遍","request_id":"p-0001-abcdef"}));
+            reply_json(&mut socket, "201 Created", &json!({"ok":true,"message_id":7})).await;
+            // 舰艇忙：这次没写成，下次再发。
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with(&route), "{headers}");
+            posted(&mut socket, &headers).await;
+            reply_json(&mut socket, "503 Service Unavailable", &json!({"error":"busy"})).await;
+            let (mut socket, headers) = request(&listener).await;
+            assert!(headers.starts_with("get /v1/projects/demo/cards http/1.1"), "{headers}");
+            let row = |verdict: &str| json!({"card_type":"vessel-help","thread_id":4,"from_member":"bob","work_id":work,
+                "repo":"demo","branch":format!("handback/alice/{work}"),"goal":"把导出按钮挪到右上角",
+                "prompt":"把导出按钮挪到右上角","criteria":["npm","test"],"to_member":"alice",
+                "status":"returned","proof":null,"stage":"verify",
+                "progress":{"text":"进展：加了转义","at":300},
+                "review":{"reviewer":"bob","head_sha":"1".repeat(40),"verdict":verdict,"text":"结论：要改","at":400}});
+            reply_json(&mut socket, "200 OK", &json!([row("fail"), row("maybe")])).await;
+        };
+        let calls = async {
+            let first = client.review_card("demo", work, &head, "fail", "文件名没转义\n结论：要改").await;
+            let second = client.review_card("demo", work, &head, "fail", "带私密内容的报告").await;
+            let note = client.card_note("demo", work, "progress", "先把 Tab 理了一遍", "p-0001-abcdef").await;
+            let busy = client.card_note("demo", work, "progress", "再发一次", "p-0002-abcdef").await;
+            let board = client.cards("demo").await.unwrap();
+            (first, second, note, busy, board)
+        };
+        let ((), (first, second, note, busy, board)) = tokio::join!(server, calls);
+        assert_eq!(first, Ok(()));
+        assert!(matches!(second, Err(Posted::Refused(ref why)) if why.contains("不能外送")), "{second:?}");
+        assert_eq!(note, Ok(()));
+        assert!(matches!(busy, Err(Posted::Failed(_))), "{busy:?}");
+        assert_eq!(board[0].progress.as_ref().map(|note| note.text.as_str()), Some("进展：加了转义"));
+        assert_eq!(board[0].review.as_ref().map(|review| review.verdict.as_str()), Some("fail"));
+        // 结论认不出的审查不要。
+        assert_eq!(board[1].review, None);
+        // 本机先挡掉的：结论、提交、请求号不对，报告为空。
+        assert!(matches!(client.review_card("demo", work, &head, "maybe", "x").await, Err(Posted::Failed(_))));
+        assert!(matches!(client.review_card("demo", work, "abc", "pass", "x").await, Err(Posted::Failed(_))));
+        assert!(matches!(client.review_card("demo", work, &head, "pass", "  ").await, Err(Posted::Refused(_))));
+        assert!(matches!(client.card_note("demo", work, "progress", "x", "short").await, Err(Posted::Failed(_))));
+        assert!(matches!(client.card_note("demo", work, "chat", "x", "p-0003-abcdef").await, Err(Posted::Failed(_))));
+        assert_eq!(Posted::Failed("断线".into()).message(), "断线");
     }
 
     #[tokio::test]
