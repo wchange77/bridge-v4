@@ -4,6 +4,189 @@ import { auditA11y } from './ui-guards.mjs';
 
 const calls = (page) => page.evaluate(() => window.__bridgeSmoke.map(([command, ...args]) => [command, ...args]));
 const called = async (page, command) => (await calls(page)).filter(([name]) => name === command);
+const panel = (page) => page.locator('#home-panel');
+
+/** 设置都在新首页里改：没切去旧版工作台，也没弹旧版的深色设置窗。 */
+async function stayHome(page) {
+  assert.equal(await page.locator('#app').getAttribute('data-view'), 'home', 'stays on the new home page');
+  assert.equal(await page.locator('dialog[open]').count(), 0, 'no legacy dialog');
+}
+
+/** 抽屉打开了：标题对，光标进了抽屉。 */
+async function opened(page, title) {
+  await panel(page).waitFor();
+  assert.equal(await page.locator('#home-panel-title').textContent(), title);
+  assert(await page.evaluate(() => document.getElementById('home-panel').contains(document.activeElement)), 'focus moves into the drawer');
+  await stayHome(page);
+}
+
+/** 抽屉收起了：光标回到点开它的那个按钮上。 */
+async function closedTo(page, key) {
+  await panel(page).waitFor({ state: 'hidden' });
+  await page.waitForFunction((want) => document.activeElement?.dataset.key === want, key);
+  await stayHome(page);
+}
+
+/** 抽屉开着时：不横向滚动，控件都有名字，字的对比度够。 */
+async function drawerAudit(page) {
+  const overflow = await page.evaluate(() => {
+    const box = document.getElementById('home-panel');
+    return { page: document.documentElement.scrollWidth - window.innerWidth, drawer: box.scrollWidth - box.clientWidth };
+  });
+  assert(overflow.page <= 0 && overflow.drawer <= 0, 'no sideways scroll ' + JSON.stringify(overflow));
+  const a11y = await auditA11y(page);
+  const contrast = await page.evaluate(documentContrast);
+  assert(contrast.minimum >= 4.5, JSON.stringify(contrast.failures));
+  assert.deepEqual(contrast.failures.filter((failure) => !failure.reason), []);
+  return { a11y: a11y.violations, contrast: contrast.minimum };
+}
+
+// 设置抽屉：清理请求、清理目录、设备健康、连接舰艇，都在首页右侧的抽屉里办。
+async function auditPanels(page, gates) {
+  const audits = {};
+
+  // 清理请求：抽屉里核对清单；收起、「不清」都撤掉核对单；「清理」就是确认，带上门卫的二次确认。
+  await page.locator('.home-nav[data-page=today]').click();
+  const sweepGate = gates.filter({ hasText: '舰艇请你清理 1 个文件' });
+  const look = sweepGate.getByRole('button', { name: /^看清单/ });
+  await look.click();
+  await opened(page, '舰艇请你清理 1 个文件');
+  await page.locator('#home-sweep-files', { hasText: '/fixture/public/duplicate.bin' }).waitFor();
+  assert.match(await page.locator('#home-sweep-notice').textContent(), /批量清理命中多步门卫预警/);
+  assert.equal(await page.locator('#home-sweep-hashes').textContent(), '/fixture/public/duplicate.bin\nBLAKE2b ' + 'a'.repeat(128));
+  audits.sweep = await drawerAudit(page);
+  await page.keyboard.press('Escape');
+  await closedTo(page, 'clean:fixture-cleanup:main');
+  await page.waitForFunction(() => window.__bridgeSmoke.some(([name]) => name === 'clean_cancel'));
+  await look.click();
+  await page.locator('#home-sweep-yes:enabled').waitFor();
+  await page.locator('#home-sweep-no').click();
+  await closedTo(page, 'clean:fixture-cleanup:main');
+  await page.locator('#home-toast-text', { hasText: '没清理' }).waitFor();
+  await page.waitForFunction(() => window.__bridgeSmoke.filter(([name]) => name === 'clean_cancel').length === 2);
+  assert.deepEqual(await called(page, 'clean_execute'), []);
+  await look.click();
+  await page.locator('#home-sweep-yes:enabled').click();
+  await panel(page).waitFor({ state: 'hidden' });
+  await sweepGate.waitFor({ state: 'detached' });
+  await page.locator('#home-toast-text', { hasText: '搬进待删除区了' }).waitFor();
+  assert.deepEqual(await called(page, 'clean_cancel'), [['clean_cancel', 'fixture-ticket'], ['clean_cancel', 'fixture-ticket']]);
+  assert.deepEqual(await called(page, 'clean_execute'), [['clean_execute', 'fixture-ticket', true]]);
+  await stayHome(page);
+
+  // 清理目录：开关和目录在抽屉里改；先在本机查一遍，「保存」就是确认；「撤回授权」只在开着时有。
+  await page.locator('.home-nav[data-page=local]').click();
+  const cleanLine = page.locator('#home-local-groups .home-line', { hasText: '清理目录' });
+  await cleanLine.getByRole('button', { name: '改' }).click();
+  await opened(page, '清理目录');
+  const roots = page.locator('#home-clean-roots');
+  await page.locator('#home-clean-roots:enabled').waitFor();
+  assert.equal(await roots.inputValue(), '/fixture/public');
+  assert.equal(await page.getByRole('switch', { name: '允许接收清理金卡' }).isChecked(), true);
+  await roots.fill('/fixture/public\nrelative/dir');
+  await page.locator('#home-clean-save').click();
+  await page.locator('#home-clean-error', { hasText: '「relative/dir」不是绝对路径' }).waitFor();
+  assert.equal(await roots.getAttribute('aria-invalid'), 'true');
+  assert.deepEqual(await called(page, 'clean_configure'), []);
+  await roots.fill('/fixture/public\n/fixture/archives\n/fixture/public');
+  audits.clean = await drawerAudit(page);
+  await page.locator('#home-clean-save').click();
+  await closedTo(page, 'local:清理目录');
+  assert.deepEqual(await called(page, 'clean_configure'), [['clean_configure', { enabled: true, roots: ['/fixture/public', '/fixture/archives'] }]]);
+  await cleanLine.getByText('允许清理 2 个目录').waitFor();
+  await cleanLine.getByRole('button', { name: '改' }).click();
+  await page.locator('#home-clean-roots:enabled').waitFor();
+  assert.equal(await roots.inputValue(), '/fixture/public\n/fixture/archives');
+  await page.locator('#home-clean-revoke').click();
+  await closedTo(page, 'local:清理目录');
+  assert.deepEqual((await called(page, 'clean_configure')).at(-1), ['clean_configure', { enabled: false, roots: ['/fixture/public', '/fixture/archives'] }]);
+  await cleanLine.getByText('没给').waitFor();
+
+  // 设备健康：只读；报给舰艇的原样一项一项列出来，本机的几个数另外一行，不改开关。
+  const healthLine = page.locator('#home-local-groups .home-line', { hasText: '设备健康' });
+  await healthLine.getByRole('button', { name: '看报了什么' }).click();
+  await opened(page, '设备健康上报');
+  await page.locator('#home-health-rows li').first().waitFor();
+  assert.deepEqual(JSON.parse(await page.locator('#home-health-json').textContent()),
+    { status: 'online', disks: [{ used_pct: null, used: null, total: null, free: null }] });
+  assert.equal(await page.locator('#home-health-local').textContent(), 'CPU 4 核 · 内存 — · 负载 3.2');
+  assert.match(await page.locator('#home-panel-state').textContent(), /关着/);
+  audits.health = await drawerAudit(page);
+  await page.locator('#home-panel-close').click();
+  await closedTo(page, 'local:设备健康:more');
+  assert.equal((await called(page, 'vessel_health_set')).length, 2, 'looking does not toggle reporting');
+
+  // 连接舰艇：粘贴入舰配置回填；令牌只查格式；错在哪一栏就标在哪一栏；断开要点两下。
+  const change = page.locator('[data-key="local:连接"]');
+  assert.equal(await change.textContent(), '改连接');
+  await change.click();
+  await opened(page, '连接舰艇');
+  assert.equal(await page.locator('#home-vessel-unlink').isVisible(), true);
+  const paste = page.locator('#home-join-json');
+  await paste.fill('{"token":"fixture"}');
+  await page.locator('#home-join-apply').click();
+  await page.locator('#home-join-status', { hasText: '请移除令牌' }).waitFor();
+  assert.equal(await paste.getAttribute('aria-invalid'), 'true');
+  await paste.fill(JSON.stringify({ schema: 'bridge-vessel-join-v1', vessel_url: 'https://vessel.example.test',
+    projects: [{ project_id: 'alpha', repo: 'owner/alpha' }, { project_id: 'beta', repo: 'owner/beta' }] }));
+  await page.locator('#home-join-apply').click();
+  await page.locator('#home-join-status', { hasText: '已回填 2 个项目' }).waitFor();
+  const token = page.locator('#home-vessel-token');
+  assert(await token.evaluate((item) => item === document.activeElement), 'after importing, the cursor waits in the token field');
+  assert.equal(await page.locator('#home-vessel-origin').inputValue(), 'https://vessel.example.test');
+  const project = (n) => page.getByRole('group', { name: `项目 ${n}` });
+  assert.equal(await project(1).getByLabel('项目 ID').inputValue(), 'alpha');
+  assert.equal(await project(2).getByLabel('仓库').inputValue(), 'owner/beta');
+  assert.equal(await project(2).getByLabel('本机目录（可选）').inputValue(), '/fixture/beta', 'matched to a discovered repo');
+  await page.locator('#home-vessel-connect').click();
+  await page.locator('#home-vessel-error', { hasText: '设备令牌' }).waitFor();
+  assert.equal(await token.getAttribute('aria-invalid'), 'true');
+  assert(await token.evaluate((item) => item === document.activeElement));
+  await token.fill('bvl_' + 'A'.repeat(43));
+  await page.locator('#home-vessel-advanced summary').click();
+  const member = page.locator('#home-vessel-member');
+  await member.fill('bm_short');
+  await page.locator('#home-vessel-advanced summary').click();
+  await page.locator('#home-vessel-connect').click();
+  await page.locator('#home-vessel-error', { hasText: '成员令牌' }).waitFor();
+  assert.equal(await page.locator('#home-vessel-advanced').evaluate((item) => item.open), true, 'an advanced mistake opens the advanced part');
+  assert(await member.evaluate((item) => item === document.activeElement));
+  assert.deepEqual(await called(page, 'vessel_connect'), []);
+  await member.fill('');
+  audits.vessel = await drawerAudit(page);
+  await page.locator('#home-vessel-connect').click();
+  await closedTo(page, 'local:连接');
+  assert.deepEqual(await called(page, 'vessel_connect'), [['vessel_connect', {
+    endpoint: 'https://vessel.example.test', intel_endpoint: null, clean_signing_key: null, local_llm_url: null, local_llm_model: null,
+    projects: [{ project_id: 'alpha', repo: 'owner/alpha', path: '/fixture/alpha' }, { project_id: 'beta', repo: 'owner/beta', path: '/fixture/beta' }],
+    token: true, member_token: null,
+  }]]);
+  assert.equal(await token.inputValue(), '', 'the token leaves the form when the drawer closes');
+  await page.locator('#home-local-groups .home-line', { hasText: '已连上 · vessel.example.test' }).waitFor();
+  await change.click();
+  await opened(page, '连接舰艇');
+  assert.equal(await page.locator('#home-panel-state').textContent(), '已连上 · vessel.example.test');
+  const unlink = page.locator('#home-vessel-unlink');
+  await unlink.click();
+  assert.equal(await unlink.textContent(), '再点一下：断开');
+  assert.deepEqual(await called(page, 'vessel_disconnect'), []);
+  await unlink.click();
+  await closedTo(page, 'local:连接');
+  assert.deepEqual(await called(page, 'vessel_disconnect'), [['vessel_disconnect']]);
+  // 侧栏的连接状态在手机宽度下收起了：只看字。
+  await page.waitForFunction(() => document.getElementById('home-vessel-label').textContent === '舰艇 · 没连上');
+  assert.equal(await change.textContent(), '连接舰艇');
+
+  // 今天页：没连上时，出卡框下面那句里的「连接舰艇」也打开同一个抽屉；没连上就没有「断开」。
+  await page.locator('.home-nav[data-page=today]').click();
+  await page.locator('#home-compose-hint').getByRole('button', { name: '连接舰艇' }).click();
+  await opened(page, '连接舰艇');
+  assert.equal(await page.locator('#home-vessel-unlink').isHidden(), true);
+  assert.equal(await page.locator('#home-panel-state').textContent(), '没连上');
+  await page.keyboard.press('Escape');
+  await closedTo(page, 'hint:vessel');
+  return audits;
+}
 
 // 首页：今天、抽屉、交回可撤销、全部按推荐、出卡、本机页一键配好 Orca。
 export async function auditHome(page, { timed = false } = {}) {
@@ -130,7 +313,14 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.deepEqual(await called(page, 'vessel_health_set'), [['vessel_health_set', true], ['vessel_health_set', false]]);
   await page.locator('#home-local-groups .home-line', { hasText: '设备告警' }).getByText('1 条没处理，在「今天」里').waitFor();
   const local = await auditA11y(page);
+  const count = await gates.count();
+  const panels = await auditPanels(page, gates);
   await page.locator('.home-nav[data-page=today]').click();
   await gates.first().waitFor();
-  return { gates: await gates.count(), a11y: a11y.violations + local.violations, contrast: Number(contrast.minimum.toFixed(2)), delay };
+  const drawers = Object.values(panels);
+  return {
+    gates: count, a11y: a11y.violations + local.violations + drawers.reduce((sum, item) => sum + item.a11y, 0),
+    contrast: Number(Math.min(contrast.minimum, ...drawers.map((item) => item.contrast)).toFixed(2)), delay,
+    drawers: Object.fromEntries(Object.entries(panels).map(([name, item]) => [name, Number(item.contrast.toFixed(2))])),
+  };
 }

@@ -144,6 +144,134 @@
             <p class="home-said-text" id="home-said-text"></p>
           </section>
         </aside>
+        <aside class="home-drawer home-panel" id="home-panel" aria-labelledby="home-panel-title" hidden>
+          <div class="home-drawer-head">
+            <div class="home-drawer-heading">
+              <h2 id="home-panel-title" tabindex="-1"></h2>
+              <p id="home-panel-state" class="home-drawer-state"></p>
+            </div>
+            <button type="button" class="home-link" id="home-panel-close">收起</button>
+          </div>
+          <form class="home-form" id="home-vessel-form" autocomplete="off" novalidate hidden>
+            <div class="home-sheet home-join">
+              <div class="home-field">
+                <label for="home-join-json">从项目舱复制的入舰配置</label>
+                <textarea id="home-join-json" class="home-input home-code" rows="3" spellcheck="false" placeholder='{"schema": "bridge-vessel-join-v1", …}' aria-describedby="home-join-hint home-join-status"></textarea>
+                <p class="home-field-hint" id="home-join-hint">贴进来点「导入并回填」，就只差设备令牌了。</p>
+              </div>
+              <div><button type="button" class="home-button small" id="home-join-apply">导入并回填</button></div>
+              <p class="home-form-note" id="home-join-status" role="status"></p>
+            </div>
+            <div class="home-field">
+              <label for="home-vessel-origin">舰艇地址</label>
+              <input id="home-vessel-origin" class="home-input" spellcheck="false" aria-describedby="home-vessel-origin-hint">
+              <p class="home-field-hint" id="home-vessel-origin-hint">HTTPS 地址，或局域网、Tailscale 里的 HTTP 地址</p>
+            </div>
+            <div class="home-field">
+              <label for="home-vessel-token">设备令牌</label>
+              <input id="home-vessel-token" class="home-input" type="password" spellcheck="false" placeholder="bvl_" aria-describedby="home-vessel-token-hint">
+              <p class="home-field-hint" id="home-vessel-token-hint">管理员发给这台电脑的。每次连接都要填，填过的不显示。</p>
+            </div>
+            <section class="home-form-part" aria-labelledby="home-vessel-projects-title">
+              <div class="home-form-part-head">
+                <h3 id="home-vessel-projects-title">项目</h3>
+                <button type="button" class="home-link" id="home-vessel-add">添加项目</button>
+              </div>
+              <div class="home-projects" id="home-vessel-projects"></div>
+            </section>
+            <details class="home-more" id="home-vessel-advanced">
+              <summary>高级（可选）：成员令牌、小模型等</summary>
+              <div class="home-more-body">
+                <div class="home-field">
+                  <label for="home-vessel-member">成员令牌</label>
+                  <input id="home-vessel-member" class="home-input" type="password" spellcheck="false" placeholder="bm_" aria-describedby="home-vessel-member-hint">
+                  <p class="home-field-hint" id="home-vessel-member-hint">项目舱发给你的。填了才收得到设备告警。</p>
+                </div>
+                <div class="home-field">
+                  <label for="home-vessel-intel">智力中枢地址</label>
+                  <input id="home-vessel-intel" class="home-input" spellcheck="false" placeholder="留空就用舰艇地址">
+                </div>
+                <div class="home-field">
+                  <label for="home-vessel-key">清理公钥</label>
+                  <input id="home-vessel-key" class="home-input home-code" spellcheck="false" placeholder="64 位十六进制 Ed25519 公钥" aria-describedby="home-vessel-key-hint">
+                  <p class="home-field-hint" id="home-vessel-key-hint">先和管理员核对过再填。</p>
+                </div>
+                <div class="home-field">
+                  <label for="home-vessel-model">小模型地址</label>
+                  <input id="home-vessel-model" class="home-input" spellcheck="false" placeholder="留空就用离线规则" aria-describedby="home-vessel-model-hint">
+                </div>
+                <div class="home-field">
+                  <label for="home-vessel-model-name">模型名称</label>
+                  <input id="home-vessel-model-name" class="home-input" spellcheck="false" placeholder="留空用默认模型" aria-describedby="home-vessel-model-hint">
+                  <p class="home-field-hint" id="home-vessel-model-hint">小模型只用来解释改动，支持局域网 HTTP 或不带凭证的 HTTPS 地址；留空就用免费的离线规则，不联网。</p>
+                </div>
+              </div>
+            </details>
+            <p class="home-hint" id="home-vessel-health">连上以后，这台电脑每分钟把在线状态和主盘占用报给舰艇，不报路径和机器名；不想报，在「本机」页点「关掉」。设备告警要填了成员令牌才收得到。</p>
+            <p class="home-form-error" id="home-vessel-error" role="alert"></p>
+            <div class="home-form-acts" id="home-vessel-acts">
+              <button type="submit" class="home-primary" id="home-vessel-connect">连接</button>
+              <button type="button" class="home-button" id="home-vessel-cancel">取消</button>
+              <span class="home-flex"></span>
+              <button type="button" class="home-button" id="home-vessel-unlink" data-armed="false" hidden>断开</button>
+            </div>
+          </form>
+          <form class="home-form" id="home-clean-form" autocomplete="off" novalidate hidden>
+            <div class="home-toggle">
+              <div class="home-toggle-text">
+                <label for="home-clean-enabled">允许接收清理金卡</label>
+                <p class="home-field-hint" id="home-clean-enabled-hint">每张清理请求都要你看过清单、点了「清理」才会动。</p>
+              </div>
+              <input type="checkbox" role="switch" class="home-switch" id="home-clean-enabled" aria-describedby="home-clean-enabled-hint">
+            </div>
+            <div class="home-field">
+              <label for="home-clean-roots">可以清理的目录</label>
+              <textarea id="home-clean-roots" class="home-input home-code" rows="5" spellcheck="false" placeholder="每行一个绝对路径" aria-describedby="home-clean-roots-hint home-clean-error"></textarea>
+              <p class="home-field-hint" id="home-clean-roots-hint">只放公开资料目录，最多 32 个。舰艇只收到目录的别名，看不到路径。</p>
+              <p class="home-form-error" id="home-clean-error" role="alert"></p>
+            </div>
+            <div class="home-form-acts">
+              <button type="submit" class="home-primary" id="home-clean-save">保存</button>
+              <button type="button" class="home-button" id="home-clean-cancel">取消</button>
+              <span class="home-flex"></span>
+              <button type="button" class="home-button" id="home-clean-revoke" hidden>撤回授权</button>
+            </div>
+          </form>
+          <div class="home-form" id="home-health" hidden>
+            <section class="home-form-part" aria-labelledby="home-health-sent-title">
+              <h3 id="home-health-sent-title">报给舰艇的</h3>
+              <ul class="home-list" id="home-health-rows"></ul>
+              <p class="home-field-hint">只报这几项，不报路径和机器名。</p>
+              <details class="home-output" id="home-health-raw"><summary>看原样 JSON</summary><pre id="home-health-json" tabindex="0"></pre></details>
+            </section>
+            <section class="home-form-part" aria-labelledby="home-health-local-title">
+              <h3 id="home-health-local-title">只在本机看，不上报</h3>
+              <p class="home-health-local" id="home-health-local"></p>
+            </section>
+          </div>
+          <div class="home-form" id="home-sweep" hidden>
+            <div class="home-drawer-acts">
+              <button type="button" class="home-primary" id="home-sweep-yes" disabled>清理</button>
+              <button type="button" class="home-button" id="home-sweep-no">不清</button>
+            </div>
+            <p class="home-form-error" id="home-sweep-error" role="alert"></p>
+            <div class="home-notice" id="home-sweep-notice" hidden>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z M12 10v4 M12 17v.5"/></svg>
+              <div class="home-notice-body"><h3>多步门卫提醒</h3><ul id="home-sweep-notice-list"></ul></div>
+            </div>
+            <section class="home-sheet" id="home-sweep-sheet" aria-label="清理单" hidden>
+              <div class="home-sheet-part">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 8l8-4 8 4v8l-8 4-8-4z M4 8l8 4 8-4 M12 12v8"/></svg>
+                <div class="home-sheet-body"><h3>会怎么做</h3><p>搬进同一块盘上、授权目录里的 _dup_待删除，记一份清单，以后能搬回原处。</p></div>
+              </div>
+              <div class="home-sheet-part">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6z M14 3v4h4"/></svg>
+                <div class="home-sheet-body"><h3>哪些文件</h3><ul class="home-files" id="home-sweep-files"></ul></div>
+              </div>
+            </section>
+            <details class="home-output" id="home-sweep-hashes-box" hidden><summary>看 BLAKE2b 校验值</summary><pre id="home-sweep-hashes" tabindex="0"></pre></details>
+          </div>
+        </aside>
         <template id="home-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d=""/></svg></template>
         <div class="home-toast" id="home-toast" role="status" hidden><span id="home-toast-text"></span><button type="button" id="home-toast-undo" hidden>撤销</button></div>
       </div>

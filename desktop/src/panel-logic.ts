@@ -1,3 +1,4 @@
+import { matchDiscoveredRepo, type DiscoveredRepo } from './desk.ts';
 import { isValidWorkId, auditSurfaceLabel, formatAuditTime, type AuditEvent, type HandoverAnnotation } from './workbench.ts';
 
 export const JOIN_CONFIG_LIMIT = 24_576;
@@ -221,6 +222,111 @@ export function parseVesselJoinConfig(raw: string) {
     throw new Error('清理签名公钥须为 64 位十六进制 Ed25519 公钥。');
   }
   return { endpoint, intel_endpoint, clean_signing_key, local_llm_url, local_llm_model, projects: parseVesselProjects(pack.projects) };
+}
+
+// ---------- 连接舰艇、清理目录、设备健康：旧版工作台的设置窗和首页的抽屉共用 ----------
+
+export const LAN_HTTP_NOTICE = '内网/Tailscale HTTP 直连（公网请用 HTTPS）';
+
+/** 连接表单里的一个项目，照填的原样。 */
+export interface ProjectDraft { project_id: string; repo: string; path: string }
+/** 连接表单照填的原样：地址、令牌和项目都还没查。 */
+export interface ConnectDraft {
+  endpoint: string; intel: string; cleanKey: string; model: string; modelName: string;
+  token: string; memberToken: string; projects: readonly ProjectDraft[];
+}
+export interface ConnectRequest {
+  endpoint: string; intel_endpoint: string | null; clean_signing_key: string | null;
+  token: string; member_token: string | null;
+  local_llm_url: string | null; local_llm_model: string | null;
+  projects: Array<{ project_id: string; repo: string; path: string | null }>;
+}
+
+/** 填了的项目：去掉首尾空白，项目 ID 和仓库都空的那一行不算。 */
+export function draftProjects(projects: readonly ProjectDraft[]): ProjectDraft[] {
+  return projects.map(({ project_id, repo, path }) => ({ project_id: project_id.trim(), repo: repo.trim(), path: path.trim() }))
+    .filter(({ project_id, repo }) => project_id || repo);
+}
+
+/** 连接舰艇的请求：公开的几项和入舰配置走同一套校验，两种令牌只查格式。 */
+export function vesselConnectRequest(draft: ConnectDraft): ConnectRequest {
+  const projects = draftProjects(draft.projects);
+  const config = parseVesselJoinConfig(JSON.stringify({
+    schema: JOIN_SCHEMA, vessel_url: draft.endpoint,
+    intel_url: draft.intel, clean_signing_key: draft.cleanKey,
+    local_llm_url: draft.model, local_llm_model: draft.modelName,
+    projects: projects.map(({ project_id, repo }) => ({ project_id, repo })),
+  }));
+  const device = draft.token.trim();
+  const member = draft.memberToken.trim();
+  if (!isValidDeviceToken(device)) throw new Error('请输入有效的 bvl_ 设备令牌（body 32–80 字符）。');
+  if (member && !isValidMemberToken(member)) throw new Error('项目舱成员令牌须以 bm_ 开头（body 32–80 字符），也可留空。');
+  return {
+    endpoint: config.endpoint, intel_endpoint: config.intel_endpoint, clean_signing_key: config.clean_signing_key,
+    token: device, member_token: member || null,
+    local_llm_url: config.local_llm_url, local_llm_model: config.local_llm_model,
+    projects: config.projects.map((entry, i) => ({ ...entry, path: projects[i].path || null })),
+  };
+}
+
+export type ConnectField = 'endpoint' | 'token' | 'projects' | 'member' | 'intel' | 'key' | 'model' | 'modelName';
+/** 收在「高级」里的几栏：错在这里要先展开。 */
+export const ADVANCED_FIELDS: readonly ConnectField[] = ['member', 'intel', 'key', 'model', 'modelName'];
+
+/** 连不上时错在哪一栏，好把光标放过去；认不出来就是 null。 */
+export function connectErrorField(message: string): ConnectField | null {
+  const rules: Array<[RegExp, ConnectField]> = [
+    [/成员令牌/, 'member'], [/设备令牌/, 'token'], [/Intel 地址|智力中枢/, 'intel'], [/公钥/, 'key'],
+    [/小模型/, 'model'], [/本地模型名称/, 'modelName'], [/舰艇地址/, 'endpoint'], [/项目|仓库/, 'projects'],
+  ];
+  return rules.find(([rule]) => rule.test(message))?.[1] ?? null;
+}
+
+/** 导入入舰配置后各项目的本机目录：原来填过、仓库没变的留着，不然按本机发现的仓库对上。 */
+export function joinRows(projects: readonly VesselProjectRef[], previous: readonly ProjectDraft[], discovered: readonly DiscoveredRepo[]): ProjectDraft[] {
+  const before = new Map(draftProjects(previous).map((item) => [item.project_id, item]));
+  return projects.map(({ project_id, repo }) => {
+    const old = before.get(project_id);
+    const path = old?.repo === repo && old.path ? old.path : (matchDiscoveredRepo(project_id, repo, discovered)?.path ?? '');
+    return { project_id, repo, path };
+  });
+}
+
+/** 导入入舰配置以后的那句话。 */
+export function joinNote(config: { endpoint: string; intel_endpoint: string | null; projects: readonly unknown[] }): string {
+  const direct = isLanHttpOrigin(config.endpoint) || (config.intel_endpoint ? isLanHttpOrigin(config.intel_endpoint) : false)
+    ? `（${LAN_HTTP_NOTICE}）` : '';
+  return `已回填 ${config.projects.length} 个项目${direct}。填入设备令牌即可直接连接（本机目录可按需再填）。`;
+}
+
+/** 清理白名单：一行一个目录，去掉首尾空白和空行。 */
+export function splitRoots(text: string): string[] {
+  return text.split(/\r?\n/).map((root) => root.trim()).filter(Boolean);
+}
+
+export interface DiskUsage { used_pct: number | null; used: number | null; total: number | null; free: number | null }
+export interface LocalVitals { logical_cpus: number | null; memory_used_percent: number | null; load_1m: number | null }
+/** vessel_health：开没开、上次报没报上、报给舰艇的原样和只在本机看的几个数。 */
+export interface HealthView {
+  enabled: boolean; error: string | null;
+  preview: { status: string; disks: DiskUsage[] };
+  local: LocalVitals;
+}
+
+/** 报给舰艇的原样；一块盘的数对不上就整块记成空，不把怪数显示出来。 */
+export function healthReport(view: Pick<HealthView, 'preview'>): { status: string; disks: DiskUsage[] } {
+  const disks = view.preview.disks.map(({ used_pct, used, total, free }) => {
+    const valid = [used_pct, used, total, free].every((value) => value !== null && Number.isFinite(value) && value >= 0)
+      && used_pct! <= 100 && total! > 0 && used! <= total! && free! <= total!;
+    return valid ? { used_pct, used, total, free } : { used_pct: null, used: null, total: null, free: null };
+  });
+  return { status: view.preview.status, disks };
+}
+
+/** 只在本机看的几个数，不上报。 */
+export function vitals({ logical_cpus, memory_used_percent, load_1m }: LocalVitals): string {
+  const memory = memory_used_percent !== null && memory_used_percent >= 0 && memory_used_percent <= 100 ? `${memory_used_percent}%` : '—';
+  return `CPU ${logical_cpus ?? '—'} 核 · 内存 ${memory} · 负载 ${load_1m ?? '—'}`;
 }
 
 type Decision = 'accepted' | 'rejected';

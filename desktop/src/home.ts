@@ -1,9 +1,13 @@
-// 舰桥的首页：侧栏、今天、本机，和点开卡片时从右侧滑出的抽屉。只用安全的 DOM 接口。
+// 舰桥的首页：侧栏、今天、本机，和点开卡片时从右侧滑出的抽屉；设置也在右侧抽屉里改（home-panel.ts）。只用安全的 DOM 接口。
 import { invoke, listen } from './native.ts';
+import type { DiscoveredRepo } from './desk.ts';
 import {
-  bulkPlan, badge, gates, headline, orcaState, rows, setupView, sheet, stats,
-  type Act, type AskRow, type CardView, type DrawerAct, type Gate, type Row, type SetupItem, type Tab, type Tone, type VesselView,
+  bulkPlan, badge, gates, headline, hostOf, orcaState, rows, setupView, sheet, stats,
+  type Act, type AskRow, type CardView, type CleanSettings, type DrawerAct, type Gate, type Row, type SetupItem, type Tab, type Tone, type VesselView,
 } from './home-logic.ts';
+import type { HealthView } from './panel-logic.ts';
+import { icon, knob, message, node } from './home-dom.ts';
+import { setupPanel } from './home-panel.ts';
 
 export type HomePage = 'today' | 'local';
 
@@ -11,15 +15,13 @@ export interface HomeApi {
   native: boolean;
   /** 切到旧版工作台。 */
   showWorkbench(): void;
-  /** 打开旧版工作台里的一个设置窗（点它的按钮）。 */
-  openLegacy(id: string): void;
+  /** 本机发现的仓库：连接舰艇时按它对上各项目的本机目录。 */
+  discoveredRepos(): readonly DiscoveredRepo[];
 }
 
 interface CageState { available: boolean; update: string | null }
 /** undefined：还没查；null：查不到。 */
 type Loaded<T> = T | null | undefined;
-interface CleanSettings { enabled: boolean; roots: string[] }
-interface Health { enabled: boolean; error: string | null }
 
 const UNDO_MS = 5000;
 const NOTE_MS = 4500;
@@ -55,37 +57,6 @@ function soon(kind: Act | DrawerAct | null): string {
   return kind === 'propose' ? '马上出卡…' : '马上去做…';
 }
 
-/** 照 index.html 里的图标模板复制一个，换上路径。 */
-export function icon(path: string, size = 18): SVGSVGElement {
-  const template = document.getElementById('home-icon') as HTMLTemplateElement;
-  const svg = template.content.firstElementChild!.cloneNode(true) as SVGSVGElement;
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.querySelector('path')!.setAttribute('d', path);
-  return svg;
-}
-
-function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const item = document.createElement(tag);
-  if (className) item.className = className;
-  if (text) item.textContent = text;
-  return item;
-}
-
-function knob(label: string, className: string, run: () => void, key = ''): HTMLButtonElement {
-  const item = node('button', className, label);
-  item.type = 'button';
-  if (key) item.dataset.key = key;
-  item.onclick = run;
-  return item;
-}
-
-function message(error: unknown): string {
-  if (typeof error === 'string') return error;
-  if (error instanceof Error) return error.message;
-  return '没做成，稍后再试';
-}
-
 function short(text: string, limit = 24): string {
   return text.length > limit ? text.slice(0, limit) + '…' : text;
 }
@@ -100,7 +71,7 @@ export function setupHome(api: HomeApi) {
   let setup: SetupItem[] | null = null;
   let cage: Loaded<CageState>;
   let clean: Loaded<CleanSettings>;
-  let health: Loaded<Health>;
+  let health: Loaded<HealthView>;
   let drawer: string | null = null;
   let drawerSig = '';
   let opener = '';
@@ -122,6 +93,14 @@ export function setupHome(api: HomeApi) {
   const now = () => Math.floor(Date.now() / 1000);
   const inbox = () => gates(cards, vessel?.help ?? [], now(), vessel?.cleanup ?? [], vessel?.alerts ?? []);
   const free = (gate: Gate) => !held(gate.key) && !busy.has(gate.key);
+  const panel = setupPanel({
+    root,
+    vessel: () => vessel,
+    discovered: () => api.discoveredRepos(),
+    note,
+    changed: () => { void refresh(); void refreshLocal(); },
+    closeCard: () => closeDrawer(false),
+  });
 
   // ---------- 数据 ----------
 
@@ -170,7 +149,7 @@ export function setupHome(api: HomeApi) {
     clean = settings.status === 'fulfilled' ? settings.value : null;
     if (vessel?.configured) {
       try {
-        health = await invoke<Health>('vessel_health');
+        health = await invoke<HealthView>('vessel_health');
       } catch {
         health = null;
       }
@@ -225,7 +204,7 @@ export function setupHome(api: HomeApi) {
       call('card:' + workId, 'card_hand_back', { work_id: workId }, '已交回，舰艇在复核'));
   }
 
-  function act(kind: Act | DrawerAct, workId: string, title: string, projectId: string) {
+  function act(kind: Act | DrawerAct, workId: string, title: string, projectId: string, from: HTMLElement | null = null) {
     const key = 'card:' + workId;
     switch (kind) {
       case 'hand_back': return handBack(workId, title);
@@ -236,8 +215,9 @@ export function setupHome(api: HomeApi) {
       case 'web': return void call(key, 'vessel_open_web', { project: projectId });
       case 'accept': return void call('offer:' + projectId + '/' + workId, 'card_start', { project: projectId, work_id: workId }, '已接卡，交给 Orca 了');
       case 'ack': return void call('alert:' + workId, 'vessel_alert_ack', { id: workId }, '记下了，这条不再提醒你');
-      case 'workbench':
-      case 'clean': return api.showWorkbench();
+      case 'workbench': return api.showWorkbench();
+      // 清理请求：在右侧抽屉里核对清单，清或不清。
+      case 'clean': return panel.sweep(workId, title, from);
       // 它问你、它想出卡：金卡上有自己的按钮，见 answer、propose。
       case 'answer':
       case 'propose': return;
@@ -365,6 +345,7 @@ export function setupHome(api: HomeApi) {
     if (page === 'today') renderToday();
     else renderLocal();
     renderDrawer();
+    panel.sync();
   }
 
   function renderNav() {
@@ -460,14 +441,16 @@ export function setupHome(api: HomeApi) {
     select.value = current;
     select.hidden = projects.length < 2;
     select.disabled = Boolean(reason);
-    hint.replaceChildren();
     hint.hidden = !reason;
-    if (reason) {
+    keepFocus(hint, () => {
+      hint.replaceChildren();
+      if (!reason) return;
       hint.append(node('span', '', reason));
       if (api.native && (!vessel?.configured || vessel.auth_expired)) {
-        hint.append(knob('连接舰艇', 'home-link', () => api.openLegacy('vessel-control')));
+        const link: HTMLButtonElement = knob(vessel?.auth_expired ? '重新连接' : '连接舰艇', 'home-link', () => panel.vessel(link), 'hint:vessel');
+        hint.append(link);
       }
-    }
+    });
   }
 
   function renderGates(list: Gate[]) {
@@ -512,8 +495,8 @@ export function setupHome(api: HomeApi) {
       write.append(node('span', '', working ? '在送…' : gate.label));
       actions.append(write);
     } else {
-      const run = gate.kind === 'propose' ? () => propose(gate, true) : () => act(gate.act, gate.workId, gate.title, gate.project);
-      const main = knob('', 'home-gate-main', run, gate.key + ':main');
+      const run = gate.kind === 'propose' ? () => propose(gate, true) : () => act(gate.act, gate.workId, gate.title, gate.project, main);
+      const main: HTMLButtonElement = knob('', 'home-gate-main', run, gate.key + ':main');
       main.disabled = working || waiting;
       main.append(node('span', '', waiting ? soon(gate.act) : working ? '在做…' : gate.label));
       if (gate.rec) main.append(node('span', 'home-gate-rec', '推荐'));
@@ -619,14 +602,15 @@ export function setupHome(api: HomeApi) {
     const orca = api.native ? orcaState(setup, stats(cards, list).doing) : { text: '只在桌面端可用', tone: 'muted' as const };
     const endpoint = vessel?.endpoint ? hostOf(vessel.endpoint) : '';
     const configured = Boolean(api.native && vessel?.configured);
-    groups.replaceChildren(
+    // 每次刷新都重画：光标在哪个按钮上，画完还在那个按钮上（抽屉收起时光标也回到这里）。
+    keepFocus(groups, () => groups.replaceChildren(
       group('干活的地方', [
         line('Orca', api.native ? orca.text : '只在桌面端可用', api.native ? ['打开', () => void call('orca', 'card_open_orca', { work_id: null })] : null),
         line('Claude Cage', cageText(), api.native ? ['在工作台里用', api.showWorkbench] : null),
       ]),
       group('舰艇', [
         line('连接', !vessel?.configured ? '没连上' : [vessel.connected ? '已连上' : '连不上', endpoint].filter(Boolean).join(' · '),
-          api.native ? [vessel?.configured ? '改连接' : '连接舰艇', () => api.openLegacy('vessel-control')] : null),
+          api.native ? [!vessel?.configured ? '连接舰艇' : vessel.auth_expired ? '重新连接' : '改连接', panel.vessel] : null),
         line('项目', configured ? `${vessel!.projects.length} 个` : '连上后显示',
           configured ? ['在浏览器里看', () => void call('web', 'vessel_open_web', { project: vessel!.projects[0] ?? null })] : null),
         line('设备告警', alertsText(configured), configured ? ['看设备', openDevices] : null),
@@ -635,13 +619,13 @@ export function setupHome(api: HomeApi) {
         line('卡的进度和证据', '交回时才送出，卡上点一下', null),
         line('设备健康', healthText(configured),
           configured && health ? [busy.has('health') ? '在改…' : health.enabled ? '关掉' : '打开', () => void setHealth(!health!.enabled)] : null,
-          configured ? ['看报了什么', () => api.openLegacy('health-control')] : null),
+          configured ? ['看报了什么', panel.health] : null),
       ]),
       group('你给过的授权', [
         line('清理目录', !api.native ? '只在桌面端可用' : clean === undefined ? '在查' : !clean ? '查不到' : clean.enabled ? `允许清理 ${clean.roots.length} 个目录` : '没给',
-          api.native ? ['改', () => api.openLegacy('clean-control')] : null),
+          api.native ? ['改', panel.clean] : null),
       ]),
-    );
+    ));
   }
 
   function healthText(configured: boolean): string {
@@ -663,23 +647,16 @@ export function setupHome(api: HomeApi) {
   async function setHealth(enabled: boolean) {
     await call('health', 'vessel_health_set', { enabled }, enabled ? '设备健康上报开了' : '设备健康上报关了，舰艇不再收到这台的磁盘');
     try {
-      health = await invoke<Health>('vessel_health');
+      health = await invoke<HealthView>('vessel_health');
     } catch {
       health = null;
     }
+    panel.healthChanged(health);
     render();
   }
 
   function openDevices() {
     void call('web', 'vessel_open_web', { project: null, page: 'devices' });
-  }
-
-  function hostOf(endpoint: string): string {
-    try {
-      return new URL(endpoint).host;
-    } catch {
-      return endpoint;
-    }
   }
 
   function group(title: string, items: HTMLLIElement[]) {
@@ -694,12 +671,16 @@ export function setupHome(api: HomeApi) {
     return section;
   }
 
-  function line(key: string, value: string, action: [string, () => void] | null, more: [string, () => void] | null = null) {
+  /** 本机页的一行：左边是什么，右边是状态和按钮；按钮把自己交给动作，抽屉收起时光标好回来。 */
+  function line(key: string, value: string, action: [string, (from: HTMLElement) => void] | null, more: [string, (from: HTMLElement) => void] | null = null) {
     const item = node('li', 'home-line');
     const right = node('span', 'home-line-value');
     right.append(node('span', '', value));
-    if (action) right.append(knob(action[0], 'home-link', action[1], 'local:' + key));
-    if (more) right.append(knob(more[0], 'home-link', more[1], 'local:' + key + ':more'));
+    for (const [entry, suffix] of [[action, ''], [more, ':more']] as const) {
+      if (!entry) continue;
+      const go: HTMLButtonElement = knob(entry[0], 'home-link', () => entry[1](go), 'local:' + key + suffix);
+      right.append(go);
+    }
     item.append(node('span', 'home-line-key', key), right);
     return item;
   }
@@ -707,6 +688,7 @@ export function setupHome(api: HomeApi) {
   // ---------- 抽屉 ----------
 
   function openDrawer(workId: string, from: HTMLElement | null, ask = '') {
+    panel.close(false);
     drawer = workId;
     opener = from?.dataset.key ?? '';
     drawerSig = '';
@@ -721,11 +703,12 @@ export function setupHome(api: HomeApi) {
     if (card?.attention === 'unseen') void invoke('card_seen', { work_id: workId }).then(refresh).catch(() => {});
   }
 
-  function closeDrawer() {
+  function closeDrawer(restore = true) {
+    if (!drawer) return;
     drawer = null;
     drawerSig = '';
     $('home-drawer').hidden = true;
-    if (opener) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(opener)}"]`)?.focus();
+    if (restore && opener) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(opener)}"]`)?.focus();
     opener = '';
   }
 
@@ -903,12 +886,14 @@ export function setupHome(api: HomeApi) {
     event.preventDefault();
     pickTab(tab === 'doing' ? 'back' : 'doing', true);
   };
-  $('home-drawer-close').onclick = closeDrawer;
+  $('home-drawer-close').onclick = () => closeDrawer();
   $('home-toast-undo').onclick = undo;
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !drawer || !shown || document.querySelector('dialog[open]')) return;
+    if (event.key !== 'Escape' || event.isComposing || !shown || document.querySelector('dialog[open]')) return;
+    if (!drawer && !panel.isOpen()) return;
     event.preventDefault();
-    closeDrawer();
+    if (panel.isOpen()) panel.close();
+    else closeDrawer();
   });
 
   if (api.native) {
@@ -928,6 +913,8 @@ export function setupHome(api: HomeApi) {
     show(visible: boolean) {
       shown = visible;
       if (visible) void refresh();
+      // 切到旧版工作台：设置抽屉收起，没定的清理单撤掉。
+      else panel.close(false);
     },
   };
 }

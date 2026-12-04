@@ -79,7 +79,7 @@ const native = isTauri();
 const home = setupHome({
   native,
   showWorkbench: () => switchView('workbench'),
-  openLegacy: (id) => button(id).click(),
+  discoveredRepos: () => discovery?.repos ?? [],
 });
 const sessions = new Map<number, TerminalState>();
 const pane = new TerminalPane(el('terminal'), report);

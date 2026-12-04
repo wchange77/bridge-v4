@@ -22,6 +22,9 @@ export function installDesktopFixture() {
     ? 'meta' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'text';
   const ptyBytes = Array.from(new TextEncoder().encode('\x1b[32mfixture native PTY\x1b[0m'));
   let health = false;
+  // 连没连舰艇：首页的「连接舰艇」抽屉会断开、再连上。
+  let linked = true;
+  let endpoint = null;
   let clean = { enabled: true, roots: ['/fixture/public'] };
   let moved = false;
   let proxyNow = 'OPENAI-B';
@@ -338,8 +341,18 @@ export function installDesktopFixture() {
             };
           case 'local_calls_timeline':
             return args.work_id ? localCalls.filter((row) => row.work_id === args.work_id) : localCalls;
-          case 'vessel_snapshot': return { configured: true, connected: true, projects: ['alpha'], help,
-            cleanup: clean.enabled && !moved ? [offer] : [], alerts, alerts_note: null };
+          case 'vessel_snapshot': return { configured: linked, connected: linked, endpoint, projects: linked ? ['alpha'] : [], help: linked ? help : [],
+            cleanup: linked && clean.enabled && !moved ? [offer] : [], alerts: linked ? alerts : [], alerts_note: null };
+          case 'vessel_local_join_bundle': return null;
+          case 'vessel_connect': {
+            // 令牌不进记录：只记格式对不对。
+            const { token, member_token: member, ...request } = args.request;
+            calls.push([command, { ...request, token: /^bvl_[\w-]{32,80}$/.test(token), member_token: member === null ? null : /^bm_[\w-]{32,80}$/.test(member) }]);
+            linked = true;
+            endpoint = request.endpoint;
+            return null;
+          }
+          case 'vessel_disconnect': calls.push([command]); linked = false; endpoint = null; return null;
           case 'vessel_alert_ack': alerts = alerts.filter((alert) => alert.id !== args.id); calls.push([command, args.id]); return null;
           case 'vessel_accept':
             calls.push([command, args.runner]);

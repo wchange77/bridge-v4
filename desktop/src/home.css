@@ -22,6 +22,9 @@
   --h-sel: rgba(0, 0, 0, 0.06);
   --h-shadow: rgba(0, 0, 0, 0.18);
   --h-select: rgba(10, 102, 216, 0.22);
+  /* 开关：关着是灰轨，开着是绿轨（状态色），白色圆钮 */
+  --h-track: #d4d4d8;
+  --h-knob: #ffffff;
   --h-gold: linear-gradient(105deg, #fbe9b7 0%, #ecc967 46%, #dcae3f 62%, #f6e2a0 100%);
   --h-gold-ink: #2a1f05;
   --h-gold-sub: #4a3a0e;
@@ -61,6 +64,8 @@
     --h-sel: rgba(255, 255, 255, 0.08);
     --h-shadow: rgba(0, 0, 0, 0.45);
     --h-select: rgba(77, 163, 255, 0.32);
+    --h-track: rgba(255, 255, 255, 0.18);
+    --h-knob: #f5f5f7;
     color-scheme: dark;
   }
 }
@@ -292,11 +297,11 @@
 .home-check { min-height: 40px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--h-line) }
 .home-check-label { flex: 1 1 auto }
 .home-check-note { font-size: 13px; text-align: right }
-.home-output summary {
+:is(.home-output, .home-more) summary {
   min-height: 36px; display: flex; align-items: center; cursor: pointer; list-style: none;
   color: var(--h-blue); font-size: 14px; font-weight: 600;
 }
-.home-output summary::-webkit-details-marker { display: none }
+:is(.home-output, .home-more) summary::-webkit-details-marker { display: none }
 .home-output pre {
   max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 12px; border-radius: 10px; background: var(--h-raise);
   font: 12px/1.5 var(--h-mono); white-space: pre-wrap; overflow-wrap: anywhere;
@@ -321,6 +326,59 @@
 .home-note-text { color: var(--h-ink2); overflow-wrap: anywhere }
 .home-note-when { color: var(--h-muted); font-size: 13px }
 .home-said-text { color: var(--h-ink2); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere }
+
+/* ---------- 设置抽屉：连接舰艇、清理目录、设备健康、清理请求 ---------- */
+.home-form { display: flex; flex-direction: column; gap: 18px }
+.home-field { min-width: 0; display: flex; flex-direction: column; gap: 6px }
+.home-field > label, .home-field-label { font-size: 14px; font-weight: 600; color: var(--h-ink) }
+.home-field .home-input { width: 100% }
+.home-field-hint { font-size: 13px; color: var(--h-muted) }
+textarea.home-input { min-height: 0; padding: 10px 14px; resize: vertical }
+.home-code { font: 12.5px/1.5 var(--h-mono); overflow-wrap: anywhere }
+.home-code::placeholder { font-family: var(--h-font) }
+.home-input[aria-invalid=true] { border-color: var(--h-red) }
+.home-join { gap: 10px }
+.home-form-note { font-size: 13px; overflow-wrap: anywhere }
+.home-form-error { font-size: 14px; color: var(--h-red); overflow-wrap: anywhere }
+.home-form-note:empty, .home-form-error:empty { display: none }
+.home-form-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+/* 断开要点两下：第二下之前标成红色，别和旁边的「连接」混了。 */
+#home-vessel-unlink[data-armed=true],
+#home-vessel-unlink[data-armed=true]:hover:not(:disabled) { border-color: transparent; background: var(--h-red); color: var(--h-pri-ink) }
+.home-form-part { display: flex; flex-direction: column; gap: 8px }
+.home-form-part-head { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.home-form-part h3 { font-size: 13px; font-weight: 600; color: var(--h-muted) }
+.home-projects { display: flex; flex-direction: column; gap: 10px }
+.home-project {
+  min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 6px 14px 14px;
+  border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-card);
+}
+.home-project-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-right: -6px }
+.home-project-name { font-size: 13px; font-weight: 600; color: var(--h-muted) }
+.home-more-body { display: flex; flex-direction: column; gap: 14px; padding-top: 8px }
+.home-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px;
+  border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-card);
+}
+.home-toggle-text { min-width: 0; display: flex; flex-direction: column; gap: 2px }
+.home-toggle label { font-weight: 600; cursor: pointer }
+.home-switch {
+  appearance: none; -webkit-appearance: none; flex: 0 0 auto; position: relative; width: 46px; height: 28px; margin: 0;
+  border-radius: 14px; background: var(--h-track); cursor: pointer; transition: background-color 0.15s ease;
+}
+.home-switch::before {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--h-knob); box-shadow: 0 1px 3px var(--h-shadow); transition: transform 0.15s ease;
+}
+.home-switch:checked { background: var(--h-green) }
+.home-switch:checked::before { transform: translateX(18px) }
+.home-switch:disabled { opacity: 0.5; cursor: not-allowed }
+.home-notice { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-card) }
+.home-notice > svg { flex: 0 0 auto; margin-top: 2px; color: var(--h-orange) }
+.home-notice-body { min-width: 0; display: flex; flex-direction: column; gap: 4px }
+.home-notice h3 { font-size: 14px; font-weight: 600; color: var(--h-orange) }
+.home-notice ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; color: var(--h-ink2); font-size: 14px; overflow-wrap: anywhere }
+.home-health-local { color: var(--h-ink2); font-variant-numeric: tabular-nums }
 
 /* ---------- 提示条 ---------- */
 .home-toast {
@@ -351,5 +409,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .home *, .home-drawer { animation: none !important; transition: none !important }
+  .home *, .home *::before, .home-drawer { animation: none !important; transition: none !important }
 }

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canUseNativeDiffModel, classifyGuardError, isLanHttpOrigin, isValidDeviceToken, isValidMemberToken,
-  JOIN_CONFIG_LIMIT, parseLocalModelName, parseLocalModelUrl, parseVesselJoinConfig, VESSEL_PROJECT_LIMIT,
+  ADVANCED_FIELDS, canUseNativeDiffModel, classifyGuardError, connectErrorField, draftProjects, healthReport, isLanHttpOrigin,
+  isValidDeviceToken, isValidMemberToken, joinNote, joinRows, JOIN_CONFIG_LIMIT, LAN_HTTP_NOTICE, parseLocalModelName,
+  parseLocalModelUrl, parseVesselJoinConfig, splitRoots, VESSEL_PROJECT_LIMIT, vesselConnectRequest, vitals, type ConnectDraft,
 } from './panel-logic.ts';
 
 const schema = 'bridge-vessel-join-v1';
@@ -204,4 +205,110 @@ test('aligns bvl_/bm_ token length boundaries to 32..=80 and classifies 409/403 
   assert.equal(classifyGuardError(new Error('舰艇拒绝该请求（HTTP 403）')).kind, 'forbidden');
   assert.equal(classifyGuardError('该项目授权已变更，请更新入舰配置').kind, 'forbidden');
   assert.equal(classifyGuardError(new Error('舰艇连接中断或超时')).kind, 'other');
+});
+
+const blank: ConnectDraft = {
+  endpoint: 'https://vessel.example.test', intel: '', cleanKey: '', model: '', modelName: '',
+  token: 'bvl_' + 'A'.repeat(43), memberToken: '', projects: [],
+};
+
+test('connect request: public fields checked like a join config, tokens by format, blank project rows dropped', () => {
+  const request = vesselConnectRequest({
+    ...blank, endpoint: ' https://vessel.example.test/ ', cleanKey: 'A1'.repeat(32), token: ' bvl_' + 'A'.repeat(43) + ' ',
+    projects: [
+      { project_id: ' alpha ', repo: ' owner/alpha ', path: ' /fixture/alpha ' },
+      { project_id: ' ', repo: '', path: '/fixture/ignored' },
+      { project_id: 'beta', repo: 'beta', path: '  ' },
+    ],
+  });
+  assert.deepEqual(request, {
+    endpoint: 'https://vessel.example.test', intel_endpoint: null, clean_signing_key: 'a1'.repeat(32),
+    token: 'bvl_' + 'A'.repeat(43), member_token: null, local_llm_url: null, local_llm_model: null,
+    projects: [{ project_id: 'alpha', repo: 'owner/alpha', path: '/fixture/alpha' }, { project_id: 'beta', repo: 'beta', path: null }],
+  });
+  const lan = 'http://' + [192, 168, 20, 5].join('.') + ':8009/v1/systemone';
+  const full = vesselConnectRequest({
+    ...blank, intel: 'https://intel.example.test', model: lan, modelName: 'team/decision:v1', memberToken: 'bm_' + 'B'.repeat(40),
+  });
+  assert.equal(full.member_token, 'bm_' + 'B'.repeat(40));
+  assert.equal(full.intel_endpoint, 'https://intel.example.test');
+  assert.equal(full.local_llm_url, lan);
+  assert.equal(full.local_llm_model, 'team/decision:v1');
+  assert.deepEqual(draftProjects([{ project_id: '', repo: ' r ', path: ' p ' }]), [{ project_id: '', repo: 'r', path: 'p' }]);
+});
+
+test('connect errors name the field to fix; advanced ones open the advanced section', () => {
+  const fails = (draft: Partial<ConnectDraft>) => {
+    try {
+      vesselConnectRequest({ ...blank, ...draft });
+    } catch (error) {
+      return connectErrorField((error as Error).message);
+    }
+    return 'passed';
+  };
+  assert.equal(fails({}), 'passed');
+  assert.equal(fails({ token: '' }), 'token');
+  assert.equal(fails({ token: 'bvl_short' }), 'token');
+  assert.equal(fails({ memberToken: 'bm_short' }), 'member');
+  assert.equal(fails({ endpoint: '' }), 'endpoint');
+  assert.equal(fails({ endpoint: 'http://vessel.example.test' }), 'endpoint');
+  assert.equal(fails({ intel: 'ftp://intel.example.test' }), 'intel');
+  assert.equal(fails({ cleanKey: 'abc' }), 'key');
+  assert.equal(fails({ model: 'http://model.example.test' }), 'model');
+  assert.equal(fails({ modelName: 'bad name' }), 'modelName');
+  assert.equal(fails({ projects: [{ project_id: 'alpha', repo: '', path: '' }] }), 'projects');
+  assert.equal(fails({ projects: [{ project_id: '../x', repo: 'x', path: '' }] }), 'projects');
+  assert.equal(fails({ projects: [{ project_id: 'a', repo: 'a', path: '' }, { project_id: 'a', repo: 'b', path: '' }] }), 'projects');
+  // 公开字段里混进了令牌：说不清是哪一栏，不乱指，也不把令牌说出来。
+  const token = 'bvl_' + 'C'.repeat(43);
+  assert.throws(() => vesselConnectRequest({ ...blank, modelName: token }), (error: Error) => !error.message.includes(token) && connectErrorField(error.message) === null);
+  assert.equal(connectErrorField('舰艇连接中断或超时'), null);
+  assert.equal(connectErrorField('智力中枢没有响应'), 'intel');
+  assert.deepEqual([...ADVANCED_FIELDS].sort(), ['intel', 'key', 'member', 'model', 'modelName']);
+});
+
+test('importing a join config keeps local folders you typed and matches the rest to discovered repos', () => {
+  const discovered = [
+    { name: 'alpha', path: '/fixture/alpha', branch: 'main', suite: 'cargo' as const },
+    { name: 'gamma-checkout', path: '/fixture/work/gamma/', branch: 'main', suite: 'npm' as const },
+  ];
+  const projects = [
+    { project_id: 'alpha', repo: 'owner/alpha' },
+    { project_id: 'beta', repo: 'owner/beta' },
+    { project_id: 'gamma', repo: 'owner/gamma' },
+    { project_id: 'delta', repo: 'owner/delta' },
+  ];
+  const previous = [
+    { project_id: ' beta ', repo: 'owner/beta', path: ' /fixture/typed-beta ' },
+    { project_id: 'delta', repo: 'owner/old-delta', path: '/fixture/old-delta' },
+  ];
+  assert.deepEqual(joinRows(projects, previous, discovered), [
+    { project_id: 'alpha', repo: 'owner/alpha', path: '/fixture/alpha' },
+    { project_id: 'beta', repo: 'owner/beta', path: '/fixture/typed-beta' },
+    { project_id: 'gamma', repo: 'owner/gamma', path: '/fixture/work/gamma/' },
+    { project_id: 'delta', repo: 'owner/delta', path: '' },
+  ]);
+  const lan = 'http://' + [10, 0, 0, 9].join('.') + ':8791';
+  assert.equal(joinNote({ endpoint: 'https://vessel.example.test', intel_endpoint: null, projects }),
+    '已回填 4 个项目。填入设备令牌即可直接连接（本机目录可按需再填）。');
+  assert.equal(joinNote({ endpoint: lan, intel_endpoint: null, projects: [] }),
+    `已回填 0 个项目（${LAN_HTTP_NOTICE}）。填入设备令牌即可直接连接（本机目录可按需再填）。`);
+  assert.match(joinNote({ endpoint: 'https://vessel.example.test', intel_endpoint: lan, projects: [] }), /内网\/Tailscale HTTP 直连/);
+  assert.doesNotMatch(joinNote({ endpoint: 'https://vessel.example.test', intel_endpoint: 'https://intel.example.test', projects: [] }), /直连/);
+});
+
+test('clean roots split by line; the health report blanks impossible disks; local vitals stay readable', () => {
+  assert.deepEqual(splitRoots('\n /fixture/a \r\n\n/fixture/b\n'), ['/fixture/a', '/fixture/b']);
+  assert.deepEqual(splitRoots(''), []);
+  const disk = { used_pct: 48.2, used: 482, total: 1000, free: 518 };
+  const empty = { used_pct: null, used: null, total: null, free: null };
+  assert.deepEqual(healthReport({ preview: { status: 'online', disks: [disk] } }), { status: 'online', disks: [disk] });
+  for (const bad of [
+    { ...disk, used_pct: -1 }, { ...disk, used_pct: 100.5 }, { ...disk, total: 0, used: 0, free: 0 }, { ...disk, used: 1001 },
+    { ...disk, free: 1001 }, { ...disk, used: Number.NaN }, { ...disk, total: Number.POSITIVE_INFINITY }, { ...disk, free: null },
+  ]) assert.deepEqual(healthReport({ preview: { status: 'online', disks: [bad] } }).disks, [empty], JSON.stringify(bad));
+  assert.equal(vitals({ logical_cpus: 8, memory_used_percent: 41.5, load_1m: 0.7 }), 'CPU 8 核 · 内存 41.5% · 负载 0.7');
+  assert.equal(vitals({ logical_cpus: null, memory_used_percent: null, load_1m: null }), 'CPU — 核 · 内存 — · 负载 —');
+  assert.equal(vitals({ logical_cpus: 4, memory_used_percent: -52.9, load_1m: 3.2 }), 'CPU 4 核 · 内存 — · 负载 3.2');
+  assert.equal(vitals({ logical_cpus: 4, memory_used_percent: 101, load_1m: 0 }), 'CPU 4 核 · 内存 — · 负载 0');
 });

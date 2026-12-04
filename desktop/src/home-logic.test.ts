@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ACT_LABEL, agentName, ago, alertGate, badge, bulkPlan, deviceName, gates, headline, isDone, isKernelOffer, orcaState, phaseLabel,
-  phaseTone, rows, setupView, sheet, stats, type CardView, type DeviceAlert, type Offer, type SetupItem,
+  ACT_LABEL, agentName, ago, alertGate, badge, bulkPlan, bytes, cleanLine, cleanPlan, deviceName, gates, headline, healthLine, healthRows,
+  hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, rows, setupView, sheet, stats, sweepView, vesselLine,
+  type CardView, type CleanPreview, type DeviceAlert, type Offer, type SetupItem,
 } from './home-logic.ts';
+import type { HealthView } from './panel-logic.ts';
 
 const NOW = 1_800_000_000;
 
@@ -89,7 +91,9 @@ test('waiting for you: errors first, then your cards by time, then offers not st
     ['clean', 'clean', '舰艇请你清理 1 个文件', '/data/x.bin'],
     ['clean', 'clean', '舰艇请你清理 0 个文件', ''],
   ]);
-  assert.equal(cleanups[0].label, '在工作台处理');
+  // 清理请求在首页的抽屉里看清单再定，不再跳去旧版工作台。
+  assert.equal(cleanups[0].label, '看清单');
+  assert.doesNotMatch(cleanups[0].why, /工作台/);
   assert.equal(cleanups[0].bulk, false);
 
   const plan = bulkPlan(list);
@@ -345,4 +349,67 @@ test('device alerts wait for you after your cards, the severe ones first', () =>
   const numbers = stats([waiting], list);
   assert.deepEqual([numbers.gates, numbers.alerts, numbers.severe], [5, 2, true]);
   assert.equal(ACT_LABEL.ack, '知道了');
+});
+
+test('settings drawers: vessel state, clean whitelist and its checks', () => {
+  assert.equal(hostOf('https://vessel.example.test:8791'), 'vessel.example.test:8791');
+  assert.equal(hostOf('not a url'), 'not a url');
+  const view = { connected: true, configured: true, endpoint: 'https://vessel.example.test', projects: [], help: [] };
+  assert.deepEqual(vesselLine(null), { text: '没连上', tone: 'muted' });
+  assert.deepEqual(vesselLine({ ...view, configured: false }), { text: '没连上', tone: 'muted' });
+  assert.deepEqual(vesselLine({ ...view, auth_expired: true }), { text: '设备令牌失效了，填新的令牌再连一次', tone: 'red' });
+  assert.deepEqual(vesselLine(view), { text: '已连上 · vessel.example.test', tone: 'green' });
+  assert.deepEqual(vesselLine({ ...view, connected: false, endpoint: null }), { text: '连不上', tone: 'orange' });
+
+  assert.deepEqual(cleanLine({ enabled: true, roots: ['/fixture/a', '/fixture/b'] }), { text: '允许清理 2 个目录', tone: 'green' });
+  assert.deepEqual(cleanLine({ enabled: false, roots: ['/fixture/a'] }), { text: '没给', tone: 'muted' });
+  assert.deepEqual(cleanPlan(true, ' /fixture/a \n\n/fixture/b\n/fixture/a'), { roots: ['/fixture/a', '/fixture/b'], error: '' });
+  assert.deepEqual(cleanPlan(false, '  \n'), { roots: [], error: '' });
+  assert.match(cleanPlan(true, ' \n ').error, /至少填一个目录/);
+  assert.match(cleanPlan(true, Array.from({ length: 33 }, (_, i) => '/fixture/d' + i).join('\n')).error, /最多 32 个/);
+  assert.equal(cleanPlan(false, '/fixture/a\nrelative/dir').error, '「relative/dir」不是绝对路径。');
+  const home = ['~', 'fixture'].join('/');
+  assert.equal(cleanPlan(true, home).error, `「${home}」不是绝对路径。`);
+  // Windows 的盘符路径和网络共享也算绝对路径。
+  const drive = ['D', ':', '\\', 'public'].join('');
+  const slash = ['E', ':/', 'public'].join('');
+  const share = ['\\\\', 'nas', '\\', 'public'].join('');
+  assert.deepEqual(cleanPlan(true, [drive, slash, share].join('\r\n')), { roots: [drive, slash, share], error: '' });
+});
+
+test('settings drawers: health report rows and the clean request sheet', () => {
+  const health = (overrides: Partial<HealthView> = {}): HealthView => ({
+    enabled: true, error: null,
+    preview: { status: 'online', disks: [{ used_pct: 96.2, used: 481 * 2 ** 30, total: 500 * 2 ** 30, free: 19 * 2 ** 30 }] },
+    local: { logical_cpus: 4, memory_used_percent: 40, load_1m: 1.2 }, ...overrides,
+  });
+  assert.deepEqual(healthLine(health()), { text: '开着 · 连着舰艇时每分钟报一次', tone: 'green' });
+  assert.deepEqual(healthLine(health({ error: '舰艇没响应' })), { text: '开着，这次没报上：舰艇没响应', tone: 'orange' });
+  assert.deepEqual(healthLine(health({ enabled: false, error: '旧的' })), { text: '关着 · 现在什么都不报', tone: 'muted' });
+  assert.deepEqual(healthRows(health()), [
+    { label: '状态', value: '在线' }, { label: '主盘用了', value: '96%' },
+    { label: '已用', value: '481 GB' }, { label: '总共', value: '500 GB' }, { label: '还剩', value: '19.0 GB' },
+  ]);
+  const odd = health({ preview: { status: 'degraded', disks: [{ used_pct: -52.9, used: -529, total: 1000, free: 1529 }] } });
+  assert.deepEqual(healthRows(odd).map((row) => row.value), ['degraded', '—', '—', '—', '—']);
+  assert.deepEqual(healthRows(health({ preview: { status: 'online', disks: [] } })).map((row) => row.value), ['在线', '—', '—', '—', '—']);
+  assert.deepEqual([null, -1, Number.NaN, 0, 512, 1536, 150 * 2 ** 20, 2 ** 60].map(bytes),
+    ['—', '—', '—', '0 B', '512 B', '1.5 KB', '150 MB', '1024 PB']);
+
+  const target = (path: string) => ({ path, blake2b: 'a'.repeat(128) });
+  const quiet: CleanPreview = { ticket: 't-1', offer: { id: 'c1', targets: [target('/fixture/public/a.bin')] } };
+  const calm = sweepView(quiet);
+  assert.deepEqual([calm.title, calm.tone, calm.files, calm.more, calm.notice, calm.confirm],
+    ['舰艇请你清理 1 个文件', 'green', ['/fixture/public/a.bin'], 0, [], false]);
+  assert.match(calm.state, /校验值对得上/);
+  assert.equal(calm.hashes, '/fixture/public/a.bin\nBLAKE2b ' + 'a'.repeat(128));
+  const many = Array.from({ length: 23 }, (_, i) => target(`/fixture/public/${i}.bin`));
+  const risky = sweepView({ ticket: 't-2', offer: { id: 'c2', targets: many }, guard_warnings: [' 批量清理命中多步门卫预警 ', ''], requires_guard_confirm: true });
+  assert.deepEqual([risky.tone, risky.files.length, risky.more, risky.confirm], ['orange', 20, 3, true]);
+  assert.deepEqual(risky.notice, ['批量清理命中多步门卫预警', '点「清理」就算你确认了上面的提醒。']);
+  assert.equal(risky.state, '核对过了，多步门卫有提醒');
+  const bare = sweepView({ ...quiet, requires_guard_confirm: true });
+  assert.deepEqual([bare.notice, bare.confirm, bare.tone], [['多步门卫要你再确认一次，点「清理」就算确认了。'], true, 'orange']);
+  const warned = sweepView({ ...quiet, guard_warnings: ['留意路径'] });
+  assert.deepEqual([warned.notice, warned.confirm, warned.tone], [['留意路径'], false, 'orange']);
 });

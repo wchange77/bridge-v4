@@ -1,4 +1,6 @@
-// 今天页、本机页和卡片抽屉要显示的东西都在这里算好：只算，不碰页面。
+// 今天页、本机页、卡片抽屉和设置抽屉要显示的东西都在这里算好：只算，不碰页面。
+import { healthReport, splitRoots, type HealthView } from './panel-logic.ts';
+import { formatCleanConfirm } from './workbench.ts';
 
 export type Phase = 'starting' | 'working' | 'waiting' | 'verifying' | 'ready' | 'failed' | 'returning' | 'returned' | 'merged' | 'broken';
 export type Attention = 'quiet' | 'you' | 'unseen' | 'error';
@@ -93,7 +95,7 @@ export const ACT_LABEL: Record<Act, string> = {
   retry: '再试一次',
   accept: '接卡，交给 Orca',
   workbench: '在工作台接单',
-  clean: '在工作台处理',
+  clean: '看清单',
   answer: '写回答…',
   propose: '出卡',
   ack: '知道了',
@@ -106,7 +108,7 @@ const WHY: Record<Act, string> = {
   retry: '上一步没做成，再试一次；还不行就点开看原因。',
   accept: '接下后在 Orca 里起 Codex 来办，用的是你的订阅。',
   workbench: '这张卡走的是旧流程，新的执行器还接不了。',
-  clean: '清理每次都要你点头：在工作台先看清单，再确认。',
+  clean: '清理每次都要你点头，先看清单和校验值再定。',
   answer: '答复先记在舰桥，它停手就送过去，不打断它。',
   propose: '出了就通知对方；给你自己的，出了就在 Orca 里开工。',
   ack: '点了就不再提醒你；盘空出来、设备恢复以后，这条自己消失。',
@@ -586,4 +588,116 @@ export function setupView(items: readonly SetupItem[] | null): SetupView {
   if (bad.some((item) => item.key === 'error')) return { rows, summary: '查不到 Orca 的状态', fixable: false };
   if (bad.some((item) => item.key === 'cli')) return { rows, summary: '这台电脑上没找到 Orca，先装上它', fixable: false };
   return { rows, summary: bad.length ? `${bad.length} 项要配` : '都配好了', fixable };
+}
+
+// ---------- 设置抽屉：连接舰艇、清理目录、设备健康、舰艇的清理请求 ----------
+
+/** 抽屉标题下的那句状态。 */
+export interface StateLine { text: string; tone: Tone }
+
+/** 舰艇地址只显示主机和端口；认不出来就原样。 */
+export function hostOf(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return endpoint;
+  }
+}
+
+export function vesselLine(vessel: VesselView | null): StateLine {
+  if (!vessel?.configured) return { text: '没连上', tone: 'muted' };
+  if (vessel.auth_expired) return { text: '设备令牌失效了，填新的令牌再连一次', tone: 'red' };
+  const where = vessel.endpoint ? ' · ' + hostOf(vessel.endpoint) : '';
+  return vessel.connected ? { text: '已连上' + where, tone: 'green' } : { text: '连不上' + where, tone: 'orange' };
+}
+
+export interface CleanSettings { enabled: boolean; roots: string[] }
+
+export function cleanLine(settings: CleanSettings): StateLine {
+  return settings.enabled ? { text: `允许清理 ${settings.roots.length} 个目录`, tone: 'green' } : { text: '没给', tone: 'muted' };
+}
+
+export const CLEAN_ROOT_LIMIT = 32;
+
+/** 存之前先在本机查一遍：开着就至少要一个目录，最多 32 个，都得是绝对路径；重复的只留一个。 */
+export function cleanPlan(enabled: boolean, text: string): { roots: string[]; error: string } {
+  const roots = [...new Set(splitRoots(text))];
+  if (enabled && !roots.length) return { roots, error: '至少填一个目录；不想接收，就关掉上面的开关。' };
+  if (roots.length > CLEAN_ROOT_LIMIT) return { roots, error: `最多 ${CLEAN_ROOT_LIMIT} 个目录。` };
+  const relative = roots.find((root) => !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(root));
+  return { roots, error: relative ? `「${relative}」不是绝对路径。` : '' };
+}
+
+export function healthLine(view: HealthView): StateLine {
+  if (!view.enabled) return { text: '关着 · 现在什么都不报', tone: 'muted' };
+  return view.error ? { text: '开着，这次没报上：' + view.error, tone: 'orange' } : { text: '开着 · 连着舰艇时每分钟报一次', tone: 'green' };
+}
+
+/** 容量：和舰艇「设备」页一个算法，两边看到的数一样。 */
+export function bytes(value: number | null): string {
+  if (value === null || !Number.isFinite(value) || value < 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let size = value;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${size >= 100 || unit === 0 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
+}
+
+export interface Fact { label: string; value: string }
+
+/** 报给舰艇的那几项，读成一行一项。 */
+export function healthRows(view: HealthView): Fact[] {
+  const report = healthReport(view);
+  const disk = report.disks[0] ?? { used_pct: null, used: null, total: null, free: null };
+  return [
+    { label: '状态', value: report.status === 'online' ? '在线' : report.status },
+    { label: '主盘用了', value: disk.used_pct === null ? '—' : `${Math.round(disk.used_pct)}%` },
+    { label: '已用', value: bytes(disk.used) },
+    { label: '总共', value: bytes(disk.total) },
+    { label: '还剩', value: bytes(disk.free) },
+  ];
+}
+
+export interface CleanTarget { path: string; blake2b: string }
+/** clean_preview：本机核对过的一张清理单，凭 ticket 去清或不清。 */
+export interface CleanPreview {
+  ticket: string;
+  offer: { id: string; targets: CleanTarget[] };
+  guard_warnings?: string[];
+  requires_guard_confirm?: boolean;
+}
+export interface SweepView {
+  title: string;
+  state: string;
+  tone: Tone;
+  files: string[];
+  more: number;
+  /** 多步门卫的提醒，一条一行；没有就是空的。 */
+  notice: string[];
+  /** 点「清理」时要不要带上门卫的二次确认。 */
+  confirm: boolean;
+  /** 每个文件的路径和 BLAKE2b，原样。 */
+  hashes: string;
+}
+
+/** 舰艇的清理请求在本机核对过以后：清哪些、门卫怎么说、点「清理」会带上什么。 */
+export function sweepView(preview: CleanPreview): SweepView {
+  const targets = preview.offer.targets;
+  const plan = formatCleanConfirm(targets, preview.guard_warnings, preview.requires_guard_confirm);
+  const notice = (preview.guard_warnings ?? []).map((item) => item.trim()).filter(Boolean);
+  const flagged = notice.length > 0 || plan.confirmGuard;
+  if (plan.confirmGuard) notice.push(notice.length ? '点「清理」就算你确认了上面的提醒。' : '多步门卫要你再确认一次，点「清理」就算确认了。');
+  return {
+    title: `舰艇请你清理 ${targets.length} 个文件`,
+    state: flagged ? '核对过了，多步门卫有提醒' : '核对过了：都在你允许的目录里，校验值对得上',
+    tone: flagged ? 'orange' : 'green',
+    files: targets.slice(0, FILE_LIMIT).map((target) => target.path),
+    more: Math.max(0, targets.length - FILE_LIMIT),
+    notice,
+    confirm: plan.confirmGuard,
+    hashes: plan.target,
+  };
 }

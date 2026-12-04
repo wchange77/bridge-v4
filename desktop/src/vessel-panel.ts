@@ -1,10 +1,10 @@
 import { invoke, listen } from './native.ts';
-import { matchDiscoveredRepo, type DiscoveredRepo, type Partner, type Suite, type TestView, type Worktree } from './desk.ts';
+import { type DiscoveredRepo, type Partner, type Suite, type TestView, type Worktree } from './desk.ts';
 import { createRecallExpander } from './inc-panels.ts';
 import { formatCleanConfirm, type RawRecallSlice } from './workbench.ts';
 import {
-  classifyGuardError, isLanHttpOrigin, isValidDeviceToken, isValidMemberToken,
-  JOIN_CONFIG_LIMIT, VESSEL_PROJECT_LIMIT, parseVesselJoinConfig,
+  classifyGuardError, draftProjects, healthReport, isLanHttpOrigin, joinNote, joinRows, splitRoots, vesselConnectRequest, vitals,
+  JOIN_CONFIG_LIMIT, LAN_HTTP_NOTICE, VESSEL_PROJECT_LIMIT, parseVesselJoinConfig, type HealthView,
 } from './panel-logic.ts';
 
 interface Help { project_id: string; work_id: string; repo: string; branch: string; goal: string; criteria: string[]; prompt: string; to_member: string }
@@ -42,8 +42,6 @@ interface Preview {
   guard_warnings?: string[];
   requires_guard_confirm?: boolean;
 }
-interface DiskUsage { used_pct: number | null; used: number | null; total: number | null; free: number | null }
-interface Health { enabled: boolean; error: string | null; preview: { status: string; disks: DiskUsage[] }; local: { logical_cpus: number | null; memory_used_percent: number | null; load_1m: number | null } }
 interface SkillEntry { id: string; version: string; license: string; sha256: string }
 interface CatalogHit {
   path: string;
@@ -83,7 +81,6 @@ const button = (id: string) => el<HTMLButtonElement>(id);
 const field = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
 
-const LAN_HTTP_NOTICE = '内网/Tailscale HTTP 直连（公网请用 HTTPS）';
 const MISSING_MEMBER_TOKEN_HINT = '请先在「连接舰艇 → 高级选项」补充 bm_ 成员令牌后再确认重试。';
 
 export function setupVessel(api: Api) {
@@ -241,7 +238,7 @@ export function setupVessel(api: Api) {
     const revoke = el<HTMLDialogElement>('cleanup-config').returnValue === 'revoke';
     if (!confirmSave && !revoke) return;
     const enabled = !revoke && field('cleanup-enabled').checked;
-    const roots = revoke ? old.roots : input.value.split(/\r?\n/).map((root) => root.trim()).filter(Boolean);
+    const roots = revoke ? old.roots : splitRoots(input.value);
     if (enabled && !await api.confirm('授权本机清理目录', roots.join('\n'), '舰艇只会收到路径别名。每张金卡都要由机主确认')) return;
     await invoke('clean_configure', { settings: { enabled, roots } });
     api.report(enabled ? '已保存本机白名单' : '已撤回本机清理授权');
@@ -266,19 +263,12 @@ export function setupVessel(api: Api) {
   });
 
   async function showHealth() {
-    const data = await invoke<Health>('vessel_health');
+    const data = await invoke<HealthView>('vessel_health');
     const toggle = field('health-enabled');
     toggle.checked = data.enabled;
     toggle.disabled = !view.configured;
-    const disks = data.preview.disks.map(({ used_pct, used, total, free }) => {
-      const valid = [used_pct, used, total, free].every((value) => value !== null && Number.isFinite(value) && value >= 0)
-        && used_pct! <= 100 && total! > 0 && used! <= total! && free! <= total!;
-      return valid ? { used_pct, used, total, free } : { used_pct: null, used: null, total: null, free: null };
-    });
-    el('health-json').textContent = JSON.stringify({ status: data.preview.status, disks }, null, 2);
-    const { logical_cpus, memory_used_percent, load_1m } = data.local;
-    const memory = memory_used_percent !== null && memory_used_percent >= 0 && memory_used_percent <= 100 ? `${memory_used_percent}%` : '—';
-    el('health-local').textContent = `本机 · CPU ${logical_cpus ?? '—'} 核 · 内存 ${memory} · 负载 ${load_1m ?? '—'}`;
+    el('health-json').textContent = JSON.stringify(healthReport(data), null, 2);
+    el('health-local').textContent = '本机 · ' + vitals(data.local);
     el('health-status').textContent = data.error ?? (data.enabled ? '已开启 · 连接期间上报' : view.configured ? '当前关闭' : '连接舰艇后可开启');
     el('health-status').dataset.state = data.error ? 'error' : data.enabled ? 'ok' : '';
   }
@@ -407,9 +397,9 @@ function setupVesselJoin(
     return id;
   }
 
-  const readProjects = () => Array.from(inputs.values(), ({ id, repo, path }) => ({
-    project_id: id.value.trim(), repo: repo.value.trim(), path: path.value.trim(),
-  })).filter(({ project_id, repo }) => project_id || repo);
+  const readProjects = () => draftProjects(Array.from(inputs.values(), ({ id, repo, path }) => ({
+    project_id: id.value, repo: repo.value, path: path.value,
+  })));
 
   const originInput = field('vessel-origin');
   const intelInput = field('vessel-intel-origin');
@@ -433,7 +423,7 @@ function setupVesselJoin(
   button('vessel-join-apply').onclick = () => {
     try {
       const config = parseVesselJoinConfig(paste.value);
-      const previous = new Map(readProjects().map((item) => [item.project_id, item]));
+      const filled = joinRows(config.projects, readProjects(), api.discoveredRepos?.() ?? []);
       originInput.value = config.endpoint;
       intelInput.value = config.intel_endpoint ?? '';
       field('vessel-clean-key').value = config.clean_signing_key ?? '';
@@ -444,20 +434,13 @@ function setupVesselJoin(
       }
       rows.replaceChildren();
       inputs.clear();
-      const discovered = api.discoveredRepos?.() ?? [];
-      for (const { project_id, repo } of config.projects) {
-        const old = previous.get(project_id);
-        const matched = old?.repo === repo && old.path ? old.path : (matchDiscoveredRepo(project_id, repo, discovered)?.path ?? '');
-        addProject(project_id, repo, matched);
-      }
+      for (const { project_id, repo, path } of filled) addProject(project_id, repo, path);
       indexProjects();
       paste.value = '';
       paste.removeAttribute('aria-invalid');
       connectionError.textContent = '';
       joinStatus.dataset.state = 'ok';
-      const directNote = isLanHttpOrigin(config.endpoint) || (config.intel_endpoint ? isLanHttpOrigin(config.intel_endpoint) : false)
-        ? `（${LAN_HTTP_NOTICE}）` : '';
-      joinStatus.textContent = `已回填 ${config.projects.length} 个项目${directNote}。填入设备令牌即可直接连接（本机目录可按需再填）。`;
+      joinStatus.textContent = joinNote(config);
       token.focus();
     } catch (error) {
       paste.setAttribute('aria-invalid', 'true');
@@ -470,24 +453,12 @@ function setupVesselJoin(
   addProject();
 
   function connectArgs() {
-    const projects = readProjects();
-    const config = parseVesselJoinConfig(JSON.stringify({
-      schema: 'bridge-vessel-join-v1', vessel_url: originInput.value,
-      intel_url: intelInput.value, clean_signing_key: field('vessel-clean-key').value,
-      local_llm_url: model.value, local_llm_model: modelName.value,
-      projects: projects.map(({ project_id, repo }) => ({ project_id, repo })),
-    }));
-    const device = token.value.trim();
-    const member = memberToken.value.trim();
-    if (!isValidDeviceToken(device)) throw new Error('请输入有效的 bvl_ 设备令牌（body 32–80 字符）。');
-    if (member && !isValidMemberToken(member)) throw new Error('项目舱成员令牌须以 bm_ 开头（body 32–80 字符），也可留空。');
     return {
-      request: {
-        endpoint: config.endpoint, intel_endpoint: config.intel_endpoint, clean_signing_key: config.clean_signing_key,
-        token: device, member_token: member || null,
-        local_llm_url: config.local_llm_url, local_llm_model: config.local_llm_model,
-        projects: config.projects.map((entry, i) => ({ ...entry, path: projects[i].path || null })),
-      },
+      request: vesselConnectRequest({
+        endpoint: originInput.value, intel: intelInput.value, cleanKey: field('vessel-clean-key').value,
+        model: model.value, modelName: modelName.value, token: token.value, memberToken: memberToken.value,
+        projects: readProjects(),
+      }),
     };
   }
 
