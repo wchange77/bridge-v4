@@ -160,3 +160,54 @@ CREATE TABLE IF NOT EXISTS handover_annotations (
     FOREIGN KEY(project_id, work_id) REFERENCES handover_docs(project_id, work_id)
 );
 CREATE INDEX IF NOT EXISTS handover_ann_order ON handover_annotations(project_id, work_id, created_at, ann_id);
+CREATE TABLE IF NOT EXISTS vessel_components (
+    id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    updated_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vessel_weekly_reports (
+    project_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('manual','auto')),
+    period TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    author TEXT NOT NULL,
+    attachments TEXT NOT NULL DEFAULT '[]',
+    request_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY(project_id, id),
+    UNIQUE(project_id, author, request_id)
+);
+CREATE INDEX IF NOT EXISTS vessel_weekly_order ON vessel_weekly_reports(project_id, period DESC, updated_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS vessel_plugins (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    description TEXT NOT NULL,
+    author TEXT NOT NULL,
+    entrypoint TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    projects TEXT NOT NULL,
+    resident INTEGER NOT NULL CHECK(resident IN (0,1)),
+    status TEXT NOT NULL CHECK(status IN ('pending','approved','running','stopped','crashed','rejected','revoked')),
+    approved_by TEXT,
+    approved_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vessel_plugin_dispatches (
+    id TEXT PRIMARY KEY,
+    plugin_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    to_member TEXT NOT NULL,
+    dispatched_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vessel_plugin_dispatches_recent ON vessel_plugin_dispatches(created_at DESC, id DESC);

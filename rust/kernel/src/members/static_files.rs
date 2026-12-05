@@ -10,7 +10,7 @@ use crate::{plugins::Req, web};
 use super::view::Names;
 
 static ALLOWED: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-    r"\A(?:index\.html|login\.html|vessel\.html|fleet\.html|app\.js|[a-z]+\.css|icon\.(?:svg|ico)|core/[a-z]+\.js|views/(?:projects|members|pod|pod_shell|pod_chat|pod_fleet)\.js|vendor/[A-Za-z0-9._-]+\.js)\z"
+    r"\A(?:index\.html|login\.html|vessel\.html|fleet\.html|app\.js|[a-z]+\.css|icon\.(?:svg|ico)|core/[a-z]+\.js|views/(?:projects|members|pod|pod_shell|pod_chat|pod_fleet|pod_weekly|pod_plugins)\.js|vendor/[A-Za-z0-9._-]+\.js)\z"
 ).unwrap());
 static PRIVATE_IP: LazyLock<Regex> = LazyLock::new(|| Regex::new(
     r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?::\d{1,5})?(?![\d.])"
@@ -141,9 +141,17 @@ async fn devices_page_and_its_module_are_served() {
     std::fs::create_dir_all(dir.join("views")).unwrap();
     std::fs::write(dir.join("fleet.html"), "<h1>设备</h1>").unwrap();
     std::fs::write(dir.join("views/pod_fleet.js"), "export const x = 1;").unwrap();
+    std::fs::write(dir.join("views/pod_weekly.js"), "export const w = 1;").unwrap();
+    std::fs::write(dir.join("views/pod_plugins.js"), "export const p = 1;").unwrap();
     let get = |path: &str| Req { ip: "127.0.0.1".into(), method: "GET".into(), target: path.into(), path: path.into(),
         query: String::new(), headers: Default::default(), members: None };
-    for (path, body) in [("/devices", "<h1>设备</h1>"), ("/devices/", "<h1>设备</h1>"), ("/views/pod_fleet.js", "export const x = 1;")] {
+    for (path, body) in [
+        ("/devices", "<h1>设备</h1>"),
+        ("/devices/", "<h1>设备</h1>"),
+        ("/views/pod_fleet.js", "export const x = 1;"),
+        ("/views/pod_weekly.js", "export const w = 1;"),
+        ("/views/pod_plugins.js", "export const p = 1;"),
+    ] {
         let response = serve(&get(path), &dir).await;
         assert_eq!(response.status(), 200, "{path}");
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 16).await.unwrap();

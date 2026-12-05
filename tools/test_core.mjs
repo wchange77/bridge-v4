@@ -920,6 +920,165 @@ ${ed.slice(0, 3000)}`);
   assert.equal(f.summary([devices[2]], []).fullest.where, "舰艇主机 数据");
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(readFileSync(path.join(root, "views", "pod_fleet.js"), "utf8")), "设备页只用 textContent");
 }
+// 项目舱周报组件（pod_weekly.js）与组件/自研插件页（pod_plugins.js）：纯函数 + 零 XSS 静态门禁
+{
+  const wk = await imp("views/pod_weekly.js");
+  assert.equal(wk.isoWeekOf("2026-01-01"), "2026-W01");
+  assert.equal(wk.isoWeekOf("2025-12-29"), "2026-W01");
+  assert.equal(wk.isoWeekOf("2026-01-04"), "2026-W01");
+  assert.equal(wk.isoWeekOf("2026-01-05"), "2026-W02");
+  assert.equal(wk.isoWeekOf("2026-12-31"), "2026-W53");
+  assert.equal(wk.isoWeekOf("2021-01-01"), "2020-W53");
+  assert.equal(wk.isoWeekOf(new Date("2026-12-05T00:00:00Z")), "2026-W49");
+  assert.match(wk.isoWeekOf(), /^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/);
+  assert.equal(wk.isoWeekOf("not-a-date"), "");
+  assert.equal(wk.isoWeekOf("2026-02-30"), "");
+
+  for (const goodPeriod of ["2026-W01", "2026-W53", "2020-W53", "2025-W52", "2024-02-29", "1970-01-01"]) {
+    assert.equal(wk.isValidWeeklyPeriod(goodPeriod), true, `应允许有效周期：${goodPeriod}`);
+  }
+  for (const badPeriod of ["2025-W53", "2024-W53", "2026-02-29", "2026-02-31", "2026-04-31", "0000-W01", "1969-12-31", "2026-W00", "2026-W54"]) {
+    assert.equal(wk.isValidWeeklyPeriod(badPeriod), false, `应拒绝非法周期：${badPeriod}`);
+  }
+
+  for (const good of [
+    "shot.png", "photo.JPG", "pic.jpeg", "anim.webp", "loop.gif",
+    "demo.mp4", "clip.webm", "rec.MOV", "spec.pdf", "notes.md",
+    "readme.txt", "metrics.csv", "meta.json", "build.log",
+    "bundle.zip", "sheet.xlsx", "report.docx", "deck.pptx",
+    "阶段汇报-v2.pdf", "report.v1.2.pdf", "中".repeat(38) + ".png",
+  ]) {
+    assert.equal(wk.isAllowedAttachmentName(good), true, `应允许白名单附件：${good}`);
+  }
+  for (const bad of [
+    "", "noext", ".env", ".hidden.png", "secret.env", "xss.svg", "page.html", "x.htm",
+    "run.js", "mod.mjs", "go.sh", "app.exe", "cmd.bat", "script.ps1", "lib.dll", "lib.so",
+    "tls.key", "cert.pem", "../a.png", "a/b.png", "a\\b.png", "a.png ", " a.png", "   .pdf",
+    "oauth_creds.json", "credentials.json", "auth.json",
+    "evil.svg.png", "secret.key.txt", "app.env.json", "page.html.pdf", "run.sh.log", "x.js.txt", "cert.pem.txt", "bin.exe.zip",
+    "foo. html .png", "foo. .png", "vault.kdbx.txt", "shell.php.txt", "run.cgi.log", "app.jar.zip", "setup.msi.zip", "macro.vbs.txt", "page.hta.txt", "screen.scr.png", "cmd.com.txt", "link.pif.txt", "keys.reg.txt",
+    "bad\n.png", "a.".repeat(62) + "png", "x".repeat(117) + ".png", "中".repeat(39) + ".png",
+  ]) {
+    assert.equal(wk.isAllowedAttachmentName(bad), false, `应拒绝危险或非法附件：${JSON.stringify(bad)}`);
+  }
+
+  const sampleItems = [
+    { id: "w1", source: "manual", period: "2026-W49", title: "完成插件面板", body: "联调通过", author: "alice", attachments: [{ path: "weekly/alice/2026-W49/a_demo.png", name: "demo.png", size: 1024 }] },
+    { id: "w2", source: "auto", period: "2026-W48", title: "自动周汇总", body: "合并 4 张卡", author: "vessel-bot", attachments: [] },
+    { id: "w3", source: "legacy_report", period: "2025-11-20", title: "历史迁移周报", body: "阶段总结", author: "bob", attachments: [] },
+    { id: "w4", source: "legacy_entry", period: "2025-11-12", title: "历史进度记录", body: "基准数据", author: "carol", attachments: [] },
+  ];
+  assert.equal(wk.filterWeeklyItems(sampleItems).length, 4);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { source: "manual" }).map((r) => r.id), ["w1"]);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { source: "auto" }).map((r) => r.id), ["w2"]);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { source: "legacy" }).map((r) => r.id), ["w3", "w4"]);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { source: "legacy_report" }).map((r) => r.id), ["w3"]);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { period: "2026-W4" }).map((r) => r.id), ["w1", "w2"]);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { query: "DEMO.PNG" }).map((r) => r.id), ["w1"]);
+  assert.deepEqual(wk.filterWeeklyItems(sampleItems, { query: "carol" }).map((r) => r.id), ["w4"]);
+  assert.deepEqual(wk.filterWeeklyItems(null), []);
+
+  assert.equal(
+    wk.buildWeeklyUploadUrl("demo_proj", "2026-W49", "shot.png"),
+    "/api/vessel/weekly/upload?project=demo_proj&period=2026-W49&filename=shot.png",
+  );
+  assert.equal(
+    wk.buildWeeklyUploadUrl("8092-1", "2026-12-05", "周报.pdf"),
+    "/api/vessel/weekly/upload?project=8092-1&period=2026-12-05&filename=%E5%91%A8%E6%8A%A5.pdf",
+  );
+  for (const args of [
+    ["../escape", "2026-W49", "shot.png"],
+    ["demo", "2025-W53", "shot.png"],
+    ["demo", "2026-02-31", "shot.png"],
+    ["demo", "2026-W99", "shot.png"],
+    ["demo", "bad", "shot.png"],
+    ["demo", "2026-W49", "xss.svg"],
+    ["demo", "2026-W49", "evil.svg.png"],
+    ["demo", "2026-W49", "../shot.png"],
+  ]) {
+    assert.throws(() => wk.buildWeeklyUploadUrl(...args), `应拒绝非法上传参数：${JSON.stringify(args)}`);
+  }
+
+  const pl = await imp("views/pod_plugins.js");
+  assert.equal(pl.pluginStatusMeta("running").tone, "ok");
+  assert.equal(pl.pluginStatusMeta("running").running, true);
+  assert.equal(pl.pluginStatusMeta("running").canStop, true);
+  assert.equal(pl.pluginStatusMeta("pending").tone, "warn");
+  assert.equal(pl.pluginStatusMeta("pending").canApprove, true);
+  assert.equal(pl.pluginStatusMeta("pending").canReject, true);
+  assert.equal(pl.pluginStatusMeta("approved").tone, "info");
+  assert.equal(pl.pluginStatusMeta("approved").canStart, true);
+  assert.equal(pl.pluginStatusMeta("crashed").tone, "danger");
+  assert.equal(pl.pluginStatusMeta("crashed").canStart, true);
+  assert.equal(pl.pluginStatusMeta("revoked").tone, "danger");
+  assert.equal(pl.pluginStatusMeta("revoked").canStart, false);
+  assert.equal(pl.pluginStatusMeta("revoked").canRevoke, false);
+  assert.equal(pl.pluginStatusMeta("weird").label, "weird");
+
+  const validSha = "A".repeat(64);
+  const okDraft = pl.validatePluginDraft({
+    id: "metrics-agent",
+    name: "指标常驻插件",
+    version: "1." + "0".repeat(38),
+    description: "定期采样公开构建指标\n支持多行说明",
+    entrypoint: "bin/metrics-agent",
+    sha256: validSha,
+    capabilities: ["ui_panel", "dispatch_subtasks", "ui_panel"],
+    projects: "alpha, beta, alpha",
+    resident: true,
+  });
+  assert.equal(okDraft.ok, true, JSON.stringify(okDraft));
+  assert.equal(okDraft.value.sha256, "a".repeat(64));
+  assert.equal(okDraft.value.description, "定期采样公开构建指标\n支持多行说明");
+  assert.deepEqual(okDraft.value.capabilities, ["ui_panel", "dispatch_subtasks"]);
+  assert.deepEqual(okDraft.value.projects, ["alpha", "beta"]);
+  assert.equal(pl.validatePluginDraft({ ...okDraft.value, description: "说".repeat(500) }).ok, true);
+  assert.equal(pl.validatePluginDraft({ ...okDraft.value, name: "🚀".repeat(80) }).ok, true);
+
+  assert.equal(pl.buildExtPanelUrl("metrics-agent", "alpha", ["alpha", "beta"]), "/api/vessel/ext/metrics-agent/?project=alpha");
+  assert.equal(pl.buildExtPanelUrl("metrics-agent", "Alpha", ["alpha", "beta"]), "/api/vessel/ext/metrics-agent/?project=Alpha");
+  assert.equal(pl.buildExtPanelUrl("metrics-agent", "alpha", ["beta"]), "/api/vessel/ext/metrics-agent/");
+  assert.equal(pl.buildExtPanelUrl("metrics-agent", "alpha", []), "/api/vessel/ext/metrics-agent/");
+
+  const baseDraft = okDraft.value;
+  for (const [label, patch] of [
+    ["保留内置名", { id: "weekly" }],
+    ["非法大写 ID", { id: "BadPlugin" }],
+    ["过短 ID", { id: "a" }],
+    ["目录穿越入口", { entrypoint: "../bin/a" }],
+    ["绝对路径入口", { entrypoint: "/usr/bin/a" }],
+    ["反斜杠入口", { entrypoint: "bin\\a" }],
+    ["敏感文件名入口", { entrypoint: "conf/.env" }],
+    ["非法 SHA-256", { sha256: "1234" }],
+    ["空能力集", { capabilities: [] }],
+    ["未知能力", { capabilities: ["root_shell"] }],
+    ["非法项目 ID", { projects: ["../secret"] }],
+    ["空版本号", { version: "" }],
+    ["超长版本号", { version: "1." + "0".repeat(39) }],
+    ["说明超 500 字", { description: "说".repeat(501) }],
+    ["说明含控制字符", { description: "bad\tcontrol" }],
+    ["说明含 CR", { description: "bad\rline" }],
+    ["空名称", { name: "   " }],
+    ["名称超 80 字符", { name: "🚀".repeat(81) }],
+  ]) {
+    const res = pl.validatePluginDraft({ ...baseDraft, ...patch });
+    assert.equal(res.ok, false, `validatePluginDraft 应拦截「${label}」`);
+    assert.ok(res.errors.length > 0);
+  }
+
+  // 零 XSS 静态门禁 + pod_shell 页签顺序兼容断言
+  const xssSinkRe = /\b(?:innerHTML|insertAdjacentHTML|outerHTML|eval)\b|\bnew\s+Function\b|\bdocument\.write\b/;
+  for (const file of ["pod_weekly.js", "pod_plugins.js", "pod_shell.js"]) {
+    const src = readFileSync(path.join(root, "views", file), "utf8");
+    assert.ok(!xssSinkRe.test(src), `${file} 命中禁用 DOM/代码执行 API（严禁 innerHTML/insertAdjacentHTML/outerHTML/eval/new Function/document.write）`);
+  }
+  const podShellSrc = readFileSync(path.join(root, "views", "pod_shell.js"), "utf8");
+  assert.ok(
+    podShellSrc.includes("const labels = ['概览与周报', '分支与 PoW', '文件与清理', '项目群聊', '智力中枢', '组件与插件'];"),
+    "pod_shell.js 必须保留前 5 个页签原顺序并把「组件与插件」放在第 6 位（下标 5）",
+  );
+  assert.ok(podShellSrc.includes("disposeChat?.setVisible(index === 3);"), "项目群聊页签下标必须保持为 3");
+}
 // 项目舱的验收项按档位数（12-04）：轻档三项；标准档、严格档四项，标准档的第四项是出卡人的一次审查
 {
   const { describeTaskPow } = await imp("views/pod_shell.js");

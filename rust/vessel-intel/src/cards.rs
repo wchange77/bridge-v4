@@ -1,12 +1,14 @@
 //! 卡：一句话出卡。底层是一张帮忙卡加任务板上锁定的任务（自己的卡轻档，给别人的卡标准档：出卡人审一次），
 //! 讨论长在卡自己的话题里：审查报告、接卡人报的进展和说明都进这里。
+use std::collections::BTreeSet;
+
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -14,6 +16,8 @@ use crate::{
     App, Error, Identity, Permission, Result,
     acl::slug,
     chat::{append, checked_text, tell_project},
+    components::ComponentId,
+    daily::{DAY, civil_from_days, local_offset},
     decode, digest,
     guard::{self, ActionContext, ApiError, GuardDecision, Surface, Verdict},
     help::{
@@ -236,6 +240,406 @@ async fn create(
     made
 }
 
+#[allow(clippy::too_many_arguments)]
+fn insert_card_tx(
+    app: &App,
+    tx: &Transaction<'_>,
+    project: &str,
+    issuer: &str,
+    title: &str,
+    details: &Details,
+    status: CardStatus,
+    request: Option<&str>,
+    ts: i64,
+) -> Result<i64> {
+    let thread_id: i64 = tx.query_row(
+        "INSERT INTO chat_threads(project_id,id,title,created_by,request_id,created_at)
+        SELECT ?1,coalesce(max(id),0)+1,?2,?3,?4,?5 FROM chat_threads WHERE project_id=?1 RETURNING id",
+        params![project, title, issuer, details.work_id, ts],
+        |row| row.get(0),
+    )?;
+    let content = serde_json::to_string(details).map_err(|_| Error::Storage)?;
+    tx.execute(
+        "INSERT INTO help_cards(project_id,work_id,thread_id,from_member,to_member,details,status,created_at)
+        VALUES (?,?,?,?,?,?,?,?)",
+        params![project, details.work_id, thread_id, issuer, details.to_member, content, status.as_str(), ts],
+    )?;
+    append(tx, project, thread_id, "member", issuer, &details.goal, Some(&details.work_id))?;
+    if let Some(request) = request {
+        tx.execute(
+            "UPDATE card_requests SET work_id=?1 WHERE project_id=?2 AND member=?3 AND request_id=?4",
+            params![details.work_id, project, issuer, request],
+        )?;
+    }
+    let kind = if status == CardStatus::Accepted { LinkKind::HelpAccepted } else { LinkKind::HelpOffered };
+    enqueue(tx, project, &details.to_member, kind, &details.work_id)?;
+    tell_project(app, tx, project, LinkKind::ChatUpdated, &thread_id.to_string())?;
+    Ok(thread_id)
+}
+
+fn check_plugin_privacy<T>(
+    app: &App,
+    project: &str,
+    actor: &str,
+    plugin_id: &str,
+    work_id: Option<&str>,
+    outcome: Result<T>,
+) -> Result<T> {
+    if let Err(Error::Forbidden) = outcome {
+        guard::record_denied_probe(
+            app,
+            project,
+            actor,
+            work_id,
+            Surface::Pod,
+            "plugin_dispatch",
+            plugin_id,
+            &["sensitive_probe"],
+            "privacy_rejected",
+        );
+    }
+    outcome
+}
+
+fn plugin_dispatch_record(
+    conn: &rusqlite::Connection,
+    plugin_id: &str,
+    project: &str,
+    work_id: &str,
+) -> Result<Option<Value>> {
+    conn.query_row(
+        "SELECT id, plugin_id, project_id, work_id, goal, to_member, dispatched_by, created_at
+         FROM vessel_plugin_dispatches
+         WHERE plugin_id=?1 AND project_id=?2 AND work_id=?3
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+        params![plugin_id, project, work_id],
+        |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "plugin_id": row.get::<_, String>(1)?,
+                "project_id": row.get::<_, String>(2)?,
+                "work_id": row.get::<_, String>(3)?,
+                "goal": row.get::<_, String>(4)?,
+                "to_member": row.get::<_, String>(5)?,
+                "dispatched_by": row.get::<_, String>(6)?,
+                "created_at": row.get::<_, i64>(7)?,
+            }))
+        },
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+impl App {
+    /// 自研插件派发子任务：与 `cards` 同链路创建锁定任务、帮忙卡、话题和通知，并原子记录 `vessel_plugin_dispatches`。
+    /// 隐私拦截与门卫校验均发生在创建锁定任务之前，绝不产生孤儿任务。
+    /// - `is_plugin_token == true`（`bvp_` 常驻插件自调）：强制显式指定 `to_member` 且不可退化为免审轻档，
+    ///   探针与门卫审计隔离在 `plugin:<id>` 主体下，不污染审批管理员；
+    /// - `is_plugin_token == false`（人类成员手动派发）：透传 `confirmed_by_human`，需要确认时回 `ApiError::Guard`（409 `needs_confirm`）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_plugin_subtask(
+        &self,
+        plugin_id: &str,
+        project: &str,
+        actor: &str,
+        goal: &str,
+        to_member: Option<&str>,
+        prompt: Option<&str>,
+        command: Option<Vec<String>>,
+        request_id: Option<&str>,
+        is_plugin_token: bool,
+        confirmed_by_human: bool,
+    ) -> std::result::Result<Value, ApiError> {
+        if !self.component_enabled(ComponentId::Cards) {
+            return Err(Error::NotFound.into());
+        }
+        if !slug(plugin_id) {
+            return Err(Error::Invalid.into());
+        }
+        if !slug(project)
+            || !self
+                .0
+                .access
+                .project(project)
+                .is_some_and(|info| info.public_engineering)
+            || !slug(actor)
+            || !self.0.access.permits(actor, project, Permission::Write)
+        {
+            return Err(Error::Forbidden.into());
+        }
+        let target_member = if is_plugin_token {
+            let explicit = to_member
+                .map(str::trim)
+                .filter(|member| !member.is_empty())
+                .ok_or(Error::Invalid)?;
+            if explicit == actor {
+                // 插件令牌不能给审批人自己派免审轻档卡，须指定其他写成员由审批人走标准档审查。
+                return Err(Error::Invalid.into());
+            }
+            explicit.to_owned()
+        } else {
+            to_member
+                .map(str::trim)
+                .filter(|member| !member.is_empty())
+                .unwrap_or(actor)
+                .to_owned()
+        };
+        if !slug(&target_member) || !self.0.access.permits(&target_member, project, Permission::Write) {
+            return Err(Error::Forbidden.into());
+        }
+
+        let audit_actor = if is_plugin_token {
+            format!("plugin:{plugin_id}")
+        } else {
+            actor.to_owned()
+        };
+        let effective_confirmed = !is_plugin_token && confirmed_by_human;
+
+        // 先过隐私校验（覆盖 plugin_id / goal / prompt / command / request_id），拒私记 probe 且绝不建孤儿任务。
+        check_plugin_privacy(
+            self,
+            project,
+            &audit_actor,
+            plugin_id,
+            None,
+            self.safe(Some(project), plugin_id),
+        )?;
+        let goal = goal.trim().to_owned();
+        check_plugin_privacy(
+            self,
+            project,
+            &audit_actor,
+            plugin_id,
+            None,
+            checked_text(self, project, &goal, 640),
+        )?;
+        let prompt = prompt
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| goal.clone());
+        check_plugin_privacy(
+            self,
+            project,
+            &audit_actor,
+            plugin_id,
+            None,
+            checked_text(self, project, &prompt, 8_192),
+        )?;
+        if let Some(ref argv) = command {
+            if !(1..=12).contains(&argv.len()) {
+                return Err(Error::Invalid.into());
+            }
+            for item in argv {
+                check_plugin_privacy(
+                    self,
+                    project,
+                    &audit_actor,
+                    plugin_id,
+                    None,
+                    checked_text(self, project, item, 256),
+                )?;
+                if item.chars().any(char::is_control) {
+                    return Err(Error::Invalid.into());
+                }
+            }
+        }
+        let scoped_request = match request_id {
+            None => None,
+            Some(rid) => {
+                check_plugin_privacy(
+                    self,
+                    project,
+                    &audit_actor,
+                    plugin_id,
+                    None,
+                    self.safe(Some(project), rid),
+                )?;
+                if !slug(rid) || rid.len() > 64 {
+                    return Err(Error::Invalid.into());
+                }
+                let domain = if is_plugin_token { "plugin-tok" } else { "plugin-mem" };
+                Some(format!("{domain}:{plugin_id}:{rid}"))
+            }
+        };
+
+        // 门卫写检查（Surface::Pod, action "plugin_dispatch"）。
+        let decision = self.evaluate_guard(&ActionContext {
+            ts: now_sql(),
+            actor: &audit_actor,
+            project_id: project,
+            work_id: None,
+            surface: Surface::Pod,
+            action: "plugin_dispatch",
+            target: plugin_id,
+            is_write_or_egress: true,
+            is_read: false,
+            is_authorized_project: true,
+            confirmed: effective_confirmed,
+        })?;
+        if decision.verdict == Verdict::Block
+            || (decision.verdict == Verdict::Confirm && !effective_confirmed)
+        {
+            let _ = self.record_guard_decision(
+                project,
+                &audit_actor,
+                None,
+                Surface::Pod,
+                "plugin_dispatch",
+                plugin_id,
+                &decision,
+                None,
+            );
+            return Err(ApiError::Guard(decision));
+        }
+
+        let tasks = self.0.tasks.clone().ok_or(Error::Unavailable)?;
+
+        if let Some(ref req) = scoped_request {
+            match reserve(self, project, actor, req)? {
+                Request::Done(card) => {
+                    let work_id = card.details.work_id.clone();
+                    let dispatch = {
+                        let db = self.0.database.lock()?;
+                        plugin_dispatch_record(&db, plugin_id, project, &work_id)?
+                    };
+                    return Ok(json!({
+                        "card": *card,
+                        "work_id": work_id,
+                        "dispatch": dispatch,
+                        "replayed": true,
+                    }));
+                }
+                Request::Busy => return Err(Error::Conflict.into()),
+                Request::Fresh => {}
+            }
+        }
+
+        let outcome = (|| -> std::result::Result<Value, ApiError> {
+            let title = title_of(&goal);
+            let reviewer = if is_plugin_token {
+                Some(actor)
+            } else {
+                (target_member != actor).then_some(actor)
+            };
+            let task = tasks.create_card(project, actor, &target_member, &title, command, reviewer)?;
+            let details = Details {
+                work_id: task.work_id,
+                repo: task.repo,
+                branch: task.branch,
+                goal: goal.clone(),
+                prompt,
+                criteria: task.command,
+                to_member: target_member.clone(),
+            };
+            check_plugin_privacy(
+                self,
+                project,
+                &audit_actor,
+                plugin_id,
+                Some(&details.work_id),
+                checked(self, project, &details),
+            )?;
+            let status = if !is_plugin_token && details.to_member == actor {
+                CardStatus::Accepted
+            } else {
+                CardStatus::Offered
+            };
+            let ts = now_sql();
+            let offset = local_offset(ts);
+            let (year, month, day) = civil_from_days((ts + offset).div_euclid(DAY));
+            let (thread_id, dispatch_id) = {
+                let mut db = self.0.database.lock()?;
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let thread_id = insert_card_tx(
+                    self,
+                    &tx,
+                    project,
+                    actor,
+                    &title,
+                    &details,
+                    status,
+                    scoped_request.as_deref(),
+                    ts,
+                )?;
+                let mut notify = BTreeSet::new();
+                notify.insert(actor);
+                notify.insert(details.to_member.as_str());
+                for member in notify {
+                    enqueue(&tx, project, member, LinkKind::HelpUpdated, &details.work_id)?;
+                }
+                let hex: String =
+                    tx.query_row("SELECT lower(hex(randomblob(6)))", [], |r| r.get(0))?;
+                let dispatch_id = format!("plgdisp-{year:04}{month:02}{day:02}-{hex}");
+                tx.execute(
+                    "INSERT INTO vessel_plugin_dispatches(
+                         id, plugin_id, project_id, work_id, goal, to_member, dispatched_by, created_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        dispatch_id,
+                        plugin_id,
+                        project,
+                        details.work_id,
+                        details.goal,
+                        details.to_member,
+                        actor,
+                        ts
+                    ],
+                )?;
+                tx.commit()?;
+                (thread_id, dispatch_id)
+            };
+            self.0.link_changed.send_replace(());
+            let mut flags = decision.risk_flags;
+            if decision.verdict == Verdict::Confirm && effective_confirmed {
+                flags.push("confirmed_by_human".into());
+            }
+            let _ = self.record_audit_raw(
+                project,
+                &audit_actor,
+                Some(&details.work_id),
+                Surface::Pod,
+                "plugin_dispatch",
+                plugin_id,
+                &flags,
+                Verdict::Allow,
+                "ok",
+            );
+            let work_id = details.work_id.clone();
+            let dispatch = json!({
+                "id": dispatch_id,
+                "plugin_id": plugin_id,
+                "project_id": project,
+                "work_id": work_id,
+                "goal": details.goal,
+                "to_member": details.to_member,
+                "dispatched_by": actor,
+                "created_at": ts,
+            });
+            let card = Card {
+                card_type: "vessel-help",
+                thread_id,
+                from_member: actor.to_owned(),
+                details,
+                status,
+                proof: None,
+            };
+            Ok(json!({
+                "card": card,
+                "work_id": work_id,
+                "dispatch": dispatch,
+                "replayed": false,
+            }))
+        })();
+
+        if outcome.is_err()
+            && let Some(ref req) = scoped_request
+        {
+            release(self, project, actor, req);
+        }
+        outcome
+    }
+}
+
 async fn make(
     app: &App,
     who: &Identity,
@@ -297,28 +701,7 @@ async fn make(
     let thread_id = {
         let mut db = app.0.database.lock()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let thread_id: i64 = tx.query_row(
-            "INSERT INTO chat_threads(project_id,id,title,created_by,request_id,created_at)
-            SELECT ?1,coalesce(max(id),0)+1,?2,?3,?4,?5 FROM chat_threads WHERE project_id=?1 RETURNING id",
-            params![project, title, issuer, details.work_id, now_sql()],
-            |row| row.get(0),
-        )?;
-        let content = serde_json::to_string(&details).map_err(|_| Error::Storage)?;
-        tx.execute(
-            "INSERT INTO help_cards(project_id,work_id,thread_id,from_member,to_member,details,status,created_at)
-            VALUES (?,?,?,?,?,?,?,?)",
-            params![project, details.work_id, thread_id, issuer, details.to_member, content, status.as_str(), now_sql()],
-        )?;
-        append(&tx, project, thread_id, "member", &issuer, &details.goal, Some(&details.work_id))?;
-        if let Some(request) = request {
-            tx.execute(
-                "UPDATE card_requests SET work_id=?1 WHERE project_id=?2 AND member=?3 AND request_id=?4",
-                params![details.work_id, project, issuer, request],
-            )?;
-        }
-        let kind = if status == CardStatus::Accepted { LinkKind::HelpAccepted } else { LinkKind::HelpOffered };
-        enqueue(&tx, project, &details.to_member, kind, &details.work_id)?;
-        tell_project(app, &tx, project, LinkKind::ChatUpdated, &thread_id.to_string())?;
+        let thread_id = insert_card_tx(app, &tx, project, &issuer, &title, &details, status, request, now_sql())?;
         tx.commit()?;
         thread_id
     };
@@ -1189,5 +1572,230 @@ mod tests {
         let (code, body) = send(&app, "POST", &format!("/v1/projects/alpha/cards/{std_work}/review"), ALICE_LINK, Some(payload)).await;
         assert_eq!(code, 200, "{body}");
         assert_eq!(*tasks.review_links.lock().unwrap(), vec![false, true]);
+    }
+
+    #[test]
+    fn plugin_dispatch_creates_card_notifications_and_record_idempotently() {
+        let (app, tasks) = with_tasks();
+
+        // 插件令牌（is_plugin_token=true）：强制显式指定非审批人的 to_member，绝不退化为轻档免审。
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "alice", "缺目标人", None, None, None, None, true, false),
+            Err(ApiError::Core(Error::Invalid))
+        ));
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "alice", "指派给审批人自己", Some("alice"), None, None, None, true, false),
+            Err(ApiError::Core(Error::Invalid))
+        ));
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+
+        // 给他人派发：创建标准档卡（status=offered, reviewer=alice）、话题、help-updated 通知与派发记录。
+        let res = app
+            .dispatch_plugin_subtask(
+                "ci-watcher",
+                "alpha",
+                "alice",
+                "修复流水线告警",
+                Some("bob"),
+                Some("请检查编译脚本并附测试结果"),
+                Some(vec!["cargo".into(), "test".into()]),
+                Some("disp-req-001"),
+                true,
+                false,
+            )
+            .ok()
+            .unwrap();
+        let work_id = res["work_id"].as_str().unwrap().to_owned();
+        assert_eq!(res["card"]["work_id"], work_id);
+        assert_eq!(res["card"]["status"], "offered");
+        assert_eq!(res["card"]["from_member"], "alice");
+        assert_eq!(res["card"]["to_member"], "bob");
+        assert_eq!(res["dispatch"]["plugin_id"], "ci-watcher");
+        assert_eq!(res["dispatch"]["work_id"], work_id);
+        assert_eq!(res["dispatch"]["to_member"], "bob");
+        assert_eq!(res["dispatch"]["dispatched_by"], "alice");
+        assert_eq!(res["replayed"], false);
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 1);
+        assert_eq!(tasks.cards.lock().unwrap()[0].1.as_deref(), Some("alice"));
+        assert_eq!(events(&app, "bob", "help-offered"), vec![work_id.clone()]);
+        assert_eq!(events(&app, "alice", "help-updated"), vec![work_id.clone()]);
+        assert_eq!(events(&app, "bob", "help-updated"), vec![work_id.clone()]);
+
+        // 相同 request_id 重放：幂等返回同一张卡与派发记录，不重复建任务。
+        let replay = app
+            .dispatch_plugin_subtask(
+                "ci-watcher",
+                "alpha",
+                "alice",
+                "修复流水线告警",
+                Some("bob"),
+                Some("请检查编译脚本并附测试结果"),
+                Some(vec!["cargo".into(), "test".into()]),
+                Some("disp-req-001"),
+                true,
+                false,
+            )
+            .ok()
+            .unwrap();
+        assert_eq!(replay["work_id"], work_id);
+        assert_eq!(replay["dispatch"]["id"], res["dispatch"]["id"]);
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 1);
+        {
+            let db = app.0.database.lock().unwrap();
+            let help_cards_count: i64 = db
+                .query_row("SELECT count(*) FROM help_cards WHERE project_id='alpha'", [], |r| r.get(0))
+                .unwrap();
+            let dispatch_count: i64 = db
+                .query_row("SELECT count(*) FROM vessel_plugin_dispatches WHERE project_id='alpha'", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(help_cards_count, 1);
+            assert_eq!(dispatch_count, 1);
+        }
+
+        // 人类成员手动派发给自己（is_plugin_token=false, to_member=None）：轻档卡直接 accepted。
+        let self_res = app
+            .dispatch_plugin_subtask(
+                "ci-watcher",
+                "alpha",
+                "alice",
+                "补一条单测",
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+            )
+            .ok()
+            .unwrap();
+        assert_eq!(self_res["card"]["status"], "accepted");
+        assert_eq!(self_res["card"]["to_member"], "alice");
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 2);
+
+        let count: i64 = app
+            .0
+            .database
+            .lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM vessel_plugin_dispatches WHERE plugin_id='ci-watcher'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn plugin_dispatch_isolates_probes_from_admin_and_supports_human_confirm() {
+        let (app, tasks) = with_tasks();
+
+        // 关闭 Cards 组件时直接回 NotFound，绝不建任务。
+        app.set_component_enabled(ComponentId::Cards, false, "alice").unwrap();
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "alice", "任务", None, None, None, None, false, false),
+            Err(ApiError::Core(Error::NotFound))
+        ));
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+        app.set_component_enabled(ComponentId::Cards, true, "alice").unwrap();
+
+        // 无写权限的 actor 或目标成员回 Forbidden，绝不建任务。
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "reader", "任务", None, None, None, None, false, false),
+            Err(ApiError::Core(Error::Forbidden))
+        ));
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "alice", "任务", Some("reader"), None, None, None, false, false),
+            Err(ApiError::Core(Error::Forbidden))
+        ));
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+
+        // 插件令牌（is_plugin_token=true）发 3 次含隐私（含 bvp_ 令牌）派发：记在 plugin:ci-watcher 名下，0 孤儿任务。
+        let leak_path = ["/", "home", "/alice/.env"].concat();
+        let leak_key = ["sk", "-1234567890abcdef"].concat();
+        let leak_bvp = ["bvp", "_0123456789abcdef0123456789abcdef"].concat();
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "alice", &leak_path, Some("bob"), None, None, None, true, false),
+            Err(ApiError::Core(Error::Forbidden))
+        ));
+        assert!(matches!(
+            app.dispatch_plugin_subtask("ci-watcher", "alpha", "alice", "正常目标", Some("bob"), Some(&leak_key), None, None, true, false),
+            Err(ApiError::Core(Error::Forbidden))
+        ));
+        assert!(matches!(
+            app.dispatch_plugin_subtask(
+                "ci-watcher",
+                "alpha",
+                "alice",
+                "正常目标",
+                Some("bob"),
+                None,
+                Some(vec!["echo".into(), leak_bvp]),
+                None,
+                true,
+                false,
+            ),
+            Err(ApiError::Core(Error::Forbidden))
+        ));
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+
+        // 插件主体 plugin:ci-watcher 被 Rule 3 封禁（即使传 confirmed_by_human=true 也无效）。
+        match app.dispatch_plugin_subtask(
+            "ci-watcher",
+            "alpha",
+            "alice",
+            "完全公开的正常任务",
+            Some("bob"),
+            None,
+            None,
+            None,
+            true,
+            true,
+        ) {
+            Err(ApiError::Guard(decision)) => {
+                assert_eq!(decision.verdict, Verdict::Block);
+                assert!(decision.has_flag("sensitive_probe_escalation"));
+            }
+            other => panic!("expected Guard Block for plugin actor, got {other:?}"),
+        }
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 0);
+
+        // 审批管理员 alice 本人未受插件探针投毒，仍可正常手动派发。
+        let admin_ok = app
+            .dispatch_plugin_subtask("ci-watcher", "alpha", "alice", "管理员正常派发", Some("bob"), None, None, None, false, false)
+            .ok()
+            .unwrap();
+        assert_eq!(admin_ok["card"]["from_member"], "alice");
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 1);
+
+        // 人类成员触发 Confirm（如跨项目读写 Rule 1）：confirmed_by_human=false 回 ApiError::Guard(Confirm)，带 true 确认放行。
+        {
+            let db = app.0.database.lock().unwrap();
+            guard::insert_audit_event(
+                &db,
+                now_sql(),
+                None,
+                "other-proj",
+                "carol",
+                Surface::Mcp,
+                "resources/read:kb",
+                "vessel://kb/other-proj",
+                &[],
+                Verdict::Allow,
+                "bytes=128",
+            )
+            .unwrap();
+        }
+        match app.dispatch_plugin_subtask("ci-watcher", "alpha", "carol", "需确认任务", Some("bob"), None, None, None, false, false) {
+            Err(ApiError::Guard(decision)) => {
+                assert_eq!(decision.verdict, Verdict::Confirm);
+                assert!(decision.has_flag("cross_project_probe"));
+            }
+            other => panic!("expected Guard Confirm, got {other:?}"),
+        }
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 1);
+        let confirmed_ok = app
+            .dispatch_plugin_subtask("ci-watcher", "alpha", "carol", "需确认任务", Some("bob"), None, None, None, false, true)
+            .ok()
+            .unwrap();
+        assert_eq!(confirmed_ok["card"]["from_member"], "carol");
+        assert_eq!(tasks.made.load(Ordering::SeqCst), 2);
     }
 }

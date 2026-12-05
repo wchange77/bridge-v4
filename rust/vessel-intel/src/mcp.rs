@@ -12,6 +12,7 @@ use crate::{
     App, Error, Identity, Permission, Proof, Result,
     acl::slug,
     chat,
+    components::ComponentId,
     guard::{self, ActionContext, GuardDecision, Surface, Verdict},
     help::{self, Card, CardStatus, EvidenceSubmitError},
     now_sql,
@@ -248,13 +249,13 @@ async fn rpc(State(app): State<App>, headers: HeaderMap, Json(input): Json<Value
         ),
         "ping" => Ok(json!({})),
         "resources/list" => Ok(list(&app, &caller)),
-        "resources/templates/list" => Ok(templates()),
+        "resources/templates/list" => Ok(templates(&app)),
         "resources/read" => {
             follow_before_read(&app, &caller, params).await;
             read(&app, &caller, &headers, params)
                 .map(|(uri, mime, text)| json!({"contents":[{"uri":uri,"mimeType":mime,"text":text}]}))
         }
-        "tools/list" => Ok(tools()),
+        "tools/list" => Ok(tools(&app)),
         "tools/call" => call(&app, &caller, &headers, params).await,
         _ => return missing(id),
     };
@@ -270,6 +271,30 @@ async fn rpc(State(app): State<App>, headers: HeaderMap, Json(input): Json<Value
                 -32000
             },
         ),
+    }
+}
+
+fn resource_component(kind: &str) -> Option<ComponentId> {
+    match kind {
+        "kb" | "kb-docs" | "skills" | "recall" => Some(ComponentId::Knowledge),
+        "radar" => Some(ComponentId::Radar),
+        "handover" => Some(ComponentId::Cards),
+        _ => None,
+    }
+}
+
+fn tool_component(name: &str) -> Option<ComponentId> {
+    match name {
+        "search_kb" | "read_kb_tree" | "recall" => Some(ComponentId::Knowledge),
+        "list_help_cards"
+        | "get_help_card"
+        | "submit_help_evidence"
+        | "list_handovers"
+        | "get_handover"
+        | "create_handover"
+        | "annotate_handover" => Some(ComponentId::Cards),
+        "post_pod_message" => Some(ComponentId::Chat),
+        _ => None,
     }
 }
 
@@ -290,23 +315,35 @@ fn list(app: &App, caller: &Identity) -> Value {
             ),
             ("radar", "", "Radar"),
         ] {
+            if resource_component(prefix).is_some_and(|comp| !app.component_enabled(comp)) {
+                continue;
+            }
             resources.push(json!({"uri":format!("vessel://{prefix}/{project}{suffix}"),"name":format!("{name} · {project}"),"mimeType":"application/json"}));
         }
     }
     json!({"resources":resources})
 }
 
-fn templates() -> Value {
-    json!({"resourceTemplates":[
-        {"uriTemplate":"vessel://kb/{project_id}/{path}","name":"Knowledge document","mimeType":"application/json"},
-        {"uriTemplate":"vessel://skills/{project_id}/{id}/{version}","name":"Pinned public skill","mimeType":"text/markdown"},
-        {"uriTemplate":"vessel://recall/{project_id}/{id}","name":"Spilled recall blob","mimeType":"application/json"},
-        {"uriTemplate":"vessel://handover/{project_id}/{work_id}","name":"Project handover document","mimeType":"application/json"}
-    ]})
+fn templates(app: &App) -> Value {
+    let mut items = Vec::new();
+    if app.component_enabled(ComponentId::Knowledge) {
+        items.extend([
+            json!({"uriTemplate":"vessel://kb/{project_id}/{path}","name":"Knowledge document","mimeType":"application/json"}),
+            json!({"uriTemplate":"vessel://skills/{project_id}/{id}/{version}","name":"Pinned public skill","mimeType":"text/markdown"}),
+            json!({"uriTemplate":"vessel://recall/{project_id}/{id}","name":"Spilled recall blob","mimeType":"application/json"}),
+        ]);
+    }
+    if app.component_enabled(ComponentId::Cards) {
+        items.push(json!({"uriTemplate":"vessel://handover/{project_id}/{work_id}","name":"Project handover document","mimeType":"application/json"}));
+    }
+    json!({"resourceTemplates": items})
 }
 
 /// 读知识库前先跟上项目仓库。只对调用方有读权限的项目做，读不到仓库就照用旧索引。
 async fn follow_before_read(app: &App, caller: &Identity, params: &Value) {
+    if !app.component_enabled(ComponentId::Knowledge) {
+        return;
+    }
     let Some(rest) = params["uri"].as_str().and_then(|uri| uri.strip_prefix("vessel://")) else {
         return;
     };
@@ -403,6 +440,11 @@ fn read<'a>(
         return Err(Error::Invalid.into());
     };
     let kind = parts[0];
+    if let Some(comp) = resource_component(kind)
+        && !app.component_enabled(comp)
+    {
+        return Err(Error::NotFound.into());
+    }
     if !app.0.access.authorized(caller, project, Permission::Read) {
         let work = params["work_id"]
             .as_str()
@@ -585,7 +627,7 @@ fn read<'a>(
     }
 }
 
-fn tools() -> Value {
+fn tools(app: &App) -> Value {
     let kb_schema = json!({"type":"object","properties":{"project_id":{"type":"string"},"query":{"type":"string"},
         "limit":{"type":"integer","minimum":1,"maximum":20},"work_id":{"type":"string"}},"required":["project_id","query"],"additionalProperties":false});
     let recall_schema = json!({"type":"object","properties":{"project_id":{"type":"string"},"id":{"type":"string"},
@@ -722,21 +764,31 @@ fn tools() -> Value {
     let readonly = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
     let write_idempotent = json!({"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
     let write_append = json!({"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":false});
-    json!({"tools":[
-        {"name":"search_kb","description":"Search the authorized project's Markdown knowledge base.","inputSchema":kb_schema,"annotations":readonly},
-        {"name":"read_kb_tree","description":"Find sections by document heading without embeddings.","inputSchema":kb_schema,"annotations":readonly},
-        {"name":"recall","description":"Read a spilled blob from SQLite recall storage by id with byte pagination (max 16384 bytes).","inputSchema":recall_schema,"annotations":readonly},
-        {"name":"list_projects","description":"List projects authorized for the current caller along with permission level (read or write).","inputSchema":list_projects_schema,"annotations":readonly},
-        {"name":"list_help_cards","description":"List help gold cards visible to the caller in an authorized project with optional status filter.","inputSchema":list_help_cards_schema,"annotations":readonly},
-        {"name":"get_help_card","description":"Read a single help gold card visible to the caller by project_id and work_id.","inputSchema":get_help_card_schema,"annotations":readonly},
-        {"name":"submit_help_evidence","description":"Submit PoW verification evidence for an accepted help card assigned to the caller (enforces ProofVerifier).","inputSchema":submit_help_evidence_schema,"annotations":write_idempotent},
-        {"name":"list_handovers","description":"List handover summaries (work_id, title, status, updated_at, annotation counts) in an authorized project.","inputSchema":list_handovers_schema,"annotations":readonly},
-        {"name":"get_handover","description":"Read a handover document and its annotations by project_id and work_id (auto-spills large bodies and annotations to recall).","inputSchema":get_handover_schema,"annotations":readonly},
-        {"name":"create_handover","description":"Create a draft handover document in an authorized project and return a compact receipt (requires write permission and passes guard).","inputSchema":create_handover_schema,"annotations":write_idempotent},
-        {"name":"annotate_handover","description":"Submit a structured pending review annotation (strike, comment, or insert) on a non-finalized handover (requires bm_ member token) and return a compact receipt.","inputSchema":annotate_handover_schema,"annotations":write_append},
-        {"name":"post_pod_message","description":"Post a progress or status message to an existing discussion thread in an authorized project pod (requires bm_ member token).","inputSchema":post_pod_message_schema,"annotations":write_append},
-        {"name":"list_audit_calls","description":"Read the Calls audit timeline for an authorized project with optional work_id and verdict filters.","inputSchema":list_audit_calls_schema,"annotations":readonly}
-    ]})
+    let all_tools = vec![
+        json!({"name":"search_kb","description":"Search the authorized project's Markdown knowledge base.","inputSchema":kb_schema,"annotations":readonly}),
+        json!({"name":"read_kb_tree","description":"Find sections by document heading without embeddings.","inputSchema":kb_schema,"annotations":readonly}),
+        json!({"name":"recall","description":"Read a spilled blob from SQLite recall storage by id with byte pagination (max 16384 bytes).","inputSchema":recall_schema,"annotations":readonly}),
+        json!({"name":"list_projects","description":"List projects authorized for the current caller along with permission level (read or write).","inputSchema":list_projects_schema,"annotations":readonly}),
+        json!({"name":"list_help_cards","description":"List help gold cards visible to the caller in an authorized project with optional status filter.","inputSchema":list_help_cards_schema,"annotations":readonly}),
+        json!({"name":"get_help_card","description":"Read a single help gold card visible to the caller by project_id and work_id.","inputSchema":get_help_card_schema,"annotations":readonly}),
+        json!({"name":"submit_help_evidence","description":"Submit PoW verification evidence for an accepted help card assigned to the caller (enforces ProofVerifier).","inputSchema":submit_help_evidence_schema,"annotations":write_idempotent}),
+        json!({"name":"list_handovers","description":"List handover summaries (work_id, title, status, updated_at, annotation counts) in an authorized project.","inputSchema":list_handovers_schema,"annotations":readonly}),
+        json!({"name":"get_handover","description":"Read a handover document and its annotations by project_id and work_id (auto-spills large bodies and annotations to recall).","inputSchema":get_handover_schema,"annotations":readonly}),
+        json!({"name":"create_handover","description":"Create a draft handover document in an authorized project and return a compact receipt (requires write permission and passes guard).","inputSchema":create_handover_schema,"annotations":write_idempotent}),
+        json!({"name":"annotate_handover","description":"Submit a structured pending review annotation (strike, comment, or insert) on a non-finalized handover (requires bm_ member token) and return a compact receipt.","inputSchema":annotate_handover_schema,"annotations":write_append}),
+        json!({"name":"post_pod_message","description":"Post a progress or status message to an existing discussion thread in an authorized project pod (requires bm_ member token).","inputSchema":post_pod_message_schema,"annotations":write_append}),
+        json!({"name":"list_audit_calls","description":"Read the Calls audit timeline for an authorized project with optional work_id and verdict filters.","inputSchema":list_audit_calls_schema,"annotations":readonly}),
+    ];
+    let filtered: Vec<Value> = all_tools
+        .into_iter()
+        .filter(|tool| {
+            tool["name"]
+                .as_str()
+                .and_then(tool_component)
+                .is_none_or(|comp| app.component_enabled(comp))
+        })
+        .collect();
+    json!({"tools": filtered})
 }
 
 fn parse_args<T: serde::de::DeserializeOwned>(
@@ -1015,6 +1067,11 @@ async fn call(
     let Some(name) = params["name"].as_str() else {
         return Err(Error::Invalid.into());
     };
+    if let Some(comp) = tool_component(name)
+        && !app.component_enabled(comp)
+    {
+        return Err(Error::NotFound.into());
+    }
     let action = format!("tools/call:{name}");
     match name {
         "search_kb" | "read_kb_tree" => {

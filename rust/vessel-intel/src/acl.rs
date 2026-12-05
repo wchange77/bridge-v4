@@ -293,7 +293,7 @@ impl Privacy {
 static PRIVATE: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
     r"(?i)(?:^|[\s(\[=:])(?:[a-z]:[\\/]|~[\\/]|[\\/](?:home|users|root|mnt|volumes|private|media|tmp|run/user|var/(?:log|lib))[\\/]|file://|\\\\[a-z0-9])",
-    r"(?i)(\.env(?:\b|_)|\.ssh\b|id_(?:rsa|ed25519)\b|\.netrc\b|(?:oauth[_-]?(?:creds|token)|credentials|secrets|auth)\.(?:json|ya?ml)|\b(?:bearer\s+\S|(?:sk|gh[pousr]|github_pat|bm|bvl|brf)[_-][\w-]{12,}|akia[a-z0-9]{16}|begin [\w ]*private key|(?:api[_ -]?key|(?:access|refresh)[_ -]?token|client[_ -]?secret|secret[_ -]?(?:access[_ -]?)?key|password|passwd|cookie|authorization)\s*[=:]))",
+    r"(?i)(\.env(?:\b|_)|\.ssh\b|id_(?:rsa|ed25519)\b|\.netrc\b|(?:oauth[_-]?(?:creds|token)|credentials|secrets|auth)\.(?:json|ya?ml)|\b(?:bearer\s+\S|(?:sk|gh[pousr]|github_pat|bm|bvl|brf|bvp)[_-][\w-]{12,}|akia[a-z0-9]{16}|begin [\w ]*private key|(?:api[_ -]?key|(?:access|refresh)[_ -]?token|client[_ -]?secret|secret[_ -]?(?:access[_ -]?)?key|password|passwd|cookie|authorization)\s*[=:]))",
     r"(?i)(■■|台下|安全课题|\b(?:restricted[-_ ]repo|private[-_ ]repo|git-priv)\b)",
     r"(?i)(个人会话|聊天记录|\.(?:codex|claude)[\\/](?:sessions|projects|history)|(?:personal|private)[-_ ](?:conversation|session|transcript)|(?:rollout|session)[-_][^\s/\\]*\.jsonl)",
     r"(?i)(私密日志|个人日志|private[-_ ]logs?|debug[-_ ]dump|\btrace[^\s/\\]*\.jsonl|[\\/]logs?[\\/])",
@@ -379,5 +379,15 @@ mod tests {
         assert!(matches!(cfg.authenticate(radar_tok), Some(Identity::RadarFeeder)));
         assert!(cfg.authenticate("bm_-short").is_none());
         assert!(cfg.authenticate("bm_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bad").is_none());
+    }
+
+    #[test]
+    fn privacy_blocks_plugin_bearer_tokens() {
+        let plugin_tok = ["bvp", "_0123456789abcdef0123456789abcdef"].concat();
+        assert_eq!(Privacy::default().check(&plugin_tok, &[]), Err(Error::Forbidden));
+        assert_eq!(
+            Privacy::default().check(&format!("leaked token {plugin_tok} in body"), &[]),
+            Err(Error::Forbidden)
+        );
     }
 }

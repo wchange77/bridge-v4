@@ -2,6 +2,7 @@ mod acl;
 mod bot;
 mod cards;
 mod chat;
+pub mod components;
 mod daily;
 pub mod guard;
 mod help;
@@ -13,11 +14,13 @@ mod outbound;
 mod radar;
 pub mod recall;
 pub mod review;
+pub mod weekly;
 
 use std::{
     borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, RwLock},
     time::Duration,
 };
 
@@ -35,6 +38,8 @@ use tokio::sync::{Semaphore, watch};
 pub use acl::{AccessConfig, AccessPolicy, Identity, Permission, Privacy, Project, digest};
 pub use bot::ProjectContext;
 pub use cards::{NewTask, TaskFactory};
+pub use components::{ComponentId, ComponentInfo, parse_component_id};
+pub use guard::ApiError;
 pub use help::{EvidenceDirectory, Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck};
 pub use kb::KnowledgeSource;
 pub use link::{LinkClient, LinkEvent, LinkKind, announce_task_change};
@@ -232,6 +237,10 @@ struct Core {
     knowledge: Option<Arc<dyn KnowledgeSource>>,
     /// 同一时间只做一次跟仓库。
     kb_follow: tokio::sync::Mutex<()>,
+    /// 启动时硬关的内置组件集合（运行中不可重新开启）。
+    disabled_components: BTreeSet<ComponentId>,
+    /// 内置组件运行开关内存缓存（与 SQLite `vessel_components` 同步持久化，读路径零库锁）。
+    component_states: RwLock<BTreeMap<ComponentId, bool>>,
 }
 
 impl App {
@@ -271,6 +280,7 @@ impl App {
         if origins.iter().any(|origin| !acl::valid_origin(origin)) {
             return Err(Error::Invalid);
         }
+        let component_states = components::load_states(&database)?;
         Ok(Self(Arc::new(Core {
             database,
             access,
@@ -284,6 +294,8 @@ impl App {
             tasks: None,
             knowledge: None,
             kb_follow: tokio::sync::Mutex::new(()),
+            disabled_components: BTreeSet::new(),
+            component_states: RwLock::new(component_states),
         })))
     }
 
@@ -373,17 +385,27 @@ async fn http_boundary(
     response
 }
 
+fn gated(app: &App, component: ComponentId, routes: Router<App>) -> Router<App> {
+    routes.route_layer(middleware::from_fn_with_state(
+        (app.clone(), component),
+        components::gate,
+    ))
+}
+
 pub fn router(app: App) -> Router {
     Router::new()
+        .merge(gated(&app, ComponentId::Knowledge, recall::routes()))
+        .merge(gated(&app, ComponentId::Weekly, weekly::routes()))
+        .merge(gated(&app, ComponentId::Radar, radar::routes()))
+        .merge(gated(&app, ComponentId::Chat, chat::routes().merge(bot::routes())))
+        .merge(gated(
+            &app,
+            ComponentId::Cards,
+            cards::routes().merge(help::routes()).merge(review::routes()),
+        ))
+        // `/mcp` 在模块内部按资源与工具所属组件做细粒度门禁，关闭 Knowledge 不误伤 Cards/Chat。
         .merge(mcp::routes())
         .merge(link::routes())
-        .merge(radar::routes())
-        .merge(chat::routes())
-        .merge(bot::routes())
-        .merge(help::routes())
-        .merge(cards::routes())
-        .merge(recall::routes())
-        .merge(review::routes())
         .merge(guard::routes())
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), http_boundary))

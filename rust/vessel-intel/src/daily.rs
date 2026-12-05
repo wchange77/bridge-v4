@@ -12,6 +12,7 @@ use crate::{
     App, Result,
     cards::title_of,
     chat::{BOT, append, checked_text, tell_project},
+    components::ComponentId,
     help::{Card, card_row, check_proof, checked, lookup},
     link::LinkKind,
     now_sql,
@@ -20,9 +21,9 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-const DAY: i64 = 86_400;
+pub(crate) const DAY: i64 = 86_400;
 /// 本机时间几点以后发：早上 9 点。
-const POST_AT: i64 = 9 * 3600;
+pub(crate) const POST_AT: i64 = 9 * 3600;
 /// 后台多久看一次。
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// 每样最多列几条，多了写「还有 N 张」。
@@ -31,7 +32,7 @@ const MAX_LINES: usize = 10;
 const MAX_NEWS: usize = 3;
 /// 话题的标题和请求号：每个项目只建一次。
 const TITLE: &str = "每日一帖";
-const THREAD: &str = "daily";
+pub(crate) const THREAD: &str = "daily";
 /// 一条帖子最长多少字节：三样各十条、标题最长八十个字，再加三条风向。
 const MAX_POST: usize = 16_384;
 
@@ -85,7 +86,7 @@ fn section(lines: &mut Vec<String>, head: String, items: impl ExactSizeIterator<
 }
 
 /// 本机时间写成「12月3日 18:20」。
-fn when(at: i64, offset: i64) -> String {
+pub(crate) fn when(at: i64, offset: i64) -> String {
     let local = at + offset;
     let (_, month, date) = civil_from_days(local.div_euclid(DAY));
     let seconds = local.rem_euclid(DAY);
@@ -93,14 +94,14 @@ fn when(at: i64, offset: i64) -> String {
 }
 
 /// 风向的发布时间是 UTC：2026-12-04T16:00:00Z。
-fn utc(at: i64) -> String {
+pub(crate) fn utc(at: i64) -> String {
     let (year, month, date) = civil_from_days(at.div_euclid(DAY));
     let seconds = at.rem_euclid(DAY);
     format!("{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}Z", seconds / 3600, seconds % 3600 / 60, seconds % 60)
 }
 
 /// 1970-01-01 起第几天是哪年哪月哪日（Howard Hinnant 的算法）。
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let day_of_era = z - era * 146_097;
@@ -115,7 +116,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 /// 本机时区在 `at` 那一刻比 UTC 快几秒。查不到就当 UTC。
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)] // tm_gmtoff 是 c_long，各平台宽度不同。
-fn local_offset(at: i64) -> i64 {
+pub(crate) fn local_offset(at: i64) -> i64 {
     let time = at as libc::time_t;
     // SAFETY: 两个指针都指向本函数里活着的值；localtime_r 只写 `tm`。
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -127,7 +128,7 @@ fn local_offset(at: i64) -> i64 {
 
 /// 别的平台当 UTC。
 #[cfg(not(unix))]
-fn local_offset(_: i64) -> i64 {
+pub(crate) fn local_offset(_: i64) -> i64 {
     0
 }
 
@@ -152,12 +153,19 @@ struct Round {
 /// 发今天的每日一帖。`now` 是现在（Unix 秒），`offset` 是本机时区比 UTC 快几秒；「昨天」是本机时区里今天之前的那一天。
 /// 一个项目出错不挡别的项目：都试过以后回第一个错。回这一轮发了几个项目。
 pub(crate) fn post_daily(app: &App, now: i64, offset: i64) -> Result<usize> {
+    if !app.component_enabled(ComponentId::Daily) || !app.component_enabled(ComponentId::Chat) {
+        return Ok(0);
+    }
     let today = (now + offset).div_euclid(DAY);
     // 夏令时切换的那天差一个钟头，不管。
     let until = today * DAY - offset;
     let since = until - DAY;
     let (year, month, date) = civil_from_days(today);
-    let news = app.radar_titles(&utc(since), &utc(until), MAX_NEWS)?.iter().map(|title| title_of(title)).collect();
+    let news = if app.component_enabled(ComponentId::Radar) {
+        app.radar_titles(&utc(since), &utc(until), MAX_NEWS)?.iter().map(|title| title_of(title)).collect()
+    } else {
+        Vec::new()
+    };
     let round = Round { now, offset, today, since, until, request: format!("daily-{year:04}{month:02}{date:02}"), news };
     let mut posted = 0;
     let mut failed = None;
@@ -231,7 +239,7 @@ fn posted(db: &Connection, project: &str, thread: i64, request: &str) -> Result<
 }
 
 /// 看板上看得到的卡才写：细节和交回的证明过检查，标题和要写出来的人名也过检查。回标题。
-fn shown(app: &App, project: &str, card: &Card, names: &[&str]) -> Option<String> {
+pub(crate) fn shown(app: &App, project: &str, card: &Card, names: &[&str]) -> Option<String> {
     let title = title_of(&card.details.goal);
     (checked(app, project, &card.details).is_ok()
         && card.proof.as_ref().is_none_or(|proof| check_proof(app, project, proof).is_ok())
@@ -242,6 +250,9 @@ fn shown(app: &App, project: &str, card: &Card, names: &[&str]) -> Option<String
 
 /// 一个项目昨天的事。
 fn gather(app: &App, project: &str, round: &Round) -> Result<Day> {
+    if !app.component_enabled(ComponentId::Cards) {
+        return Ok(Day { news: round.news.clone(), ..Day::default() });
+    }
     let tasks = app.0.tasks.clone();
     // 等审查的卡由宿主按任务板上记下的证据算，不跑 git。
     let waiting = tasks.as_ref().map(|tasks| tasks.waiting_reviews(project)).unwrap_or_default();
@@ -312,6 +323,9 @@ impl App {
             let mut failing: Option<String> = None;
             loop {
                 ticker.tick().await;
+                if !app.component_enabled(ComponentId::Daily) || !app.component_enabled(ComponentId::Chat) {
+                    continue;
+                }
                 let now = now_sql();
                 let offset = local_offset(now);
                 let Some(today) = due(now, offset, done) else { continue };

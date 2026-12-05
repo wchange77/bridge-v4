@@ -5,8 +5,8 @@ use http::{HeaderMap, Method};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vessel_intel::{App, Database, EmbeddedAccess, Error, Identity, KnowledgeSource, NewTask, Permission, Privacy, Project,
-    Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result, TaskFactory};
+use vessel_intel::{App, ComponentId, Database, EmbeddedAccess, Error, Identity, KnowledgeSource, NewTask, Permission, Privacy, Project,
+    Proof, ProofDiff, ProofScope, ProofVerifier, ReceiptCheck, Result, TaskFactory, parse_component_id};
 
 use crate::{auth::bearer, config::Config, members::{Members, registry::{Level, level, map, repo_of, valid_project}}, pow, sign};
 
@@ -91,6 +91,10 @@ fn token_domain_allowed(method: &Method, uri_path: &str, supplied: &str) -> bool
         ["", "v1", "projects", _, "handovers"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "handovers", _] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "audit", "calls"] if matches!(*method, Method::GET | Method::POST) => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "weekly"] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
+        ["", "v1", "projects", _, "weekly"] if *method == Method::POST => supplied == "bm",
+        ["", "v1", "projects", _, "weekly", "rollup"] if *method == Method::POST => supplied == "bm",
+        ["", "v1", "projects", _, "weekly", _] if *method == Method::PATCH => supplied == "bm",
         ["", "v1", "radar", "inbox"] => supplied == "brf",
         ["", "v1", "radar", "digest"] if *method == Method::GET => matches!(supplied, "bm" | "bvl"),
         ["", "v1", "projects", _, "link"] | ["", "v1", "projects", _, "link", "events"]
@@ -130,9 +134,25 @@ pub(super) fn fingerprints(cfg: &Config) -> Result<Vec<String>> {
     Ok(hashes)
 }
 
-pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin: Option<&str>,
-    members: Arc<Members>, mock: Option<String>) -> Result<Router> {
+pub(super) fn disabled_components(cfg: &Config) -> Result<Vec<ComponentId>> {
+    let Some(raw) = cfg.get("vessel_disabled_components") else { return Ok(Vec::new()); };
+    if raw.is_null() { return Ok(Vec::new()); }
+    let Some(items) = raw.as_array() else { return Err(Error::Invalid); };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(name) = item.as_str() else { return Err(Error::Invalid); };
+        let Some(id) = parse_component_id(name) else { return Err(Error::Invalid); };
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin: Option<&str>,
+    members: Arc<Members>, mock: Option<String>) -> Result<(Router, App)> {
     let hashes = fingerprints(cfg)?;
+    let disabled = disabled_components(cfg)?;
     let radar_digest = cfg.str("vessel_radar_token_sha256").map(str::to_owned);
     if radar_digest.as_deref().is_some_and(|h| !pow::sha256(h)) { return Err(Error::Invalid); }
     let mut origins = cfg.strings("vessel_intel_origins");
@@ -145,14 +165,17 @@ pub(super) fn router(cfg: &Config, db: &Path, addr: SocketAddr, published_origin
     }
     let access = Arc::new(Access { members, privacy: Privacy::new(hashes.clone()), radar_digest, mock_deepseek: mock.is_some() });
     let app = App::with_embedded_policy(Database::open(db)?, access.clone(), Privacy::new(hashes), origins, mock)?
+        .with_disabled_components(&disabled)?
         .with_proof_verifier(Arc::new(NativeProof { db: db.to_owned(), access: access.clone(),
             git_root: cfg.vessel_git_root() }))?
         .with_knowledge_source(Arc::new(NativeKnowledge { access: access.clone(), git_root: cfg.vessel_git_root() }))?
         .with_task_factory(Arc::new(NativeTasks { db: db.to_owned(), access, git_root: cfg.vessel_git_root(),
             shared_root: cfg.vessel_shared_root() }))?;
-    // 公共助手的每日一帖：本机时间早上 9 点以后发（用户 12-04 定）。起服务时就在运行时里。
+    // 公共助手的每日一帖与每周自动汇总：起服务时就在运行时里。
     if !app.start_daily_posts() { eprintln!("每日一帖没起来：不在异步运行时里"); }
-    Ok(vessel_intel::router(app).route_layer(middleware::from_fn(token_domain)))
+    if !app.start_weekly_rollups() { eprintln!("每周自动汇总没起来：不在异步运行时里"); }
+    let router = vessel_intel::router(app.clone()).route_layer(middleware::from_fn(token_domain));
+    Ok((router, app))
 }
 
 /// 知识库一次最多从仓库读多少：单个文件 256 KB，文件 1024 个，合计 32 MB。
@@ -408,13 +431,51 @@ impl Migration {
         { fallback.to_owned() } else { text }
     }
 
+    fn has_relation(conn: &Connection, name: &str) -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type IN ('table','view') AND name=?1)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )?)
+    }
+
+    fn count_relation(conn: &Connection, name: &str) -> Result<i64> {
+        if !Self::has_relation(conn, name)? {
+            return Ok(0);
+        }
+        let sql = match name {
+            "vessel_pods" => "SELECT count(*) FROM vessel_pods",
+            "vessel_guide_archive" => "SELECT count(*) FROM vessel_guide_archive",
+            "vessel_knowledge_terms" => "SELECT count(*) FROM vessel_knowledge_terms",
+            "vessel_ecc_registry" => "SELECT count(*) FROM vessel_ecc_registry",
+            "vessel_workflow_registry" => "SELECT count(*) FROM vessel_workflow_registry",
+            "vessel_weekly" => "SELECT count(*) FROM vessel_weekly",
+            _ => return Ok(0),
+        };
+        Ok(conn.query_row(sql, [], |r| r.get(0))?)
+    }
+
     fn project(&self, conn: &Connection, project: &str, data: &Value) -> Result<Option<Value>> {
         let Some(source) = source_key(project) else { return Ok(None); };
         let row: Option<(String, i64)> = conn.query_row(
             "SELECT COALESCE(name,''), (SELECT count(*) FROM vessel_pow_archive a WHERE a.project_id=p.project_id)
              FROM vessel_pods p WHERE p.project_id=?1", [source], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        Ok(row.map(|(name, pow)| json!({"project_id":project,"source_project_id":source,
-            "name":self.safe_text(name, &other_project_labels(data, Some(project)), "迁移项目"),"historical_pow_count":pow})))
+        let weekly_count = if Self::has_relation(conn, "vessel_weekly")? {
+            conn.query_row(
+                "SELECT count(*) FROM vessel_weekly WHERE project_id IN (?1, ?2)",
+                params![source, project],
+                |r| r.get::<_, i64>(0),
+            )?
+        } else {
+            0
+        };
+        Ok(row.map(|(name, pow)| json!({
+            "project_id": project,
+            "source_project_id": source,
+            "name": self.safe_text(name, &other_project_labels(data, Some(project)), "迁移项目"),
+            "historical_pow_count": pow,
+            "weekly_count": weekly_count,
+        })))
     }
 
     /// Extend an already-authorized Pod projection. Source tasks have no project id and are owner-only.
@@ -442,6 +503,14 @@ impl Migration {
                     "status":self.safe_text(status, &[], "unknown")}));
             }
             result["unassigned_tasks"] = json!(tasks);
+            view["migration_totals"] = json!({
+                "projects": Self::count_relation(&conn, "vessel_pods")?,
+                "guides": Self::count_relation(&conn, "vessel_guide_archive")?,
+                "terms": Self::count_relation(&conn, "vessel_knowledge_terms")?,
+                "skills": Self::count_relation(&conn, "vessel_ecc_registry")?,
+                "workflows": Self::count_relation(&conn, "vessel_workflow_registry")?,
+                "weekly": Self::count_relation(&conn, "vessel_weekly")?,
+            });
         }
         view["migration"] = result;
         Ok(())
@@ -474,6 +543,10 @@ mod tests {
             (Method::POST, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/notes", true, true, false),
             (Method::GET, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/notes", true, false, false),
             (Method::POST, "/v1/projects/alpha/cards/wk-20261204-1200-abcd/merge", true, false, false),
+            (Method::GET, "/v1/projects/alpha/weekly", true, true, false),
+            (Method::POST, "/v1/projects/alpha/weekly", true, false, false),
+            (Method::PATCH, "/v1/projects/alpha/weekly/wkrep-20261204-0123456789ab", true, false, false),
+            (Method::POST, "/v1/projects/alpha/weekly/rollup", true, false, false),
         ] {
             assert_eq!(token_domain_allowed(&method, uri, "bm"), bm_ok, "bm {method} {uri}");
             assert_eq!(token_domain_allowed(&method, uri, "bvl"), bvl_ok, "bvl {method} {uri}");
@@ -621,7 +694,7 @@ mod tests {
         let members = Arc::new(Members::new(&cfg, &root, db.clone(), None));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let app = router(&cfg, &db, addr, None, members.clone(), None).unwrap();
+        let (app, _intel_app) = router(&cfg, &db, addr, None, members.clone(), None).unwrap();
         let server = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
         let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
 
@@ -734,5 +807,65 @@ mod tests {
         assert_eq!(receipts, 1);
 
         server.abort();
+    }
+
+    #[test]
+    fn disabled_components_fails_closed_on_unknown_or_malformed_values() {
+        let mut cfg = Config { raw: Default::default(), app: PathBuf::from("/fixture") };
+        assert_eq!(disabled_components(&cfg), Ok(vec![]));
+        cfg.raw.insert("vessel_disabled_components".into(), json!(["weekly", "radar", "weekly"]));
+        assert_eq!(disabled_components(&cfg), Ok(vec![ComponentId::Weekly, ComponentId::Radar]));
+        cfg.raw.insert("vessel_disabled_components".into(), json!(["weekly", "unknown_comp"]));
+        assert_eq!(disabled_components(&cfg), Err(Error::Invalid));
+        cfg.raw.insert("vessel_disabled_components".into(), json!("weekly"));
+        assert_eq!(disabled_components(&cfg), Err(Error::Invalid));
+        cfg.raw.insert("vessel_disabled_components".into(), json!([123]));
+        assert_eq!(disabled_components(&cfg), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn migration_augment_adds_weekly_count_and_migration_totals() {
+        let root = crate::platform::preferred_tmp_dir().join(format!("mig-totals-{}", sign::hex(&sign::random(6))));
+        std::fs::create_dir_all(&root).unwrap();
+        struct Temp(PathBuf);
+        impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _tmp = Temp(root.clone());
+        let db = root.join("mig.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("
+            CREATE VIEW vessel_pods AS SELECT '7' AS project_id, 'Alpha' AS name;
+            CREATE TABLE kb_sections(project_id TEXT);
+            CREATE TABLE vessel_pow_archive(project_id TEXT);
+            CREATE TABLE vessel_task_board(id INTEGER, title TEXT, status TEXT);
+            CREATE TABLE vessel_guide_archive(path TEXT);
+            INSERT INTO vessel_guide_archive VALUES ('a.md'), ('b.md');
+            CREATE VIEW vessel_knowledge_terms AS SELECT '7' AS project_id, 't1' AS term;
+            CREATE TABLE vessel_ecc_registry(name TEXT);
+            INSERT INTO vessel_ecc_registry VALUES ('s1'), ('s2'), ('s3');
+            CREATE VIEW vessel_workflow_registry AS SELECT 1 AS id, 'wf' AS title;
+            CREATE VIEW vessel_weekly AS SELECT '7' AS project_id, 'entry' AS source, 1 AS source_id
+                UNION ALL SELECT '8092-7', 'report', 2;
+        ").unwrap();
+        drop(conn);
+
+        let migration = Migration::open(&db, vec![]).unwrap().unwrap();
+        let data = json!({"projects": {"8092-7": {"repo": "alpha"}}, "members": {}});
+        let mut owner_catalog = json!({"owner": true, "projects": [{"project_id": "8092-7"}]});
+        migration.augment(&data, &mut owner_catalog).unwrap();
+        assert_eq!(owner_catalog["migration_totals"], json!({
+            "projects": 1, "guides": 2, "terms": 1, "skills": 3, "workflows": 1, "weekly": 2
+        }));
+        assert_eq!(owner_catalog["migration"]["projects"][0]["weekly_count"], 2);
+
+        // 非管理员不得看到跨项目全局 migration_totals
+        let mut member_catalog = json!({"owner": false, "projects": [{"project_id": "8092-7"}]});
+        migration.augment(&data, &mut member_catalog).unwrap();
+        assert!(member_catalog.get("migration_totals").is_none());
+        assert_eq!(member_catalog["migration"]["projects"][0]["weekly_count"], 2);
+
+        let mut detail = json!({"project": {"project_id": "8092-7"}});
+        migration.augment(&data, &mut detail).unwrap();
+        assert_eq!(detail["migration"]["weekly_count"], 2);
+        assert_eq!(detail["migration"]["source_project_id"], "7");
     }
 }

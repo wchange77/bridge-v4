@@ -1,4 +1,5 @@
 mod clean;
+mod plugins;
 mod pod;
 mod shared;
 #[cfg(test)]
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{auth::{NodeScope, Who, bearer}, config::truthy, data, plugins::{Req, parse_qs}, py,
-    vessel::{alerts, decisions, intel_bridge}, web::{self, Rendered}};
+    vessel::{VesselCtx, alerts, decisions, intel_bridge}, web::{self, Rendered}};
 use super::{Members, registry::{Level, WriteBy, grants, level, list, low, lower, val},
     static_files, store::{Error, Result, invalid}, view::{self, Access, Principal}};
 
@@ -29,7 +30,8 @@ enum Route {
     /// Non-owners still have unauthorized project/repository labels redacted.
     /// Device alert cards use their own member-scoped visibility.
     Fleet,
-    FleetReport, Alerts, Decisions, Files, Pod, Clean, CleanNode, LinkWhoami, Asset,
+    FleetReport, Alerts, Decisions, Files, WeeklyUpload, Components, Plugins, PluginDispatch, PluginExt,
+    Pod, Clean, CleanNode, LinkWhoami, Asset,
 }
 
 impl Route {
@@ -51,6 +53,10 @@ impl Route {
             "/api/decisions" if get || post => Some(Self::Decisions),
             "/api/vessel/link/whoami" if get => Some(Self::LinkWhoami),
             "/api/vessel/files" if get || matches!(r.method.as_str(), "PUT" | "DELETE") => Some(Self::Files),
+            "/api/vessel/weekly/upload" if post => Some(Self::WeeklyUpload),
+            "/api/vessel/components" if get || post => Some(Self::Components),
+            "/api/vessel/plugins" if get => Some(Self::Plugins),
+            "/api/vessel/plugins/submit" if post => Some(Self::Plugins),
             "/api/vessel/pod" if get => Some(Self::Pod),
             "/api/vessel/pod/task" | "/api/vessel/pod/evidence" | "/api/vessel/pod/merge" | "/api/vessel/pod/rebase" if post => Some(Self::Pod),
             "/api/vessel/clean/files" | "/api/vessel/clean/search" | "/api/vessel/clean/copies" | "/api/vessel/clean/space"
@@ -61,6 +67,9 @@ impl Route {
             "/api/vessel/clean/grant" if get || post => Some(Self::CleanNode),
             "/api/vessel/clean/cards" if get => Some(Self::CleanNode),
             "/api/vessel/clean/index" | "/api/vessel/clean/claim" | "/api/vessel/clean/receipt" | "/api/vessel/clean/revoke" if post => Some(Self::CleanNode),
+            p if post && plugins::is_plugin_dispatch_path(p) => Some(Self::PluginDispatch),
+            p if post && plugins::is_plugin_action_path(p) => Some(Self::Plugins),
+            p if (get || post) && p.starts_with("/api/vessel/ext/") && p.len() > "/api/vessel/ext/".len() => Some(Self::PluginExt),
             p if (get || post) && (p == "/api/members" || p.starts_with("/api/members/")) => Some(Self::Admin),
             p if get && !reserved_asset_path(p) => Some(Self::Asset),
             _ => None,
@@ -148,8 +157,7 @@ impl Members {
         Ok((identity, data))
     }
 
-    pub(crate) async fn vessel_request(&self, ip: String, req: Request, fleet: &alerts::Fleet,
-        migration: Option<&intel_bridge::Migration>) -> Response<Body> {
+    pub(crate) async fn vessel_request(&self, ip: String, req: Request, ctx: VesselCtx<'_>) -> Response<Body> {
         let (parts, mut body) = req.into_parts();
         let mut r = Req {
             ip, method: parts.method.to_string(), path: parts.uri.path().to_string(),
@@ -169,7 +177,10 @@ impl Members {
             return self.clean_node(&mut r, &mut body).await;
         }
         if matches!(route, Route::FleetReport) {
-            return self.fleet_report(&mut r, &mut body, fleet).await;
+            return self.fleet_report(&mut r, &mut body, ctx.fleet).await;
+        }
+        if matches!(route, Route::PluginDispatch) && bearer(&r.headers).is_some_and(|t| t.starts_with("bvp_")) {
+            return self.plugin_dispatch_token(&mut r, &mut body, ctx.plugins, ctx.intel).await;
         }
         if r.headers.contains_key("authorization") && presented(&r).is_none() {
             return self.member_deny(&mut r, 403, "成员令牌必须使用 bm_ 分域").await;
@@ -207,15 +218,20 @@ impl Members {
             Route::Status => self.member_git_status(&r, who == Who::Owner && parse_qs(&r.query).contains_key("force")).await,
             Route::Fleet => {
                 let now = crate::sign::now() as i64;
-                match tokio::task::block_in_place(|| fleet.view_rendered(now)) {
+                match tokio::task::block_in_place(|| ctx.fleet.view_rendered(now)) {
                     Ok((value, rendered)) => self.send_json_cached(&r, 200, &value, Some(&rendered), &[], |_| true).await,
                     Err(_) => self.send_json(&r, 200, &crate::fleet::snapshot(&Value::Null, 0.0, false), &[]).await,
                 }
             }
-            Route::Alerts => self.fleet_alerts(&mut r, &mut body, fleet).await,
+            Route::Alerts => self.fleet_alerts(&mut r, &mut body, ctx.fleet).await,
             Route::Files => self.shared_files(&mut r, body, &data).await,
+            Route::WeeklyUpload => self.weekly_upload(&mut r, body, &data, ctx.intel, ctx.privacy).await,
+            Route::Components => self.components_api(&mut r, &mut body, ctx.intel).await,
+            Route::Plugins => self.plugins_api(&mut r, &mut body, &data, ctx.plugins).await,
+            Route::PluginDispatch => self.plugin_dispatch_member(&mut r, &mut body, &data, ctx.plugins, ctx.intel).await,
+            Route::PluginExt => self.plugin_ext_proxy(&mut r, body, &data, ctx.plugins).await,
             Route::Pod => {
-                match migration {
+                match ctx.migration {
                     Some(migration) if matches!(r.method.as_str(), "GET" | "HEAD") => {
                         self.migrated_pod(&mut r, migration, &data).await
                     }

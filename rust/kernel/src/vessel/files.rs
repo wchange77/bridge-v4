@@ -27,11 +27,15 @@ use tokio::io::{AsyncRead, AsyncWriteExt, BufWriter, ReadBuf};
 
 use crate::members::registry::{Level, level, project_key, valid_project};
 #[cfg(target_os = "linux")]
+use crate::members::registry::valid_id;
+#[cfg(target_os = "linux")]
 use crate::sign;
 use super::paths::sensitive_component;
 
 pub(crate) const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const UPLOAD_DEADLINE: Duration = Duration::from_secs(15 * 60);
+pub(crate) const WEEKLY_UPLOAD_MAX_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const WEEKLY_UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
 const CHUNK: usize = 256 * 1024;
 #[cfg(target_os = "linux")]
 const MAX_ENTRIES: usize = 1_000;
@@ -69,6 +73,23 @@ pub(crate) fn authorize<'a>(d: &'a Value, member: &str, project: &str, path: &st
     Ok(key)
 }
 
+pub(crate) fn authorize_weekly<'a>(d: &'a Value, member: &str, project: &str) -> Result<&'a str, Error> {
+    let key = project_key(d, project).filter(|k| valid_project(k) && safe_name(k)).ok_or(Error::Denied)?;
+    let lv = level(d, member, key).ok_or(Error::Denied)?;
+    if !matches!(lv, Level::Handback | Level::Merge | Level::Owner) {
+        return Err(Error::Denied);
+    }
+    Ok(key)
+}
+
+pub(crate) fn allowed_weekly_filename(name: &str) -> bool {
+    safe_name(name) && vessel_intel::weekly::allowed_weekly_filename(name)
+}
+
+pub(crate) fn valid_weekly_period(period: &str) -> bool {
+    safe_name(period) && vessel_intel::weekly::valid_weekly_period(period)
+}
+
 fn safe_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 255 && !matches!(name, "." | "..")
         && !name.eq_ignore_ascii_case(TRASH) && !name.starts_with(UPLOAD)
@@ -104,15 +125,32 @@ fn directory(dir: &File, name: &str) -> io::Result<File> {
 }
 
 #[cfg(target_os = "linux")]
-fn project_dir(root: &Path, project: &str) -> Result<File, Error> {
+fn root_dir(root: &Path) -> Result<File, Error> {
     use std::path::Component;
-    if !safe_name(project) || !root.is_absolute() { return Err(Error::Path); }
+    if !root.is_absolute() { return Err(Error::Path); }
     let mut dir = File::open("/")?;
     for part in root.components().skip(1) {
         let Component::Normal(name) = part else { return Err(Error::Path); };
         dir = directory(&dir, name.to_str().ok_or(Error::Path)?)?;
     }
-    Ok(directory(&dir, project)?)
+    Ok(dir)
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_dir(parent: &File, name: &str) -> Result<File, Error> {
+    if !safe_name(name) { return Err(Error::Path); }
+    match mkdir_at(parent, name) {
+        Ok(()) => { let _ = parent.sync_all(); }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(directory(parent, name)?)
+}
+
+#[cfg(target_os = "linux")]
+fn project_dir(root: &Path, project: &str) -> Result<File, Error> {
+    if !safe_name(project) { return Err(Error::Path); }
+    Ok(directory(&root_dir(root)?, project)?)
 }
 
 #[cfg(target_os = "linux")]
@@ -239,6 +277,30 @@ impl Upload {
         Ok((Self { dir, temp, dest }, file))
     }
 
+    pub(crate) fn begin_weekly(
+        root: &Path, project: &str, member: &str, period: &str, filename: &str,
+    ) -> Result<(Self, File, String), Error> {
+        if !valid_project(project) || !safe_name(project)
+            || !valid_id(member) || !safe_name(member)
+            || !valid_weekly_period(period)
+            || !allowed_weekly_filename(filename)
+        {
+            return Err(Error::Path);
+        }
+        let mut dir = root_dir(root)?;
+        for seg in [project, "weekly", member, period] {
+            dir = ensure_dir(&dir, seg)?;
+        }
+        let unique = format!("{}_{}", sign::hex(&sign::random(4)), filename);
+        if !safe_name(&unique) { return Err(Error::Path); }
+        let tmp = format!("{UPLOAD}{}", sign::hex(&sign::random(16)));
+        let temp = CString::new(tmp.as_bytes()).map_err(|_| Error::Path)?;
+        let dest = CString::new(unique.as_bytes()).map_err(|_| Error::Path)?;
+        let file = open_at(&dir, &tmp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600)?;
+        let rel_path = format!("weekly/{member}/{period}/{unique}");
+        Ok((Self { dir, temp, dest }, file, rel_path))
+    }
+
     pub(crate) fn commit(&self) -> Result<(), Error> {
         rename_new(&self.dir, &self.temp, &self.dir, &self.dest)?;
         Ok(self.dir.sync_all()?)
@@ -263,16 +325,34 @@ impl Upload {
         Err(Error::Unavailable)
     }
 
+    pub(crate) fn begin_weekly(
+        _root: &Path, _project: &str, _member: &str, _period: &str, _filename: &str,
+    ) -> Result<(Self, File, String), Error> {
+        Err(Error::Unavailable)
+    }
+
     pub(crate) fn commit(&self) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 }
 
 pub(crate) async fn stream_upload(
-    (staged, file): (Upload, File), body: Body, declared: Option<u64>, deadline: Duration,
+    staged: (Upload, File), body: Body, declared: Option<u64>, deadline: Duration,
 ) -> Result<(Upload, u64), Error> {
-    let size = tokio::time::timeout(deadline, stream_limited(file, body, declared, MAX_BYTES))
+    stream_upload_limited(staged, body, declared, MAX_BYTES, 0, deadline).await
+}
+
+pub(crate) async fn stream_upload_limited(
+    (staged, file): (Upload, File), body: Body, declared: Option<u64>, max_bytes: u64, min_bytes: u64, deadline: Duration,
+) -> Result<(Upload, u64), Error> {
+    if min_bytes > 0 && declared.is_some_and(|size| size < min_bytes) {
+        return Err(Error::BadBody);
+    }
+    let size = tokio::time::timeout(deadline, stream_limited(file, body, declared, max_bytes))
         .await.map_err(|_| Error::TimedOut)??;
+    if size < min_bytes {
+        return Err(Error::BadBody);
+    }
     Ok((staged, size))
 }
 
@@ -599,5 +679,203 @@ mod tests {
         let permit = std::sync::Arc::new(tokio::sync::Semaphore::new(1)).try_acquire_owned().unwrap();
         let err = download_body(file, size + 1, permit).collect().await.unwrap_err();
         assert!(err.to_string().contains("unexpected end of file") || err.to_string().contains("UnexpectedEof"), "{err}");
+    }
+
+    #[test]
+    fn weekly_filename_and_period_allowlist() {
+        for ok in [
+            "shot.png", "Photo.JPG", "pic.jpeg", "a.webp", "anim.gif", "demo.mp4", "clip.webm",
+            "rec.mov", "doc.pdf", "note.md", "plain.txt", "table.csv", "data.json", "run.log",
+            "pack.zip", "sheet.xlsx", "report.docx", "deck.pptx", "report.v2.final.pdf",
+        ] {
+            assert!(allowed_weekly_filename(ok), "expected allowed: {ok}");
+        }
+        let too_long = format!("{}.png", "a".repeat(117));
+        for bad in [
+            "", ".png", ".hidden.png", " .png", " shot.png", "shot.png ", "foo. html .png",
+            "foo. .png", "foo.xhtml.png", "report..png", "noext", "xss.svg", "xss.svg.png",
+            "page.html", "page.html.png", "page.htm", "code.js", "code.js.txt", "mod.mjs",
+            "run.sh", "run.sh.txt", "bin.exe", "cmd.bat", "script.ps1", "lib.dll", "lib.so",
+            ".env", "a.env", "a.env.txt", "secret.key", "secret.key.txt", "cert.pem", "cert.pem.zip",
+            "oauth_creds.json", "credentials.json", "auth.json", "id_ed25519.txt", "cookies.json",
+            "secrets.txt", "../a.png", "sub/a.png", "sub\\a.png", "a.png\0", &too_long,
+        ] {
+            assert!(!allowed_weekly_filename(bad), "expected rejected: {bad}");
+        }
+        for ok in ["2026-W01", "2026-W52", "2026-W53", "2020-W53", "2026-12-04", "2026-01-31", "2024-02-29"] {
+            assert!(valid_weekly_period(ok), "expected valid period: {ok}");
+        }
+        for bad in [
+            "", "0000-W01", "1969-W52", "2025-W53", "2026-W00", "2026-W54", "2026-w01",
+            "2026-13-01", "2026-00-10", "2026-01-00", "2026-02-29", "2026-02-31", "2026-04-31",
+            "../2026-W01", "2026-12-04/x",
+        ] {
+            assert!(!valid_weekly_period(bad), "expected invalid period: {bad}");
+        }
+        let d = json!({
+            "members": {"alice":{"role":"member","status":"active"}, "bob":{"role":"member","status":"active"}, "boss":{"role":"owner","status":"active"}},
+            "projects": {"alpha":{}, "beta":{}},
+            "grants": {"alice":{"alpha":"handback", "beta":"ro"}, "bob":{"alpha":"merge"}}
+        });
+        assert_eq!(authorize_weekly(&d, "alice", "alpha"), Ok("alpha"));
+        assert_eq!(authorize_weekly(&d, "alice", "beta"), Err(Error::Denied));
+        assert_eq!(authorize_weekly(&d, "bob", "alpha"), Ok("alpha"));
+        assert_eq!(authorize_weekly(&d, "boss", "beta"), Ok("beta"));
+    }
+
+    #[tokio::test]
+    async fn weekly_upload_prevents_traversal_enforces_limits_and_avoids_name_collisions() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let outside = root.join("outside-dir");
+        fs::create_dir(&outside).unwrap();
+
+        // Symlink traversal at project / weekly / member / period levels must fail closed.
+        symlink(&outside, root.join("sym-proj")).unwrap();
+        assert_eq!(Upload::begin_weekly(root, "sym-proj", "alice", "2026-W49", "a.png").err(), Some(Error::Missing));
+
+        fs::create_dir(root.join("beta")).unwrap();
+        symlink(&outside, root.join("beta/weekly")).unwrap();
+        assert_eq!(Upload::begin_weekly(root, "beta", "alice", "2026-W49", "a.png").err(), Some(Error::Missing));
+
+        fs::create_dir_all(root.join("gamma/weekly")).unwrap();
+        symlink(&outside, root.join("gamma/weekly/alice")).unwrap();
+        assert_eq!(Upload::begin_weekly(root, "gamma", "alice", "2026-W49", "a.png").err(), Some(Error::Missing));
+
+        fs::create_dir_all(root.join("delta/weekly/alice")).unwrap();
+        symlink(&outside, root.join("delta/weekly/alice/2026-W49")).unwrap();
+        assert_eq!(Upload::begin_weekly(root, "delta", "alice", "2026-W49", "a.png").err(), Some(Error::Missing));
+
+        // Bad filenames / bad periods rejected.
+        for bad in ["bad.svg", "bad.html", ".env", "../escape.png"] {
+            assert_eq!(Upload::begin_weekly(root, "fresh", "alice", "2026-W49", bad).err(), Some(Error::Path));
+        }
+
+        // 0-byte upload rejected (both declared and undeclared) and staging cleaned up.
+        let (u0, f0, _) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "empty.txt").unwrap();
+        assert_eq!(
+            stream_upload_limited((u0, f0), Body::empty(), Some(0), WEEKLY_UPLOAD_MAX_BYTES, 1, WEEKLY_UPLOAD_DEADLINE).await.err(),
+            Some(Error::BadBody)
+        );
+        let (u1, f1, _) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "empty2.txt").unwrap();
+        assert_eq!(
+            stream_upload_limited((u1, f1), Body::empty(), None, WEEKLY_UPLOAD_MAX_BYTES, 1, WEEKLY_UPLOAD_DEADLINE).await.err(),
+            Some(Error::BadBody)
+        );
+
+        // Over 50 MiB limit rejected.
+        let (u2, f2, _) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "huge.zip").unwrap();
+        assert_eq!(
+            stream_upload_limited((u2, f2), Body::from("x"), Some(WEEKLY_UPLOAD_MAX_BYTES + 1), WEEKLY_UPLOAD_MAX_BYTES, 1, WEEKLY_UPLOAD_DEADLINE).await.err(),
+            Some(Error::Limit)
+        );
+        let target_dir = root.join("fresh/weekly/alice/2026-W49");
+        assert_eq!(fs::read_dir(&target_dir).unwrap().count(), 0);
+
+        // Uploading the same filename twice produces two distinct non-colliding files.
+        let (ua, fa, path_a) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "shot.png").unwrap();
+        let (ua, sa) = stream_upload_limited((ua, fa), Body::from("first-png"), Some(9), WEEKLY_UPLOAD_MAX_BYTES, 1, WEEKLY_UPLOAD_DEADLINE).await.unwrap();
+        assert_eq!(sa, 9);
+        ua.commit().unwrap();
+
+        let (ub, fb, path_b) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "shot.png").unwrap();
+        let (ub, sb) = stream_upload_limited((ub, fb), Body::from("second-png!"), Some(11), WEEKLY_UPLOAD_MAX_BYTES, 1, WEEKLY_UPLOAD_DEADLINE).await.unwrap();
+        assert_eq!(sb, 11);
+        ub.commit().unwrap();
+
+        assert_ne!(path_a, path_b);
+        assert!(path_a.starts_with("weekly/alice/2026-W49/") && path_a.ends_with("_shot.png"));
+        assert!(path_b.starts_with("weekly/alice/2026-W49/") && path_b.ends_with("_shot.png"));
+        assert_eq!(fs::read_dir(&target_dir).unwrap().count(), 2);
+
+        let (da, da_sz) = download(root, "fresh", &path_a).unwrap();
+        assert_eq!(da_sz, 9);
+        let permit = std::sync::Arc::new(tokio::sync::Semaphore::new(1)).try_acquire_owned().unwrap();
+        assert_eq!(download_body(da, da_sz, permit).collect().await.unwrap().to_bytes(), b"first-png".as_slice());
+
+        let (db, db_sz) = download(root, "fresh", &path_b).unwrap();
+        assert_eq!(db_sz, 11);
+        let permit = std::sync::Arc::new(tokio::sync::Semaphore::new(1)).try_acquire_owned().unwrap();
+        assert_eq!(download_body(db, db_sz, permit).collect().await.unwrap().to_bytes(), b"second-png!".as_slice());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn weekly_upload_50mib_exact_and_overflow_declared_and_streaming() {
+        static CHUNK_BYTES: [u8; CHUNK] = [b'w'; CHUNK];
+        struct RepeatStream {
+            remaining: u64,
+        }
+        impl HttpBody for RepeatStream {
+            type Data = Bytes;
+            type Error = io::Error;
+            fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+                if self.remaining == 0 {
+                    return Poll::Ready(None);
+                }
+                let take = self.remaining.min(CHUNK_BYTES.len() as u64) as usize;
+                self.remaining -= take as u64;
+                Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(&CHUNK_BYTES[..take])))))
+            }
+        }
+
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let target_dir = root.join("fresh/weekly/alice/2026-W49");
+
+        // 恰好 50 MiB（带 Content-Length 与无 Content-Length 流式均通过）
+        let (u_decl, f_decl, p_decl) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "exact-decl.zip").unwrap();
+        let (u_decl, sz_decl) = stream_upload_limited(
+            (u_decl, f_decl),
+            Body::new(RepeatStream { remaining: WEEKLY_UPLOAD_MAX_BYTES }),
+            Some(WEEKLY_UPLOAD_MAX_BYTES),
+            WEEKLY_UPLOAD_MAX_BYTES,
+            1,
+            WEEKLY_UPLOAD_DEADLINE,
+        ).await.unwrap();
+        assert_eq!(sz_decl, WEEKLY_UPLOAD_MAX_BYTES);
+        u_decl.commit().unwrap();
+        assert_eq!(download(root, "fresh", &p_decl).unwrap().1, WEEKLY_UPLOAD_MAX_BYTES);
+
+        let (u_stream, f_stream, p_stream) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "exact-stream.zip").unwrap();
+        let (u_stream, sz_stream) = stream_upload_limited(
+            (u_stream, f_stream),
+            Body::new(RepeatStream { remaining: WEEKLY_UPLOAD_MAX_BYTES }),
+            None,
+            WEEKLY_UPLOAD_MAX_BYTES,
+            1,
+            WEEKLY_UPLOAD_DEADLINE,
+        ).await.unwrap();
+        assert_eq!(sz_stream, WEEKLY_UPLOAD_MAX_BYTES);
+        u_stream.commit().unwrap();
+        assert_eq!(download(root, "fresh", &p_stream).unwrap().1, WEEKLY_UPLOAD_MAX_BYTES);
+
+        // 50 MiB + 1（带 Content-Length 与无 Content-Length 流式均返回 Limit 且自动清理暂存）
+        let (u_over_decl, f_over_decl, _) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "over-decl.zip").unwrap();
+        assert_eq!(
+            stream_upload_limited(
+                (u_over_decl, f_over_decl),
+                Body::from("x"),
+                Some(WEEKLY_UPLOAD_MAX_BYTES + 1),
+                WEEKLY_UPLOAD_MAX_BYTES,
+                1,
+                WEEKLY_UPLOAD_DEADLINE,
+            ).await.err(),
+            Some(Error::Limit)
+        );
+
+        let (u_over_stream, f_over_stream, _) = Upload::begin_weekly(root, "fresh", "alice", "2026-W49", "over-stream.zip").unwrap();
+        assert_eq!(
+            stream_upload_limited(
+                (u_over_stream, f_over_stream),
+                Body::new(RepeatStream { remaining: WEEKLY_UPLOAD_MAX_BYTES + 1 }),
+                None,
+                WEEKLY_UPLOAD_MAX_BYTES,
+                1,
+                WEEKLY_UPLOAD_DEADLINE,
+            ).await.err(),
+            Some(Error::Limit)
+        );
+        assert_eq!(fs::read_dir(&target_dir).unwrap().count(), 2);
     }
 }

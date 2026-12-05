@@ -1,4 +1,6 @@
-use crate::vessel::files::{self, Error as FileError};
+use vessel_intel::{ComponentId, Privacy};
+
+use crate::vessel::{files::{self, Error as FileError}, intel_bridge::other_project_labels};
 
 use super::{Body, Error, Members, Req, Response, Result, Value, WriteBy, error, identity, json, parse_qs, presented};
 
@@ -83,10 +85,104 @@ impl Members {
         }
     }
 
+    pub(super) async fn weekly_upload(
+        &self, r: &mut Req, body: Body, initial: &Value, intel: Option<&vessel_intel::App>, privacy: Option<&Privacy>,
+    ) -> Response<Body> {
+        r.members.as_mut().unwrap().raw = true;
+        if !intel.is_some_and(|app| app.component_enabled(ComponentId::Weekly)) {
+            return self.send_json(r, 404, &error("周报组件已关闭"), &[]).await;
+        }
+        let query = parse_qs(&r.query);
+        let one = |key: &str| query.get(key).filter(|v| v.len() == 1).map(|v| v[0].as_str());
+        let (Some(project), Some(period), Some(filename)) = (one("project"), one("period"), one("filename")) else {
+            return self.file_error(r, FileError::Path).await;
+        };
+        let id = r.members.as_ref().unwrap().member.as_ref().unwrap().id.clone();
+        let project = match files::authorize_weekly(initial, &id, project) {
+            Ok(p) => p,
+            Err(e) => return self.file_error(r, e).await,
+        };
+        if r.header("x-bridge") != Some("1") {
+            return self.member_deny(r, 403, "缺少 X-Bridge 请求头").await;
+        }
+        if !files::valid_weekly_period(period) || !files::allowed_weekly_filename(filename) {
+            return self.file_error(r, FileError::Path).await;
+        }
+        let Some(checker) = privacy else {
+            return self.send_json(r, 503, &error("隐私检查服务未就绪"), &[]).await;
+        };
+        let foreign = other_project_labels(initial, Some(project));
+        if checker.check(filename, &foreign).is_err() {
+            return self.member_deny(r, 403, "周报附件名命中隐私保护或包含他项目名").await;
+        }
+        let declared = match r.header("content-length").map(str::parse::<u64>).transpose() {
+            Ok(Some(0)) => return self.send_json(r, 400, &error("周报附件不能为空文件"), &[]).await,
+            Ok(len) if !len.is_some_and(|n| n > files::WEEKLY_UPLOAD_MAX_BYTES) => len,
+            Ok(_) => return self.file_error(r, FileError::Limit).await,
+            Err(_) => return self.file_error(r, FileError::BadBody).await,
+        };
+        let Ok(_slot) = self.file_slots.clone().try_acquire_owned() else {
+            return self.send_json(r, 429, &error("共享文件请求过多"), &[]).await;
+        };
+        let root = &self.shared_root;
+        let revision = &initial["projects"][project];
+        let (staged, file, rel_path) = match tokio::task::block_in_place(|| {
+            files::Upload::begin_weekly(root, project, &id, period, filename)
+        }) {
+            Ok(tuple) => tuple,
+            Err(e) => return self.file_error(r, e).await,
+        };
+        let (upload, size) = match files::stream_upload_limited(
+            (staged, file), body, declared, files::WEEKLY_UPLOAD_MAX_BYTES, 1, files::WEEKLY_UPLOAD_DEADLINE,
+        ).await {
+            Ok(saved) => saved,
+            Err(e) => return self.file_error(r, e).await,
+        };
+        enum CommitErr {
+            WeeklyDisabled,
+            File(FileError),
+        }
+        let committed = self.member_write(r, &id, || {
+            if !intel.is_some_and(|app| app.component_enabled(ComponentId::Weekly)) {
+                return Err(CommitErr::WeeklyDisabled);
+            }
+            let current = self.registry.data().map_err(|_| CommitErr::File(FileError::Unavailable))?;
+            if &current["projects"][project] != revision {
+                return Err(CommitErr::File(FileError::Denied));
+            }
+            files::authorize_weekly(&current, &id, project).map_err(CommitErr::File)?;
+            upload.commit().map_err(CommitErr::File)?;
+            Ok(json!({
+                "ok": true,
+                "project": project,
+                "path": rel_path,
+                "name": filename,
+                "size": size,
+            }))
+        });
+        match committed {
+            Ok(Ok(v)) => {
+                self.registry.audit(&id, &r.ip, "weekly-upload", &format!("{project} · {rel_path}"), true, 0);
+                self.send_json(r, 201, &v, &[]).await
+            }
+            Ok(Err(CommitErr::WeeklyDisabled)) => self.send_json(r, 404, &error("周报组件已关闭"), &[]).await,
+            Ok(Err(CommitErr::File(e))) => self.file_error(r, e).await,
+            Err(e) => self.member_error(r, e).await,
+        }
+    }
+
     pub(super) fn member_write<T>(&self, r: &Req, id: &str, f: impl FnOnce() -> T) -> Result<T> {
         let (token, bearer) = presented(r).ok_or(Error::AuthenticationChanged)?;
         tokio::task::block_in_place(|| {
             let _guard = self.registry.authorized_write(WriteBy::Member { id, token, bearer, owner_required: false })?;
+            Ok(f())
+        })
+    }
+
+    pub(super) fn member_write_owner<T>(&self, r: &Req, id: &str, f: impl FnOnce() -> T) -> Result<T> {
+        let (token, bearer) = presented(r).ok_or(Error::AuthenticationChanged)?;
+        tokio::task::block_in_place(|| {
+            let _guard = self.registry.authorized_write(WriteBy::Member { id, token, bearer, owner_required: true })?;
             Ok(f())
         })
     }

@@ -357,3 +357,33 @@ fn without_a_task_board_there_are_no_merges_or_reviews_to_report() {
     assert_eq!(posts(&app, "alpha")[0].3,
         "每日一帖 · 12月5日（昨天）\n超过一天没动静 1 张：\n- 补一页使用说明（bob 在做，最后一次动静 12月1日 09:00）");
 }
+
+#[test]
+fn disabled_daily_component_skips_posting_until_reenabled() {
+    let (app, _) = fixture();
+    card(&app, "wk-20261201-0900-001a", "bob", "补一页使用说明", "accepted", at(1, 9, 0), &[]);
+    news(&app, "n-1", "公开风向", "2026-12-05T08:00:00Z");
+
+    // 关闭 Daily 或 Chat 时均跳过发帖，不落库。
+    app.set_component_enabled(ComponentId::Daily, false, "owner").unwrap();
+    assert_eq!(post_daily(&app, NOW, EAST8), Ok(0));
+    assert_eq!(daily_threads(&app, "alpha"), 0);
+    app.set_component_enabled(ComponentId::Daily, true, "owner").unwrap();
+
+    app.set_component_enabled(ComponentId::Chat, false, "owner").unwrap();
+    assert_eq!(post_daily(&app, NOW, EAST8), Ok(0));
+    assert_eq!(daily_threads(&app, "alpha"), 0);
+    app.set_component_enabled(ComponentId::Chat, true, "owner").unwrap();
+
+    // 关闭 Radar 与 Cards 时两类数据源都被跳过，空日不发帖。
+    app.set_component_enabled(ComponentId::Radar, false, "owner").unwrap();
+    app.set_component_enabled(ComponentId::Cards, false, "owner").unwrap();
+    assert_eq!(post_daily(&app, NOW, EAST8), Ok(0));
+
+    // 只开启 Cards（Radar 仍关）：发帖仅含卡片，不含风向。
+    app.set_component_enabled(ComponentId::Cards, true, "owner").unwrap();
+    assert_eq!(post_daily(&app, NOW, EAST8), Ok(1));
+    let text = &posts(&app, "alpha")[0].3;
+    assert!(text.contains("补一页使用说明"));
+    assert!(!text.contains("公开风向"));
+}

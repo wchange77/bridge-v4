@@ -181,6 +181,7 @@ impl GuardDecision {
     }
 }
 
+#[derive(Debug)]
 pub enum ApiError {
     Core(Error),
     Guard(GuardDecision),

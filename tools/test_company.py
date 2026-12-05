@@ -690,7 +690,7 @@ class CompanyBridge(unittest.TestCase):
                 found = leaks(text)
                 if found:
                     bad.append((who, rel, found))
-                pod_asset = FRONT and rel in ("vessel.html", "fleet.html", "views/pod.js", "views/pod_shell.js", "views/pod_chat.js", "views/pod_fleet.js")
+                pod_asset = FRONT and rel in ("vessel.html", "fleet.html", "views/pod.js", "views/pod_shell.js", "views/pod_chat.js", "views/pod_fleet.js", "views/pod_weekly.js", "views/pod_plugins.js")
                 ok_rel = rel if SERVED.fullmatch(rel) or pod_asset else ("index.html" if rel in ("", "projects", "views/", "nope") else None)
                 if FRONT and rel == "spider.js":
                     want = 404
@@ -897,6 +897,73 @@ process.stdout.write(String(mod.render(c, d)));
         for bad in ("VS Code", "data-pj-run", 'id="pj-host"', 'id="pj-me"', "gamma", "delta", "stray"):
             self.assertNotIn(bad, html, bad)
         self.assertEqual(leaks(html), [])
+
+    @unittest.skipUnless(FRONT, "需要原生舰艇")
+    def test_vessel_components_weekly_and_plugins_api(self):
+        self.assertEqual(self.req("POST", "/api/members/add", {"id": "wkuser", "name": "周报测试", "role": "member", "password": PW}, self.boss)[0], 200)
+        self.assertEqual(self.req("POST", "/api/members/grant", {"member": "wkuser", "project": "core-api", "level": "rw"}, self.boss)[0], 200)
+        self.assertEqual(self.req("POST", "/api/members/grant", {"member": "wkuser", "project": "alpha", "level": "ro"}, self.boss)[0], 200)
+        wk = self.login("wkuser")
+
+        def raw_req(method, path, payload, cookie):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+            try:
+                c.request(method, path, payload, {"X-Bridge": "1", "Cookie": cookie})
+                r = c.getresponse()
+                return r.status, r.headers, r.read()
+            finally:
+                c.close()
+
+        try:
+            # 1. 内置组件开关
+            code, comps_a = self.jget("/api/vessel/components", wk)
+            self.assertEqual((code, comps_a["ok"], comps_a["can_manage"]), (200, True, False))
+            code, comps_b = self.jget("/api/vessel/components", self.boss)
+            self.assertEqual((code, comps_b["ok"], comps_b["can_manage"]), (200, True, True))
+            self.assertEqual(self.req("POST", "/api/vessel/components", {"id": "weekly", "enabled": False}, wk)[0], 403)
+            self.assertEqual(self.req("POST", "/api/vessel/components", {"id": "weekly", "enabled": False}, self.boss)[0], 200)
+            try:
+                self.assertEqual(self.jget("/v1/projects/core-api/weekly", wk)[0], 404)
+                self.assertEqual(raw_req("POST", "/api/vessel/weekly/upload?project=core-api&period=2026-W49&filename=a.png", b"png", wk)[0], 404)
+            finally:
+                self.assertEqual(self.req("POST", "/api/vessel/components", {"id": "weekly", "enabled": True}, self.boss)[0], 200)
+
+            # 2. 周报附件上传（白名单/权限/空文件）+ 周报读写
+            self.assertEqual(raw_req("POST", "/api/vessel/weekly/upload?project=alpha&period=2026-W49&filename=a.png", b"png", wk)[0], 403)
+            self.assertEqual(raw_req("POST", "/api/vessel/weekly/upload?project=core-api&period=2026-W49&filename=bad.svg", b"<svg/>", wk)[0], 400)
+            self.assertEqual(raw_req("POST", "/api/vessel/weekly/upload?project=core-api&period=2026-W49&filename=empty.txt", b"", wk)[0], 400)
+            up_code, _, up_body = raw_req("POST", "/api/vessel/weekly/upload?project=core-api&period=2026-W49&filename=shot.png", b"png-payload", wk)
+            self.assertEqual(up_code, 201, up_body)
+            up = json.loads(up_body)
+            self.assertTrue(up["ok"] and up["path"].startswith("weekly/wkuser/2026-W49/") and up["name"] == "shot.png" and up["size"] == 11)
+            dl_code, dl_hdr, dl_body = self.req("GET", f"/api/vessel/files?project=core-api&path={up['path']}&download=1", cookie=wk)
+            self.assertEqual((dl_code, dl_body, dl_hdr.get("X-Content-Type-Options")), (200, b"png-payload", "nosniff"))
+
+            w_code, _, w_body = self.req("POST", "/v1/projects/core-api/weekly", {
+                "period": "2026-W49", "title": "联调周报", "body": "已完成组件与附件上传联调",
+                "attachments": [{"path": up["path"], "name": up["name"], "size": up["size"]}],
+                "request_id": "company-weekly-1",
+            }, wk)
+            self.assertEqual(w_code, 201, w_body)
+            g_code, weekly = self.jget("/v1/projects/core-api/weekly", wk)
+            self.assertEqual(g_code, 200)
+            self.assertTrue(any(it["title"] == "联调周报" and len(it["attachments"]) == 1 for it in weekly["items"]))
+
+            # 3. 插件注册与管理员审批门禁
+            p_code, plist = self.jget("/api/vessel/plugins", wk)
+            self.assertEqual((p_code, plist["ok"], plist["can_manage"]), (200, True, False))
+            sub_code, _, sub_body = self.req("POST", "/api/vessel/plugins/submit", {
+                "id": "smoke-plugin", "name": "冒烟插件", "version": "0.1.0", "description": "仅测注册审批门禁",
+                "entrypoint": "bin/plugin", "sha256": "a" * 64,
+                "capabilities": ["ui_panel"], "projects": ["core-api"], "resident": False,
+            }, wk)
+            self.assertEqual(sub_code, 201, sub_body)
+            self.assertEqual(json.loads(sub_body)["plugin"]["status"], "pending")
+            self.assertEqual(self.req("POST", "/api/vessel/plugins/smoke-plugin/reject", {}, wk)[0], 403)
+            rej_code, _, rej_body = self.req("POST", "/api/vessel/plugins/smoke-plugin/reject", {}, self.boss)
+            self.assertEqual((rej_code, json.loads(rej_body)["plugin"]["status"]), (200, "rejected"))
+        finally:
+            self.req("POST", "/api/members/status", {"member": "wkuser", "active": False}, self.boss)
 
 
 if __name__ == "__main__":

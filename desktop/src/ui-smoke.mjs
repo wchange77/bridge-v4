@@ -21,7 +21,7 @@ const root = baseline ? pathToFileURL(process.env.BRIDGE_COMPARE_ROOT + '/') : n
 const dist = new URL('desktop/dist/', root);
 const assets = new Map([
   ['/', new URL('index.html', dist)],
-  ...['/vessel.html','/app.css','/icon.svg','/pod.css','/vessel.css','/views/pod_shell.js','/views/pod_chat.js']
+  ...['/vessel.html','/app.css','/icon.svg','/pod.css','/vessel.css','/views/pod_shell.js','/views/pod_chat.js','/views/pod_weekly.js','/views/pod_plugins.js']
     .map((path) => [path,new URL('static' + path, root)]),
   ...(await readdir(new URL('assets/', dist))).map((name) => ['/assets/' + name,new URL('assets/' + name, dist)]),
 ]);

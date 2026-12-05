@@ -147,7 +147,7 @@ fn detect_command(repo: &Repo, commit: &str) -> Option<Vec<String>> {
     Some(argv.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
-pub(super) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
+pub(crate) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
     db::open(path)?.execute_batch("CREATE TABLE IF NOT EXISTS vessel_pod_tasks (
         project TEXT NOT NULL, work_id TEXT NOT NULL, document TEXT NOT NULL,
         PRIMARY KEY(project,work_id)

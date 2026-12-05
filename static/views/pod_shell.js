@@ -1,9 +1,11 @@
 import { createChatDrafts, mountPodChat, safePublicUrl } from './pod_chat.js';
+import { mountPodWeekly } from './pod_weekly.js';
+import { mountPodPlugins } from './pod_plugins.js';
 
 export const id = 'pod';
 const api = '/api/vessel/pod';
 const prefix = '#pod?';
-const labels = ['概览与周报', '分支与 PoW', '文件与清理', '项目群聊', '智力中枢'];
+const labels = ['概览与周报', '分支与 PoW', '文件与清理', '项目群聊', '智力中枢', '组件与插件'];
 const levels = { ro: '只读', handback: '可交回', merge: '可合并', owner: '所有者' };
 const number = new Intl.NumberFormat('zh-CN');
 const items = (value) => Array.isArray(value) ? value : [];
@@ -48,6 +50,16 @@ const podIncStyles = `
 .vessel-pod .pod-pre { margin:0; padding:.65rem .8rem; max-height:15rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--vs-line); border-radius:.55rem; background:var(--vs-well); color:var(--vs-light); font-family:var(--vs-mono); font-size:.8rem; line-height:1.6; }
 .vessel-pod .pod-recall-box { display:grid; gap:.45rem; margin-top:.5rem; padding-top:.5rem; border-top:1px solid var(--vs-line); min-width:0; }
 .vessel-pod .pod-guard-warn { padding:.6rem .75rem; border:1px solid var(--vs-gold-edge-strong); border-radius:.5rem; background:var(--vs-gold-bg); color:var(--vs-gold); font-size:.84rem; }
+.vessel-pod .pod-inline-check { display:inline-flex; align-items:center; gap:.45rem; color:var(--vs-light); font-size:.84rem; cursor:pointer; }
+.vessel-pod .pod-chip-list { display:flex; flex-wrap:wrap; gap:.4rem; }
+.vessel-pod .pod-chip { display:inline-flex; align-items:center; gap:.4rem; padding:.2rem .55rem; border:1px solid var(--vs-line-strong); border-radius:.45rem; background:var(--vs-raised); color:var(--vs-light); font-size:.8rem; }
+.vessel-pod .pod-chip button { min-height:0; padding:.05rem .35rem; font-size:.76rem; }
+.vessel-pod .pod-check-group { display:flex; flex-wrap:wrap; gap:.5rem .9rem; }
+.vessel-pod .vs-card dialog label { display:grid; gap:.3rem; min-width:0; color:var(--vs-muted); font-size:.84rem; }
+.vessel-pod .vs-card dialog label.pod-inline-check { display:flex; align-items:center; color:var(--vs-light); }
+@media (max-width: 720px) {
+  .vessel-pod .vs-tabs { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+}
 `;
 
 export function projectFromHash(hash) {
@@ -235,6 +247,7 @@ function createGuardConfirmDialog(ctx) {
   const flags = el('ul', null, 'vs-list');
   const cancel = el('button', '取消');
   cancel.value = 'cancel';
+  cancel.formNoValidate = true;
   cancel.autofocus = true;
   const proceed = el('button', '确认继续提交', 'vs-gold');
   proceed.value = 'confirm';
@@ -253,9 +266,9 @@ function createGuardConfirmDialog(ctx) {
     });
   }
 
-  async function postWithConfirm(path, body) {
+  async function requestWithConfirm(path, { method = 'POST', body, headers } = {}) {
     try {
-      return await ctx.request(path, { method: 'POST', body });
+      return await ctx.request(path, { method, body, headers });
     } catch (cause) {
       if (cause?.status === 409 && cause?.data?.needs_confirm === true) {
         const accepted = await ask(cause.data);
@@ -264,13 +277,19 @@ function createGuardConfirmDialog(ctx) {
           cancelled.cancelled = true;
           throw cancelled;
         }
-        return ctx.request(path, { method: 'POST', body, headers: { 'X-Bridge-Confirm': '1' } });
+        const confirmHeaders = new Headers(headers);
+        confirmHeaders.set('X-Bridge-Confirm', '1');
+        return ctx.request(path, { method, body, headers: confirmHeaders });
       }
       throw cause;
     }
   }
 
-  return { dialog, postWithConfirm };
+  function postWithConfirm(path, body) {
+    return requestWithConfirm(path, { method: 'POST', body });
+  }
+
+  return { dialog, requestWithConfirm, postWithConfirm };
 }
 
 function handoverPanel(ctx, canWrite) {
@@ -844,7 +863,7 @@ function joinGuide(ctx) {
   return { guide, actions };
 }
 
-function overview(data, totals, unassigned, ctx, openTab) {
+function overview(data, totals, unassigned, ctx, openTab, canWrite) {
   const project = data.project;
   const grid = el('div', null, 'vs-grid vs-overview');
   const head = el('section', null, 'vs-card vs-brief');
@@ -903,17 +922,22 @@ function overview(data, totals, unassigned, ctx, openTab) {
   }
   void refreshActivity();
 
-  const reports = items(data.weekly_reports);
-  const reportList = list(reports, '暂无获授权的周报。', (row) => {
-    const detail = el('details');
-    detail.append(el('summary', row.title || row.period || '项目周报'), el('p', [row.period, row.author].filter(Boolean).join(' · '), 'vs-muted'));
-    if (row.body) detail.append(el('p', row.body, 'vs-copy'));
-    return [detail];
+  const weeklyHost = el('section', null, 'vs-card');
+  const weeklyGuard = createGuardConfirmDialog(ctx);
+  const disposeWeekly = mountPodWeekly(weeklyHost, {
+    project: ctx.project,
+    request: ctx.request,
+    guard: weeklyGuard,
+    signal: ctx.signal,
+    canWrite,
+    readOnly: ctx.readOnly,
+    fallbackReports: items(data.weekly_reports),
+    onOpenPlugins: () => openTab(5),
   });
-  grid.append(head, block('周报与记录', reportList));
+  grid.append(head, weeklyHost);
   if (join) grid.append(join.guide);
   if (totals) {
-    const fields = [['迁移项目', 'projects'], ['工程手册', 'guides'], ['图谱术语', 'terms'], ['公开 Skill', 'skills'], ['附件清单', 'attachments']];
+    const fields = [['迁移项目', 'projects'], ['工程手册', 'guides'], ['图谱术语', 'terms'], ['公开 Skill', 'skills'], ['历史工作流', 'workflows'], ['历史周报', 'weekly'], ['附件清单', 'attachments']];
     const stat = el('dl', null, 'vs-facts vs-totals');
     for (const [label, key] of fields) {
       if (!Number.isSafeInteger(totals[key])) continue;
@@ -931,7 +955,7 @@ function overview(data, totals, unassigned, ctx, openTab) {
     }
     grid.append(archive);
   }
-  return grid;
+  return { node: grid, dispose: disposeWeekly };
 }
 
 const POW_CHECKS = [['commit', '提交祖先链'], ['test', '验收测试'], ['diff_scope', '变更范围'], ['blind_reviews', '跨厂双盲审查']];
@@ -1260,7 +1284,7 @@ export function mount(root, options = {}) {
   main.append(podState('正在加载项目目录。', { loading: true }));
   layout.append(rail, main);
   root.replaceChildren(...(statusHost ? [stylesheet, incStyle, layout] : [stylesheet, incStyle, header, layout]));
-  let controller, disposeChat, catalog = [], totals, unassigned = [], memberId, tabIndex = 0, catalogReady = false;
+  let controller, disposeChat, disposeWeekly, disposePlugins, catalog = [], totals, unassigned = [], memberId, tabIndex = 0, catalogReady = false;
   const entries = new Map();
   const draftsByProject = new Map();
 
@@ -1269,6 +1293,10 @@ export function mount(root, options = {}) {
     const project = projectFromHash(location.hash) || catalog[0]?.project_id;
     disposeChat?.();
     disposeChat = undefined;
+    disposeWeekly?.();
+    disposeWeekly = undefined;
+    disposePlugins?.();
+    disposePlugins = undefined;
     controller?.abort();
     controller = new AbortController();
     const signal = controller.signal;
@@ -1298,10 +1326,14 @@ export function mount(root, options = {}) {
       nav.setAttribute('aria-label', '项目舱板块');
       const canWrite = !ctx.readOnly && Object.hasOwn(levels, data.project.access) && data.project.access !== 'ro';
       const renderers = [
-        (panel) => panel.append(overview(data, totals, unassigned, ctx, (index) => {
-          show(index);
-          tabs[index].focus();
-        })),
+        (panel) => {
+          const mounted = overview(data, totals, unassigned, ctx, (index) => {
+            show(index);
+            tabs[index].focus();
+          }, canWrite);
+          disposeWeekly = mounted.dispose;
+          panel.append(mounted.node);
+        },
         (panel) => panel.append(branches(data, ctx, canWrite)),
         (panel) => { const grid = el('div', null, 'vs-grid'); grid.append(sharedFiles(ctx), cleanup(ctx, canWrite)); panel.append(grid); },
         (panel) => {
@@ -1316,6 +1348,19 @@ export function mount(root, options = {}) {
           });
         },
         (panel) => panel.append(intelligence(ctx, data.archive)),
+        (panel) => {
+          const pluginsHost = el('div', null, 'vs-grid');
+          panel.append(pluginsHost);
+          const pluginGuard = createGuardConfirmDialog(ctx);
+          disposePlugins = mountPodPlugins(pluginsHost, {
+            project: ctx.project,
+            request: ctx.request,
+            guard: pluginGuard,
+            signal: ctx.signal,
+            canWrite,
+            readOnly: ctx.readOnly,
+          });
+        },
       ];
       const panels = labels.map((_, i) => {
         const panel = el('div', null, 'vs-tabpanel');
@@ -1403,7 +1448,7 @@ export function mount(root, options = {}) {
   picker.onchange = () => { location.hash = prefix + new URLSearchParams({ project: picker.value }); };
   window.addEventListener('hashchange', navigate, { signal: lifecycle.signal });
   void initialize();
-  return () => { controller?.abort(); lifecycle.abort(); disposeChat?.(); draftsByProject.clear(); statusHost?.replaceChildren(); root.replaceChildren(); root.classList.remove('vessel-pod'); };
+  return () => { controller?.abort(); lifecycle.abort(); disposeChat?.(); disposeWeekly?.(); disposePlugins?.(); draftsByProject.clear(); statusHost?.replaceChildren(); root.replaceChildren(); root.classList.remove('vessel-pod'); };
 }
 
 export const mountPodShell = mount;
