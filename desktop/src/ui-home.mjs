@@ -398,7 +398,7 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.match(await page.locator('#home-review-text').textContent(), /结论：通过/);
   assert.equal(await page.locator('#home-review-meta').textContent(), '它建议：通过 · 50 分钟前');
   assert.equal(await page.locator('#home-check-box').isHidden(), true);
-  assert.deepEqual(await page.locator('#home-drawer-acts button').allTextContents(), ['通过', '要改', '在 Orca 里打开', '复制交接包']);
+  assert.deepEqual(await page.locator('#home-drawer-acts button').allTextContents(), ['通过', '要改', '在 Orca 里打开', '网页看卡', '复制交接包']);
   // 从抽屉入口验证「复制交接包」：成功写入剪贴板与剪贴板不可用降级提示两条路径。
   await page.evaluate(() => {
     window.__copiedHandover = [];

@@ -19,6 +19,9 @@
 .vb-greeting:empty { display:none }
 .vb-dock { position:relative; flex:none; margin:0 2px; height:134px; border-radius:13px; overflow:hidden; isolation:isolate }
 .vb-mini-art { position:absolute; inset:0; z-index:-2 }
+.vb-dock[data-size=show] .vb-mini > span:last-child {
+  padding:3px 9px; border-radius:8px; background:#102032e6; color:#fff; font-weight:550;
+}
 .vb-mini { color:#fff; background:none; border:0; display:flex; align-items:flex-end; width:100%; height:100%; padding:11px; font-weight:600; font-size:16px }
 .vb-mini::after { content:""; position:absolute; inset:0; background:linear-gradient(215deg,transparent 45%,#0c1d35b5); z-index:-1 }
 .vb-dock[data-size=hide] { height:45px }
