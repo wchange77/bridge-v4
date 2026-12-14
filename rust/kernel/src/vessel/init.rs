@@ -360,6 +360,8 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     }
     let metadata = join::Metadata {
         vessel_url: Some(settings.vessel_url),
+        explicit_vessel_url: true,
+        bound_origins: Vec::new(),
         local_llm_url: settings.local_llm_url,
         local_llm_model: settings.local_llm_model,
         privacy,

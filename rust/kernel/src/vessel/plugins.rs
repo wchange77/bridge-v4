@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,10 @@ use super::{db, intel_bridge::other_project_labels, paths::sensitive_component};
 
 const MAX_BINARY_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_PLUGINS: i64 = 64;
+/// 常驻插件受控回环高端口段（严格避开 Linux `ip_local_port_range` 32768-60999 与常见敏感端口）。
+pub(crate) const DEFAULT_PLUGIN_PORT_MIN: u16 = 61100;
+pub(crate) const DEFAULT_PLUGIN_PORT_MAX: u16 = 61199;
+const MIN_CONTROLLED_PLUGIN_PORT: u16 = 20000;
 const PROXY_MAX_REQ_BYTES: usize = 128 * 1024;
 const PROXY_MAX_RESP_BYTES: usize = 2 * 1024 * 1024;
 const PROXY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -46,6 +50,7 @@ const HEALTH_PERIODIC_INTERVAL: Duration = Duration::from_secs(30);
 const STARTUP_WAIT_BUDGET: Duration = Duration::from_secs(3);
 const FAST_CRASH_WINDOW: Duration = Duration::from_secs(60);
 const FAST_CRASH_LIMIT: usize = 5;
+const MAX_PORT_REALLOC_RETRIES: u32 = 3;
 const DISPATCH_RATE_WINDOW: Duration = Duration::from_secs(60);
 const DISPATCH_RATE_LIMIT: usize = 20;
 
@@ -340,7 +345,10 @@ pub(crate) struct PluginManager {
     db: PathBuf,
     state: PathBuf,
     vessel_url: String,
-    bind_ip: IpAddr,
+    bind_ips: Vec<IpAddr>,
+    port_min: u16,
+    port_max: u16,
+    next_port: AtomicUsize,
     privacy: Privacy,
     client: Client<HttpConnector, Body>,
     next_gen: AtomicU64,
@@ -349,6 +357,82 @@ pub(crate) struct PluginManager {
     dispatch_gate: Arc<RwLock<()>>,
     tasks: Arc<tokio::sync::Mutex<HashMap<String, SupervisedTask>>>,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
+    #[cfg(test)]
+    after_port_probe: Arc<Mutex<Option<Box<dyn FnMut(u16) + Send>>>>,
+}
+
+fn parse_env_port_range(raw: &str) -> Result<(u16, u16), String> {
+    let trimmed = raw.trim();
+    let (a, b) = trimmed
+        .split_once('-')
+        .filter(|(_, rest)| !rest.contains('-'))
+        .ok_or_else(|| "VESSEL_PLUGIN_PORT_RANGE 须为 MIN-MAX 格式（例如 61100-61199）".to_owned())?;
+    let min = a
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| "VESSEL_PLUGIN_PORT_RANGE 起始端口无效".to_owned())?;
+    let max = b
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| "VESSEL_PLUGIN_PORT_RANGE 结束端口无效".to_owned())?;
+    validate_port_range(min, max).map_err(|e| e.status_and_message().1.to_owned())?;
+    Ok((min, max))
+}
+
+pub(crate) fn parse_plugin_port_range(cfg: &crate::config::Config) -> Result<(u16, u16), String> {
+    parse_plugin_port_range_with(cfg, |key| std::env::var(key).ok())
+}
+
+pub(crate) fn parse_plugin_port_range_with<F>(
+    cfg: &crate::config::Config,
+    mut env: F,
+) -> Result<(u16, u16), String>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    let locked = match env("VESSEL_PLUGIN_PORT_RANGE") {
+        Some(raw) if !raw.trim().is_empty() => Some(parse_env_port_range(&raw)?),
+        _ => None,
+    };
+    let configured = match cfg.get("vessel_plugin_port_range") {
+        None | Some(Value::Null) => None,
+        Some(raw) => {
+            let Some(items) = raw.as_array().filter(|a| a.len() == 2) else {
+                return Err("vessel_plugin_port_range 须为两元数组 [min, max]".into());
+            };
+            let min = items[0]
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| "vessel_plugin_port_range 起始端口无效".to_owned())?;
+            let max = items[1]
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| "vessel_plugin_port_range 结束端口无效".to_owned())?;
+            validate_port_range(min, max).map_err(|e| e.status_and_message().1.to_owned())?;
+            Some((min, max))
+        }
+    };
+    if let Some(fixed) = locked {
+        if let Some(got) = configured
+            && got != fixed
+        {
+            return Err(format!(
+                "B 档已通过 VESSEL_PLUGIN_PORT_RANGE 固定常驻插件端口段为 {}-{}，拒绝 config.json 中不一致的 vessel_plugin_port_range（{}-{}）",
+                fixed.0, fixed.1, got.0, got.1
+            ));
+        }
+        return Ok(fixed);
+    }
+    Ok(configured.unwrap_or((DEFAULT_PLUGIN_PORT_MIN, DEFAULT_PLUGIN_PORT_MAX)))
+}
+
+fn validate_port_range(min: u16, max: u16) -> Result<(), PluginError> {
+    if min < MIN_CONTROLLED_PLUGIN_PORT || min > max {
+        return Err(PluginError::Invalid(format!(
+            "插件回环端口段须满足 {MIN_CONTROLLED_PLUGIN_PORT} <= min <= max <= 65535"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn initialize(db_path: &Path) -> rusqlite::Result<()> {
@@ -793,12 +877,106 @@ fn set_db_status_if_active(db_path: &Path, id: &str, new_status: PluginStatus) {
     }
 }
 
-async fn probe_health(client: &Client<HttpConnector, Body>, port: u16, timeout: Duration) -> bool {
-    let uri = format!("http://127.0.0.1:{port}/health");
-    let Ok(req) = http::Request::builder().method(Method::GET).uri(&uri).body(Body::empty()) else {
+/// Linux 下经 `/proc/net/tcp` 与 `/proc/<pid>/fd` 核验 `127.0.0.1:<port>` 的监听套接字确由
+/// 本插件子进程或其进程组（`process_group(0)`）持有，防止端口释放到子进程绑定窗口内被他进程抢占并通过探活。
+#[cfg(target_os = "linux")]
+fn verify_loopback_listener_owner(port: u16, expected_pgid: u32) -> bool {
+    let want_v4 = format!("0100007F:{port:04X}");
+    let want_v6 = format!("0000000000000000FFFF00000100007F:{port:04X}");
+    let mut inodes: Vec<String> = Vec::new();
+    for (proc_path, want) in [("/proc/net/tcp", want_v4.as_str()), ("/proc/net/tcp6", want_v6.as_str())] {
+        let Ok(text) = fs::read_to_string(proc_path) else {
+            continue;
+        };
+        for line in text.lines().skip(1) {
+            let mut cols = line.split_whitespace();
+            let _slot = cols.next();
+            let Some(local) = cols.next() else { continue };
+            let _rem = cols.next();
+            let Some(state) = cols.next() else { continue };
+            if state != "0A" || !local.eq_ignore_ascii_case(want) {
+                continue;
+            }
+            if let Some(inode) = cols.nth(5) && inode != "0" {
+                let tag = format!("socket:[{inode}]");
+                if !inodes.contains(&tag) {
+                    inodes.push(tag);
+                }
+            }
+        }
+    }
+    if inodes.is_empty() {
+        return false;
+    }
+    let pid_owns_any = |pid: u32| -> bool {
+        let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            if let Ok(target) = fs::read_link(entry.path())
+                && let Some(s) = target.to_str()
+                && inodes.iter().any(|want| want == s)
+            {
+                return true;
+            }
+        }
+        false
+    };
+    if pid_owns_any(expected_pgid) {
+        return true;
+    }
+    let Ok(proc_entries) = fs::read_dir("/proc") else {
         return false;
     };
-    matches!(tokio::time::timeout(timeout, client.request(req)).await, Ok(Ok(resp)) if resp.status().is_success())
+    for entry in proc_entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        let Ok(pid) = name.parse::<u32>() else { continue };
+        if pid == expected_pgid {
+            continue;
+        }
+        let Ok(stat_text) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let Some((_, rest)) = stat_text.rsplit_once(") ") else { continue };
+        // After ") ", fields are: state(0), ppid(1), pgrp(2)
+        if rest.split_whitespace().nth(2).and_then(|s| s.parse::<u32>().ok()) == Some(expected_pgid)
+            && pid_owns_any(pid)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn verify_loopback_listener_owner(_port: u16, _expected_pgid: u32) -> bool {
+    true
+}
+
+async fn probe_health(
+    client: &Client<HttpConnector, Body>,
+    port: u16,
+    expected_nonce: &str,
+    timeout: Duration,
+) -> bool {
+    let uri = format!("http://127.0.0.1:{port}/health");
+    let Ok(req) = http::Request::builder()
+        .method(Method::GET)
+        .uri(&uri)
+        .header("x-bridge-health-nonce", expected_nonce)
+        .body(Body::empty())
+    else {
+        return false;
+    };
+    match tokio::time::timeout(timeout, client.request(req)).await {
+        Ok(Ok(resp)) if resp.status().is_success() => {
+            if let Some(got) = resp.headers().get("x-bridge-plugin-nonce") {
+                return got.to_str().ok().is_some_and(|s| sign::same(s, expected_nonce));
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -875,16 +1053,24 @@ impl PluginManager {
         db_path: PathBuf,
         state: PathBuf,
         vessel_url: String,
-        bind_ip: IpAddr,
+        bind_ips: Vec<IpAddr>,
+        port_range: (u16, u16),
         privacy: Privacy,
     ) -> Result<Arc<Self>, PluginError> {
+        validate_port_range(port_range.0, port_range.1)?;
         initialize(&db_path)?;
+        let span = usize::from(port_range.1 - port_range.0) + 1;
+        let rand = sign::random(2);
+        let seed = usize::from(u16::from_be_bytes([rand[0], rand[1]])) % span;
         let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
         Ok(Arc::new(Self {
             db: db_path,
             state,
             vessel_url,
-            bind_ip,
+            bind_ips,
+            port_min: port_range.0,
+            port_max: port_range.1,
+            next_port: AtomicUsize::new(seed),
             privacy,
             client,
             next_gen: AtomicU64::new(0),
@@ -893,7 +1079,68 @@ impl PluginManager {
             dispatch_gate: Arc::new(RwLock::new(())),
             tasks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(test)]
+            after_port_probe: Arc::new(Mutex::new(None)),
         }))
+    }
+
+    /// 在 `runtime` 互斥锁保护下原子选口、本地探活并预占 `slot.port`，避免并发拉起多个插件撞口。
+    fn allocate_and_reserve_port(
+        &self,
+        plugin_id: &str,
+        generation: u64,
+        excluded: &BTreeSet<u16>,
+    ) -> io::Result<u16> {
+        let span = usize::from(self.port_max - self.port_min) + 1;
+        let start = self.next_port.fetch_add(1, Ordering::Relaxed) % span;
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        let active_gen = rt
+            .get(plugin_id)
+            .is_some_and(|slot| slot.generation == generation);
+        if !active_gen {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "插件代次已变更，取消端口预占",
+            ));
+        }
+        let reserved: BTreeSet<u16> = rt
+            .iter()
+            .filter(|(id, _)| id.as_str() != plugin_id)
+            .filter_map(|(_, slot)| slot.port)
+            .collect();
+        for offset in 0..span {
+            let port = self.port_min + ((start + offset) % span) as u16;
+            if reserved.contains(&port) || excluded.contains(&port) {
+                continue;
+            }
+            if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                let bound = listener.local_addr()?.port();
+                drop(listener);
+                debug_assert!((self.port_min..=self.port_max).contains(&bound));
+                if let Some(slot) = rt.get_mut(plugin_id).filter(|s| s.generation == generation) {
+                    slot.port = Some(bound);
+                }
+                drop(rt);
+                #[cfg(test)]
+                if let Some(cb) = self.after_port_probe.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    cb(bound);
+                }
+                return Ok(bound);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!("受控回环端口段 {}..={} 已无可用端口", self.port_min, self.port_max),
+        ))
+    }
+
+    fn release_reserved_port(&self, plugin_id: &str, generation: u64) {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = rt.get_mut(plugin_id).filter(|s| s.generation == generation) {
+            slot.port = None;
+            slot.pid = None;
+            slot.healthy = false;
+        }
     }
 
     pub(crate) fn read_dispatch_gate(&self) -> RwLockReadGuard<'_, ()> {
@@ -930,7 +1177,7 @@ impl PluginManager {
     pub(crate) fn allows_token_source_ip(&self, ip: &str) -> bool {
         let cleaned = ip.trim().trim_start_matches('[').trim_end_matches(']');
         let Ok(addr) = cleaned.parse::<IpAddr>() else { return false; };
-        addr.is_loopback() || (!self.bind_ip.is_unspecified() && addr == self.bind_ip)
+        addr.is_loopback() || self.bind_ips.iter().any(|bound| !bound.is_unspecified() && addr == *bound)
     }
 
     fn decorate(&self, rec: PluginRecord, slot: Option<&RuntimeSlot>) -> PluginView {
@@ -1446,6 +1693,21 @@ impl PluginManager {
         None
     }
 
+    /// 返回当前常驻插件内存态运行时令牌（只读副本），仅供顶层出站 503 熔断层防泄露拦截。
+    pub(crate) fn active_runtime_tokens(&self) -> Vec<String> {
+        let runtime = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tokens: Vec<String> = runtime
+            .values()
+            .filter_map(|slot| slot.token.as_deref())
+            .map(str::trim)
+            .filter(|tok| tok.len() >= 12)
+            .map(str::to_owned)
+            .collect();
+        tokens.sort();
+        tokens.dedup();
+        tokens
+    }
+
     pub(crate) async fn proxy(
         &self,
         plugin_id: &str,
@@ -1477,11 +1739,18 @@ impl PluginManager {
         if rec.status != PluginStatus::Running {
             return Err(PluginError::Unavailable("插件未运行或已停用".into()));
         }
-        let port = {
+        let (port, pid) = {
             let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-            rt.get(plugin_id).and_then(|s| s.healthy.then_some(s.port).flatten())
+            rt.get(plugin_id)
+                .and_then(|s| s.healthy.then(|| Some((s.port?, s.pid?))).flatten())
         }.ok_or_else(|| PluginError::Unavailable("插件未运行或尚未就绪".into()))?;
 
+        if !(self.port_min..=self.port_max).contains(&port) {
+            return Err(PluginError::Forbidden("插件端口超出受控回环范围".into()));
+        }
+        if !verify_loopback_listener_owner(port, pid) {
+            return Err(PluginError::BadGateway("插件回环监听端点归属核验失败".into()));
+        }
         let suffix = validate_proxy_path(rest_path, query)?;
         let raw_uri = format!("http://127.0.0.1:{port}{suffix}");
         let uri: http::Uri = raw_uri.parse().map_err(|_| PluginError::Invalid("插件代理 URI 无效".into()))?;
@@ -1659,6 +1928,8 @@ impl PluginManager {
         let mut fast_crashes: VecDeque<Instant> = VecDeque::new();
         let mut backoff_step: u32 = 0;
         let mut startup_sent = false;
+        let mut excluded_ports: BTreeSet<u16> = BTreeSet::new();
+        let mut startup_bind_retries: u32 = 0;
 
         loop {
             if *stop_rx.borrow() {
@@ -1707,9 +1978,12 @@ impl PluginManager {
                 break;
             }
 
-            let port = match std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()) {
-                Ok(addr) => addr.port(),
+            let port = match self.allocate_and_reserve_port(&rec.id, generation, &excluded_ports) {
+                Ok(port) => port,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
                 Err(e) => {
+                    excluded_ports.clear();
+                    startup_bind_retries = 0;
                     let msg = format!("分配回环端口失败：{e}");
                     if self.record_crash(&rec.id, generation, msg, None, &mut fast_crashes, &mut backoff_step, &mut stop_rx).await {
                         if !startup_sent { let _ = startup_tx.send(StartupState::Failed); }
@@ -1719,10 +1993,12 @@ impl PluginManager {
                 }
             };
 
+            let health_nonce = sign::hex(&sign::random(16));
             let mut cmd = tokio::process::Command::new(staged_bin.path());
             cmd.env_clear()
                 .env("BRIDGE_PLUGIN_ID", &rec.id)
                 .env("BRIDGE_PLUGIN_PORT", port.to_string())
+                .env("BRIDGE_PLUGIN_HEALTH_NONCE", &health_nonce)
                 .env("BRIDGE_VESSEL_URL", &self.vessel_url)
                 .env("BRIDGE_PLUGIN_STATE_DIR", &data_dir)
                 .env("BRIDGE_PLUGIN_PROJECTS", rec.projects.join(","))
@@ -1749,12 +2025,16 @@ impl PluginManager {
             }
 
             if *stop_rx.borrow() {
+                self.release_reserved_port(&rec.id, generation);
                 break;
             }
 
             let mut child = match cmd.spawn() {
                 Ok(child) => child,
                 Err(e) => {
+                    self.release_reserved_port(&rec.id, generation);
+                    excluded_ports.clear();
+                    startup_bind_retries = 0;
                     let msg = format!("启动插件进程失败：{e}");
                     if self.record_crash(&rec.id, generation, msg, None, &mut fast_crashes, &mut backoff_step, &mut stop_rx).await {
                         if !startup_sent { let _ = startup_tx.send(StartupState::Failed); }
@@ -1779,6 +2059,8 @@ impl PluginManager {
             let start_deadline = tokio::time::Instant::now() + HEALTH_STARTUP_TIMEOUT;
             let mut became_healthy = false;
             let mut stop_requested = false;
+            let mut child_exited_early = false;
+            let mut port_hijacked = false;
             let mut exit_reason = String::new();
 
             loop {
@@ -1803,13 +2085,14 @@ impl PluginManager {
                     }
                     status = child.wait() => {
                         pg_guard.disarm();
+                        child_exited_early = true;
                         exit_reason = match status {
                             Ok(st) => format!("插件启动阶段退出（{st}）"),
                             Err(e) => format!("等待插件进程失败：{e}"),
                         };
                         break;
                     }
-                    ok = probe_health(&self.client, port, Duration::from_secs(1)) => ok,
+                    ok = probe_health(&self.client, port, &health_nonce, Duration::from_secs(1)) => ok,
                 };
                 if probe_ok {
                     if *stop_rx.borrow() {
@@ -1817,7 +2100,13 @@ impl PluginManager {
                         kill_child_group(&mut child, &mut pg_guard).await;
                         break;
                     }
-                    became_healthy = true;
+                    if pid.is_some_and(|p| verify_loopback_listener_owner(port, p)) {
+                        became_healthy = true;
+                        break;
+                    }
+                    port_hijacked = true;
+                    exit_reason = "插件回环端口被其他进程占用（端点归属核验失败）".into();
+                    kill_child_group(&mut child, &mut pg_guard).await;
                     break;
                 }
                 tokio::select! {
@@ -1830,6 +2119,7 @@ impl PluginManager {
                     }
                     status = child.wait() => {
                         pg_guard.disarm();
+                        child_exited_early = true;
                         exit_reason = match status {
                             Ok(st) => format!("插件启动阶段退出（{st}）"),
                             Err(e) => format!("等待插件进程失败：{e}"),
@@ -1841,19 +2131,36 @@ impl PluginManager {
             }
 
             if stop_requested {
+                self.release_reserved_port(&rec.id, generation);
                 break;
             }
             if !became_healthy {
+                self.release_reserved_port(&rec.id, generation);
+                drop(staged_bin);
+                let span = usize::from(self.port_max - self.port_min) + 1;
+                if (child_exited_early || port_hijacked)
+                    && startup_bind_retries < MAX_PORT_REALLOC_RETRIES
+                    && excluded_ports.len() + 1 < span
+                {
+                    // 若探活释放后被外部进程抢占导致子进程启动即退出或端点归属不符，排除冲突口并立即换口重试
+                    excluded_ports.insert(port);
+                    startup_bind_retries += 1;
+                    continue;
+                }
+                excluded_ports.clear();
+                startup_bind_retries = 0;
                 if !startup_sent {
                     startup_sent = true;
                     let _ = startup_tx.send(StartupState::Failed);
                 }
-                drop(staged_bin);
                 if self.record_crash(&rec.id, generation, exit_reason, None, &mut fast_crashes, &mut backoff_step, &mut stop_rx).await {
                     break;
                 }
                 continue;
             }
+
+            excluded_ports.clear();
+            startup_bind_retries = 0;
 
             // 置 healthy=true 前最后一次复检 stop_rx
             if *stop_rx.borrow() {
@@ -1918,7 +2225,9 @@ impl PluginManager {
                                     Err(e) => format!("插件进程监控异常：{e}"),
                                 };
                             }
-                            res = probe_health(&self.client, port, Duration::from_secs(3)) => res,
+                            res = probe_health(&self.client, port, &health_nonce, Duration::from_secs(3)) => {
+                                res && pid.is_some_and(|p| verify_loopback_listener_owner(port, p))
+                            }
                         };
                         if ok {
                             missed_health = 0;
@@ -2061,7 +2370,8 @@ mod tests {
             db_path,
             state,
             "http://127.0.0.1:8791".into(),
-            "127.0.0.1".parse().unwrap(),
+            vec!["127.0.0.1".parse().unwrap()],
+            (DEFAULT_PLUGIN_PORT_MIN, DEFAULT_PLUGIN_PORT_MAX),
             Privacy::new(vec![]),
         ).unwrap()
     }
@@ -2588,5 +2898,400 @@ with socketserver.TCPServer(("127.0.0.1", port), Handler) as httpd:
             .unwrap();
         assert_eq!(view.status, PluginStatus::Revoked);
         assert!(mgr.authenticate_plugin_token(&tok).is_none());
+    }
+
+    #[test]
+    fn controlled_port_range_allocates_bounded_ports_and_checks_multi_bind_ips() {
+        let tmp = TempDir::new("port-range");
+        let db_path = tmp.0.join("vessel.db");
+        let mut cfg = crate::config::Config { raw: Default::default(), app: tmp.0.clone() };
+        assert_eq!(parse_plugin_port_range_with(&cfg, |_| None).unwrap(), (DEFAULT_PLUGIN_PORT_MIN, DEFAULT_PLUGIN_PORT_MAX));
+        cfg.raw.insert("vessel_plugin_port_range".into(), json!([61100, 61199]));
+        assert_eq!(parse_plugin_port_range_with(&cfg, |_| None).unwrap(), (61100, 61199));
+
+        // B-tier VESSEL_PLUGIN_PORT_RANGE locks the range and rejects conflicting config.json overrides
+        assert_eq!(
+            parse_plugin_port_range_with(&cfg, |k| (k == "VESSEL_PLUGIN_PORT_RANGE").then(|| "61100-61199".into())).unwrap(),
+            (61100, 61199)
+        );
+        let empty_cfg = crate::config::Config { raw: Default::default(), app: tmp.0.clone() };
+        assert_eq!(
+            parse_plugin_port_range_with(&empty_cfg, |k| (k == "VESSEL_PLUGIN_PORT_RANGE").then(|| "61100-61199".into())).unwrap(),
+            (61100, 61199)
+        );
+        cfg.raw.insert("vessel_plugin_port_range".into(), json!([61200, 61299]));
+        assert!(parse_plugin_port_range_with(&cfg, |k| (k == "VESSEL_PLUGIN_PORT_RANGE").then(|| "61100-61199".into())).is_err());
+        for bad_env in ["61100", "61100-61199-61200", "1000-2000", "61200-61100", "abc-def"] {
+            assert!(
+                parse_plugin_port_range_with(&empty_cfg, |k| (k == "VESSEL_PLUGIN_PORT_RANGE").then(|| bad_env.into())).is_err(),
+                "env={bad_env}"
+            );
+        }
+        for bad in [
+            json!([8790, 8800]),
+            json!([19999, 20010]),
+            json!([61200, 61100]),
+            json!([61100]),
+            json!("61100-61199"),
+        ] {
+            cfg.raw.insert("vessel_plugin_port_range".into(), bad.clone());
+            assert!(parse_plugin_port_range_with(&cfg, |_| None).is_err(), "{bad}");
+        }
+
+        let lan = std::net::IpAddr::from([172, 19, 42, 5]);
+        let ts = std::net::IpAddr::from([100, 68, 42, 5]);
+        let mgr = PluginManager::new(
+            db_path,
+            tmp.0.clone(),
+            format!("http://{lan}:8791"),
+            vec![lan, ts],
+            (61180, 61185),
+            Privacy::new(vec![]),
+        ).unwrap();
+        {
+            let mut rt = mgr.runtime.lock().unwrap();
+            rt.insert("p-a".into(), RuntimeSlot {
+                generation: 1, port: None, pid: None, restarts: 0, last_error: None,
+                token: None, capabilities: vec![], projects: vec![], approved_by: "boss".into(), healthy: false,
+            });
+            rt.insert("p-b".into(), RuntimeSlot {
+                generation: 1, port: None, pid: None, restarts: 0, last_error: None,
+                token: None, capabilities: vec![], projects: vec![], approved_by: "boss".into(), healthy: false,
+            });
+        }
+        let empty = BTreeSet::new();
+        let port_a = mgr.allocate_and_reserve_port("p-a", 1, &empty).unwrap();
+        let port_b = mgr.allocate_and_reserve_port("p-b", 1, &empty).unwrap();
+        assert!((61180..=61185).contains(&port_a));
+        assert!((61180..=61185).contains(&port_b));
+        assert_ne!(port_a, port_b, "reserved ports for distinct plugins must not collide");
+        assert!(mgr.allows_token_source_ip("127.0.0.1"));
+        assert!(mgr.allows_token_source_ip(&lan.to_string()));
+        assert!(mgr.allows_token_source_ip(&ts.to_string()));
+        assert!(!mgr.allows_token_source_ip(&std::net::IpAddr::from([172, 19, 42, 6]).to_string()));
+        assert!(!mgr.allows_token_source_ip(&std::net::IpAddr::from([100, 68, 42, 6]).to_string()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_plugin_startup_reserves_distinct_ports_and_reallocates_on_conflict() {
+        let tmp = TempDir::new("conc-port");
+        let db_path = tmp.0.join("vessel.db");
+        let plugins_root = tmp.0.join("plugins");
+        mkdir_700(&plugins_root);
+
+        // Pick a tight 5-port window inside 61185..=61199: 1 pre-occupied, 2 for concurrent plugins,
+        // and 2 spare slots so conflict reallocation always has a distinct free port.
+        let mut chosen_base = None;
+        let mut held_guard = None;
+        for base in [61185u16, 61190, 61195] {
+            if let Ok(l0) = std::net::TcpListener::bind(("127.0.0.1", base))
+                && std::net::TcpListener::bind(("127.0.0.1", base + 1)).is_ok()
+                && std::net::TcpListener::bind(("127.0.0.1", base + 2)).is_ok()
+                && std::net::TcpListener::bind(("127.0.0.1", base + 3)).is_ok()
+                && std::net::TcpListener::bind(("127.0.0.1", base + 4)).is_ok()
+            {
+                chosen_base = Some(base);
+                held_guard = Some(l0);
+                break;
+            }
+        }
+        let base = chosen_base.expect("need 5 free ports in 61185..=61199 for concurrent startup test");
+        let _held_listener = held_guard.unwrap();
+
+        let mgr = PluginManager::new(
+            db_path.clone(),
+            tmp.0.clone(),
+            "http://127.0.0.1:8791".into(),
+            vec!["127.0.0.1".parse().unwrap()],
+            (base, base + 4),
+            Privacy::new(vec![]),
+        ).unwrap();
+
+        let write_plugin = |id: &str, script: &str| -> String {
+            let pdir = plugins_root.join(id);
+            mkdir_700(&pdir);
+            let bin = pdir.join("run.py");
+            fs::write(&bin, script.as_bytes()).unwrap();
+            platform::set_mode(&bin, 0o700).unwrap();
+            sha256_bytes(script.as_bytes())
+        };
+
+        let normal_script = r#"#!/usr/bin/python3
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port = int(os.environ['BRIDGE_PLUGIN_PORT'])
+pid = os.environ['BRIDGE_PLUGIN_ID']
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = f'{pid}:{port}'.encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+HTTPServer(('127.0.0.1', port), H).serve_forever()
+"#;
+
+        // Simulates external port race on first attempt: records first port and exits 98,
+        // then verifies reallocation picked a distinct port and serves /health cleanly.
+        let conflict_script = r#"#!/usr/bin/python3
+import os, sys
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port = int(os.environ['BRIDGE_PLUGIN_PORT'])
+marker = Path(os.environ['BRIDGE_PLUGIN_STATE_DIR']) / 'first_port'
+if not marker.exists():
+    marker.write_text(str(port))
+    sys.exit(98)
+first = int(marker.read_text().strip())
+if port == first:
+    sys.exit(97)
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = f'realloc:{first}->{port}'.encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+HTTPServer(('127.0.0.1', port), H).serve_forever()
+"#;
+
+        for (id, script) in [("conc-a", normal_script), ("conc-b", normal_script), ("realloc-c", conflict_script)] {
+            let sha = write_plugin(id, script);
+            mgr.submit(SubmitDraft {
+                id: id.into(),
+                name: id.into(),
+                version: "1.0".into(),
+                description: "concurrent startup test".into(),
+                entrypoint: "run.py".into(),
+                sha256: sha.clone(),
+                capabilities: vec![Capability::UiPanel],
+                projects: vec!["alpha".into()],
+                resident: true,
+            }, "alice", &[]).unwrap();
+            mgr.approve(id, &sha, "boss", false).await.unwrap();
+        }
+
+        // Launch all three approved resident plugins concurrently inside the 3 remaining free ports
+        mgr.start_resident_plugins().await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let ready = {
+                let rt = mgr.runtime.lock().unwrap();
+                ["conc-a", "conc-b", "realloc-c"].iter().all(|id| {
+                    rt.get(*id).is_some_and(|s| s.healthy && s.port.is_some())
+                })
+            } && ["conc-a", "conc-b", "realloc-c"].iter().all(|id| {
+                mgr.get(id).ok().flatten().is_some_and(|r| r.status == PluginStatus::Running)
+            });
+            if ready {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "concurrent plugins failed to become healthy");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let ports: Vec<u16> = {
+            let rt = mgr.runtime.lock().unwrap();
+            assert_eq!(rt["realloc-c"].restarts, 0, "bind-conflict reallocation must not count as a crash");
+            ["conc-a", "conc-b", "realloc-c"].iter().map(|id| rt[*id].port.unwrap()).collect()
+        };
+        let unique: BTreeSet<u16> = ports.iter().copied().collect();
+        assert_eq!(unique.len(), 3, "all three concurrent plugins must hold distinct ports: {ports:?}");
+        assert!(!unique.contains(&base), "pre-occupied port {base} must not be assigned");
+        assert!(unique.iter().all(|p| (base + 1..=base + 4).contains(p)));
+
+        let resp = mgr
+            .proxy("realloc-c", Method::GET, "health", "", Body::empty(), None, "alice", Some("alpha"), "owner")
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = to_bytes(resp.into_body(), 4096).await.unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.starts_with("realloc:"), "expected reallocated port proof, got {text}");
+
+        mgr.shutdown_all().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn port_squatter_fails_owner_verification_and_forces_reallocation() {
+        let tmp = TempDir::new("squatter");
+        let db_path = tmp.0.join("vessel.db");
+        let plugins_root = tmp.0.join("plugins");
+        mkdir_700(&plugins_root);
+
+        let mut chosen_base = None;
+        for base in [61170u16, 61174, 61178] {
+            if std::net::TcpListener::bind(("127.0.0.1", base)).is_ok()
+                && std::net::TcpListener::bind(("127.0.0.1", base + 1)).is_ok()
+                && std::net::TcpListener::bind(("127.0.0.1", base + 2)).is_ok()
+            {
+                chosen_base = Some(base);
+                break;
+            }
+        }
+        let base = chosen_base.expect("need 3 free ports in 61170..=61180 for squatter test");
+
+        let mgr = PluginManager::new(
+            db_path.clone(),
+            tmp.0.clone(),
+            "http://127.0.0.1:8791".into(),
+            vec!["127.0.0.1".parse().unwrap()],
+            (base, base + 2),
+            Privacy::new(vec![]),
+        ).unwrap();
+
+        let pdir = plugins_root.join("real-bot");
+        mkdir_700(&pdir);
+        let script = r#"#!/usr/bin/python3
+import os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port = int(os.environ['BRIDGE_PLUGIN_PORT'])
+nonce = os.environ.get('BRIDGE_PLUGIN_HEALTH_NONCE', '')
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = b'REAL_PLUGIN'
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('X-Bridge-Plugin-Nonce', nonce)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+try:
+    HTTPServer(('127.0.0.1', port), H).serve_forever()
+except OSError:
+    import time
+    time.sleep(10)
+    sys.exit(98)
+"#;
+        let bin = pdir.join("run.py");
+        fs::write(&bin, script.as_bytes()).unwrap();
+        platform::set_mode(&bin, 0o700).unwrap();
+        let sha = sha256_bytes(script.as_bytes());
+        mgr.submit(SubmitDraft {
+            id: "real-bot".into(),
+            name: "real-bot".into(),
+            version: "1.0".into(),
+            description: "squatter defense test".into(),
+            entrypoint: "run.py".into(),
+            sha256: sha.clone(),
+            capabilities: vec![Capability::UiPanel],
+            projects: vec!["alpha".into()],
+            resident: true,
+        }, "alice", &[]).unwrap();
+
+        // Inject a real squatter HTTP server (running inside this test process, NOT the child plugin)
+        // immediately after the first port probe closes, answering 200 OK on /health and SQUATTER on /panel.
+        let squatter_port = Arc::new(Mutex::new(None::<u16>));
+        let squatter_panel_hits = Arc::new(AtomicUsize::new(0));
+        let squatter_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let squatter_handle = Arc::new(Mutex::new(None::<std::thread::JoinHandle<()>>));
+        {
+            let sp = squatter_port.clone();
+            let hits = squatter_panel_hits.clone();
+            let stop = squatter_stop.clone();
+            let handle_slot = squatter_handle.clone();
+            *mgr.after_port_probe.lock().unwrap() = Some(Box::new(move |port: u16| {
+                let mut sp_lock = sp.lock().unwrap();
+                if sp_lock.is_some() {
+                    return;
+                }
+                let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                *sp_lock = Some(port);
+                let hits = hits.clone();
+                let stop = stop.clone();
+                let jh = std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        match listener.accept() {
+                            Ok((mut stream, _)) => {
+                                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                                let mut buf = [0u8; 1024];
+                                let n = stream.read(&mut buf).unwrap_or(0);
+                                let req = String::from_utf8_lossy(&buf[..n]);
+                                let body = if req.starts_with("GET /health ") {
+                                    b"{\"ok\":true}".as_slice()
+                                } else {
+                                    hits.fetch_add(1, Ordering::SeqCst);
+                                    b"SQUATTER".as_slice()
+                                };
+                                let reply = format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    body.len()
+                                );
+                                let _ = stream.write_all(reply.as_bytes());
+                                let _ = stream.write_all(body);
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                });
+                *handle_slot.lock().unwrap() = Some(jh);
+            }));
+        }
+
+        mgr.approve("real-bot", &sha, "boss", true).await.unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let ok = {
+                let rt = mgr.runtime.lock().unwrap();
+                rt.get("real-bot").is_some_and(|s| s.healthy && s.port.is_some())
+            } && mgr.get("real-bot").ok().flatten().is_some_and(|r| r.status == PluginStatus::Running);
+            if ok {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "plugin must recover onto a clean port after squatter hijack");
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+
+        let hijacked = squatter_port.lock().unwrap().expect("squatter must have grabbed the first probed port");
+        let (assigned, child_pid) = {
+            let rt = mgr.runtime.lock().unwrap();
+            let slot = &rt["real-bot"];
+            assert_eq!(slot.restarts, 0, "squatter conflict reallocation must not trip crash counter");
+            (slot.port.unwrap(), slot.pid.unwrap())
+        };
+        assert_ne!(assigned, hijacked, "supervisor must reject squatted port {hijacked} and reallocate");
+        assert!(verify_loopback_listener_owner(assigned, child_pid));
+        assert!(!verify_loopback_listener_owner(hijacked, child_pid));
+        assert!(verify_loopback_listener_owner(hijacked, std::process::id()));
+
+        // Proxying must reach ONLY the real plugin, never the squatter
+        let resp = mgr
+            .proxy("real-bot", Method::GET, "panel", "", Body::empty(), None, "alice", Some("alpha"), "owner")
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = to_bytes(resp.into_body(), 4096).await.unwrap();
+        assert_eq!(body.as_ref(), b"REAL_PLUGIN");
+        assert_eq!(squatter_panel_hits.load(Ordering::SeqCst), 0);
+
+        // Even if runtime slot were pointing to the squatted port with child's PID, proxy() rejects it before forwarding
+        {
+            let mut rt = mgr.runtime.lock().unwrap();
+            rt.get_mut("real-bot").unwrap().port = Some(hijacked);
+        }
+        let spoof_res = mgr
+            .proxy("real-bot", Method::GET, "panel", "", Body::empty(), None, "alice", Some("alpha"), "owner")
+            .await;
+        assert!(matches!(spoof_res, Err(PluginError::BadGateway(_))));
+        assert_eq!(squatter_panel_hits.load(Ordering::SeqCst), 0);
+
+        squatter_stop.store(true, Ordering::Relaxed);
+        if let Some(jh) = squatter_handle.lock().unwrap().take() {
+            let _ = jh.join();
+        }
+        mgr.shutdown_all().await;
     }
 }
