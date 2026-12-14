@@ -1347,3 +1347,868 @@ async fn head_gzip_omits_mismatched_content_length_and_unknown_length_streams_re
 
     server.abort();
 }
+
+#[tokio::test]
+async fn large_routes_serialize_before_handler_materialization_and_small_json_bypasses_scan_slots() {
+    use std::{
+        future::Future as _,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+    use tokio::sync::{Mutex, Notify, oneshot};
+
+    let active_weekly = Arc::new(AtomicUsize::new(0));
+    let peak_weekly = Arc::new(AtomicUsize::new(0));
+    let aw = active_weekly.clone();
+    let pw = peak_weekly.clone();
+
+    let slow_started = Arc::new(Notify::new());
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let release_rx_slot = Arc::new(Mutex::new(Some(release_rx)));
+    let ss = slow_started.clone();
+
+    struct HoldStreamBody {
+        started: Option<Arc<Notify>>,
+        rx: oneshot::Receiver<()>,
+        done: bool,
+    }
+    impl http_body::Body for HoldStreamBody {
+        type Data = Bytes;
+        type Error = std::io::Error;
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+            if let Some(n) = self.started.take() {
+                n.notify_one();
+            }
+            if self.done {
+                return Poll::Ready(None);
+            }
+            match Pin::new(&mut self.rx).poll(cx) {
+                Poll::Ready(_) => {
+                    self.done = true;
+                    Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(b"slow-done")))))
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        }
+    }
+
+    let router = Router::new()
+        .route(
+            "/v1/projects/alpha/weekly",
+            get(move || {
+                let active = aw.clone();
+                let peak = pw.clone();
+                async move {
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    axum::Json(serde_json::json!({
+                        "ok": true,
+                        "pad": "w".repeat(128 * 1024),
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/api/vessel/hold-slot",
+            get(move || {
+                let started = ss.clone();
+                let rx_slot = release_rx_slot.clone();
+                async move {
+                    let rx = rx_slot.lock().await.take().expect("single hold-slot request");
+                    Response::builder()
+                        .status(200)
+                        .header("content-type", "text/plain")
+                        .body(Body::new(HoldStreamBody {
+                            started: Some(started),
+                            rx,
+                            done: false,
+                        }))
+                        .unwrap()
+                }
+            }),
+        )
+        .route(
+            "/api/vessel/small-json",
+            get(|| async { axum::Json(serde_json::json!({"ok": true, "fast": 1})) }),
+        );
+
+    // Tight limit: ONLY 1 concurrent large scan slot!
+    let state = EgressGuardState::with_limits(1, 512 * 1024);
+    let app = wrap_router(router, state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+
+    // 1. Regression (r5 #3): 4 concurrent `GET /v1/projects/alpha/weekly` requests MUST serialize
+    //    BEFORE entering the handler so peak concurrent materializations == 1!
+    let mut joins = tokio::task::JoinSet::new();
+    for _ in 0..4 {
+        let u = format!("{base}/v1/projects/alpha/weekly");
+        joins.spawn(async move {
+            http_send(Request::builder().uri(u).body(Body::empty()).unwrap()).await
+        });
+    }
+    while let Some(res) = joins.join_next().await {
+        let (st, _, body) = res.unwrap();
+        assert_eq!(st, StatusCode::OK);
+        assert!(body.len() > 128 * 1024);
+    }
+    assert_eq!(
+        peak_weekly.load(Ordering::SeqCst),
+        1,
+        "large weekly route must acquire scan slot BEFORE handler materializes response"
+    );
+
+    // 2. Regression (r5 #4): while the ONLY large scan slot is held by an unknown-length stream,
+    //    ordinary small `axum::Json(...)` responses (relying on `size_hint().exact()`) MUST NOT
+    //    contend for `large_scan_slots` and must complete 200 OK immediately!
+    let hold_url = format!("{base}/api/vessel/hold-slot");
+    let hold_task = tokio::spawn(async move {
+        http_send(Request::builder().uri(hold_url).body(Body::empty()).unwrap()).await
+    });
+    tokio::time::timeout(Duration::from_secs(2), slow_started.notified())
+        .await
+        .expect("hold stream must enter body polling and hold the sole large scan slot");
+
+    let small_t0 = std::time::Instant::now();
+    let (s_st, _, s_body) = tokio::time::timeout(
+        Duration::from_millis(500),
+        http_send(
+            Request::builder()
+                .uri(format!("{base}/api/vessel/small-json"))
+                .body(Body::empty())
+                .unwrap(),
+        ),
+    )
+    .await
+    .expect("small axum::Json response must not block behind held large_scan_slots");
+    assert_eq!(s_st, StatusCode::OK);
+    assert!(s_body.windows(8).any(|w| w == b"\"fast\":1"));
+    assert!(
+        small_t0.elapsed() < Duration::from_millis(300),
+        "small Json took too long while large slot held: {:?}",
+        small_t0.elapsed()
+    );
+
+    let _ = release_tx.send(());
+    let (h_st, _, h_body) = hold_task.await.unwrap();
+    assert_eq!(h_st, StatusCode::OK);
+    assert_eq!(h_body.as_ref(), b"slow-done");
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancelled_large_route_keeps_slot_held_until_spawn_blocking_exits() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    let active_blocking = Arc::new(AtomicUsize::new(0));
+    let peak_blocking = Arc::new(AtomicUsize::new(0));
+    let total_entries = Arc::new(AtomicUsize::new(0));
+    let first_entered = Arc::new(Notify::new());
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_slot = Arc::new(Mutex::new(Some(release_rx)));
+
+    let ab = active_blocking.clone();
+    let pb = peak_blocking.clone();
+    let te = total_entries.clone();
+    let fe = first_entered.clone();
+    let rs = release_slot.clone();
+
+    let router = Router::new().route(
+        "/v1/projects/{project}/weekly",
+        get(move |hold: Option<axum::Extension<vessel_intel::LargeResponseHold>>| {
+            let active = ab.clone();
+            let peak = pb.clone();
+            let entries = te.clone();
+            let entered = fe.clone();
+            let rel = rs.clone();
+            async move {
+                let payload = tokio::task::spawn_blocking(move || {
+                    let _hold = hold;
+                    let idx = entries.fetch_add(1, Ordering::SeqCst);
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    if idx == 0 {
+                        entered.notify_one();
+                        if let Some(rx) = rel.lock().unwrap().take() {
+                            let _ = rx.recv_timeout(Duration::from_secs(3));
+                        }
+                    } else {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    serde_json::json!({
+                        "ok": true,
+                        "pad": "w".repeat(96 * 1024),
+                    })
+                })
+                .await
+                .unwrap();
+                axum::Json(payload)
+            }
+        }),
+    );
+
+    let state = EgressGuardState::with_limits(1, 512 * 1024);
+    let app = wrap_router(router, state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+
+    // 1. Start Request 1 and cancel/drop the HTTP client connection immediately once its
+    //    `spawn_blocking` closure is running.
+    let req1_url = format!("{base}/v1/projects/alpha/weekly");
+    let req1_handle = tokio::spawn(async move {
+        let _ = http_send(Request::builder().uri(req1_url).body(Body::empty()).unwrap()).await;
+    });
+    tokio::time::timeout(Duration::from_secs(2), first_entered.notified())
+        .await
+        .expect("first weekly spawn_blocking must start");
+    req1_handle.abort();
+    let _ = req1_handle.await;
+
+    // 2. Immediately retry Request 2 while Request 1's blocking task is STILL running:
+    //    the LargeResponseHold moved into Request 1's `spawn_blocking` MUST keep the sole slot
+    //    occupied so Request 2 cannot overlap with Request 1!
+    let req2_url = format!("{base}/v1/projects/alpha/weekly");
+    let req2_handle = tokio::spawn(async move {
+        http_send(Request::builder().uri(req2_url).body(Body::empty()).unwrap()).await
+    });
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(
+        total_entries.load(Ordering::SeqCst),
+        1,
+        "retry request must wait for cancelled request's spawn_blocking to drop LargeResponseHold"
+    );
+    assert_eq!(peak_blocking.load(Ordering::SeqCst), 1);
+
+    // 3. Release Request 1's blocking task -> Request 2 now runs cleanly and peak concurrency stays 1.
+    let _ = release_tx.send(());
+    let (st2, _, body2) = tokio::time::timeout(Duration::from_secs(3), req2_handle)
+        .await
+        .expect("retry request must finish once blocking task releases hold")
+        .unwrap();
+    assert_eq!(st2, StatusCode::OK);
+    assert!(body2.len() > 96 * 1024);
+    assert_eq!(total_entries.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        peak_blocking.load(Ordering::SeqCst),
+        1,
+        "cancelled request + immediate retry must never overlap blocking materializations"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn head_requests_on_large_weekly_routes_share_pre_reservation_and_hold_on_cancel() {
+    // End-to-end against the REAL production `vessel_intel::router(intel_app)` + `list_weekly`
+    // handler layered with production `intel_bridge::token_domain` AND `egress_guard::wrap_router`:
+    // 1. Verifies token-domain parity: `bvl_` link token can `GET /weekly` (200) but gets
+    //    `403 Forbidden` on `HEAD /weekly`, while `bm_` member token is allowed on both.
+    // 2. Uses an explicit synchronization barrier inside `EmbeddedAccess::other_project_labels`
+    //    (invoked inside `list_weekly`'s `spawn_blocking` closure AFTER moving `LargeResponseHold`)
+    //    so cancellation happens strictly AFTER the blocking task owns the quota slot!
+    struct BlockingWeeklyAccess {
+        member_tok: String,
+        link_tok: String,
+        block_once: std::sync::atomic::AtomicBool,
+        entered_tx: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
+        release_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl vessel_intel::EmbeddedAccess for BlockingWeeklyAccess {
+        fn authenticate(
+            &self,
+            headers: &http::HeaderMap,
+        ) -> vessel_intel::Result<vessel_intel::Identity> {
+            let Some(raw) = headers.get("authorization").and_then(|v| v.to_str().ok()) else {
+                return Err(vessel_intel::Error::Auth);
+            };
+            let Some(tok) = raw.strip_prefix("Bearer ") else {
+                return Err(vessel_intel::Error::Auth);
+            };
+            if tok == self.member_tok {
+                Ok(vessel_intel::Identity::Member("alice".into()))
+            } else if tok == self.link_tok {
+                Ok(vessel_intel::Identity::Link("alice".into()))
+            } else {
+                Err(vessel_intel::Error::Auth)
+            }
+        }
+
+        fn project(&self, project: &str) -> Option<vessel_intel::Project> {
+            (project == "8092-1").then(|| vessel_intel::Project {
+                public_engineering: true,
+                allow_deepseek: false,
+                repos: vec!["demo/alpha".into()],
+                aliases: Vec::new(),
+            })
+        }
+
+        fn permits(
+            &self,
+            member: &str,
+            project: &str,
+            _permission: vessel_intel::Permission,
+        ) -> bool {
+            member == "alice" && project == "8092-1"
+        }
+
+        fn projects(&self) -> Vec<String> {
+            vec!["8092-1".into()]
+        }
+
+        fn members(&self, project: &str) -> Vec<String> {
+            if project == "8092-1" {
+                vec!["alice".into()]
+            } else {
+                Vec::new()
+            }
+        }
+
+        fn other_project_labels(&self, _project: Option<&str>) -> vessel_intel::Result<Vec<String>> {
+            if self
+                .block_once
+                .compare_exchange(
+                    true,
+                    false,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                if let Some(tx) = self.entered_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let (lock, cv) = &*self.release_gate;
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let mut released = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*released {
+                    let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                        break;
+                    };
+                    let (guard, wait_res) = cv
+                        .wait_timeout(released, rem)
+                        .unwrap_or_else(|e| e.into_inner());
+                    released = guard;
+                    if wait_res.timed_out() {
+                        break;
+                    }
+                }
+            }
+            Ok(Vec::new())
+        }
+    }
+
+    struct ReleaseGateGuard(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+    impl ReleaseGateGuard {
+        fn release(&self) {
+            let (lock, cv) = &*self.0;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cv.notify_all();
+        }
+    }
+    impl Drop for ReleaseGateGuard {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            if let Some(handle) = self.0.take() {
+                handle.abort();
+            }
+        }
+    }
+
+    struct CleanupDir(std::path::PathBuf);
+    impl Drop for CleanupDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let uniq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "bridge-egress-head-{}-{uniq}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let _cleanup = CleanupDir(tmp_dir.clone());
+    let db_path = tmp_dir.join("weekly-head.sqlite");
+    let member_token = ["bm_", "headtest0123456789abcdef0123456789"].concat();
+    let link_token = ["bvl_", "headtest0123456789abcdef012345678"].concat();
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let release_gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let release_guard = ReleaseGateGuard(release_gate.clone());
+    let access = Arc::new(BlockingWeeklyAccess {
+        member_tok: member_token.clone(),
+        link_tok: link_token.clone(),
+        block_once: std::sync::atomic::AtomicBool::new(false),
+        entered_tx: std::sync::Mutex::new(Some(entered_tx)),
+        release_gate: release_gate.clone(),
+    });
+    let db = vessel_intel::Database::open(&db_path).unwrap();
+    let intel_app = vessel_intel::App::with_embedded_outbound(
+        db,
+        access.clone(),
+        vessel_intel::Privacy::default(),
+        Vec::new(),
+        None,
+        vessel_intel::Outbound::default(),
+    )
+    .unwrap();
+    let state = EgressGuardState::with_limits(1, 512 * 1024);
+    let state_obs = state.clone();
+    // Mount the EXACT production middleware stack: `token_domain` inside `egress_guard`.
+    let intel_router = vessel_intel::router(intel_app)
+        .route_layer(middleware::from_fn(super::super::intel_bridge::token_domain));
+    let app = wrap_router(intel_router, state);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let _server = AbortOnDrop(Some(tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    })));
+    let base = format!("http://{addr}");
+    let url = format!("{base}/v1/projects/8092-1/weekly");
+    let member_auth = format!("Bearer {member_token}");
+    let link_auth = format!("Bearer {link_token}");
+
+    // 1. Production token-domain parity: `bvl_` link token reads `GET /weekly` (200 OK)
+    //    but MUST receive `403 Forbidden` on `HEAD /weekly`, releasing the scan slot cleanly.
+    let (link_get_st, _, link_get_body) = http_send(
+        Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header("authorization", &link_auth)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(link_get_st, StatusCode::OK);
+    assert!(!link_get_body.is_empty());
+
+    let (link_head_st, _, _) = http_send(
+        Request::builder()
+            .method(Method::HEAD)
+            .uri(&url)
+            .header("authorization", &link_auth)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        link_head_st,
+        StatusCode::FORBIDDEN,
+        "link token bvl_ must be denied by production token_domain on HEAD /weekly"
+    );
+    assert_eq!(state_obs.large_scan_slots.available_permits(), 1);
+
+    // 2. Arm deterministic barrier inside `list_weekly`'s `spawn_blocking`, fire `HEAD /weekly`
+    //    with `bm_` member token, and wait for explicit signal proving `spawn_blocking` now owns
+    //    `LargeResponseHold` BEFORE cancelling Request 1!
+    access
+        .block_once
+        .store(true, std::sync::atomic::Ordering::Release);
+    let head1 = tokio::spawn({
+        let u = url.clone();
+        let a = member_auth.clone();
+        async move {
+            let _ = http_send(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri(u)
+                    .header("authorization", a)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        }
+    });
+    tokio::task::spawn_blocking(move || {
+        entered_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("list_weekly spawn_blocking must signal after taking ownership of LargeResponseHold")
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        state_obs.large_scan_slots.available_permits(),
+        0,
+        "sole large_scan_slots permit must be held while spawn_blocking is running"
+    );
+
+    // 3. Abort Request 1 strictly AFTER confirming blocking task took ownership of the quota;
+    //    the sole slot MUST stay occupied (0 permits) while blocking task remains parked!
+    head1.abort();
+    let _ = head1.await;
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(
+        state_obs.large_scan_slots.available_permits(),
+        0,
+        "cancelled production HEAD /weekly must keep LargeResponseHold occupied until spawn_blocking exits"
+    );
+
+    // 4. Fire retry `HEAD /v1/projects/8092-1/weekly` while Request 1's blocking task still holds
+    //    the slot, confirm it serializes behind Request 1, then release the barrier so Request 2
+    //    completes 200 OK with empty body and returns the slot cleanly back to 1!
+    let head2 = tokio::spawn({
+        let u = url.clone();
+        let a = member_auth.clone();
+        async move {
+            http_send(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri(u)
+                    .header("authorization", a)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert!(
+        !head2.is_finished(),
+        "retry HEAD must remain serialized while cancelled Request 1 still holds LargeResponseHold"
+    );
+    release_guard.release();
+    let (st2, _, body2) = tokio::time::timeout(Duration::from_secs(3), head2)
+        .await
+        .expect("retry HEAD must finish once cancelled blocking task exits")
+        .unwrap();
+    assert_eq!(st2, StatusCode::OK);
+    assert!(body2.is_empty(), "HEAD response body must be empty");
+    assert_eq!(state_obs.large_scan_slots.available_permits(), 1);
+
+    // Route helper matches large routes for GET/HEAD and excludes POST.
+    assert!(is_large_response_route(&Method::HEAD, "/v1/projects/alpha/weekly"));
+    assert!(is_large_response_route(&Method::HEAD, "/v1/projects/alpha/handovers"));
+    assert!(is_large_response_route(&Method::HEAD, "/v1/projects/alpha/recall/r1"));
+    assert!(!is_large_response_route(&Method::POST, "/v1/projects/alpha/weekly"));
+}
+
+#[tokio::test]
+async fn egress_guard_and_privacy_match_on_plain_text_and_json_unicode_escapes_and_long_jwt_headers() {
+    fn b64url_no_pad(input: &[u8]) -> String {
+        const TAB: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
+        let mut i = 0;
+        while i + 3 <= input.len() {
+            let v = ((input[i] as u32) << 16)
+                | ((input[i + 1] as u32) << 8)
+                | (input[i + 2] as u32);
+            out.push(TAB[((v >> 18) & 63) as usize] as char);
+            out.push(TAB[((v >> 12) & 63) as usize] as char);
+            out.push(TAB[((v >> 6) & 63) as usize] as char);
+            out.push(TAB[(v & 63) as usize] as char);
+            i += 3;
+        }
+        let rem = input.len() - i;
+        if rem == 1 {
+            let v = (input[i] as u32) << 16;
+            out.push(TAB[((v >> 18) & 63) as usize] as char);
+            out.push(TAB[((v >> 12) & 63) as usize] as char);
+        } else if rem == 2 {
+            let v = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+            out.push(TAB[((v >> 18) & 63) as usize] as char);
+            out.push(TAB[((v >> 12) & 63) as usize] as char);
+            out.push(TAB[((v >> 6) & 63) as usize] as char);
+        }
+        out
+    }
+
+    let x5c_hdr = b64url_no_pad(
+        format!(
+            "{{\"x5c\":[\"{}\"],\"alg\":\"RS256\"}}",
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A".repeat(70)
+        )
+        .as_bytes(),
+    );
+    assert!(x5c_hdr.len() > 2500);
+    let long_jwt = format!("{x5c_hdr}.eyJzdWIiOiIxMjM0In0.sigLong12345678");
+    let plain_unquoted = ["note xoxb\\u002d", "123456789012-abcdefghijkl ok"].concat();
+    let json_quoted = format!("{{\"msg\":\"{}\"}}", ["xoxb\\u002d", "123456789012-abcdefghijkl"].concat());
+    let plain_glpat = ["log glpat\\u002d", "abcdef0123456789ABCD end"].concat();
+    let plain_long_jwt = format!("plain {long_jwt} tail");
+    let json_long_jwt = format!("{{\"token\":\"{long_jwt}\"}}");
+    // Regression (r11 #1 & #2): fullwidth credentials (both plain-text and JSON) and long >2500 B
+    // JWT headers padded with >2000 bytes of legal JSON whitespace before/after `{` MUST be
+    // blocked identically by BOTH `Privacy::check` AND `egress_guard`!
+    let fullwidth_plain = ["note \u{ff58}\u{ff4f}\u{ff58}\u{ff42}\u{ff0d}", "123456789012-abcdefghijkl ok"].concat();
+    let fullwidth_json = format!(
+        "{{\"msg\":\"{}\"}}",
+        ["\u{ff58}\u{ff4f}\u{ff58}\u{ff42}\u{ff0d}", "123456789012-abcdefghijkl"].concat()
+    );
+    let ws_hdr = b64url_no_pad(
+        format!("{}{{\"alg\":\"RS256\"}}", " ".repeat(2000)).as_bytes(),
+    );
+    assert!(ws_hdr.len() > 2500);
+    let ws_long_jwt = format!("plain {ws_hdr}.eyJzdWIiOiIxMjM0In0.sigWs12345678 end");
+    // Regression (r12 #1 & #2): fullwidth backslash `\uXXXX` (plain + JSON) and empty-key `""`
+    // short & long (>2500 B) JOSE headers blocked identically by BOTH `Privacy` and `egress_guard`!
+    let fw_bs_plain = ["note xoxb\u{ff3c}u002d", "123456789012-abcdefghijkl ok"].concat();
+    let fw_bs_json = format!(
+        "{{\"msg\":\"{}\"}}",
+        ["xoxb\u{ff3c}u002d", "123456789012-abcdefghijkl"].concat()
+    );
+    let empty_key_short_hdr = b64url_no_pad(br#"{"":1,"alg":"HS256"}"#);
+    let empty_key_long_hdr = b64url_no_pad(
+        format!("{{\"\":\"{}\",\"alg\":\"HS256\"}}", "x".repeat(2100)).as_bytes(),
+    );
+    assert!(empty_key_long_hdr.len() > 2500);
+    let empty_key_short_jwt = format!("plain {empty_key_short_hdr}.eyJzdWIiOiIxIn0.sigShort12345");
+    let empty_key_long_jwt = format!("plain {empty_key_long_hdr}.eyJzdWIiOiIxIn0.sigLong123456");
+    // Regression (r13 #1 & #2): mixed fullwidth + percent-encoded `\uFF0d` (unescaping yields a new
+    // fullwidth hyphen requiring final in-place folding) AND sentence-final 3-part JWS (short & long
+    // headers immediately followed by `.`) MUST be blocked identically by `Privacy::check` AND real
+    // HTTP 503 `egress_guard`!
+    let fw_pct_unesc_plain = [
+        "note \u{ff58}\u{ff4f}\u{ff58}\u{ff42}%5cuFF0d",
+        "123456789012-abcdefghijkl ok",
+    ]
+    .concat();
+    let fw_pct_unesc_json = format!(
+        "{{\"msg\":\"{}\"}}",
+        [
+            "\u{ff58}\u{ff4f}\u{ff58}\u{ff42}%5cuFF0d",
+            "123456789012-abcdefghijkl",
+        ]
+        .concat()
+    );
+    let sent_short_hdr = b64url_no_pad(br#"{"alg":"HS256"}"#);
+    let sent_short_jws = format!("Please rotate {sent_short_hdr}.eyJzdWIiOiIxIn0.sigSentence12.");
+    let sent_long_jws = format!("Please rotate {empty_key_long_hdr}.eyJzdWIiOiIxIn0.sigLongSent34.");
+    // Regression (r14 #3): RFC 7515 detached-payload JWS (`header..signature`, empty seg2) in
+    // BOTH short and >2500 B long headers blocked identically by `Privacy::check` AND HTTP 503!
+    let detached_short_jws = format!("Detached {sent_short_hdr}..sigDetachedShort12.");
+    let detached_long_jws = format!("Detached {empty_key_long_hdr}..sigDetachedLong34.");
+    let benign_plain = "ordinary log line\\nnext line\\u0020value=42".to_owned();
+    let benign_json = "{\"msg\":\"ordinary\\nline\\u0020ok\"}".to_owned();
+
+    let privacy = vessel_intel::Privacy::default();
+    for (label, payload, expect_blocked) in [
+        ("plain unquoted \\uXXXX", plain_unquoted.as_str(), true),
+        ("json quoted \\uXXXX", json_quoted.as_str(), true),
+        ("plain unquoted glpat \\uXXXX", plain_glpat.as_str(), true),
+        ("plain >2500B x5c JWT", plain_long_jwt.as_str(), true),
+        ("json >2500B x5c JWT", json_long_jwt.as_str(), true),
+        ("plain fullwidth credential", fullwidth_plain.as_str(), true),
+        ("json fullwidth credential", fullwidth_json.as_str(), true),
+        ("plain fullwidth backslash \\uXXXX", fw_bs_plain.as_str(), true),
+        ("json fullwidth backslash \\uXXXX", fw_bs_json.as_str(), true),
+        ("short empty-key JOSE JWT", empty_key_short_jwt.as_str(), true),
+        ("long >2500B empty-key JOSE JWT", empty_key_long_jwt.as_str(), true),
+        ("plain fullwidth+pct \\uFF0d", fw_pct_unesc_plain.as_str(), true),
+        ("json fullwidth+pct \\uFF0d", fw_pct_unesc_json.as_str(), true),
+        ("sentence-final short JWS", sent_short_jws.as_str(), true),
+        ("sentence-final long JWS", sent_long_jws.as_str(), true),
+        ("detached-payload short JWS", detached_short_jws.as_str(), true),
+        ("detached-payload long JWS", detached_long_jws.as_str(), true),
+        ("plain whitespace-padded >2500B JWT", ws_long_jwt.as_str(), true),
+        ("benign plain text", benign_plain.as_str(), false),
+        ("benign json", benign_json.as_str(), false),
+    ] {
+        let priv_blocked = privacy.check(payload, &[]).is_err();
+        let egress_blocked = contains_outbound_secret(payload.as_bytes(), &[]);
+        assert_eq!(
+            priv_blocked, expect_blocked,
+            "Privacy verdict mismatch for {label}"
+        );
+        assert_eq!(
+            egress_blocked, expect_blocked,
+            "egress_guard verdict mismatch for {label}"
+        );
+        assert_eq!(
+            priv_blocked, egress_blocked,
+            "Privacy and egress_guard must agree on {label}"
+        );
+    }
+
+    // End-to-end HTTP check: plain-text & JSON `\uXXXX`, fullwidth credentials, fullwidth-backslash
+    // `\uXXXX`, mixed fullwidth+percent `\uFF0d`, sentence-final & detached-payload JWS, and
+    // empty-key long JOSE JWT all trigger 503 through `wrap_router`, while benign passes 200.
+    let p_plain = plain_unquoted.clone();
+    let p_json = json_quoted.clone();
+    let p_fw_plain = fullwidth_plain.clone();
+    let p_fw_json = fullwidth_json.clone();
+    let p_fw_bs_plain = fw_bs_plain.clone();
+    let p_fw_bs_json = fw_bs_json.clone();
+    let p_empty_key_long = empty_key_long_jwt.clone();
+    let p_fw_pct_plain = fw_pct_unesc_plain.clone();
+    let p_fw_pct_json = fw_pct_unesc_json.clone();
+    let p_sent_short = sent_short_jws.clone();
+    let p_sent_long = sent_long_jws.clone();
+    let p_detached_short = detached_short_jws.clone();
+    let p_detached_long = detached_long_jws.clone();
+    let p_ok = benign_plain.clone();
+    let router = Router::new()
+        .route(
+            "/plain-leak",
+            get(move || {
+                let s = p_plain.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        )
+        .route(
+            "/json-leak",
+            get(move || {
+                let s = p_json.clone();
+                async move { ([(http::header::CONTENT_TYPE, "application/json")], s) }
+            }),
+        )
+        .route(
+            "/fw-plain-leak",
+            get(move || {
+                let s = p_fw_plain.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], s) }
+            }),
+        )
+        .route(
+            "/fw-json-leak",
+            get(move || {
+                let s = p_fw_json.clone();
+                async move { ([(http::header::CONTENT_TYPE, "application/json")], s) }
+            }),
+        )
+        .route(
+            "/fw-bs-plain-leak",
+            get(move || {
+                let s = p_fw_bs_plain.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], s) }
+            }),
+        )
+        .route(
+            "/fw-bs-json-leak",
+            get(move || {
+                let s = p_fw_bs_json.clone();
+                async move { ([(http::header::CONTENT_TYPE, "application/json")], s) }
+            }),
+        )
+        .route(
+            "/empty-key-long-jwt-leak",
+            get(move || {
+                let s = p_empty_key_long.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        )
+        .route(
+            "/fw-pct-unesc-plain-leak",
+            get(move || {
+                let s = p_fw_pct_plain.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], s) }
+            }),
+        )
+        .route(
+            "/fw-pct-unesc-json-leak",
+            get(move || {
+                let s = p_fw_pct_json.clone();
+                async move { ([(http::header::CONTENT_TYPE, "application/json")], s) }
+            }),
+        )
+        .route(
+            "/sent-short-jws-leak",
+            get(move || {
+                let s = p_sent_short.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        )
+        .route(
+            "/sent-long-jws-leak",
+            get(move || {
+                let s = p_sent_long.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        )
+        .route(
+            "/detached-short-jws-leak",
+            get(move || {
+                let s = p_detached_short.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        )
+        .route(
+            "/detached-long-jws-leak",
+            get(move || {
+                let s = p_detached_long.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        )
+        .route(
+            "/plain-ok",
+            get(move || {
+                let s = p_ok.clone();
+                async move { ([(http::header::CONTENT_TYPE, "text/plain")], s) }
+            }),
+        );
+    let app = wrap_router(router, EgressGuardState::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+
+    for path in [
+        "/plain-leak",
+        "/json-leak",
+        "/fw-plain-leak",
+        "/fw-json-leak",
+        "/fw-bs-plain-leak",
+        "/fw-bs-json-leak",
+        "/empty-key-long-jwt-leak",
+        "/fw-pct-unesc-plain-leak",
+        "/fw-pct-unesc-json-leak",
+        "/sent-short-jws-leak",
+        "/sent-long-jws-leak",
+        "/detached-short-jws-leak",
+        "/detached-long-jws-leak",
+    ] {
+        let (st, _, _) = http_send(
+            Request::builder()
+                .uri(format!("{base}{path}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "{path} must return 503");
+    }
+
+    let (st_ok, _, body_ok) = http_send(
+        Request::builder()
+            .uri(format!("{base}/plain-ok"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK);
+    assert_eq!(body_ok.as_ref(), benign_plain.as_bytes());
+
+    server.abort();
+}
