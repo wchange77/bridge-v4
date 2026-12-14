@@ -159,6 +159,8 @@
 .home-input::placeholder { color: var(--h-muted) }
 .home-input:disabled { opacity: 0.55 }
 #home-goal { flex: 999 1 320px; min-width: 0 }
+.home-compose .home-recipient { flex: 0 1 175px; min-width: 0 }
+.home-goal-count { font-size: 13px; font-variant-numeric: tabular-nums }
 .home-select { flex: 0 1 200px; padding-right: 8px }
 .home-primary {
   min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px;
@@ -179,6 +181,9 @@
 .home-link:hover { background: var(--h-sel) }
 
 /* ---------- 等你拍板（金卡） ---------- */
+.home-task-queue summary { display: list-item; cursor: pointer; padding: 4px 0 }
+.home-task-queue .home-line, .home-task-lookup .home-hint { overflow-wrap: anywhere; min-width: 0 }
+.home-task-lookup .home-hint { flex-basis: 100% }
 .home-gates { display: flex; flex-direction: column; gap: 12px }
 .home-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
 .home-section-head h2 { font-size: 17px; font-weight: 600 }
@@ -248,6 +253,48 @@
 /* ---------- 本机 ---------- */
 .home-local-groups { display: flex; flex-direction: column; gap: 26px }
 .home-box { max-width: 760px; display: flex; flex-direction: column; gap: 8px }
+.home-telemetry-card {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px 16px;
+  border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-card);
+}
+.home-telemetry-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px }
+.home-telemetry-presets { display: inline-flex; flex-wrap: wrap; gap: 6px }
+.home-telemetry-presets .home-button[aria-pressed=true] {
+  border-color: transparent; background: var(--h-pri); color: var(--h-pri-ink);
+}
+.home-telemetry-form { flex: 1 1 240px; min-width: 0; display: flex; align-items: center; gap: 6px }
+.home-telemetry-input { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 0 10px; font-size: 13px }
+.home-telemetry-metrics {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+}
+.home-telemetry-metric {
+  display: flex; flex-direction: column; gap: 3px; padding: 10px 12px;
+  border: 1px solid var(--h-line); border-radius: 10px; background: var(--h-raise);
+}
+.home-telemetry-label { font-size: 12px; color: var(--h-muted) }
+.home-telemetry-value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.home-telemetry-sub { font-size: 12px; color: var(--h-muted); font-variant-numeric: tabular-nums }
+.home-telemetry-sub[data-tone=orange] { color: var(--h-orange) }
+.home-telemetry-heatmap {
+  overflow-x: auto; padding: 6px 2px 2px; border-top: 1px solid var(--h-line);
+}
+.home-heatmap-svg { display: block; max-width: 100%; height: auto }
+.home-heatmap-cell[data-level="0"] { fill: var(--h-raise); stroke: var(--h-line); stroke-width: 0.5 }
+.home-heatmap-cell[data-level="1"] { fill: #14532d }
+.home-heatmap-cell[data-level="2"] { fill: #15803d }
+.home-heatmap-cell[data-level="3"] { fill: #22c55e }
+.home-heatmap-cell[data-level="4"] { fill: #4ade80 }
+.home-heatmap-month { font-size: 10px; fill: var(--h-muted); font-family: var(--h-font) }
+@media (prefers-color-scheme: light) {
+  .home-heatmap-cell[data-level="0"] { fill: #e4e4e7; stroke: none }
+  .home-heatmap-cell[data-level="1"] { fill: #bbf7d0 }
+  .home-heatmap-cell[data-level="2"] { fill: #86efac }
+  .home-heatmap-cell[data-level="3"] { fill: #22c55e }
+  .home-heatmap-cell[data-level="4"] { fill: #15803d }
+}
+@media (max-width: 720px) {
+  .home-telemetry-metrics { grid-template-columns: minmax(0, 1fr) }
+}
 .home-box-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 4px }
 .home-box-title { padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--h-muted) }
 .home-box-head .home-box-title { padding: 0 }
@@ -257,6 +304,17 @@
 .home-line:last-child { border-bottom: 0 }
 .home-line-key { display: inline-flex; align-items: center; gap: 10px }
 .home-line-value { min-width: 0; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; color: var(--h-muted); text-align: right; overflow-wrap: anywhere }
+
+#home-project-controls { min-width: 0; margin: 0; padding: 0; border: 0; overflow-wrap: anywhere }
+#home-project-list { margin-top: 12px }
+#home-project-list .home-line { gap: 10px 16px; padding: 14px 0 }
+#home-project-list .home-row-text { flex: 1 1 320px; gap: 4px }
+#home-project-list .home-sub { font-size: 13px; font-family: var(--h-mono); white-space: pre-wrap }
+#home-project-list .home-compose, #home-project-list .home-template { flex: 0 0 100% }
+.home-template { min-width: 0; overflow-wrap: anywhere }
+.home-compose[hidden] + .home-template { display: none }
+.home-template .home-select { flex: 1 1 170px; max-width: 100%; min-width: 0 }
+#home-project-list .home-input { flex: 1 1 240px; min-width: 0 }
 
 /* ---------- 抽屉 ---------- */
 .home-drawer {

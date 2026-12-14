@@ -20,7 +20,7 @@ export interface PanelHost {
   discovered(): readonly DiscoveredRepo[];
   note(text: string): void;
   /** 改完了：重读卡、舰艇和本机页。 */
-  changed(): void;
+  changed(connection?: boolean): void;
   /** 收起卡片抽屉：同一时间只开一个抽屉。 */
   closeCard(): void;
 }
@@ -275,7 +275,7 @@ export function setupPanel(host: PanelHost) {
     }
     if (run === generation) close();
     host.note('连上舰艇了');
-    host.changed();
+    host.changed(true);
   }
 
   async function disconnect() {
@@ -295,7 +295,7 @@ export function setupPanel(host: PanelHost) {
     modelName.value = '';
     if (run === generation) close();
     host.note('断开了，这台电脑不再和舰艇同步');
-    host.changed();
+    host.changed(true);
   }
 
   function disarm() {
