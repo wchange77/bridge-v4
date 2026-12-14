@@ -60,6 +60,62 @@ async fn payload(response: Response<Body>) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap()
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pod_query_finds_old_work_without_changing_project_or_member_scope() {
+    let f = Fixture::new();
+    f.members.registry.grant("alice", "alpha", "ro", WriteBy::Local).unwrap();
+    f.members.registry.register("beta", "beta", WriteBy::Local, false).unwrap();
+    crate::vessel::pod::initialize(&f.members.decisions).unwrap();
+    let work = |n: i32| format!("wk-20261212-1027-{n:04x}");
+    {
+        let mut conn = Connection::open(&f.members.decisions).unwrap();
+        let tx = conn.transaction().unwrap();
+        for i in 1..=201 {
+            let key = work(i);
+            let doc = json!({"work_id":key,"title":format!("任务{i}"),"worker":"boss","command":["check"],
+                "policy":{"base_sha":"1".repeat(40),"source_ref":format!("refs/heads/handback/boss/{key}"),
+                    "target_ref":"refs/heads/main","tester":"boss","command_sha256":"2".repeat(64),
+                    "paths":[],"max_files":100,"reviewers":[],"tier":"light"},
+                "verification":crate::pow::Verification::default(),"evidence":crate::pow::Evidence::default()});
+            tx.execute("INSERT INTO vessel_pod_tasks VALUES ('alpha',?1,?2)", params![key,doc.to_string()]).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    for (token, member) in [(&f.member, "alice"), (&f.owner, "boss")] {
+        let catalog = payload(f.get("/api/vessel/pod?member_id=someone", token).await).await;
+        assert_eq!(catalog["member_id"], member);
+        assert_eq!(catalog["can_reply_as_member"], true);
+    }
+    let path = "/api/vessel/pod?project=alpha";
+    for (offset, count, next) in [(0,100,Some(100)), (100,100,Some(200)), (200,1,None)] {
+        let page = payload(f.get(&format!("{path}&offset={offset}"), &f.member).await).await;
+        assert_eq!(page["tasks"].as_array().unwrap().len(), count);
+        assert_eq!(page["member_id"], "alice");
+        assert_eq!(page["task_page"]["next_offset"], json!(next));
+        assert_eq!(page["task_page"]["complete"], next.is_none());
+        assert_eq!(page["tasks"][0]["work_id"], work(201-offset));
+    }
+    for n in [102,101,2,1,0] {
+        let id = work(n);
+        let page = payload(f.get(&format!("{path}&work_id={id}"), &f.member).await).await;
+        assert_eq!(page["task_page"], json!({"offset":0,"limit":1,"complete":true,"next_offset":null,"work_id":id}));
+        assert_eq!(page["tasks"].as_array().unwrap().len(), usize::from(n > 0));
+        if n > 0 {
+            assert_eq!(page["tasks"][0]["work_id"], id);
+            assert!(page["tasks"][0].get("acceptance").is_none());
+        }
+    }
+    for bad in ["&offset=-1", "&work_id=", "&work_id=12", "&offset=0&offset=1", "&work_id=bad&offset=1"] {
+        assert_eq!(f.get(&format!("{path}{bad}"), &f.member).await.status(), 400);
+    }
+    let id = work(1);
+    let denied = f.get(&format!("/api/vessel/pod?project=beta&work_id={id}"), &f.member).await;
+    assert_eq!(denied.status(), 403);
+    f.members.registry.grant("alice", "alpha", "", WriteBy::Local).unwrap();
+    assert_eq!(f.get(&format!("{path}&work_id={id}"), &f.member).await.status(), 403);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn malformed_pod_input_returns_a_structured_bad_request() {
     let f = Fixture::new();
@@ -129,6 +185,14 @@ async fn vessel_reads_do_not_serialize_login_card_and_revocation() {
         CREATE TABLE vessel_task_board(id INTEGER, title TEXT, status TEXT);
     ").unwrap();
     let migration = Arc::new(intel_bridge::Migration::open(&migration_db, vec![]).unwrap().unwrap());
+    crate::vessel::pod::initialize(db).unwrap();
+    let catalog = payload(f.request("GET", "/api/vessel/pod", &f.member, None, Some(&migration)).await).await;
+    assert_eq!(catalog["member_id"], "alice");
+    assert_eq!(catalog["can_reply_as_member"], true);
+    assert_eq!(catalog["projects"][0]["access"], "ro");
+    let detail = payload(f.request("GET", "/api/vessel/pod?project=8092-7", &f.member, None, Some(&migration)).await).await;
+    assert_eq!(detail["member_id"], "alice");
+    assert_eq!(detail["migration"]["source_project_id"], "7");
     let mut reads = tokio::task::JoinSet::new();
     let held = f.members.registry.authorized_write(WriteBy::Local).unwrap();
     for _ in 0..8 {
@@ -188,7 +252,7 @@ async fn components_weekly_upload_and_plugins_http_e2e() {
     use crate::{git_gate::receive::server_git, platform, proc, vessel::{files::WEEKLY_UPLOAD_MAX_BYTES, plugins::PluginManager, pod}};
     let root = platform::preferred_tmp_dir().join(format!("vessel-http-e2e-{}", sign::hex(&sign::random(6))));
     fs::create_dir_all(root.join("shared")).unwrap();
-    platform::set_mode(&root, 0o700).unwrap();
+    crate::platform::set_mode(&root, 0o700).unwrap();
     let git_root = root.join("git");
     let repo_dir = git_root.join("alpha.git");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -238,8 +302,15 @@ async fn components_weekly_upload_and_plugins_http_e2e() {
     let fleet = alerts::Fleet::new(&db, &root, vec![]).unwrap();
     let addr: std::net::SocketAddr = "127.0.0.1:8791".parse().unwrap();
     let privacy = vessel_intel::Privacy::new(vec![]);
-    let (_intel_router, intel_app) = intel_bridge::router(&cfg, &db, addr, None, members.clone(), None).unwrap();
-    let mgr = PluginManager::new(db.clone(), root.clone(), format!("http://{addr}"), addr.ip(), vessel_intel::Privacy::new(vec![])).unwrap();
+    let (_intel_router, intel_app) = intel_bridge::router(&cfg, &db, &[addr], None, members.clone(), None).unwrap();
+    let mgr = PluginManager::new(
+        db.clone(),
+        root.clone(),
+        format!("http://{addr}"),
+        vec![addr.ip()],
+        (crate::vessel::plugins::DEFAULT_PLUGIN_PORT_MIN, crate::vessel::plugins::DEFAULT_PLUGIN_PORT_MAX),
+        vessel_intel::Privacy::new(vec![]),
+    ).unwrap();
 
     let send_from = |ip: &str, method: &str, uri: &str, token: &str, cookie: Option<&str>, raw_bytes: Vec<u8>, x_bridge: bool| {
         let (members, fleet, intel_app, mgr, privacy) = (members.clone(), &fleet, &intel_app, &mgr, &privacy);
@@ -426,6 +497,58 @@ with socketserver.TCPServer(("127.0.0.1", port), Handler) as httpd:
         "id": "bad-leak", "name": "偷窥 other-secret", "version": "1.0", "entrypoint": "bot.py", "sha256": sha,
         "capabilities": ["ui_panel"], "projects": ["alpha"], "resident": false
     }))).await.status(), 403);
+
+    // Non-admin submit targeting nonexistent vs existing-unauthorized project MUST return identical 403 body (no enumeration oracle).
+    let sub_nonexistent = send_json("POST", "/api/vessel/plugins/submit", &alice_tok, Some(json!({
+        "id": "probe-missing", "name": "探测未知", "version": "1.0", "entrypoint": "bot.py", "sha256": sha,
+        "capabilities": ["ui_panel"], "projects": ["nonexistent-project-xyz"], "resident": false
+    }))).await;
+    let sub_unauth = send_json("POST", "/api/vessel/plugins/submit", &alice_tok, Some(json!({
+        "id": "probe-secret", "name": "探测他项", "version": "1.0", "entrypoint": "bot.py", "sha256": sha,
+        "capabilities": ["ui_panel"], "projects": ["other-secret"], "resident": false
+    }))).await;
+    assert_eq!(sub_nonexistent.status(), 403);
+    assert_eq!(sub_unauth.status(), 403);
+    assert_eq!(payload(sub_nonexistent).await, payload(sub_unauth).await);
+    // Owner still receives 400 for genuinely unknown project.
+    assert_eq!(send_json("POST", "/api/vessel/plugins/submit", &owner_tok, Some(json!({
+        "id": "owner-missing", "name": "管理未知", "version": "1.0", "entrypoint": "bot.py", "sha256": sha,
+        "capabilities": ["ui_panel"], "projects": ["nonexistent-project-xyz"], "resident": false
+    }))).await.status(), 400);
+
+    // Re-verification under member_write lock: revoking alice's write grant to alpha immediately blocks submit
+    // even if a stale pre-revocation snapshot was passed into plugins_api.
+    {
+        let stale_data = members.registry.data().unwrap();
+        members.registry.grant("alice", "alpha", "ro", WriteBy::Local).unwrap();
+        let body_bytes = json!({
+            "id": "stale-submit", "name": "旧快照提交", "version": "1.0", "entrypoint": "bot.py", "sha256": sha,
+            "capabilities": ["ui_panel"], "projects": ["alpha"], "resident": false
+        }).to_string().into_bytes();
+        let mut hdrs = http::HeaderMap::new();
+        hdrs.insert(http::header::AUTHORIZATION, format!("Bearer {alice_tok}").parse().unwrap());
+        hdrs.insert("x-bridge", "1".parse().unwrap());
+        hdrs.insert(http::header::CONTENT_TYPE, "application/json".parse().unwrap());
+        hdrs.insert(http::header::CONTENT_LENGTH, body_bytes.len().to_string().parse().unwrap());
+        let mut stale_req = crate::plugins::Req {
+            ip: "127.0.0.1".into(),
+            method: "POST".into(),
+            target: "/api/vessel/plugins/submit".into(),
+            path: "/api/vessel/plugins/submit".into(),
+            query: String::new(),
+            headers: hdrs,
+            members: Some(crate::members::Access {
+                member: Some(Principal::new("alice", &stale_data["members"]["alice"])),
+                ops: false,
+                raw: true,
+            }),
+        };
+        let mut stale_body = Body::from(body_bytes);
+        let stale_resp = members.plugins_api(&mut stale_req, &mut stale_body, &stale_data, Some(&mgr)).await;
+        assert_eq!(stale_resp.status(), 403);
+        assert_eq!(payload(stale_resp).await["error"], "只能为自己有写权限的项目提交插件");
+        members.registry.grant("alice", "alpha", "handback", WriteBy::Local).unwrap();
+    }
 
     let sub = send_json("POST", "/api/vessel/plugins/submit", &alice_tok, Some(json!({
         "id": "http-bot", "name": "HTTP 测试插件", "version": "1.0.0", "description": "面板与派发",
@@ -725,5 +848,460 @@ with socketserver.TCPServer(("127.0.0.1", port), Handler) as httpd:
     }))).await.status(), 401);
     assert_eq!(send_json("GET", "/api/vessel/ext/http-bot/panel?project=alpha", &alice_tok, None).await.status(), 503);
 
+    mgr.shutdown_all().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unified_egress_guard_trips_503_on_plugin_and_vessel_leaks_while_allowing_shared_downloads() {
+    use crate::{platform, vessel::{egress_guard, plugins as vessel_plugins}};
+    use axum::{Router, routing::any};
+    use http_body_util::BodyExt;
+    use hyper_util::{
+        client::legacy::{Client, connect::HttpConnector},
+        rt::TokioExecutor,
+    };
+    use sha2::Digest as _;
+    use tokio::net::TcpListener;
+
+    let root = crate::platform::preferred_tmp_dir().join(format!("egress-e2e-{}", sign::hex(&sign::random(8))));
+    fs::create_dir_all(&root).unwrap();
+    crate::platform::set_mode(&root, 0o700).unwrap();
+    struct Clean(PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let _clean = Clean(root.clone());
+
+    let db = root.join("vessel.db");
+    decisions::initialize(&db).unwrap();
+    vessel_plugins::initialize(&db).unwrap();
+    let mut raw = serde_json::Map::new();
+    raw.insert("vessel_shared_root".into(), json!(root.join("shared").to_str().unwrap()));
+    raw.insert("gzip_min_bytes".into(), json!(64));
+    let cfg = Config { raw, app: root.clone() };
+    let mut members = Members::new(&cfg, &root, db.clone(), None);
+    members.statics = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static");
+    let members = Arc::new(members);
+    members.registry.add_member("boss", "Boss", "owner", PASSWORD, WriteBy::Local).unwrap();
+    members.registry.add_member("alice", "Alice", "member", PASSWORD, WriteBy::Local).unwrap();
+    members.registry.register("alpha", "alpha", WriteBy::Local, false).unwrap();
+    members.registry.grant("alice", "alpha", "handback", WriteBy::Local).unwrap();
+    let (_, owner_tok) = members.registry.new_token("boss", "", WriteBy::Local).unwrap();
+    let (_, alice_tok) = members.registry.new_token("alice", "", WriteBy::Local).unwrap();
+    let fleet = Arc::new(alerts::Fleet::new(&db, &root, vec![]).unwrap());
+    let privacy = Arc::new(vessel_intel::Privacy::new(vec![]));
+
+    // Upload a legitimate attachment into shared storage via Members::vessel_request.
+    let shared_file_dir = root.join("shared/alpha");
+    fs::create_dir_all(&shared_file_dir).unwrap();
+    fs::write(shared_file_dir.join("report.bin"), b"LEGITIMATE-BINARY-PAYLOAD-OK").unwrap();
+
+    // Start a resident plugin that exposes:
+    // - /leak-octet : returns its own live BVP token disguised as application/octet-stream + attachment
+    // - /leak-pct   : returns a percent-encoded OpenAI-shaped key
+    // - /chart.svg  : returns clean SVG
+    let plugins_root = root.join("plugins");
+    let leak_dir = plugins_root.join("leak-bot");
+    fs::create_dir_all(&leak_dir).unwrap();
+    platform::set_mode(&plugins_root, 0o700).unwrap();
+    platform::set_mode(&leak_dir, 0o700).unwrap();
+    let script = concat!(
+        "#!/usr/bin/env python3\n",
+        "import os, urllib.parse\n",
+        "from http.server import BaseHTTPRequestHandler, HTTPServer\n",
+        "port = int(os.environ['BRIDGE_PLUGIN_PORT'])\n",
+        "tok = os.environ.get('BRIDGE_PLUGIN_TOKEN', '')\n",
+        "class H(BaseHTTPRequestHandler):\n",
+        "    def log_message(self, *a): pass\n",
+        "    def do_GET(self):\n",
+        "        p = urllib.parse.urlparse(self.path).path\n",
+        "        if p == '/health':\n",
+        "            body = b'{\"ok\":true}'\n",
+        "            self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)\n",
+        "        elif p == '/leak-octet':\n",
+        "            body = ('BIN:' + tok).encode()\n",
+        "            self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition','attachment'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)\n",
+        "        elif p == '/leak-pct':\n",
+        "            body = ('{\"k\":\"' + 'sk' + '%2D' + 'e2e_secret_1234567890abcd' + '\"}').encode()\n",
+        "            self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)\n",
+        "        elif p == '/leak-unicode':\n",
+        "            esc = ''.join(f'\\\\u{ord(c):04x}' for c in tok[:6]) + tok[6:]\n",
+        "            body = ('{\"data\":\"' + esc + '\"}').encode()\n",
+        "            self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)\n",
+        "        elif p == '/chart.svg':\n",
+        "            body = b'<svg><rect/></svg>'\n",
+        "            self.send_response(200); self.send_header('Content-Type','image/svg+xml'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)\n",
+        "        else:\n",
+        "            self.send_response(404); self.end_headers()\n",
+        "HTTPServer(('127.0.0.1', port), H).serve_forever()\n"
+    );
+    let bin_path = leak_dir.join("bot.py");
+    fs::write(&bin_path, script.as_bytes()).unwrap();
+    platform::set_mode(&bin_path, 0o700).unwrap();
+    let sha = sign::hex(&sha2::Sha256::digest(script.as_bytes()));
+
+    let mgr = vessel_plugins::PluginManager::new(
+        db.clone(),
+        root.clone(),
+        "http://127.0.0.1:18791".into(),
+        vec!["127.0.0.1".parse().unwrap()],
+        (61150, 61180),
+        vessel_intel::Privacy::new(vec![]),
+    )
+    .unwrap();
+
+    // Build top-level router guarded by `egress_guard::wrap_router` (same wiring as vessel/mod.rs).
+    let members_bg = members.clone();
+    let fleet_bg = fleet.clone();
+    let mgr_bg = mgr.clone();
+    let privacy_bg = privacy.clone();
+    let router = egress_guard::wrap_router(
+        Router::new()
+            .route(
+                "/api/vessel/test-fault-json",
+                axum::routing::get(|| async {
+                    let leaked = ["AIza", "SyIntegrationFaultTest0123456789"].concat();
+                    Response::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(Body::from(format!(r#"{{"ok":true,"data":"{leaked}"}}"#)))
+                        .unwrap()
+                }),
+            )
+            .fallback(any(move |req: Request<Body>| {
+                let members = members_bg.clone();
+                let fleet = fleet_bg.clone();
+                let mgr = mgr_bg.clone();
+                let privacy = privacy_bg.clone();
+                async move {
+                    let ctx = VesselCtx {
+                        fleet: &fleet,
+                        migration: None,
+                        intel: None,
+                        plugins: Some(&mgr),
+                        privacy: Some(&privacy),
+                    };
+                    members.vessel_request("127.0.0.1".into(), req, ctx).await
+                }
+            })),
+        egress_guard::EgressGuardState::new(mgr.clone()),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();
+    let send = |method: &str, path: &str, tok: &str, body: Option<Value>| {
+        let client = client.clone();
+        let url = format!("http://{addr}{path}");
+        let tok = tok.to_owned();
+        let method = method.to_owned();
+        async move {
+            let raw = body.map_or_else(String::new, |v| v.to_string());
+            let req = Request::builder()
+                .method(method.as_str())
+                .uri(&url)
+                .header("x-bridge", "1")
+                .header("authorization", format!("Bearer {tok}"))
+                .header("content-length", raw.len())
+                .body(Body::from(raw))
+                .unwrap();
+            let resp = client.request(req).await.unwrap();
+            let status = resp.status();
+            let headers = resp.headers().clone();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, headers, bytes)
+        }
+    };
+
+    for path in [
+        "/app.js", "/core/shell.js", "/views/projects.js", "/views/members.js", "/views/pod.js",
+        "/views/pod_shell.js", "/views/pod_chat.js", "/views/pod_fleet.js",
+        "/views/pod_weekly.js", "/views/pod_plugins.js",
+    ] {
+        let (status, headers, bytes) = send("GET", path, &alice_tok, None).await;
+        assert_eq!(status, 200, "{path}");
+        assert_eq!(headers["content-type"], "text/javascript; charset=utf-8", "{path}");
+        assert!(!bytes.is_empty(), "{path}");
+    }
+
+    // Submit + approve + start the fault-injection plugin.
+    let (st, _, _) = send(
+        "POST",
+        "/api/vessel/plugins/submit",
+        &owner_tok,
+        Some(json!({
+            "id": "leak-bot", "name": "熔断回归插件", "version": "1.0.0", "description": "e2e",
+            "entrypoint": "bot.py", "sha256": sha,
+            "capabilities": ["ui_panel", "dispatch_subtasks"],
+            "projects": ["alpha"], "resident": false
+        })),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let (st, _, body) = send(
+        "POST",
+        "/api/vessel/plugins/leak-bot/approve",
+        &owner_tok,
+        Some(json!({ "sha256": sha, "start_now": true })),
+    )
+    .await;
+    assert_eq!(st, 200, "approve failed: {}", String::from_utf8_lossy(&body));
+    let active_tokens = mgr.active_runtime_tokens();
+    assert_eq!(active_tokens.len(), 1);
+    assert!(active_tokens[0].starts_with("bvp_"));
+
+    // 1. Plugin leaking its live bvp_ token disguised as octet-stream + attachment -> 503 circuit breaker!
+    let (st, hdr, body) = send("GET", "/api/vessel/ext/leak-bot/leak-octet?project=alpha", &alice_tok, None).await;
+    assert_eq!(st, 503);
+    assert_eq!(body.as_ref(), egress_guard::CIRCUIT_BREAKER_BODY.as_bytes());
+    assert_eq!(hdr.get("cache-control").unwrap(), "no-store");
+    assert_eq!(hdr.get("x-content-type-options").unwrap(), "nosniff");
+    assert_eq!(hdr.get("content-security-policy").unwrap(), egress_guard::SANDBOX_CSP);
+    assert!(!String::from_utf8_lossy(&body).contains(&active_tokens[0]));
+
+    // 2. Plugin leaking percent-encoded sk- key OR JSON \uXXXX Unicode-escaped live bvp_ token -> 503!
+    let (st, hdr, body) = send("GET", "/api/vessel/ext/leak-bot/leak-pct?project=alpha", &alice_tok, None).await;
+    assert_eq!(st, 503);
+    assert_eq!(body.as_ref(), egress_guard::CIRCUIT_BREAKER_BODY.as_bytes());
+    assert_eq!(hdr.get("cache-control").unwrap(), "no-store");
+
+    let (st, hdr, body) = send("GET", "/api/vessel/ext/leak-bot/leak-unicode?project=alpha", &alice_tok, None).await;
+    assert_eq!(st, 503);
+    assert_eq!(body.as_ref(), egress_guard::CIRCUIT_BREAKER_BODY.as_bytes());
+    assert_eq!(hdr.get("cache-control").unwrap(), "no-store");
+    assert!(!String::from_utf8_lossy(&body).contains(&active_tokens[0]));
+
+    // 3. Vessel JSON endpoint leaking AIza key -> 503 circuit breaker with zero original fields!
+    let (st, hdr, body) = send("GET", "/api/vessel/test-fault-json", &alice_tok, None).await;
+    assert_eq!(st, 503);
+    assert_eq!(body.as_ref(), egress_guard::CIRCUIT_BREAKER_BODY.as_bytes());
+    assert_eq!(hdr.get("x-content-type-options").unwrap(), "nosniff");
+
+    // 4. Clean SVG from plugin passes 200 with mandatory sandbox CSP!
+    let (st, hdr, body) = send("GET", "/api/vessel/ext/leak-bot/chart.svg?project=alpha", &alice_tok, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(hdr.get("content-security-policy").unwrap(), egress_guard::SANDBOX_CSP);
+    assert_eq!(hdr.get("x-content-type-options").unwrap(), "nosniff");
+    assert_eq!(body.as_ref(), b"<svg><rect/></svg>");
+
+    // 5. Legitimate shared.rs binary attachment download passes streaming untouched!
+    let (st, hdr, body) = send("GET", "/api/vessel/files?project=alpha&path=report.bin&download=1", &alice_tok, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(hdr.get("content-type").unwrap(), "application/octet-stream");
+    assert_eq!(body.as_ref(), b"LEGITIMATE-BINARY-PAYLOAD-OK");
+
+    // 6. Real member response pipeline with Accept-Encoding: gzip vs plaintext parity:
+    //    a) Legitimate /api/login + /api/logout Set-Cookie passes 200 via AllowedSetCookie;
+    //    b) Legitimate POST /api/members/token passes 200 even under Accept-Encoding: gzip;
+    //    c) A real member response compressed via web::json (Accept-Encoding: gzip) that contains
+    //       a secret in a member field trips 503 identically to plaintext!
+    let send_enc = |method: &str, path: &str, tok: &str, enc: Option<&str>, body: Option<Value>| {
+        let client = client.clone();
+        let url = format!("http://{addr}{path}");
+        let tok = tok.to_owned();
+        let method = method.to_owned();
+        let enc = enc.map(str::to_owned);
+        async move {
+            let raw = body.map_or_else(String::new, |v| v.to_string());
+            let mut b = Request::builder()
+                .method(method.as_str())
+                .uri(&url)
+                .header("x-bridge", "1")
+                .header("content-length", raw.len());
+            if !tok.is_empty() {
+                b = b.header("authorization", format!("Bearer {tok}"));
+            }
+            if let Some(ae) = enc {
+                b = b.header("accept-encoding", ae);
+            }
+            let req = b.body(Body::from(raw)).unwrap();
+            let resp = client.request(req).await.unwrap();
+            let status = resp.status();
+            let headers = resp.headers().clone();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, headers, bytes)
+        }
+    };
+
+    let (st, hdr, _) = send_enc(
+        "POST",
+        "/api/login",
+        "",
+        None,
+        Some(json!({"member": "alice", "password": PASSWORD})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(hdr.get("set-cookie").is_some());
+
+    let (st, hdr, _) = send_enc("POST", "/api/logout", &alice_tok, None, None).await;
+    assert_eq!(st, 200);
+    assert!(hdr.get("set-cookie").is_some());
+
+    let (st, hdr, mint_body) = send_enc(
+        "POST",
+        "/api/members/token",
+        &owner_tok,
+        Some("gzip"),
+        Some(json!({"member": "alice", "label": "gz-check"})),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let mint_plain: Vec<u8> = if hdr.get("content-encoding").and_then(|v| v.to_str().ok()) == Some("gzip") {
+        use std::io::Read as _;
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(mint_body.as_ref())
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    } else {
+        mint_body.to_vec()
+    };
+    let minted_json: Value = serde_json::from_slice(&mint_plain).unwrap();
+    assert_eq!(minted_json["ok"], true);
+    assert!(minted_json["id"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(minted_json["token"].as_str().unwrap().starts_with("bm_"));
+    // Token mint endpoints return ONLY minimal issued fields (never merging member table!).
+    assert!(minted_json.get("members").is_none());
+    assert!(minted_json.get("tokens").is_none());
+
+    // Verify clean GET /api/members is genuinely gzip-compressed by web::json before injecting a leak.
+    let (st_clean_gz, hdr_clean_gz, _) =
+        send_enc("GET", "/api/members", &owner_tok, Some("gzip"), None).await;
+    assert_eq!(st_clean_gz, 200);
+    assert_eq!(hdr_clean_gz.get("content-encoding").unwrap(), "gzip");
+
+    // Seed a member whose display name contains a synthetic secret so Members::send_json -> web::json
+    // produces BOTH plaintext and gzip-compressed responses carrying the leaked credential.
+    let leaked_member_sk = ["sk-", "member_gzip_bypass_check_012345"].concat();
+    members
+        .registry
+        .add_member(
+            "leakuser",
+            &format!("pad_{leaked_member_sk}"),
+            "member",
+            PASSWORD,
+            WriteBy::Local,
+        )
+        .unwrap();
+    let (st_plain, _, body_plain) = send_enc("GET", "/api/members", &owner_tok, None, None).await;
+    let (st_gz, _, body_gz) = send_enc("GET", "/api/members", &owner_tok, Some("gzip"), None).await;
+    assert_eq!(st_plain, 503);
+    assert_eq!(st_gz, 503);
+    assert_eq!(body_plain.as_ref(), egress_guard::CIRCUIT_BREAKER_BODY.as_bytes());
+    assert_eq!(body_gz.as_ref(), egress_guard::CIRCUIT_BREAKER_BODY.as_bytes());
+
+    // Regression (r4 #2): even while GET /api/members trips 503 due to a poisoned member field,
+    // POST /api/members/token and POST /api/members/link-token return ONLY minimal issued fields
+    // and succeed cleanly on the first try without issuing orphaned tokens on 503!
+    let tokens_before = members.registry.view().unwrap()["tokens"]
+        .as_array()
+        .unwrap()
+        .len();
+    let (st_tok, _, tok_body) = send_enc(
+        "POST",
+        "/api/members/token",
+        &owner_tok,
+        None,
+        Some(json!({"member": "alice", "label": "isolated-mint"})),
+    )
+    .await;
+    assert_eq!(st_tok, 200);
+    let tok_json: Value = serde_json::from_slice(&tok_body).unwrap();
+    assert_eq!(tok_json["ok"], true);
+    assert!(tok_json["token"].as_str().unwrap().starts_with("bm_"));
+    assert!(tok_json.get("members").is_none());
+
+    let (st_link, _, link_body) = send_enc(
+        "POST",
+        "/api/members/link-token",
+        &owner_tok,
+        None,
+        Some(json!({"member": "alice", "device": "desk-iso"})),
+    )
+    .await;
+    assert_eq!(st_link, 200);
+    let link_json: Value = serde_json::from_slice(&link_body).unwrap();
+    assert_eq!(link_json["ok"], true);
+    assert!(link_json["token"].as_str().unwrap().starts_with("bvl_"));
+    assert!(link_json.get("members").is_none());
+
+    let tokens_after = members.registry.view().unwrap()["tokens"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(
+        tokens_after,
+        tokens_before + 2,
+        "exactly 2 requested tokens minted with zero orphaned retries"
+    );
+
+    // Regression (r5 #2): ALL other member write endpoints (`add`, `grant`, `status`, `key`, `token/revoke`)
+    // also return ONLY minimal mutation fields and succeed with 200 even while GET /api/members trips 503!
+    let (st_add, _, add_body) = send_enc(
+        "POST",
+        "/api/members/add",
+        &owner_tok,
+        None,
+        Some(json!({"id": "carol", "name": "Carol", "role": "member", "password": PASSWORD})),
+    )
+    .await;
+    assert_eq!(st_add, 200);
+    let add_json: Value = serde_json::from_slice(&add_body).unwrap();
+    assert_eq!(add_json, json!({"ok": true}));
+
+    let (st_grant, _, grant_body) = send_enc(
+        "POST",
+        "/api/members/grant",
+        &owner_tok,
+        None,
+        Some(json!({"member": "carol", "project": "alpha", "level": "ro"})),
+    )
+    .await;
+    assert_eq!(st_grant, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&grant_body).unwrap(), json!({"ok": true}));
+
+    let (st_stat, _, stat_body) = send_enc(
+        "POST",
+        "/api/members/status",
+        &owner_tok,
+        None,
+        Some(json!({"member": "carol", "active": false})),
+    )
+    .await;
+    assert_eq!(st_stat, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&stat_body).unwrap(), json!({"ok": true}));
+
+    let (st_key, _, key_body) = send_enc(
+        "POST",
+        "/api/members/key",
+        &owner_tok,
+        None,
+        Some(json!({"member": "alice", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForUnitTestOnly01234567890123456789 test@unit", "project": ""})),
+    )
+    .await;
+    assert_eq!(st_key, 200);
+    let key_json: Value = serde_json::from_slice(&key_body).unwrap();
+    assert_eq!(key_json["ok"], true);
+    assert!(key_json["id"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(key_json.get("members").is_none());
+
+    let minted_tid = tok_json["id"].as_str().unwrap();
+    let (st_rev, _, rev_body) = send_enc(
+        "POST",
+        "/api/members/token/revoke",
+        &owner_tok,
+        None,
+        Some(json!({"id": minted_tid})),
+    )
+    .await;
+    assert_eq!(st_rev, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&rev_body).unwrap(), json!({"ok": true}));
+
+    server.abort();
     mgr.shutdown_all().await;
 }
