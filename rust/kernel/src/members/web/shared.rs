@@ -1,11 +1,44 @@
+use sha2::{Digest, Sha256};
 use vessel_intel::{ComponentId, Privacy};
 
-use crate::vessel::{files::{self, Error as FileError}, intel_bridge::other_project_labels};
+use crate::{
+    py,
+    vessel::{files::{self, Error as FileError}, intel_bridge::other_project_labels},
+    web::{self, Rendered},
+};
 
 use super::{Body, Error, Members, Req, Response, Result, Value, WriteBy, error, identity, json, parse_qs, presented};
 
+fn planned_json_receipt_if_safe(
+    r: &Req,
+    code: u16,
+    receipt: &Value,
+    egress_checker: Option<&vessel_intel::EgressSafetyChecker>,
+) -> Option<Response<Body>> {
+    let text = py::py_json(receipt);
+    let tag = crate::sign::hex(&Sha256::digest(text.as_bytes())[..10]);
+    let rendered = Rendered::new(text, format!("W/\"{tag}\""));
+    let resp = web::json(&r.method, &r.target, &r.headers, code, &rendered, &[], usize::MAX);
+    let safe = egress_checker.map_or_else(
+        || {
+            resp.headers()
+                .values()
+                .all(|v| !vessel_intel::contains_static_outbound_secret(v.as_bytes()))
+                && !vessel_intel::contains_static_outbound_secret(rendered.body.as_ref())
+        },
+        |checker| checker.is_safe(resp.headers(), rendered.body.as_ref()),
+    );
+    safe.then_some(resp)
+}
+
 impl Members {
-    pub(super) async fn shared_files(&self, r: &mut Req, body: Body, initial: &Value) -> Response<Body> {
+    pub(super) async fn shared_files(
+        &self,
+        r: &mut Req,
+        body: Body,
+        initial: &Value,
+        egress_checker: Option<vessel_intel::EgressSafetyChecker>,
+    ) -> Response<Body> {
         let query = parse_qs(&r.query);
         let project = query.get("project").filter(|v| v.len() == 1).map(|v| v[0].as_str());
         let path = query.get("path").map_or(Some(""), |v| (v.len() == 1).then(|| v[0].as_str()));
@@ -31,6 +64,12 @@ impl Members {
             if &current["projects"][project] != revision { return Err(FileError::Denied); }
             files::authorize(current, &id, project, path, write).map(|_| ())
         };
+        enum SharedOp {
+            WriteResp(Response<Body>),
+            ReadJson(Value),
+            EgressRejected,
+            FileErr(FileError),
+        }
         let file_op = match r.method.as_str() {
             "PUT" => {
                 let declared = match r.header("content-length").map(str::parse::<u64>).transpose() {
@@ -47,15 +86,71 @@ impl Members {
                     Err(e) => return self.file_error(r, e).await,
                 };
                 self.member_write(r, &id, || {
-                    check(self.registry.data().map_err(|_| FileError::Unavailable)?.as_ref())?;
-                    upload.commit()?;
-                    Ok(json!({"ok":true, "project":project, "path":path, "size":size}))
+                    if let Err(e) = self
+                        .registry
+                        .data()
+                        .map_err(|_| FileError::Unavailable)
+                        .and_then(|d| check(d.as_ref()))
+                    {
+                        return SharedOp::FileErr(e);
+                    }
+                    let receipt = json!({"ok":true, "project":project, "path":path, "size":size});
+                    let Some(planned_resp) =
+                        planned_json_receipt_if_safe(r, 201, &receipt, egress_checker.as_ref())
+                    else {
+                        return SharedOp::EgressRejected;
+                    };
+                    match upload.commit() {
+                        Ok(()) => SharedOp::WriteResp(planned_resp),
+                        Err(e) => SharedOp::FileErr(e),
+                    }
                 })
             }
             "DELETE" => self.member_write(r, &id, || {
-                check(self.registry.data().map_err(|_| FileError::Unavailable)?.as_ref())?;
-                let entry = files::trash(root, project, path, &id)?;
-                Ok(json!({"ok":true, "trash":entry}))
+                if let Err(e) = self
+                    .registry
+                    .data()
+                    .map_err(|_| FileError::Unavailable)
+                    .and_then(|d| check(d.as_ref()))
+                {
+                    return SharedOp::FileErr(e);
+                }
+                let preview = json!({
+                    "ok": true,
+                    "trash": {
+                        "id": "00000000000000000000000000000000",
+                        "project": project,
+                        "path": path,
+                        "size": 0,
+                        "member": id,
+                        "created_at": 0,
+                        "recover_until": 0,
+                        "payload": "_trash/00000000000000000000000000000000/payload",
+                    }
+                });
+                if planned_json_receipt_if_safe(r, 200, &preview, egress_checker.as_ref()).is_none()
+                {
+                    return SharedOp::EgressRejected;
+                }
+                match files::trash(root, project, path, &id) {
+                    Ok(entry) => {
+                        let receipt = json!({"ok":true, "trash":entry});
+                        let text = py::py_json(&receipt);
+                        let tag = crate::sign::hex(&Sha256::digest(text.as_bytes())[..10]);
+                        let rendered = Rendered::new(text, format!("W/\"{tag}\""));
+                        let resp = web::json(
+                            &r.method,
+                            &r.target,
+                            &r.headers,
+                            200,
+                            &rendered,
+                            &[],
+                            usize::MAX,
+                        );
+                        SharedOp::WriteResp(resp)
+                    }
+                    Err(e) => SharedOp::FileErr(e),
+                }
             }),
             _ if query.get("download").is_some_and(|v| v == &["1"]) => {
                 let read = tokio::task::block_in_place(|| files::download(root, project, path));
@@ -64,29 +159,46 @@ impl Members {
                     Err(e) => return self.file_error(r, e).await,
                 };
                 if let Err(e) = self.shared_read(r, &id, check) { return self.file_error(r, e).await; }
-                return Response::builder().status(200).header("content-type", "application/octet-stream")
+                let mut resp = Response::builder().status(200).header("content-type", "application/octet-stream")
                     .header("content-disposition", "attachment").header("content-length", size)
                     .header("x-content-type-options", "nosniff").header("cache-control", "no-store")
                     .body(if r.method == "HEAD" { Body::empty() } else { files::download_body(file, size, slot) }).unwrap();
+                resp.extensions_mut()
+                    .insert(crate::vessel::egress_guard::TrustedStreamingResponse::SharedDownload);
+                return resp;
             }
             _ => Ok(tokio::task::block_in_place(|| {
-                let meta = files::metadata(root, project, path)?;
-                self.shared_read(r, &id, check)?;
-                Ok(meta)
+                match files::metadata(root, project, path) {
+                    Ok(meta) => match self.shared_read(r, &id, check) {
+                        Ok(()) => SharedOp::ReadJson(meta),
+                        Err(e) => SharedOp::FileErr(e),
+                    },
+                    Err(e) => SharedOp::FileErr(e),
+                }
             })),
         };
         match file_op {
-            Ok(Ok(v)) => {
-                if write { self.registry.audit(&id, &r.ip, &r.method, project, true, 0); }
-                self.send_json(r, if r.method == "PUT" { 201 } else { 200 }, &v, &[]).await
+            Ok(SharedOp::WriteResp(resp)) => {
+                self.registry.audit(&id, &r.ip, &r.method, project, true, 0);
+                resp
             }
-            Ok(Err(e)) => self.file_error(r, e).await,
+            Ok(SharedOp::ReadJson(v)) => self.send_json(r, 200, &v, &[]).await,
+            Ok(SharedOp::EgressRejected) => {
+                self.member_deny(r, 403, "共享文件回执命中出站凭据保护，拒绝保存").await
+            }
+            Ok(SharedOp::FileErr(e)) => self.file_error(r, e).await,
             Err(e) => self.member_error(r, e).await,
         }
     }
 
     pub(super) async fn weekly_upload(
-        &self, r: &mut Req, body: Body, initial: &Value, intel: Option<&vessel_intel::App>, privacy: Option<&Privacy>,
+        &self,
+        r: &mut Req,
+        body: Body,
+        initial: &Value,
+        intel: Option<&vessel_intel::App>,
+        privacy: Option<&Privacy>,
+        egress_checker: Option<vessel_intel::EgressSafetyChecker>,
     ) -> Response<Body> {
         r.members.as_mut().unwrap().raw = true;
         if !intel.is_some_and(|app| app.component_enabled(ComponentId::Weekly)) {
@@ -140,6 +252,8 @@ impl Members {
         };
         enum CommitErr {
             WeeklyDisabled,
+            PrivacyRejected,
+            EgressRejected,
             File(FileError),
         }
         let committed = self.member_write(r, &id, || {
@@ -151,21 +265,37 @@ impl Members {
                 return Err(CommitErr::File(FileError::Denied));
             }
             files::authorize_weekly(&current, &id, project).map_err(CommitErr::File)?;
-            upload.commit().map_err(CommitErr::File)?;
-            Ok(json!({
+            let current_foreign = other_project_labels(&current, Some(project));
+            if checker.check(filename, &current_foreign).is_err() {
+                return Err(CommitErr::PrivacyRejected);
+            }
+            let receipt = json!({
                 "ok": true,
                 "project": project,
                 "path": rel_path,
                 "name": filename,
                 "size": size,
-            }))
+            });
+            let Some(planned_resp) =
+                planned_json_receipt_if_safe(r, 201, &receipt, egress_checker.as_ref())
+            else {
+                return Err(CommitErr::EgressRejected);
+            };
+            upload.commit().map_err(CommitErr::File)?;
+            Ok(planned_resp)
         });
         match committed {
-            Ok(Ok(v)) => {
+            Ok(Ok(resp)) => {
                 self.registry.audit(&id, &r.ip, "weekly-upload", &format!("{project} · {rel_path}"), true, 0);
-                self.send_json(r, 201, &v, &[]).await
+                resp
             }
             Ok(Err(CommitErr::WeeklyDisabled)) => self.send_json(r, 404, &error("周报组件已关闭"), &[]).await,
+            Ok(Err(CommitErr::PrivacyRejected)) => {
+                self.member_deny(r, 403, "周报附件名命中隐私保护或包含他项目名").await
+            }
+            Ok(Err(CommitErr::EgressRejected)) => {
+                self.member_deny(r, 403, "周报附件回执命中出站凭据保护，拒绝保存").await
+            }
             Ok(Err(CommitErr::File(e))) => self.file_error(r, e).await,
             Err(e) => self.member_error(r, e).await,
         }

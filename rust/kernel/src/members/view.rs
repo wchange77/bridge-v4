@@ -115,6 +115,19 @@ pub(super) fn redact(v: Value, regex: Option<&Regex>, deny: &Names) -> Value {
     }
 }
 
+pub(super) fn decisions_member_view(obj: &Value, projects: &Names) -> Value {
+    let projects: Map<_, _> = map(&obj["decisions"]["projects"])
+        .filter(|(_, v)| v.is_object() && projects.contains(&lower(&v["name"])))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    json!({
+        "ok": true,
+        "statuses": obj["statuses"],
+        "commit": {"state": obj["commit"]["state"]},
+        "decisions": {"projects": projects}
+    })
+}
+
 pub(super) fn project_view(r: &Req, obj: &Value, projects: &Names, allow: &Names, regex: Option<&Regex>) -> Value {
     let access = r.members.as_ref().unwrap();
     if access.raw { return obj.clone(); }
@@ -149,11 +162,7 @@ pub(super) fn project_view(r: &Req, obj: &Value, projects: &Names, allow: &Names
             out.insert("data".into(), if obj["data"].is_object() { status_view(&obj["data"], projects, allow, regex) } else { Value::Null });
             Value::Object(out)
         }
-        "/api/decisions" => {
-            let projects: Map<_, _> = map(&obj["decisions"]["projects"]).filter(|(_, v)| v.is_object() && projects.contains(&lower(&v["name"])))
-                .map(|(k, v)| (k.clone(), v.clone())).collect();
-            json!({"ok": true, "statuses": obj["statuses"], "commit": {"state": obj["commit"]["state"]}, "decisions": {"projects": projects}})
-        }
+        "/api/decisions" => decisions_member_view(obj, projects),
         _ => no_access(),
     }
 }

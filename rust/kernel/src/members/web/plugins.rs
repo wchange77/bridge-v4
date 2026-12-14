@@ -259,37 +259,75 @@ impl Members {
                 Ok(v) => v,
                 Err(_) => return self.send_json(r, 400, &error("插件提交参数格式不合法"), &[]).await,
             };
-            if !is_owner && draft.projects.is_empty() {
-                return self.member_deny(r, 403, "非管理员提交插件必须指定至少一个有写权限的项目").await;
-            }
-            let mut canonical_projects = Vec::with_capacity(draft.projects.len());
-            for p in &draft.projects {
-                let Some(key) = project_key(data, p) else {
-                    return self.send_json(r, 400, &error(format!("未知项目：{p}")), &[]).await;
-                };
-                if !is_owner && !has_write_level(data, &actor_id, key) {
-                    return self.member_deny(r, 403, "只能为自己有写权限的项目提交插件").await;
-                }
-                canonical_projects.push(key.clone());
-            }
-            let own_lower: BTreeSet<String> = canonical_projects.iter().map(|p| p.to_ascii_lowercase()).collect();
-            let foreign: Vec<String> = other_project_labels(data, None)
-                .into_iter()
-                .filter(|label| {
-                    let l = label.to_ascii_lowercase();
-                    !own_lower.contains(&l)
-                        && !canonical_projects.iter().any(|p| repo_of(data, p).eq_ignore_ascii_case(label))
-                })
-                .collect();
-            draft.projects = canonical_projects;
             let plugin_id = draft.id.clone();
-            let result = self.member_write(r, &actor_id, || manager.submit(draft, &actor_id, &foreign));
+            enum SubmitReject {
+                Deny(u16, String),
+                Plugin(PluginError),
+                Unavailable,
+            }
+            // Re-read the live registry inside the member write lock so role/grant revocations
+            // during read_body cannot bypass checks, and return a unified 403 + identical body
+            // for both nonexistent and unauthorized projects for non-admins (no enumeration oracle).
+            let result = self.member_write(r, &actor_id, || {
+                let live = self.registry.data().map_err(|_| SubmitReject::Unavailable)?;
+                let live_role = live["members"][&actor_id]["role"].as_str().unwrap_or("");
+                if live_role == "guest" {
+                    return Err(SubmitReject::Deny(403, "访客不能提交插件".into()));
+                }
+                let live_owner = live_role == "owner";
+                if !live_owner && draft.projects.is_empty() {
+                    return Err(SubmitReject::Deny(
+                        403,
+                        "非管理员提交插件必须指定至少一个有写权限的项目".into(),
+                    ));
+                }
+                let mut canonical_projects = Vec::with_capacity(draft.projects.len());
+                for p in &draft.projects {
+                    let Some(key) = project_key(&live, p) else {
+                        if live_owner {
+                            return Err(SubmitReject::Deny(400, format!("未知项目：{p}")));
+                        }
+                        return Err(SubmitReject::Deny(
+                            403,
+                            "只能为自己有写权限的项目提交插件".into(),
+                        ));
+                    };
+                    if !live_owner && !has_write_level(&live, &actor_id, key) {
+                        return Err(SubmitReject::Deny(
+                            403,
+                            "只能为自己有写权限的项目提交插件".into(),
+                        ));
+                    }
+                    canonical_projects.push(key.clone());
+                }
+                let own_lower: BTreeSet<String> = canonical_projects
+                    .iter()
+                    .map(|p| p.to_ascii_lowercase())
+                    .collect();
+                let foreign: Vec<String> = other_project_labels(&live, None)
+                    .into_iter()
+                    .filter(|label| {
+                        let l = label.to_ascii_lowercase();
+                        !own_lower.contains(&l)
+                            && !canonical_projects
+                                .iter()
+                                .any(|p| repo_of(&live, p).eq_ignore_ascii_case(label))
+                    })
+                    .collect();
+                draft.projects = canonical_projects;
+                manager
+                    .submit(draft, &actor_id, &foreign)
+                    .map_err(SubmitReject::Plugin)
+            });
             return match result {
                 Ok(Ok(view)) => {
                     self.registry.audit(&actor_id, &r.ip, "plugin-submit", &plugin_id, true, 0);
                     self.send_json(r, 201, &json!({"ok": true, "plugin": view}), &[]).await
                 }
-                Ok(Err(err)) => self.plugin_err(r, err).await,
+                Ok(Err(SubmitReject::Deny(403, msg))) => self.member_deny(r, 403, &msg).await,
+                Ok(Err(SubmitReject::Deny(code, msg))) => self.send_json(r, code, &error(msg), &[]).await,
+                Ok(Err(SubmitReject::Plugin(err))) => self.plugin_err(r, err).await,
+                Ok(Err(SubmitReject::Unavailable)) => self.send_json(r, 503, &error("成员表不可用"), &[]).await,
                 Err(err) => self.member_error(r, err).await,
             };
         }

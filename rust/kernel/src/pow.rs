@@ -428,6 +428,9 @@ mod tests {
         let head = "2".repeat(40);
         let evidence = Evidence { head_sha:head.clone(), test:Some(TestRecord { actor:"alice".into(), head_sha:head,
             command_sha256:policy.command_sha256.clone(), exit_code:0, output_sha256:"a".repeat(64) }), reviews:BTreeMap::new() };
+        let (policy, evidence): (Policy, Evidence) =
+            serde_json::from_str(&serde_json::to_string(&(policy, evidence)).unwrap()).unwrap();
+        assert_eq!(policy.tier, Tier::Light);
         let light = verify_records(&policy, &evidence, true, (true, "1 file changed".into()));
         assert!(light.pass() && !light.blind_reviews && !light.reviews_required);
         let strict = verify_records(&Policy { tier:Tier::Strict, ..policy.clone() }, &evidence, true, (true, String::new()));
@@ -454,8 +457,11 @@ mod tests {
             tier:Tier::Standard };
         let head = "2".repeat(40);
         let review = |head: &str, verdict: &str| ReviewRecord { head_sha:head.into(), verdict:verdict.into(), report_sha256:"b".repeat(64) };
-        let mut evidence = Evidence { head_sha:head.clone(), test:Some(TestRecord { actor:"bob".into(), head_sha:head.clone(),
+        let evidence = Evidence { head_sha:head.clone(), test:Some(TestRecord { actor:"bob".into(), head_sha:head.clone(),
             command_sha256:policy.command_sha256.clone(), exit_code:0, output_sha256:"a".repeat(64) }), reviews:BTreeMap::new() };
+        let (policy, mut evidence): (Policy, Evidence) =
+            serde_json::from_str(&serde_json::to_string(&(policy, evidence)).unwrap()).unwrap();
+        assert_eq!(policy.tier, Tier::Standard);
         let check = |evidence: &Evidence| verify_records(&policy, evidence, true, (true, "1 file changed".into()));
         // 还没审：要审查，不过。
         let waiting = check(&evidence);
@@ -539,6 +545,12 @@ mod tests {
         let mut wrong = policy.clone();
         wrong.reviewers[1].provider = wrong.reviewers[0].provider.clone();
         assert!(!verify(&repo, &wrong, &evidence).blind_reviews);
+        let mut wrong = policy.clone();
+        wrong.reviewers[1].member = wrong.reviewers[0].member.clone();
+        assert!(!verify(&repo, &wrong, &evidence).blind_reviews);
+        evidence.reviews.get_mut("review-b").unwrap().head_sha = base.clone();
+        assert!(!verify(&repo, &policy, &evidence).blind_reviews);
+        evidence.reviews.get_mut("review-b").unwrap().head_sha = head.clone();
         evidence.test.as_mut().unwrap().exit_code = 1;
         assert!(!verify(&repo, &policy, &evidence).test);
         assert_eq!(merge(&repo, "alpha", work, &policy, &evidence, &head), Err(MergeError::Unverified));

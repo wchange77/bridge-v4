@@ -102,6 +102,8 @@ impl Filter {
                     }
                     return Ok(v);
                 }
+                // 超时不再重试：这里持着全局锁，卡一次已让所有要过滤的响应排队 60 秒，再起一轮只会翻倍到 120 秒。
+                Err(_) => return Err("过滤子进程超时没回".into()),
                 _ => {
                     if attempt == 1 {
                         return Err("过滤子进程没回".into());

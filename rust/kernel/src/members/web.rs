@@ -107,13 +107,22 @@ fn identity(reg: &super::registry::Registry, r: &Req, d: &Value, s: &Value) -> O
 
 fn error(msg: impl Into<String>) -> Value { json!({"ok": false, "error": msg.into()}) }
 
+const REQUEST_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 async fn read_body(body: &mut Body, r: &Req) -> Result<Value> {
     let n = r.header("content-length").unwrap_or("0").parse::<usize>().map_err(|_| invalid("Content-Length 不是数"))?;
     if n > 2 << 20 { return Err(invalid("请求太大")); }
     if r.header("transfer-encoding").is_some() { return Err(invalid("请求体不是合法的 JSON")); }
     if n == 0 { return Ok(json!({})); }
-    let bytes = to_bytes(std::mem::replace(body, Body::empty()), n).await
-        .ok().filter(|b| b.len() == n).ok_or_else(|| invalid("请求体不是合法的 JSON"))?;
+    let bytes = tokio::time::timeout(
+        REQUEST_BODY_READ_TIMEOUT,
+        to_bytes(std::mem::replace(body, Body::empty()), n),
+    )
+    .await
+    .map_err(|_| invalid("读取请求体超时"))?
+    .ok()
+    .filter(|b| b.len() == n)
+    .ok_or_else(|| invalid("请求体不是合法的 JSON"))?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("请求体不是合法的 JSON"))?;
     if !value.is_object() { return Err(invalid("请求体要是 JSON 对象")); }
     Ok(value)
@@ -131,6 +140,15 @@ impl Members {
 
     pub(crate) fn intel_write_lock(&self) -> Result<std::fs::File> {
         self.registry.authorized_write(WriteBy::Local)
+    }
+
+    pub(crate) fn intel_link_device(&self, headers: &http::HeaderMap, member: &str) -> vessel_intel::Result<String> {
+        use vessel_intel::Error;
+        let (data, sessions) = self.registry.snapshot().map_err(|_| Error::Unavailable)?;
+        self.registry.identify_link(&data, &sessions, bearer(headers).ok_or(Error::Auth)?)
+            .filter(|(id, _)| *id == member)
+            .map(|(_, device)| device.to_owned())
+            .ok_or(Error::Forbidden)
     }
 
     pub(crate) fn intel_identity(&self, headers: &http::HeaderMap) -> vessel_intel::Result<vessel_intel::Identity> {
@@ -159,6 +177,14 @@ impl Members {
 
     pub(crate) async fn vessel_request(&self, ip: String, req: Request, ctx: VesselCtx<'_>) -> Response<Body> {
         let (parts, mut body) = req.into_parts();
+        let large_reserver = parts
+            .extensions
+            .get::<vessel_intel::LargeResponseReserver>()
+            .cloned();
+        let egress_checker = parts
+            .extensions
+            .get::<vessel_intel::EgressSafetyChecker>()
+            .cloned();
         let mut r = Req {
             ip, method: parts.method.to_string(), path: parts.uri.path().to_string(),
             target: parts.uri.to_string(), query: parts.uri.query().unwrap_or("").to_string(),
@@ -224,8 +250,11 @@ impl Members {
                 }
             }
             Route::Alerts => self.fleet_alerts(&mut r, &mut body, ctx.fleet).await,
-            Route::Files => self.shared_files(&mut r, body, &data).await,
-            Route::WeeklyUpload => self.weekly_upload(&mut r, body, &data, ctx.intel, ctx.privacy).await,
+            Route::Files => self.shared_files(&mut r, body, &data, egress_checker).await,
+            Route::WeeklyUpload => {
+                self.weekly_upload(&mut r, body, &data, ctx.intel, ctx.privacy, egress_checker)
+                    .await
+            }
             Route::Components => self.components_api(&mut r, &mut body, ctx.intel).await,
             Route::Plugins => self.plugins_api(&mut r, &mut body, &data, ctx.plugins).await,
             Route::PluginDispatch => self.plugin_dispatch_member(&mut r, &mut body, &data, ctx.plugins, ctx.intel).await,
@@ -239,11 +268,25 @@ impl Members {
                 }
             }
             Route::Clean => self.clean_api(&mut r, &mut body).await,
-            Route::Decisions if r.method == "POST" => self.member_decision(&mut r, &mut body).await,
+            Route::Decisions if r.method == "POST" => {
+                self.member_decision(
+                    &mut r,
+                    &mut body,
+                    ctx.privacy,
+                    large_reserver,
+                    egress_checker,
+                )
+                .await
+            }
             Route::Decisions => {
                 let path = self.decisions.clone();
                 match tokio::task::spawn_blocking(move || decisions::read(&path)).await {
-                    Ok(Ok(v)) => self.send_json(&r, 200, &data::decisions_view(v, Value::Null), &[]).await,
+                    Ok(Ok(mut v)) => {
+                        let fallback = vessel_intel::Privacy::new(vec![]);
+                        let priv_ref = ctx.privacy.unwrap_or(&fallback);
+                        sanitize_decisions_doc(&mut v, priv_ref);
+                        self.send_json(&r, 200, &data::decisions_view(v, Value::Null), &[]).await
+                    }
                     _ => member_unavailable(&r),
                 }
             }
@@ -260,22 +303,14 @@ impl Members {
         let Ok(_slot) = self.file_slots.clone().try_acquire_owned() else {
             return self.send_json(r, 429, &error("项目请求过多"), &[]).await;
         };
-        let query = parse_qs(&r.query);
-        let project = match query.get("project") {
-            None => None,
-            Some(values) if values.len() == 1 && !values[0].is_empty() => Some(values[0].as_str()),
-            _ => return IntelError::Invalid.into_response(),
-        };
         let result = tokio::task::block_in_place(|| {
             let pod = Pod { db: &self.decisions, shared_root: &self.shared_root, git_root: &self.git.root };
-            let mut value = match project {
-                None => pod.projects(initial, &id),
-                Some(project) => pod.view(initial, &id, project).map_err(|err| match err {
-                    PodError::Denied => IntelError::Forbidden,
-                    PodError::Missing => IntelError::NotFound,
-                    _ => IntelError::Unavailable,
-                })?,
-            };
+            let mut value = pod::read_pod(&pod, initial, &id, r).map_err(|err| match err {
+                PodError::Denied => IntelError::Forbidden,
+                PodError::Invalid => IntelError::Invalid,
+                PodError::Missing => IntelError::NotFound,
+                _ => IntelError::Unavailable,
+            })?;
             migration.augment(initial, &mut value)?;
             Ok::<Value, IntelError>(value)
         });
@@ -343,7 +378,7 @@ impl Members {
             fleet.ack(&id, owner, ack["id"].as_str().ok_or(vessel_intel::Error::Invalid)?, crate::sign::now() as i64)
         });
         match result {
-            Ok(Ok(value)) => self.send_json(r, 200, &value, &[]).await,
+            Ok(Ok(value)) => self.send_plain_json(r, 200, &value, &[]).await,
             Ok(Err(err)) => err.into_response(),
             Err(err) => self.member_error(r, err).await,
         }
@@ -415,7 +450,15 @@ impl Members {
             (done, age)
         };
         match result {
-            Ok(Ok(Some(tok))) => self.send_json(r, 200, &json!({"ok": true}), &[("set-cookie", self.cookie_header(&tok, age))]).await,
+            Ok(Ok(Some(tok))) => {
+                let cookie_val = self.cookie_header(&tok, age);
+                let mut resp = self
+                    .send_plain_json(r, 200, &json!({"ok": true}), &[("set-cookie", cookie_val.clone())])
+                    .await;
+                resp.extensions_mut()
+                    .insert(crate::vessel::egress_guard::AllowedSetCookie(cookie_val));
+                resp
+            }
             Ok(Ok(None)) => self.send_json(r, 401, &error("账号或密码不对"), &[]).await,
             Ok(Err(e)) => self.member_error(r, e).await,
             Err(_) => self.member_deny(r, 503, "登录服务未就绪").await,
@@ -471,13 +514,13 @@ impl Members {
         let Ok(slot) = self.auth_work.clone().acquire_owned().await else {
             return self.member_deny(r, 503, "成员服务未就绪").await;
         };
-        let result = tokio::task::spawn_blocking(move || -> Result<Option<Value>> {
+        let result = tokio::task::spawn_blocking(move || -> Result<Option<(Value, Option<String>)>> {
             let _slot = slot;
             let writer = WriteBy::Member { id: &id, token: &token, bearer, owner_required: !password || target != id };
             let v = |k: &str| val(&value[k]);
             if password {
                 reg.set_password(&target, &v("new"), writer, (target == id).then(|| v("old")).as_deref())?;
-                return Ok(Some(json!({"ok": true})));
+                return Ok(Some((json!({"ok": true}), None)));
             }
             let mut out = json!({"ok": true});
             match path.as_str() {
@@ -494,67 +537,201 @@ impl Members {
                 "/api/members/project" => reg.register(&v("name"), &v("repo"), writer, truthy(value.get("remove")))?,
                 "/api/members/token" => {
                     let (tid, token) = reg.new_token(&target, &v("label"), writer)?;
-                    out["id"] = json!(tid);
-                    out["token"] = json!(token);
+                    return Ok(Some((
+                        json!({"ok": true, "id": tid, "token": token}),
+                        Some(token),
+                    )));
                 }
                 "/api/members/link-token" => {
                     let (tid, token) = reg.new_link_token(&target, &v("device"), writer)?;
-                    out["id"] = json!(tid);
-                    out["token"] = json!(token);
+                    return Ok(Some((
+                        json!({"ok": true, "id": tid, "token": token}),
+                        Some(token),
+                    )));
                 }
                 "/api/members/token/revoke" => reg.revoke_token(&v("id"), writer)?,
                 "/api/members/key" => out["id"] = json!(reg.add_key(&target, &v("key"), writer, &v("project"))?),
                 "/api/members/key/remove" => reg.remove_key(&target, &v("id"), writer)?,
                 _ => return Ok(None),
             }
-            out.as_object_mut().unwrap().extend(reg.view()?.as_object().unwrap().clone());
-            Ok(Some(out))
+            // All member write routes return ONLY minimal mutation fields (never merging `reg.view()`)
+            // so an unrelated poisoned member record can never cause a committed write to return 503.
+            Ok(Some((out, None)))
         }).await;
         match result {
-            Ok(Ok(Some(v))) => self.send_json(r, 200, &v, &[]).await,
+            Ok(Ok(Some((v, minted)))) => {
+                let mut resp = self.send_plain_json(r, 200, &v, &[]).await;
+                if let Some(tok) = minted {
+                    resp.extensions_mut()
+                        .insert(crate::vessel::egress_guard::MintedMemberToken(tok));
+                }
+                resp
+            }
             Ok(Ok(None)) => self.send_json(r, 404, &error("没有这个接口"), &[]).await,
             Ok(Err(e)) => self.member_error(r, e).await,
             Err(_) => self.member_deny(r, 503, "成员服务未就绪").await,
         }
     }
 
-    async fn member_decision(&self, r: &mut Req, body: &mut Body) -> Response<Body> {
+    async fn member_decision(
+        &self,
+        r: &mut Req,
+        body: &mut Body,
+        privacy: Option<&vessel_intel::Privacy>,
+        large_reserver: Option<vessel_intel::LargeResponseReserver>,
+        egress_checker: Option<vessel_intel::EgressSafetyChecker>,
+    ) -> Response<Body> {
         if r.header("x-bridge") != Some("1") { return self.member_deny(r, 403, "缺少 X-Bridge 请求头").await; }
         let b = match read_body(body, r).await { Ok(v) => v, Err(e) => return self.member_error(r, e).await };
         let items = match data::decision_items(b.as_object().unwrap()) {
             Ok(items) => items,
-            Err(e) => { let (code, v) = data::post_fail(&e); return self.send_json(r, code, &v, &[]).await; }
+            Err(e) => { let (code, v) = data::post_fail(&e); return self.send_plain_json(r, code, &v, &[]).await; }
         };
+        // Pre-write privacy check on all submitted decision fields: reject credentials/private
+        // labels with HTTP 400 BEFORE touching disk so no poisoned entry ever lands on disk!
+        let fallback_privacy = vessel_intel::Privacy::new(vec![]);
+        let priv_ref = privacy.unwrap_or(&fallback_privacy);
+        if !decision_items_privacy_ok(items, priv_ref) {
+            return self
+                .send_plain_json(r, 400, &error("内容含受保护信息或凭据，拒绝保存"), &[])
+                .await;
+        }
         let member = r.members.as_ref().unwrap().member.as_ref().unwrap().id.clone();
         let Some((token, bearer)) = presented(r) else {
             return self.member_error(r, Error::AuthenticationChanged).await;
         };
+        const LARGE_DECISION_RESPONSE_THRESHOLD: usize = 64 * 1024;
         let writer = WriteBy::Member { id: &member, token, bearer, owner_required: false };
-        let decision = tokio::task::block_in_place(|| -> Result<_> {
-            let _guard = self.registry.authorized_write(writer)?;
-            let d = self.registry.data()?;
-            Ok(decisions::update(&self.decisions, |doc| {
-                if !can_decide(&d, &member, items, &doc["projects"]) {
-                    return Err(py::Fail::other("MemberDenied", DENIED_DECISION));
+        let mut hold: Option<vessel_intel::LargeResponseHold> = None;
+        let mut attempts = 0usize;
+        let mut final_resp: Option<Response<Body>>;
+        let decided = loop {
+            final_resp = None;
+            let held_limit = if large_reserver.is_none() {
+                usize::MAX
+            } else {
+                hold.as_ref().map_or(0, |h| h.reserved_bytes)
+            };
+            let task_hold = hold.clone();
+            let decision = tokio::task::block_in_place(|| -> Result<_> {
+                let _keep_hold = task_hold;
+                let _guard = self.registry.authorized_write(writer)?;
+                let d = self.registry.data()?;
+                let is_owner = d["members"][&member]["role"] == "owner";
+                let (projects, allow) = if !is_owner {
+                    let projects: view::Names =
+                        grants(&d, &member).unwrap_or_default().into_keys().collect();
+                    let allow = view::text_names(&d, &projects);
+                    (projects, allow)
+                } else {
+                    (view::Names::new(), view::Names::new())
+                };
+                Ok(decisions::update(&self.decisions, |doc| {
+                    if !can_decide(&d, &member, items, &doc["projects"]) {
+                        return Err(py::Fail::other("MemberDenied", DENIED_DECISION));
+                    }
+                    data::apply_decisions(doc, items, &member)?;
+                    let mut preview = doc.clone();
+                    sanitize_decisions_doc(&mut preview, priv_ref);
+                    let raw_view = data::decisions_view(preview, Value::Null);
+                    let final_view = if !is_owner {
+                        let names = view::universe(&d, doc);
+                        let deny: view::Names = names.difference(&allow).cloned().collect();
+                        let rx = self
+                            .matcher
+                            .get(&names)
+                            .map_err(|_| py::Fail::other("VesselDb", "权限匹配器不可用"))?;
+                        let visible = view::decisions_member_view(&raw_view, &projects);
+                        view::redact(visible, rx.as_deref(), &deny)
+                    } else {
+                        raw_view
+                    };
+                    let rendered_text = py::py_json(&final_view);
+                    let rendered_len = rendered_text.len();
+                    if rendered_len >= LARGE_DECISION_RESPONSE_THRESHOLD
+                        && held_limit < rendered_len
+                    {
+                        return Err(py::Fail::other("NeedLargeQuota", rendered_len.to_string()));
+                    }
+                    let tag = crate::sign::hex(&Sha256::digest(rendered_text.as_bytes())[..10]);
+                    let rendered = Rendered::new(rendered_text, format!("W/\"{tag}\""));
+                    let planned_resp = web::json(
+                        &r.method,
+                        &r.target,
+                        &r.headers,
+                        200,
+                        &rendered,
+                        &[],
+                        usize::MAX,
+                    );
+                    let egress_ok = egress_checker.as_ref().map_or_else(
+                        || {
+                            planned_resp
+                                .headers()
+                                .values()
+                                .all(|v| !vessel_intel::contains_static_outbound_secret(v.as_bytes()))
+                                && !vessel_intel::contains_static_outbound_secret(
+                                    rendered.body.as_ref(),
+                                )
+                        },
+                        |checker| checker.is_safe(planned_resp.headers(), rendered.body.as_ref()),
+                    );
+                    if !egress_ok {
+                        return Err(py::Fail::other(
+                            "EgressRejected",
+                            "内容含受保护信息或凭据，拒绝保存",
+                        ));
+                    }
+                    final_resp = Some(planned_resp);
+                    Ok(())
+                }))
+            });
+            match decision {
+                Ok(Err(py::Fail::Other(k, needed_str))) if k == "NeedLargeQuota" => {
+                    drop(hold.take());
+                    attempts += 1;
+                    let Ok(needed) = needed_str.parse::<usize>() else {
+                        return crate::vessel::egress_guard::scan_limit_exceeded_response();
+                    };
+                    if attempts > 4 {
+                        return crate::vessel::egress_guard::scan_limit_exceeded_response();
+                    }
+                    let Some(ref reserver) = large_reserver else {
+                        return crate::vessel::egress_guard::scan_limit_exceeded_response();
+                    };
+                    match reserver.reserve(needed).await {
+                        Ok(next_hold) => {
+                            hold = Some(next_hold);
+                            continue;
+                        }
+                        Err(response) => return response,
+                    }
                 }
-                data::apply_decisions(doc, items, &member)
-            }))
-        });
-        let decided = match decision {
-            Ok(res) => res,
-            Err(e) => return self.member_error(r, e).await,
+                Ok(res) => break res,
+                Err(e) => return self.member_error(r, e).await,
+            }
         };
         match decided {
-            Ok(v) => {
+            Ok(_) => {
+                let Some(mut resp) = final_resp else {
+                    return member_unavailable(r);
+                };
                 let known: BTreeSet<_> = items.iter().map(|it| lower(&it["name"])).collect();
                 self.registry.audit(&member, &r.ip, "post", &format!("{} · {}", r.path, known.into_iter().collect::<Vec<_>>().join(", ")), true, 0);
-                self.send_json(r, 200, &data::decisions_view(v, Value::Null), &[]).await
+                if let Some(hold) = hold {
+                    resp.extensions_mut().insert(hold);
+                }
+                resp
+            }
+            Err(py::Fail::Other(k, _)) if k == "EgressRejected" => {
+                self.send_plain_json(r, 400, &error("内容含受保护信息或凭据，拒绝保存"), &[])
+                    .await
             }
             Err(py::Fail::Other(k, _)) if k == "MemberDenied" => self.member_deny(r, 403, DENIED_DECISION).await,
             Err(py::Fail::Other(k, _)) if k == "VesselDb" => member_unavailable(r),
             Err(f) => {
                 let (code, v) = crate::data::post_fail(&f);
-                self.send_json(r, code, &v, &[]).await
+                self.send_plain_json(r, code, &v, &[]).await
             }
         }
     }
@@ -568,8 +745,30 @@ impl Members {
         self.send_json_cached(r, code, obj, None, extra, |_| true).await
     }
 
+    /// Sends a fixed-size plaintext JSON receipt (`gzip_min = usize::MAX`) so committed member
+    /// write receipts (`POST /api/members/*`, `/api/login`, `/api/logout`, `/api/fleet/alerts`,
+    /// weekly/shared file uploads, etc.) always take the inline small-response egress scan path
+    /// without waiting for global large/gzip scan slots.
+    pub(super) async fn send_plain_json(&self, r: &Req, code: u16, obj: &Value, extra: &[(&str, String)]) -> Response<Body> {
+        self.send_json_cached_with_gzip(r, code, obj, None, extra, usize::MAX, |_| true)
+            .await
+    }
+
     async fn send_json_cached(&self, r: &Req, code: u16, obj: &Value, pre_rendered: Option<&Rendered>,
         extra: &[(&str, String)], read_permissions_unchanged: impl FnOnce(&Value) -> bool) -> Response<Body> {
+        // Only GET/HEAD read responses opt into gzip; all mutating write receipts (POST/PUT/PATCH/DELETE)
+        // stay uncompressed so committed writes take the inline small-response egress scan path.
+        let gzip_min = if matches!(r.method.as_str(), "GET" | "HEAD") {
+            self.gzip_min
+        } else {
+            usize::MAX
+        };
+        self.send_json_cached_with_gzip(r, code, obj, pre_rendered, extra, gzip_min, read_permissions_unchanged)
+            .await
+    }
+
+    async fn send_json_cached_with_gzip(&self, r: &Req, code: u16, obj: &Value, pre_rendered: Option<&Rendered>,
+        extra: &[(&str, String)], gzip_min: usize, read_permissions_unchanged: impl FnOnce(&Value) -> bool) -> Response<Body> {
         let access = r.members.as_ref().unwrap();
         let (projects, allow, deny, rx) = match access.member.as_ref().filter(|m| !m.owner && !access.raw) {
             Some(m) => {
@@ -592,12 +791,12 @@ impl Members {
                     }))
         });
         let response = if let Some(rendered) = reuse {
-            web::json(&r.method, &r.target, &r.headers, code, rendered, extra, self.gzip_min)
+            web::json(&r.method, &r.target, &r.headers, code, rendered, extra, gzip_min)
         } else {
             let visible = view::project_view(r, obj, &projects, &allow, rx.as_deref());
             let text = py::py_json(&view::redact(visible, rx.as_deref(), &deny));
             let tag = crate::sign::hex(&Sha256::digest(text.as_bytes())[..10]);
-            web::json(&r.method, &r.target, &r.headers, code, &Rendered::new(text, format!("W/\"{tag}\"")), extra, self.gzip_min)
+            web::json(&r.method, &r.target, &r.headers, code, &Rendered::new(text, format!("W/\"{tag}\"")), extra, gzip_min)
         };
         if code == 200 && matches!(r.method.as_str(), "GET" | "HEAD") && let Some(previous) = access.member.as_ref() {
             let Ok((data, sessions)) = self.registry.snapshot() else { return member_unavailable(r); };
@@ -655,4 +854,47 @@ fn can_decide(d: &Value, id: &str, items: &[Value], previous: &Value) -> bool {
         let old = lower(&previous[&key]["name"]);
         right_key && (old.is_empty() || old == name)
     })
+}
+
+fn json_value_privacy_ok(val: &Value, privacy: &vessel_intel::Privacy) -> bool {
+    match val {
+        Value::String(s) => s.is_empty() || privacy.check(s, &[]).is_ok(),
+        Value::Array(arr) => arr.iter().all(|v| json_value_privacy_ok(v, privacy)),
+        Value::Object(map) => map.iter().all(|(k, v)| {
+            (k.is_empty() || privacy.check(k, &[]).is_ok()) && json_value_privacy_ok(v, privacy)
+        }),
+        _ => true,
+    }
+}
+
+fn decision_items_privacy_ok(items: &[Value], privacy: &vessel_intel::Privacy) -> bool {
+    items
+        .iter()
+        .all(|it| it.is_object() && json_value_privacy_ok(it, privacy))
+}
+
+fn sanitize_json_value_recursive(val: &mut Value, privacy: &vessel_intel::Privacy) {
+    match val {
+        Value::String(s) => {
+            if !s.is_empty() && privacy.check(s, &[]).is_err() {
+                *s = "[已脱敏]".to_owned();
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr.iter_mut() {
+                sanitize_json_value_recursive(item, privacy);
+            }
+        }
+        Value::Object(map) => {
+            map.retain(|k, _| k.is_empty() || privacy.check(k, &[]).is_ok());
+            for v in map.values_mut() {
+                sanitize_json_value_recursive(v, privacy);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn sanitize_decisions_doc(doc: &mut Value, privacy: &vessel_intel::Privacy) {
+    sanitize_json_value_recursive(doc, privacy);
 }

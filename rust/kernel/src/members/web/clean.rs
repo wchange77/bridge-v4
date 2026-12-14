@@ -102,7 +102,8 @@ impl Members {
             Err(super::Error::AuthenticationChanged) => return member_read_error(r, 401, INVALID_LINK),
             Err(_) => return member_read_error(r, 503, UNAVAILABLE_LINK),
         };
-        let response = web::json(&r.method, &r.target, &r.headers, code, &Rendered::new(v.to_string(), String::new()), &[], self.gzip_min);
+        let gzip_min = if matches!(r.method.as_str(), "GET" | "HEAD") { self.gzip_min } else { usize::MAX };
+        let response = web::json(&r.method, &r.target, &r.headers, code, &Rendered::new(v.to_string(), String::new()), &[], gzip_min);
         if r.method != "POST" {
             match link() {
                 Ok(Some(current)) if current == (member, id) => {}

@@ -101,7 +101,12 @@ impl Kernel {
     }
 
     pub(crate) async fn shutdown_api(&self, r: &Req) -> Response<Body> {
-        let local = matches!(r.ip.as_str(), "127.0.0.1" | "::1");
+        // 本机浏览器里任一网页 `<img src=http://127.0.0.1:端口/api/shutdown>` 也是回环来源：浏览器发起的跨站请求一律不认。
+        // curl、自检、更新脚本不带 Sec-Fetch-Site / Origin，照旧可用；地址栏手敲是 Sec-Fetch-Site: none，也照旧可用。
+        // shortcut: 仅拦现代浏览器跨站以保持 GET 兼容 plugin.toml/selftest/外部脚本（单用户四机无 Safari 15）；改 POST + X-Bridge 已由机主 2A 定于 0.4.1 单独切换。
+        let cross_site = r.header("origin").is_some()
+            || r.header("sec-fetch-site").is_some_and(|site| !matches!(site, "same-origin" | "none"));
+        let local = matches!(r.ip.as_str(), "127.0.0.1" | "::1") && !cross_site;
         let reply = self.send_json(r, if local { 200 } else { 403 }, &json!({"ok": local}), &[]).await;
         if local && r.method == "GET" && reply.status() == 200 {
             self.shutdown.send_replace(true);
