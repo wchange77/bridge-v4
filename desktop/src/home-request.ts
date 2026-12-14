@@ -49,7 +49,10 @@ export async function sendRequest(origin: Origin, input: GoalInput, current: () 
     if (!current()) return null;
     if (receipt) {
       if (to_member && receipt.to_member !== to_member) throw new Error('原卡收件人不符，请核对。');
-      if (to_member) finishRequest(origin, saved);
+      if (!to_member && receipt.status !== 'returned') {
+        throw new Error('已找回原卡，尚未核实启动。请查看原卡或点「继续原卡」。');
+      }
+      finishRequest(origin, saved);
       return { receipt, recovered: true };
     }
   } else {

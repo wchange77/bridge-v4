@@ -494,7 +494,7 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "required": ["goal"],
                 "properties": {
-                    "goal": { "type": "string", "minLength": 1, "maxLength": 200 },
+                    "goal": { "type": "string", "minLength": 1, "maxLength": 160 },
                     "to": { "type": "string", "maxLength": 80, "description": "成员 ID；不写就是给机主自己" }
                 },
                 "additionalProperties": false

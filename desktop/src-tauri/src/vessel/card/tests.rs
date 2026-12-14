@@ -482,7 +482,10 @@ async fn scoped_board_keeps_identical_work_numbers_apart_and_rejects_old_tools()
     a.worktree = Some(tree.clone());
     a.run_id = board.new_run_id(&a.card).unwrap();
     assert!(board.store(&a).is_err(), "订阅未核实不认领");
+    assert!(owner.live_project("alpha", &scope).is_err());
     session.inbox.lock().online.extend(["alpha".into(), "beta".into()]);
+    assert!(owner.live_project("alpha", &scope).is_ok());
+    assert!(owner.live_project("alpha", "another-login").is_err());
     board.store(&a).unwrap();
     let mut b = a.clone();
     b.card.project_id = "beta".into();
@@ -515,6 +518,13 @@ async fn scoped_board_keeps_identical_work_numbers_apart_and_rejects_old_tools()
     assert!(board.get(&b.run_id).unwrap().progress.is_empty());
     let reopened = CardBoard::for_vessel(state.path(), owner.clone());
     assert_eq!(reopened.views().len(), 2);
+    assert!(session.inbox.lock().interrupt("alpha"));
+    assert_eq!(board.views().len(), 2, "短时断线不能丢掉本机记录");
+    assert!(board.check_action(&scope, "alpha", work, &a.run_id).is_err());
+    assert!(board.owned("alpha", work).is_some());
+    board.store(&board.get(&a.run_id).unwrap()).unwrap();
+    board.tool(work, &key, &tree, "card_get", Value::Null).await.unwrap();
+    session.inbox.lock().online.insert("alpha".into());
     let mut chat = a.card.clone();
     chat.task = Some(false);
     assert!(!session.kernel_card(&chat), "即使分支同名，聊天卡也不能开工");
@@ -788,6 +798,8 @@ async fn evidence_starts_verification_and_progress_keeps_the_last_five() {
 async fn card_proposals_take_only_a_goal_and_who() {
     let (_repo, _state, tree, board) = armed(&local(9));
     let key = token(&tree);
+    refusal(board.tool(WORK, &key, &tree, "card_create", json!({ "goal": "字".repeat(161) })).await);
+    assert!(board.get(WORK).unwrap().asks.is_empty());
     // 想改档位、要合并权限：整个拒绝。
     for extra in [
         json!({ "goal": "拆出导出测试", "tier": "strict" }),

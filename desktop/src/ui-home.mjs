@@ -6,6 +6,55 @@ const calls = (page) => page.evaluate(() => window.__bridgeSmoke.map(([command, 
 const called = async (page, command) => (await calls(page)).filter(([name]) => name === command);
 const panel = (page) => page.locator('#home-panel');
 
+/** 隔离的桌面夹具。服务端留了收据，但本机还没成功启动。 */
+export async function auditRecovery(page) {
+  await page.locator('#home-voyage-toggle').waitFor({state:'attached'});
+  if (await page.locator('#home-voyage').isVisible()) {
+    await page.locator('.vb-top').getByRole('button',{name:'今天',exact:true}).click();
+  }
+  await page.evaluate(() => {
+    const api = window.__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    const test = window.recoveryCase = { creates:0, starts:0, returned:false, switched:false, leaked:false, tidy:0 };
+    const el = document.getElementById('home-gate-list');
+    new MutationObserver(() => {
+      if (el.textContent.includes('previous-owner')) test.leaked = true;
+    }).observe(el, {childList:true,subtree:true});
+    api.invoke = async (command, args) => {
+      if (command === 'cards_view') return [];
+      if (command === 'card_create') { test.creates++; throw Error('模拟出卡后连接中断'); }
+      if (command === 'card_start') test.starts++;
+      if (command === 'card_give_lookup' && test.creates) {
+        return {work_id:'wk-20261214-0830-1234',project_id:'alpha',to_member:'desk',status:test.returned?'returned':'accepted'};
+      }
+      if (command === 'vessel_snapshot' && test.switched) {
+        return {scope:'new-scope',configured:true,connected:true,member:'other',help:[],sources:[],projects:[],given:[],cleanup:[],alerts:[],asks:[]};
+      }
+      if (command === 'card_tidy_view' && test.switched) {
+        return {ready: ++test.tidy===1 ? [{work_id:'old',goal:'previous-owner',worktree:'previous'}] : [],kept:[],checked_at:1};
+      }
+      return invoke(command,args);
+    };
+    window.__bridgeEmit('desktop-dirty',1);
+  });
+  const form = page.locator('#home-compose');
+  await page.locator('#home-goal').fill('核对个人卡');
+  await form.locator('#home-create').click();
+  const resume = form.getByRole('button',{name:'继续原卡'});
+  await resume.waitFor();
+  await form.locator('#home-create').click();
+  await page.waitForFunction(() => !document.getElementById('home-create').disabled);
+  await resume.waitFor();
+  assert.equal(await page.locator('#home-goal').inputValue(),'核对个人卡');
+  assert.deepEqual(await page.evaluate(()=>[window.recoveryCase.creates,window.recoveryCase.starts]),[1,0]);
+  await page.evaluate(()=>{window.recoveryCase.returned=true;});
+  await form.getByRole('button',{name:'核对原卡'}).click();
+  await page.waitForFunction(()=>!Object.keys(localStorage).some(k=>k.startsWith('bridge:card:')));
+  await page.evaluate(()=>{window.recoveryCase.switched=true;window.__bridgeEmit('desktop-dirty',2);});
+  await page.waitForFunction(()=>window.recoveryCase.tidy>=2);
+  assert.equal(await page.evaluate(()=>window.recoveryCase.leaked),false);
+}
+
 /** 设置都在新首页里改：没切去旧版工作台，也没弹旧版的深色设置窗。 */
 async function stayHome(page) {
   assert.equal(await page.locator('#app').getAttribute('data-view'), 'home', 'stays on the new home page');

@@ -23,6 +23,16 @@ impl Run {
     }
 }
 
+impl Vessel {
+    pub(in crate::vessel) fn live_project(&self, project: &str, scope: &str) -> Result<Arc<Session>, String> {
+        let session = self.authorized_session(project)?;
+        if session.launch_binding != scope || !session.inbox.lock().online.contains(project) {
+            return Err(CHANGED.into());
+        }
+        Ok(session)
+    }
+}
+
 impl CardBoard {
     pub fn for_vessel(dir: &Path, vessel: Arc<Vessel>) -> Self {
         Self::load_state(dir, Some(vessel))
@@ -31,7 +41,9 @@ impl CardBoard {
     pub(super) fn allowed(&self, run: &Run) -> bool {
         let Some(vessel) = &self.vessel else { return cfg!(test) };
         vessel.authorized_session(&run.card.project_id).is_ok_and(|s| {
-            run.matches(&s) && s.inbox.lock().online.contains(&run.card.project_id)
+            let inbox = s.inbox.lock();
+            run.matches(&s) && (inbox.online.contains(&run.card.project_id)
+                || inbox.interrupted.contains(&run.card.project_id))
         })
     }
 
@@ -52,6 +64,7 @@ impl CardBoard {
     }
 
     pub fn check_action(&self, scope: &str, project: &str, work: &str, run_id: &str) -> Result<(), String> {
+        if let Some(vessel) = &self.vessel { vessel.live_project(project, scope)?; }
         self.get(run_id).filter(|r| !r.execution.paused && !scope.is_empty() && r.scope == scope && r.run_id == run_id
             && r.card.project_id == project && r.card.work_id == work)
             .map(|_| ()).ok_or_else(|| CHANGED.into())

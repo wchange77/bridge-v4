@@ -788,7 +788,7 @@ impl CardBoard {
         }
         desk.orca.card_ready(desk.state_dir(), agent).await?;
         self.refuse_when_spent(agent)?;
-        let current = vessel.authorized_session(project)?;
+        let current = vessel.live_project(project, scope)?;
         if !Arc::ptr_eq(&session, &current) {
             return Err("登录身份已变化，请重新核对出卡目标".into());
         }
@@ -818,8 +818,7 @@ impl CardBoard {
         agent: &str,
         scope: &str,
     ) -> Result<CardView, String> {
-        let session = vessel.authorized_session(project)?;
-        if session.launch_binding != scope { return Err("登录身份已变化，请刷新任务列表".into()); }
+        let session = vessel.live_project(project, scope)?;
         let help = if let Some(run) = self.owned(project, work) {
             run.card
         } else {
@@ -1285,6 +1284,7 @@ impl CardBoard {
             let Some(run) = self.get(&work) else { continue };
             match run.phase {
                 Phase::Verifying => {
+                    if !self.keys.lock().contains_key(run.key()) { self.arm(&run); }
                     self.check(run).await;
                     changed = true;
                 }

@@ -336,6 +336,8 @@ export function setupHome(api: HomeApi) {
           changeOwner({ ...vessel, sources: known.map(item => ({ ...item, available: false, complete: false, reason: '刷新失败' })) });
         }
         if (vessel?.configured && !vessel.auth_expired && vessel.scope) {
+          // 并行返回的本机清理建议没有成员字段。换人或撤权后只用新一轮的结果。
+          if (ticket !== generation) { render(); again = true; continue; }
           if (nextCards.status === 'fulfilled') cards = nextCards.value.filter(card =>
             card.scope === vessel?.scope && card.run_id && !vessel?.revoked_projects?.includes(card.project));
           if (nextTidy.status === 'fulfilled') tidy = nextTidy.value;
@@ -730,7 +732,10 @@ export function setupHome(api: HomeApi) {
         const local = cards.some(card => card.project === project && card.work_id === found.work_id && card.kind !== 'review');
         label.textContent = '已找回 ' + found.work_id + ' · ' + found.to_member + ' · '
           + (local ? '已在本机登记，请查看原卡' : receiptState(found.status));
-        if (self && !local && found.status !== 'returned' && vessel?.projects.includes(project)) {
+        if (local || found.status === 'returned' || (!self && vessel?.member)) {
+          finishRequest(origin, request);
+          retry.hidden = reset.hidden = true;
+        } else if (self && vessel?.projects.includes(project)) {
           start = knob('继续原卡', 'home-button', async () => {
             if (!current() || !start || start.disabled || busy.has('create')) return;
             start.disabled = true;

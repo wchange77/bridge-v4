@@ -11,7 +11,7 @@ import { keyboardDesktop, panelDesktop } from './ui-keyboard.mjs';
 import { auditDesktopOnboarding, auditDialogDismissal, auditPodOnboarding, auditPodStates, installOnboardingFixture } from './ui-onboarding.mjs';
 import { assertBoundary, auditA11y, watchUiBoundaries } from './ui-guards.mjs';
 import { enduranceTargets } from './ui-endurance.mjs';
-import { auditHome } from './ui-home.mjs';
+import { auditHome, auditRecovery } from './ui-home.mjs';
 
 const driver = process.env.BRIDGE_PLAYWRIGHT_MODULE;
 assert(isAbsolute(driver || ''), 'Set BRIDGE_PLAYWRIGHT_MODULE to the installed Playwright entry');
@@ -281,6 +281,14 @@ try {
     finally { await context.close(); }
   }
   const home = [];
+  if (!baseline && (!only || only === '--home-only')) {
+    const context = await browser.newContext({viewport:{width:1440,height:900}, reducedMotion:'reduce', serviceWorkers:'block'});
+    try {
+      const page = await usePage(context,'/',true);
+      await auditRecovery(page);
+      await assertBoundary(page);
+    } finally { await context.close(); }
+  }
   if (!baseline && (!only || only === '--home-only')) for (const [index, viewport] of viewports.entries()) {
     const context = await browser.newContext({ viewport, reducedMotion:'reduce', serviceWorkers:'block' });
     try {

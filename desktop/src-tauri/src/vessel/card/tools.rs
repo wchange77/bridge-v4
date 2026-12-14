@@ -205,9 +205,9 @@ impl CardBoard {
             "card_create" => {
                 let args: CreateArgs = serde_json::from_value(args)
                     .map_err(|_| refused("出卡只收 goal 和 to 两项：档位、合并权限只有人能定"))?;
-                let goal = clean(&args.goal, 200, false)
-                    .filter(|goal| goal.len() <= 600)
-                    .ok_or_else(|| refused("目标写一句话，200 字以内"))?;
+                let goal = clean(&args.goal, 160, false)
+                    .filter(|goal| !crate::vessel_client::private_marker(goal))
+                    .ok_or_else(|| refused("目标只能用可共享文字，160 字以内"))?;
                 let to = match args
                     .to
                     .as_deref()
@@ -379,16 +379,7 @@ impl CardBoard {
         let request = format!("ask-{parent}-{ask}");
         let created = match to.as_deref() {
             Some(member) => {
-                let session = vessel.authorized_session(&project)?;
-                if session.launch_binding != scope {
-                    return Err("登录身份已变化，请重新核对出卡目标".into());
-                }
-                session
-                    .client
-                    .create_card(&project, &goal, Some(member), None, &request)
-                    .await?
-                    .help
-                    .work_id
+                vessel.give_card(&project, &goal, member, None, &request, &scope).await?.work_id
             }
             None => {
                 self.create(vessel, desk, &project, &goal, &agent, None, &request, &scope)

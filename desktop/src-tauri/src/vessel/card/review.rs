@@ -148,8 +148,7 @@ impl CardBoard {
         if !orca::CARD_AGENTS.contains(&agent) {
             return Err("Orca 里不能起这个智能体".into());
         }
-        let session = vessel.authorized_session(project)?;
-        if session.launch_binding != scope { return Err("登录身份已变化，请刷新任务列表".into()); }
+        let session = vessel.live_project(project, scope)?;
         let team = vessel.team(project).ok_or("还没取到这个项目的卡，稍后再试")?;
         let card = team
             .board

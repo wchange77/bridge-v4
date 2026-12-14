@@ -225,6 +225,7 @@ impl From<HelpCard> for CardReceipt {
 #[derive(Default)]
 struct Inbox {
     online: BTreeSet<String>,
+    interrupted: BTreeSet<String>,
     partial: BTreeSet<String>,
     sources: BTreeMap<String, queue::Source>,
     dirty: BTreeSet<String>,
@@ -596,6 +597,7 @@ impl Vessel {
             }
             let mut inbox = session.inbox.lock();
             inbox.online.clone_from(&old.online);
+            inbox.interrupted.clone_from(&old.interrupted);
             inbox.revoked_projects.clone_from(&old.revoked_projects);
         }
         let model_url_str = model.map(|url| url.to_string());
@@ -1532,6 +1534,15 @@ impl Drop for Vessel {
     }
 }
 
+impl Inbox {
+    // 仅暂时断线保留已确认过的本机会话。首次连接、撤权和令牌过期不能走这条路径。
+    fn interrupt(&mut self, project: &str) -> bool {
+        if !self.online.remove(project) { return false; }
+        self.interrupted.insert(project.into());
+        true
+    }
+}
+
 impl Session {
     fn kernel_card(&self, help: &Help) -> bool {
         help.task != Some(false)
@@ -1605,6 +1616,7 @@ impl Session {
         inbox.dirty.remove(project);
         inbox.partial.remove(project);
         inbox.online.remove(project);
+        inbox.interrupted.remove(project);
         inbox.revoked_projects.insert(project.to_owned());
     }
 
@@ -1612,6 +1624,7 @@ impl Session {
         let _ = self.auth_expired_tx.send(true);
         let mut inbox = self.inbox.lock();
         inbox.online.clear();
+        inbox.interrupted.clear();
         inbox.help.clear();
         inbox.accepted.clear();
         inbox.cleanup.clear();
@@ -1903,7 +1916,7 @@ impl Session {
                     return;
                 }
                 Err(LinkError::Other(_)) => {
-                    if self.inbox.lock().online.remove(project) {
+                    if self.inbox.lock().interrupt(project) {
                         notify(false);
                     }
                 }
@@ -1945,7 +1958,7 @@ impl Session {
                             return;
                         }
                         Err(LinkError::Other(_)) => {
-                            if self.inbox.lock().online.remove(project) {
+                            if self.inbox.lock().interrupt(project) {
                                 notify(false);
                             }
                             tokio::time::sleep(Duration::from_secs(2)).await;
