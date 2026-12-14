@@ -1,4 +1,4 @@
-import { diffWindowRange, type DiffLine } from './workbench.ts';
+import { diffWindowRange, type DiffLine, type DiffWindow } from './workbench.ts';
 
 export const DIFF_LINE_HEIGHT = 20;
 export const DIFF_DOM_LIMIT = 60;
@@ -42,6 +42,20 @@ export interface DiffSource {
   total: number;
   hash: string;
   read(start: number, limit: number): Promise<{ hash: string; start: number; lines: readonly DiffLine[] }>;
+}
+
+export function requireDiffWindow(value: unknown, start: number, limit: number): DiffWindow {
+  const window = value as DiffWindow | null;
+  if (!window || typeof window.hash !== 'string' || !window.hash
+    || !Number.isSafeInteger(window.total_lines) || window.total_lines < 0
+    || window.start !== Math.min(start, window.total_lines)
+    || !Array.isArray(window.lines)
+    || window.lines.length !== Math.min(limit, window.total_lines - window.start)
+    || window.lines.some(line => !line || typeof line.text !== 'string'
+      || !['meta', 'hunk', 'add', 'del', 'text'].includes(line.kind))) {
+    throw new Error('Git 差异暂不可用');
+  }
+  return window;
 }
 
 export async function scanDiff(
