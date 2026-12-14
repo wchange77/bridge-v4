@@ -28,17 +28,26 @@ struct Draft {
     command: Vec<String>,
     paths: Vec<String>,
     max_files: u32,
-    reviewers: [Reviewer; 2],
+    #[serde(default)]
+    tier: Tier,
+    reviewers: Vec<Reviewer>,
 }
 
 impl Draft {
     fn validate(&self) -> Result<(), Error> {
         let title = self.title.trim();
+        let reviewer_quorum = match self.tier {
+            Tier::Strict => pow::independent_reviewers(&self.reviewers),
+            Tier::Standard => self.reviewers.len() == 1
+                && (self.reviewers[0].provider.is_empty()
+                    || valid_id(&self.reviewers[0].provider)),
+            Tier::Light => false,
+        };
         if title.is_empty() || title.chars().count() > 160 || title.chars().any(char::is_control)
             || !valid_id(&self.worker) || !valid_id(&self.tester) || self.worker == self.tester
             || !(1..=1000).contains(&self.max_files) || !pow::safe_prefixes(&self.paths)
             || !(1..=64).contains(&self.command.len()) || self.command.iter().any(|a| a.is_empty() || a.len() > 256 || a.chars().any(char::is_control))
-            || !pow::independent_reviewers(&self.reviewers)
+            || !reviewer_quorum
             || self.reviewers.iter().any(|r| !valid_id(&r.member) || r.member == self.worker || r.member == self.tester)
         { return Err(Error::Invalid); }
         Ok(())
@@ -65,6 +74,16 @@ struct Task {
 }
 
 impl Task {
+    fn valid_command(&self) -> bool {
+        !self.command.is_empty() && pow::command_digest(&self.command) == self.policy.command_sha256
+    }
+
+    /// 只绑定任务与验收证据，排除会在合并后变化的分支位置和显示状态。
+    fn acceptance_sha256(&self, project: &str) -> String {
+        let input = (project, &self.work_id, &self.worker, &self.command, &self.policy, &self.evidence);
+        vessel_intel::digest(&serde_json::to_string(&input).expect("task evidence serializes"))
+    }
+
     fn has_members(&self, data: &Value, project: &str) -> bool {
         level(data, &self.worker, project).is_some_and(|l| l != Level::Read)
             && level(data, &self.policy.tester, project).is_some()
@@ -86,6 +105,9 @@ impl Task {
         let mut row = json!({"work_id":self.work_id,"title":self.title,"tier":self.policy.tier,
             "worker":self.worker,"reviewers":reviewers,"reviews":reviews,"can_merge":can_merge,"merged":merged,
             "base_sha":self.policy.base_sha,"head_sha":self.evidence.head_sha,
+            "command_sha256":self.policy.command_sha256, "acceptance_sha256":self.acceptance_sha256(project),
+            "output_sha256":self.evidence.test.as_ref().filter(|test| test.head_sha == self.evidence.head_sha
+                && test.command_sha256 == self.policy.command_sha256 && pow::sha256(&test.output_sha256)).map(|t| &t.output_sha256),
             "pow":{"ready":ready,"checks":self.verification}});
         if self.policy.tester == id {
             row["acceptance"] = json!({"command":self.command,"command_sha256":self.policy.command_sha256});
@@ -151,7 +173,21 @@ pub(crate) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
     db::open(path)?.execute_batch("CREATE TABLE IF NOT EXISTS vessel_pod_tasks (
         project TEXT NOT NULL, work_id TEXT NOT NULL, document TEXT NOT NULL,
         PRIMARY KEY(project,work_id)
+    );
+    CREATE TABLE IF NOT EXISTS vessel_pod_receipts (
+        project TEXT NOT NULL, work_id TEXT NOT NULL, document TEXT NOT NULL,
+        proof TEXT NOT NULL, archived_at INTEGER NOT NULL
     )")
+}
+
+pub(crate) struct PreparedCard {
+    pub project: String,
+    pub work_id: String,
+    pub source_ref: String,
+    pub base_sha: String,
+    pub repo: String,
+    pub command: Vec<String>,
+    pub document: String,
 }
 
 pub(crate) struct Pod<'a> {
@@ -174,11 +210,58 @@ fn encode(task: &Task) -> Result<String, Error> {
     serde_json::to_string(task).map_err(|_| Error::Unavailable)
 }
 
+pub(crate) fn scope_child(pending: &mut vessel_intel::PendingPodTask, paths: &[String]) -> Result<(), Error> {
+    if !pow::safe_prefixes(paths) || paths.iter().any(|path| path.split('/').any(super::paths::sensitive_component)) {
+        return Err(Error::Invalid);
+    }
+    let mut task: Task = decode(&pending.document)?;
+    task.policy.paths = paths.to_vec();
+    pending.document = encode(&task)?;
+    Ok(())
+}
+
 fn get(conn: &Connection, project: &str, work: &str) -> Result<Task, Error> {
     if !pow::valid_work_id(work) { return Err(Error::Invalid); }
     let doc: Option<String> = conn.query_row("SELECT document FROM vessel_pod_tasks WHERE project=?1 AND work_id=?2",
         params![project, work], |r| r.get(0)).optional()?;
     decode(&doc.ok_or(Error::Missing)?)
+}
+
+/// 在修改任务证据前归档旧交回。归档、重开和任务修改必须在同一写事务内。
+fn archive_return(tx: &rusqlite::Transaction<'_>, project: &str, work: &str) -> Result<(), Error> {
+    let has_help: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='help_cards')", [], |r| r.get(0),
+    )?;
+    if !has_help { return Ok(()); }
+    vessel_intel::check_child_reopen(tx, project, work).map_err(child_error)?;
+    let archived = tx.execute(
+        "INSERT INTO vessel_pod_receipts(project,work_id,document,proof,archived_at)
+         SELECT t.project,t.work_id,t.document,h.proof,unixepoch()
+         FROM vessel_pod_tasks t JOIN help_cards h ON h.project_id=t.project AND h.work_id=t.work_id
+         WHERE t.project=?1 AND t.work_id=?2 AND h.status='returned'",
+        params![project, work],
+    )?;
+    if archived != 0 {
+        tx.execute(
+            "UPDATE help_cards SET status='accepted', proof=NULL WHERE project_id=?1 AND work_id=?2 AND status='returned'",
+            params![project, work],
+        )?;
+    }
+    Ok(())
+}
+
+fn child_error(error: vessel_intel::Error) -> Error {
+    match error {
+        vessel_intel::Error::Conflict => Error::Conflict,
+        vessel_intel::Error::Forbidden => Error::Denied,
+        _ => Error::Unavailable,
+    }
+}
+
+fn execution(
+    tx: &rusqlite::Transaction<'_>, headers: &http::HeaderMap, project: &str, work: &str, id: &str,
+) -> Result<(), Error> {
+    vessel_intel::check_pod_execution(tx, headers, project, work, id).map_err(child_error)
 }
 
 impl Pod<'_> {
@@ -206,10 +289,12 @@ impl Pod<'_> {
             let (_, access) = scope(data, id, key).ok()?;
             Some(json!({"project_id":key,"access":access.name()}))
         }).collect();
-        json!({"ok":true, "owner":data["members"][id]["role"] == "owner", "projects":projects})
+        // 声明支持按登录成员核对回复。每个项目能否发言仍按该项目的 access 和实时授权判断。
+        json!({"ok":true, "member_id":id, "can_reply_as_member":true,
+            "owner":data["members"][id]["role"] == "owner", "projects":projects})
     }
 
-    pub(crate) fn view(&self, data: &Value, id: &str, requested: &str) -> Result<Value, Error> {
+    pub(crate) fn view(&self, data: &Value, id: &str, requested: &str, work: Option<&str>, offset: u32) -> Result<Value, Error> {
         let (project, access) = scope(data, id, requested)?;
         let repo = self.repo(data, project);
         let target = repo.as_ref().and_then(Repo::default_ref);
@@ -240,8 +325,21 @@ impl Pod<'_> {
             Err(_) => json!({"status":"unknown","entries":null,"bytes":null}),
         };
         let db = db::open(self.db)?;
-        let mut list = db.prepare("SELECT document FROM vessel_pod_tasks WHERE project=?1 ORDER BY work_id DESC LIMIT 100")?;
-        let docs = list.query_map([project], |r| r.get::<_, String>(0))?;
+        let limit = if work.is_some() { 1 } else { 100 };
+        let mut page = if let Some(work) = work {
+            match get(&db, project, work) {
+                Ok(task) if task.work_id == work => vec![task],
+                Ok(_) => return Err(Error::Unavailable),
+                Err(Error::Missing) => Vec::new(),
+                Err(err) => return Err(err),
+            }
+        } else {
+            let mut list = db.prepare("SELECT document FROM vessel_pod_tasks WHERE project=?1 ORDER BY work_id DESC LIMIT ?2 OFFSET ?3")?;
+            let docs = list.query_map(params![project, limit+1, offset], |r| r.get::<_, String>(0))?;
+            docs.map(|doc| decode::<Task>(&doc?)).collect::<Result<Vec<_>, Error>>()?
+        };
+        let next = (page.len() > limit as usize).then(|| i64::from(offset) + limit);
+        page.truncate(limit as usize);
         let branch_heads: HashMap<_, _> = branches.iter().filter_map(|b| Some((b["ref"].as_str()?, b["head_sha"].as_str()?))).collect();
         let mut omitted_heads = HashMap::new();
         let mut head_of = |reference: &str| -> Option<String> {
@@ -257,21 +355,21 @@ impl Pod<'_> {
         };
         let merged_heads = repo.as_ref().map(|g| pow::merged_heads(g, project)).unwrap_or_default();
         let mut tasks = Vec::new();
-        for doc in docs {
-            let task: Task = decode(&doc?)?;
+        for task in page {
             let head = task.evidence.head_sha.as_str();
             let target_head = head_of(&task.policy.target_ref);
             // 已经留下合并标记，或者目标分支现在就停在交回的提交上：合并过了。
             let merged = !head.is_empty()
                 && (merged_heads.get(&task.work_id).map(String::as_str) == Some(head)
                     || target_head.as_deref() == Some(head));
-            let ready = task.verification.pass() && task.has_members(data, project)
+            let ready = task.verification.pass() && task.valid_command() && task.has_members(data, project)
                 && target_head.as_deref().is_some_and(|now| now == task.policy.base_sha || now == head)
                 && head_of(&task.policy.source_ref).as_deref() == Some(head);
             tasks.push(task.view(data, project, id, ready, merged));
         }
-        Ok(json!({"ok":true,"project":{"project_id":project,"access":access.name(),"default_ref":target,"git_missing":repo.is_none()},
-            "branches":branches,"branches_truncated":truncated,"handbacks":handbacks,"files":files,"tasks":tasks}))
+        Ok(json!({"ok":true,"member_id":id,"project":{"project_id":project,"access":access.name(),"default_ref":target,"git_missing":repo.is_none()},
+            "branches":branches,"branches_truncated":truncated,"handbacks":handbacks,"files":files,"tasks":tasks,
+            "task_page":{"work_id":work,"offset":offset,"limit":limit,"complete":next.is_none(),"next_offset":next}}))
     }
 
     pub(crate) fn create(&self, data: &Value, id: &str, requested: &str, body: Value) -> Result<Value, Error> {
@@ -286,7 +384,7 @@ impl Pod<'_> {
             evidence:Evidence::default(), verification:Verification::default(),
             policy:Policy { base_sha, source_ref:String::new(), target_ref, tester:draft.tester,
                 command_sha256:pow::command_digest(&draft.command), paths:draft.paths, max_files:draft.max_files,
-                reviewers:draft.reviewers.to_vec(), tier:Tier::Strict },
+                reviewers:draft.reviewers, tier:draft.tier },
             command:draft.command };
         if !task.has_members(data, project) { return Err(Error::Denied); }
         self.store(project, id, &mut task, "task_create")?;
@@ -294,11 +392,39 @@ impl Pod<'_> {
             "target_ref":task.policy.target_ref,"base_sha":task.policy.base_sha}))
     }
 
-    /// 一句话出卡：锁定基线和验收命令，范围是整个仓库，接卡人自己跑验收。
-    /// 给了审查人是标准档（他在交回的提交上审一次），没给是轻档（不要审查）。
+    /// 准备一张待与 help_cards 同事务原子落库的舱任务（不在本阶段写库，避免提交前对外可见或留孤儿任务）。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn create_card(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
-        command: Option<Vec<String>>, reviewer: Option<&str>, privacy: &vessel_intel::Privacy) -> Result<Value, Error> {
+    pub(crate) fn prepare_card(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
+        command: Option<Vec<String>>, reviewer: Option<&str>, privacy: &vessel_intel::Privacy) -> Result<PreparedCard, Error> {
+        let (project, mut task, repo_name) = self.build_card(data, id, requested, worker, title, command, reviewer, privacy)?;
+        let db = db::open(self.db)?;
+        for _ in 0..16 {
+            task.work_id = pow::fresh_work_id();
+            task.policy.source_ref = format!("refs/heads/handback/{}/{}", task.worker, task.work_id);
+            let exists: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM vessel_pod_tasks WHERE project=?1 AND work_id=?2)",
+                params![project, task.work_id],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                let document = encode(&task)?;
+                return Ok(PreparedCard {
+                    project,
+                    work_id: task.work_id,
+                    source_ref: task.policy.source_ref,
+                    base_sha: task.policy.base_sha,
+                    repo: repo_name,
+                    command: task.command,
+                    document,
+                });
+            }
+        }
+        Err(Error::Conflict)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_card(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
+        command: Option<Vec<String>>, reviewer: Option<&str>, privacy: &vessel_intel::Privacy) -> Result<(String, Task, String), Error> {
         let (project, access) = scope(data, id, requested)?;
         if access == Level::Read || !valid_id(worker) { return Err(Error::Denied); }
         if reviewer.is_some_and(|member| !valid_id(member) || member == worker) { return Err(Error::Invalid); }
@@ -318,16 +444,26 @@ impl Pod<'_> {
             Some(member) => (Tier::Standard, vec![Reviewer { member:member.to_owned(), provider:String::new() }]),
             None => (Tier::Light, Vec::new()),
         };
-        let mut task = Task { work_id:String::new(), title:title.to_string(), worker:worker.to_string(),
+        let task = Task { work_id:String::new(), title:title.to_string(), worker:worker.to_string(),
             evidence:Evidence::default(), verification:Verification::default(),
             policy:Policy { base_sha, source_ref:String::new(), target_ref, tester:worker.to_string(),
                 command_sha256:pow::command_digest(&command), paths:Vec::new(), max_files:LIGHT_MAX_FILES,
                 reviewers, tier },
             command };
         if !task.has_members(data, project) { return Err(Error::Denied); }
-        self.store(project, id, &mut task, "card_create")?;
+        Ok((project.to_owned(), task, repo_of(data, project).to_owned()))
+    }
+
+    /// 一句话出卡：锁定基线和验收命令，范围是整个仓库，接卡人自己跑验收。
+    /// 给了审查人是标准档（他在交回的提交上审一次），没给是轻档（不要审查）。
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_card(&self, data: &Value, id: &str, requested: &str, worker: &str, title: &str,
+        command: Option<Vec<String>>, reviewer: Option<&str>, privacy: &vessel_intel::Privacy) -> Result<Value, Error> {
+        let (project, mut task, repo_name) = self.build_card(data, id, requested, worker, title, command, reviewer, privacy)?;
+        self.store(&project, id, &mut task, "card_create")?;
         Ok(json!({"ok":true,"work_id":task.work_id,"source_ref":task.policy.source_ref,"target_ref":task.policy.target_ref,
-            "base_sha":task.policy.base_sha,"repo":repo_of(data, project),"command":task.command}))
+            "base_sha":task.policy.base_sha,"repo":repo_name,"command":task.command}))
     }
 
     /// 看板用：这张卡的任务有没有合并过。
@@ -367,18 +503,26 @@ impl Pod<'_> {
         Err(Error::Conflict)
     }
 
+    #[cfg(test)]
     pub(crate) fn evidence(&self, data: &Value, id: &str, requested: &str, work: &str, body: Value) -> Result<Value, Error> {
-        self.submit_evidence(data, id, requested, work, body, false)
+        self.evidence_from(data, id, requested, work, body, &http::HeaderMap::new())
+    }
+
+    pub(crate) fn evidence_from(&self, data: &Value, id: &str, requested: &str, work: &str, body: Value,
+        headers: &http::HeaderMap) -> Result<Value, Error> {
+        self.submit_evidence(data, id, requested, work, body, false, headers)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn review_card(&self, data: &Value, reviewer: &str, requested: &str, work: &str, head_sha: &str,
         verdict: &str, report_sha256: &str, is_link: bool) -> Result<(), Error> {
         let body = json!({"type":"review","head_sha":head_sha,"verdict":verdict,"report_sha256":report_sha256});
-        self.submit_evidence(data, reviewer, requested, work, body, is_link).map(drop)
+        self.submit_evidence(data, reviewer, requested, work, body, is_link, &http::HeaderMap::new()).map(drop)
     }
 
-    fn submit_evidence(&self, data: &Value, id: &str, requested: &str, work: &str, body: Value, is_link: bool) -> Result<Value, Error> {
+    #[allow(clippy::too_many_arguments)]
+    fn submit_evidence(&self, data: &Value, id: &str, requested: &str, work: &str, body: Value, is_link: bool,
+        headers: &http::HeaderMap) -> Result<Value, Error> {
         let (project, _) = scope(data, id, requested)?;
         let mut db = db::open(self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -386,9 +530,14 @@ impl Pod<'_> {
         if !task.has_members(data, project) { return Err(Error::Denied); }
         if is_link && task.policy.tier != Tier::Standard { return Err(Error::Denied); }
         let submission: Submission = serde_json::from_value(body).map_err(|_| Error::Invalid)?;
+        if !matches!(submission, Submission::Review { .. }) && id == task.worker {
+            execution(&tx, headers, project, work, id)?;
+        }
         let repo = self.repo(data, project).ok_or(Error::Missing)?;
         if pow::merged(&repo, project, work).is_some() { return Err(Error::Conflict); }
+        let prior = task.acceptance_sha256(project);
         let (audit_action, audit_target) = task.submit(id, submission, |reference| repo.head(reference))?;
+        if task.acceptance_sha256(project) != prior { archive_return(&tx, project, work)?; }
         task.verification = pow::verify(&repo, &task.policy, &task.evidence);
         tx.execute("UPDATE vessel_pod_tasks SET document=?1 WHERE project=?2 AND work_id=?3", params![encode(&task)?, project, work])?;
         tx.commit()?;
@@ -397,14 +546,21 @@ impl Pod<'_> {
         Ok(json!({"ok":true,"work_id":work}))
     }
 
+    #[cfg(test)]
+    pub(crate) fn rebase(&self, data: &Value, id: &str, requested: &str, work: &str) -> Result<Value, Error> {
+        self.rebase_from(data, id, requested, work, &http::HeaderMap::new())
+    }
+
     /// 主线在这张卡交回之前往前走了：把锁定的基线换成现在的主线头，旧的证据作废，等舰桥在新主线上重验再交
     /// （用户 12-04 定：自动在新主线上重验）。只有干这张卡的人能换；严格档、已合并的不能换；主线只能是往前走。
-    pub(crate) fn rebase(&self, data: &Value, id: &str, requested: &str, work: &str) -> Result<Value, Error> {
+    pub(crate) fn rebase_from(&self, data: &Value, id: &str, requested: &str, work: &str,
+        headers: &http::HeaderMap) -> Result<Value, Error> {
         let (project, _) = scope(data, id, requested)?;
         let mut db = db::open(self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut task = get(&tx, project, work)?;
         if !task.has_members(data, project) || task.worker != id { return Err(Error::Denied); }
+        execution(&tx, headers, project, work, id)?;
         if task.policy.tier == Tier::Strict { return Err(Error::Conflict); }
         let repo = self.repo(data, project).ok_or(Error::Missing)?;
         if pow::merged(&repo, project, work).is_some() { return Err(Error::Conflict); }
@@ -416,31 +572,37 @@ impl Pod<'_> {
             return Ok(json!({"ok":true,"work_id":work,"base_sha":target,"changed":false}));
         }
         if !repo.ancestry(&task.policy.base_sha, &target) { return Err(Error::Conflict); }
+        archive_return(&tx, project, work)?;
         task.policy.base_sha.clone_from(&target);
         task.evidence = Evidence::default();
         task.verification = Verification::default();
         tx.execute("UPDATE vessel_pod_tasks SET document=?1 WHERE project=?2 AND work_id=?3", params![encode(&task)?, project, work])?;
-        let has_help_cards: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='help_cards')",
-            [],
-            |r| r.get(0),
-        )?;
-        if has_help_cards {
-            tx.execute(
-                "UPDATE help_cards SET status='accepted', proof=NULL WHERE project_id=?1 AND work_id=?2 AND status='returned'",
-                params![project, work],
-            )?;
-        }
         tx.commit()?;
         let _ = vessel_intel::guard::record_pod_event(self.db, project, id, work, "rebase", &target);
         Ok(json!({"ok":true,"work_id":work,"base_sha":target,"changed":true}))
     }
 
-    pub(crate) fn merge(&self, data: &Value, id: &str, requested: &str, work: &str, expected_head: &str) -> Result<Value, Error> {
+    pub(crate) fn merge(&self, data: &Value, id: &str, requested: &str, body: Value) -> Result<Value, Error> {
         let (project, access) = scope(data, id, requested)?;
         if !matches!(access, Level::Merge | Level::Owner) { return Err(Error::Denied); }
-        let task = get(&db::open(self.db)?, project, work)?;
+        let work = body["work_id"].as_str().filter(|s| pow::valid_work_id(s)).ok_or(Error::Invalid)?;
+        let expected_head = body["head_sha"].as_str().filter(|s| pow::oid(s)).ok_or(Error::Invalid)?;
+        // member_write 已锁住成员、证据和变基写入，Git 的 update-ref 还会原子核对源和目标。
+        let db = db::open(self.db)?;
+        let task = get(&db, project, work)?;
         if !task.has_members(data, project) { return Err(Error::Denied); }
+        vessel_intel::check_children_for_merge(&db, project, work, expected_head).map_err(child_error)?;
+        if task.work_id != work || task.evidence.head_sha != expected_head || !task.valid_command() {
+            return Err(Error::Conflict);
+        }
+        let acceptance = task.acceptance_sha256(project);
+        match (body.get("base_sha"), body.get("acceptance_sha256")) {
+            (None, None) => {} // 旧客户端仍以完整提交和服务端验收规则为准。
+            (Some(Value::String(base)), Some(Value::String(hash))) if pow::oid(base) && pow::sha256(hash) => {
+                if base != &task.policy.base_sha || hash != &acceptance { return Err(Error::Conflict); }
+            }
+            _ => return Err(Error::Invalid),
+        }
         let decision = vessel_intel::guard::check_pod_merge(self.db, project, id, work, expected_head)
             .map_err(|_| Error::Unavailable)?;
         if decision.verdict != vessel_intel::guard::Verdict::Allow {
@@ -452,7 +614,8 @@ impl Pod<'_> {
             MergeError::Git => Error::Unavailable,
         })?;
         self.announce(data, project, &task);
-        Ok(json!({"ok":true,"work_id":work,"head_sha":merged,"merged_sha":merged}))
+        Ok(json!({"ok":true,"work_id":work,"head_sha":merged,"merged_sha":merged,
+            "base_sha":task.policy.base_sha,"acceptance_sha256":acceptance}))
     }
 }
 
@@ -460,6 +623,41 @@ impl Pod<'_> {
 mod tests {
     use super::*;
     use crate::{git_gate::receive::server_git, proc, sign};
+
+    #[test]
+    fn task_drafts_lock_the_requested_review_quorum() {
+        let mut draft = json!({"title":"demo","worker":"alice","tester":"runner","command":["true"],
+            "paths":["src"],"max_files":1,
+            "reviewers":[{"member":"one","provider":"openai"},{"member":"two","provider":"google"}]});
+        let read = |doc: &Value| serde_json::from_value::<Draft>(doc.clone()).unwrap();
+        assert_eq!(read(&draft).tier, Tier::Strict);
+        assert!(read(&draft).validate().is_ok());
+        draft["tester"] = json!("alice");
+        assert!(read(&draft).validate().is_err());
+        draft["tester"] = json!("runner");
+        draft["reviewers"].as_array_mut().unwrap().pop();
+        assert!(read(&draft).validate().is_err());
+        draft["tier"] = json!("standard");
+        assert_eq!(read(&draft).tier, Tier::Standard);
+        assert!(read(&draft).validate().is_ok());
+        draft["tester"] = json!("alice");
+        assert!(read(&draft).validate().is_err());
+    }
+
+    #[test]
+    fn standard_draft_rejects_invalid_reviewer_providers() {
+        let mut draft: Draft = serde_json::from_value(json!({
+            "title":"demo","tier":"standard","worker":"alice","tester":"runner","command":["true"],
+            "paths":["src"],"max_files":1,"reviewers":[{"member":"bob","provider":""}],
+        })).unwrap();
+        assert!(draft.validate().is_ok());
+        draft.reviewers[0].provider = "google".into();
+        assert!(draft.validate().is_ok());
+        for provider in ["google\r\n".into(), "a".repeat(33)] {
+            draft.reviewers[0].provider = provider;
+            assert!(matches!(draft.validate(), Err(Error::Invalid)));
+        }
+    }
 
     #[test]
     fn light_cards_lock_base_command_and_whole_repo_for_the_worker() {
@@ -500,7 +698,7 @@ mod tests {
         assert_eq!(task.title, "把导出按钮挪到右上角");
         assert_eq!((task.policy.tier, task.policy.tester.as_str(), task.policy.paths.len()), (Tier::Light, "alice", 0));
         assert!(task.policy.reviewers.is_empty() && task.verification.reviews_required);
-        let light = pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0].clone();
+        let light = pod.view(&registry, "alice", "alpha", None, 0).unwrap()["tasks"][0].clone();
         assert_eq!((&light["tier"], &light["worker"], &light["reviewers"], &light["reviews"], &light["can_merge"]),
             (&json!("light"), &json!("alice"), &json!([]), &json!({}), &json!([])));
         // 给别人出卡：任务锁给接卡人，由他自己验收。
@@ -563,7 +761,7 @@ mod tests {
         assert!(matches!(pod.create_card(&registry, "alice", "alpha", "bob", "x", None, Some("Not An Id"), &privacy), Err(Error::Invalid)));
         assert!(matches!(pod.create_card(&registry, "alice", "alpha", "bob", "x", None, Some("dave"), &privacy), Err(Error::Denied)));
 
-        let row = |registry: &Value| pod.view(registry, "alice", "alpha").unwrap()["tasks"][0].clone();
+        let row = |registry: &Value| pod.view(registry, "alice", "alpha", None, 0).unwrap()["tasks"][0].clone();
         let fresh = row(&registry);
         assert_eq!(fresh["tier"], "standard");
         assert_eq!((&fresh["worker"], &fresh["reviewers"], &fresh["reviews"]), (&json!("bob"), &json!(["alice"]), &json!({})));
@@ -605,9 +803,28 @@ mod tests {
         assert_eq!(passed["reviews"], json!({"alice":{"verdict":"pass","head_sha":head}}));
         assert_eq!((&passed["pow"]["ready"], &passed["merged"]), (&json!(true), &json!(false)));
         // alice 合并：目标分支走到交回的提交上，已合并。审查两次、合并一次，也都告诉了。
-        pod.merge(&registry, "alice", "alpha", &work, &head).unwrap();
-        assert_eq!(row(&registry)["merged"], true);
+        let confirm = |r: &Value| json!({"work_id":work, "head_sha":r["head_sha"], "base_sha":r["base_sha"],
+            "acceptance_sha256":r["acceptance_sha256"]});
+        assert_eq!(passed["command_sha256"], task.policy.command_sha256);
+        assert_eq!(passed["output_sha256"], "a".repeat(64));
+        assert_ne!(passed["acceptance_sha256"], failed["acceptance_sha256"]);
+        assert!(matches!(pod.merge(&registry, "alice", "alpha", confirm(&failed)), Err(Error::Conflict)));
+        assert!(matches!(pod.merge(&owner, "alice", "alpha", confirm(&passed)), Err(Error::Denied)));
+        let mut stale = confirm(&passed);
+        stale["base_sha"] = json!("3".repeat(40));
+        assert!(matches!(pod.merge(&registry, "alice", "alpha", stale), Err(Error::Conflict)));
+        let incomplete = json!({"work_id":work, "head_sha":head, "base_sha":base});
+        assert!(matches!(pod.merge(&registry, "alice", "alpha", incomplete), Err(Error::Invalid)));
+        assert_eq!(git(&["rev-parse","main"], b""), base);
+        let result = pod.merge(&registry, "alice", "alpha", confirm(&passed)).unwrap();
+        assert_eq!(result["base_sha"], base);
+        assert_eq!(result["acceptance_sha256"], passed["acceptance_sha256"]);
+        let merged = row(&registry);
+        assert_eq!(merged["merged"], true);
+        assert_eq!(confirm(&merged), confirm(&passed));
         assert_eq!(told(), [["alice"; 5], ["bob"; 5]].concat());
+        assert_eq!(pod.merge(&registry, "alice", "alpha", confirm(&passed)).unwrap(), result);
+        assert!(matches!(pod.merge(&registry, "alice", "alpha", confirm(&failed)), Err(Error::Conflict)));
     }
 
     #[test]
@@ -742,7 +959,7 @@ mod tests {
             "alice":{"role":"owner","status":"active"}, "tester":active, "review-a":active, "review-b":active
         }, "grants":{"tester":{"alpha":"ro"}, "review-a":{"alpha":"ro"}, "review-b":{"alpha":"ro"}}});
         let pod = Pod { db:&db, shared_root:&root, git_root:&root };
-        let view = pod.view(&registry, "alice", "alpha").unwrap();
+        let view = pod.view(&registry, "alice", "alpha", None, 0).unwrap();
         let branches = view["branches"].as_array().unwrap();
         assert_eq!(branches.len(), 200);
         assert_eq!(view["branches_truncated"], true);
@@ -752,12 +969,12 @@ mod tests {
         assert_eq!(view["tasks"][0]["reviewers"], json!(["review-a", "review-b"]));
 
         git(&["update-ref", target_ref, &later], b"", 3);
-        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
+        assert_eq!(pod.view(&registry, "alice", "alpha", None, 0).unwrap()["tasks"][0]["pow"]["ready"], false);
         git(&["update-ref", target_ref, &head], b"", 3);
-        let merged = pod.view(&registry, "alice", "alpha").unwrap();
+        let merged = pod.view(&registry, "alice", "alpha", None, 0).unwrap();
         assert_eq!((&merged["tasks"][0]["pow"]["ready"], &merged["tasks"][0]["merged"]), (&json!(true), &json!(true)));
         git(&["update-ref", "-d", &source_ref], b"", 3);
-        assert_eq!(pod.view(&registry, "alice", "alpha").unwrap()["tasks"][0]["pow"]["ready"], false);
+        assert_eq!(pod.view(&registry, "alice", "alpha", None, 0).unwrap()["tasks"][0]["pow"]["ready"], false);
     }
 
     #[test]
@@ -924,7 +1141,7 @@ mod tests {
         pod.evidence(&registry, "alice", "alpha", &w1, json!({"type":"handback","head_sha":h1})).unwrap();
         pod.evidence(&registry, "alice", "alpha", &w1, json!({"type":"test","head_sha":h1,"command_sha256":cmd_sha,
             "exit_code":0,"output_sha256":"a".repeat(64)})).unwrap();
-        pod.merge(&registry, "alice", "alpha", &w1, &h1).unwrap();
+        pod.merge(&registry, "alice", "alpha", json!({"work_id":w1,"head_sha":h1})).unwrap();
 
         // 卡片 C2 随后合并，把 main 推进到 H2。
         let c2 = pod.create_card(&registry, "alice", "alpha", "alice", "第二张卡", None, None, &privacy).unwrap();
@@ -936,10 +1153,10 @@ mod tests {
         pod.evidence(&registry, "alice", "alpha", &w2, json!({"type":"handback","head_sha":h2})).unwrap();
         pod.evidence(&registry, "alice", "alpha", &w2, json!({"type":"test","head_sha":h2,"command_sha256":cmd_sha,
             "exit_code":0,"output_sha256":"b".repeat(64)})).unwrap();
-        pod.merge(&registry, "alice", "alpha", &w2, &h2).unwrap();
+        pod.merge(&registry, "alice", "alpha", json!({"work_id":w2,"head_sha":h2})).unwrap();
 
         // main 已经停在 H2，但 Pod::view 必须仍然把 C1 和 C2 都报成 merged: true。
-        let view = pod.view(&registry, "alice", "alpha").unwrap();
+        let view = pod.view(&registry, "alice", "alpha", None, 0).unwrap();
         let tasks = view["tasks"].as_array().unwrap();
         let row = |w: &str| tasks.iter().find(|r| r["work_id"] == w).unwrap().clone();
         assert_eq!(row(&w1)["head_sha"], h1);
@@ -1000,6 +1217,15 @@ mod tests {
         assert!(get(&Connection::open(&db).unwrap(), "alpha", &strict_w).unwrap().evidence.reviews.is_empty());
         pod.review_card(&registry, "rev1", "alpha", &strict_w, &h1, "pass", &"a".repeat(64), false).unwrap();
         assert_eq!(get(&Connection::open(&db).unwrap(), "alpha", &strict_w).unwrap().evidence.reviews["rev1"].verdict, "pass");
+
+        let explicit = pod.create(&registry, "owner", "alpha", json!({
+            "title": "标准档任务", "tier": "standard", "worker": "bob", "tester": "tester",
+            "command": ["cargo", "test"], "paths": ["Cargo.toml"], "max_files": 2,
+            "reviewers": [{"member": "rev1", "provider": "openai"}]
+        })).unwrap();
+        let saved = get(&Connection::open(&db).unwrap(), "alpha", explicit["work_id"].as_str().unwrap()).unwrap();
+        assert_eq!(saved.policy.tier, Tier::Standard);
+        assert_eq!(saved.policy.reviewers.len(), 1);
 
         // 标准档卡片：bvl_（is_link=true）可正常审。
         let privacy = vessel_intel::Privacy::default();
