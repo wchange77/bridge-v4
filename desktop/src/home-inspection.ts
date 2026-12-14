@@ -171,9 +171,10 @@ export function setupInspection(after: HTMLElement) {
   }
   function clear() { close(); notes.clear(); }
   function show(card: InspectionCard, readOnly: boolean) {
-    if (readOnly || !card.scope || !card.run_id) return clear();
+    if (readOnly || !card.scope || !card.run_id) return close();
     const next = JSON.stringify([runKey(card), card.round, card.base_sha, card.device, card.phase,
-      card.receipt, card.checked?.commit, card.checked?.at, card.checked?.output_sha256, card.criteria]);
+      card.receipt, card.checked?.commit, card.checked?.at, card.checked?.output_sha256, card.criteria,
+      card.checked?.passed, card.checked?.exit_code, card.review?.base_sha, card.review?.head_sha]);
     if (next === key) return;
     if (active && runKey(active) !== runKey(card)) close();
     key = next;

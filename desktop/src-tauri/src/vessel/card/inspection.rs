@@ -302,14 +302,16 @@ impl Index {
         }
         if self.head.is_none() {
             // 工作区只展开已有普通文件。未跟踪文件绝不接收由客户端传来的路径去读。
+            let file = self.root.join(&entry.path);
             let mut local = self.root.clone();
             for part in entry.path.split('/') {
                 local.push(part);
                 let meta = std::fs::symlink_metadata(&local).map_err(|_| LARGE)?;
-                if meta.is_dir() && crate::discover::actual_directory(&meta) {
-                    continue;
-                }
-                if local != self.root.join(&entry.path) || !meta.is_file() || meta.len() > 1024 * 1024 {
+                if local == file {
+                    if !meta.is_file() || meta.len() > 1024 * 1024 {
+                        return Err(LARGE);
+                    }
+                } else if !crate::discover::actual_directory(&meta) {
                     return Err(LARGE);
                 }
             }
@@ -338,10 +340,13 @@ impl Index {
         }
         args.extend(["--", &entry.path]);
         let diff = git::git_text(&self.root, &args, MAX_BYTES).await.map_err(|_| LARGE)?;
-        if !safe_text(&diff) {
+        let lines = parse_hunks(&diff).ok_or("二进制、权限变化、超限或无法确认行号，仅显示文件摘要")?;
+        // Only source lines reach the viewer. Git uses /dev/null in its own new/deleted file headers.
+        let source = lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
+        if !safe_text(&source) {
             return Err("正文可能包含敏感信息，仅显示文件摘要");
         }
-        parse_hunks(&diff).ok_or("二进制、权限变化、超限或无法确认行号，仅显示文件摘要")
+        Ok(lines)
     }
 }
 
@@ -380,9 +385,11 @@ fn entries(raw: &str, workspace: bool) -> Result<(Vec<Entry>, bool), String> {
 
 fn safe_text(text: &str) -> bool {
     static LOCAL: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(
-            r#"(?im-u)(?:[a-z]:[\\/]|\\\\|file:/{2}|(?:^|[\s=+\-:'"\[(])/(?:[^\s/*][^\s/]*/|[a-z0-9_.-]+\b))"#,
-        )
+        regex::bytes::Regex::new(concat!(
+            r"(?im-u)file:/{2}|(?:^|[^a-z0-9_])(?:[a-z]:[\\/]|\\{2,}[^\\/\s]+[\\/]|~/|",
+            r"/(?:home|users|root|private|volumes|etc|dev|var|tmp|opt|mnt|media|srv|usr|run|",
+            r"applications|library|bin|sbin|lib[0-9]*|boot|proc|sys|data(?:_[0-9]+)?)(?:/|\b))",
+        ))
         .unwrap()
     });
     !secrets::contains_credential(text.as_bytes())

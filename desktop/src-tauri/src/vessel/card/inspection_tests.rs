@@ -89,6 +89,58 @@ fn hunk_positions() {
 }
 
 #[tokio::test]
+async fn added_and_deleted_files_show_only_the_numbered_source_lines() {
+    let mut f = Fixture::new();
+    let repo = &f.run.repo;
+    fs::write(repo.join("hello.txt"), "hello\n").unwrap();
+    git(repo, &["add", "hello.txt"]);
+    let staged = f.read(json!({"range":"workspace"})).await.unwrap();
+    let addition = f.file("workspace", &staged, 0).await.unwrap();
+    let expected = json!([{"before":null,"after":1,"text":"hello"}]);
+    assert_eq!(addition["detail"]["lines"], expected);
+    // Only the temporary index changes. The old working file stays on disk.
+    git(repo, &["update-index", "--force-remove", "--", "a 一.txt"]);
+    git(repo, &["commit", "-qm", "replace file"]);
+    f.run.checked.as_mut().unwrap().commit = git(repo, &["rev-parse", "HEAD"]);
+    f.store();
+    for range in ["round", "handback"] {
+        let list = f.read(json!({"range":range})).await.unwrap();
+        let deleted = f.file(range, &list, 0).await.unwrap();
+        assert_eq!(deleted["detail"]["lines"][0], json!({"before":1,"after":null,"text":"first"}));
+        assert_eq!(f.file(range, &list, 1).await.unwrap()["detail"]["lines"], expected);
+    }
+}
+
+#[test]
+fn public_code_and_machine_paths_are_distinct() {
+    for scheme in ["http", "https"] {
+        let url = ["", "", "example.invalid", "health"].join("/");
+        assert!(safe_text(&format!("fetch('{scheme}:{url}')")));
+    }
+    for code in [
+        r#"fetch('/api/health')"#,
+        r#"const pattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/"#,
+        r#"line.starts_with("\\ ")"#,
+        r#"let newline = "\\n""#,
+    ] {
+        assert!(safe_text(code), "{code}");
+    }
+    let drive = ["C:", "work", "a"].join("/");
+    let share = ["", "", "host", "share", "file"];
+    for path in [
+        format!("p=\"{drive}\""),
+        share.join("\\"),
+        share.join("\\\\"),
+        "log=/var/log/example".to_owned(),
+        "path=/dev/null".to_owned(),
+        "root=/mnt/storage".to_owned(),
+        "input=file:///example".to_owned(),
+    ] {
+        assert!(!safe_text(&path), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn ranges_check_old_and_new_heads_and_baseline_without_retargeting() {
     let mut f = Fixture::new();
     let round = f.read(json!({"range":"round"})).await.unwrap();
