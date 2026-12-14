@@ -8,6 +8,14 @@
 
 *Local-first AI coding workbench (Bridge) + self-hosted LAN team hub (Vessel).*
 
+### 0.4.5 · 从任务回到现场
+
+打开「伴航工作台」，按项目、工作号或标题查找任务。点「文件变更」分屏核对，点「讨论」回到同一卡的共享内容。「网页看卡」会在浏览器里打开这张卡，手机只显示当前登录成员有权查看的进度、结果和讨论。
+
+在「舰艇项目」里可以查看全部已授权项目。本机最多同时登记 16 个项目接卡。查看、分派、拉取和本机执行分别核验，能看到项目并不代表 Git 已授权。出卡遇到断线，先按原请求找回结果。
+
+四位同伴分别记住眼镜、耳饰、胸针和窗景。点「换同伴」试穿，点「选用」保存。按 Esc 放弃本次选择。关闭动效或设备没有可用图形后端时保留静态画面。外观仅存本机，切换同伴不会切换模型账号。点「今天」可回到原工作台。
+
 [快速看懂](#-这两个东西分别干嘛) ·
 [丢给 Agent 自己配](#-懒得手动配把这段丢给你的-agent) ·
 [新手上船步骤](#-手动上手从第一次打开说起) ·
@@ -125,6 +133,7 @@
 | macOS（Apple Silicon） | `Bridge_*_aarch64.dmg` |
 | Linux（x64） | `Bridge_*_amd64.deb` |
 | 舰艇服务端（Linux / macOS / Windows） | `bridge-vessel-*.tar.gz` / `bridge-vessel-*.zip` |
+| 同伴运行素材，供源码构建使用 | `Bridge-companion-assets.zip`。桌面安装包已内置，无需重复下载 |
 
 更多文档：[桌面快速开始与 MCP](docs/QUICKSTART.md) · [局域网服务端部署](docs/LAN-DEPLOYMENT.md) · [架构说明](docs/ARCHITECTURE.md) · [安全边界](SECURITY.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [MIT 协议](LICENSE)
 
@@ -132,6 +141,10 @@
 <summary><strong>开发者：从源码测试与离线打包（点击展开）</strong></summary>
 
 服务端需要 Rust 1.97+，桌面端需要 Rust 1.92+ 与 Node.js 24 LTS（Linux 打包另需 `libwebkit2gtk-4.1-dev` 与 `libgtk-3-dev`）。
+
+要复现带同伴的桌面版，从同一版本的 Release 下载 `Bridge-companion-assets.zip`，对照 `SHA256SUMS` 校验后解压到源码目录外。将环境变量 `BRIDGE_COMPANION_DIR` 设为含 `art`、`runtime` 和 `source` 三个子目录的绝对路径，再运行下面的构建命令。构建时会逐项核对 [26 个文件的摘要](desktop/scripts/companion-sha256.json)。不设置变量时仍可使用任务工作台，在「今天」页点「伴航工作台」即可。
+
+Linux 和 macOS 可用 `export BRIDGE_COMPANION_DIR="$HOME/BridgeAssets"`。Windows PowerShell 可用 `$env:BRIDGE_COMPANION_DIR=(Resolve-Path .\BridgeAssets).Path`。
 
 ```bash
 # 服务端测试与编译
