@@ -2616,3 +2616,835 @@ async fn r22_regressions_small_writes_bypass_saturated_slot_recursive_decision_s
 
     server.abort();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn r23_regressions_member_decisions_filtered_redacted_quota_reauth_and_egress_dynamic() {
+    use axum::routing::any;
+    use http::Request;
+    use http_body_util::BodyExt;
+    use hyper_util::client::legacy::{Client, connect::HttpConnector};
+    use hyper_util::rt::TokioExecutor;
+    use rusqlite::Connection;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+    use tokio::sync::Notify;
+
+    use crate::vessel::{alerts, egress_guard, intel_bridge};
+
+    let root = std::env::temp_dir().join(format!(
+        "bridge-r23-decisions-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    crate::platform::set_mode(&root, 0o700).unwrap();
+    struct Clean(PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean = Clean(root.clone());
+
+    let db = root.join("vessel.db");
+    decisions::initialize(&db).unwrap();
+    vessel_intel::guard::initialize(&db).unwrap();
+    fs::create_dir_all(root.join("shared")).unwrap();
+    let mut raw = serde_json::Map::new();
+    raw.insert(
+        "vessel_shared_root".into(),
+        json!(root.join("shared").to_str().unwrap()),
+    );
+    raw.insert("gzip_min_bytes".into(), json!(0));
+    let cfg = Config { raw, app: root.clone() };
+    let members = Arc::new(Members::new(&cfg, &root, db.clone(), None));
+    members
+        .registry
+        .add_member("owner", "Owner", "owner", PASSWORD, WriteBy::Local)
+        .unwrap();
+    members
+        .registry
+        .register("alpha", "alpha", WriteBy::Local, false)
+        .unwrap();
+    members
+        .registry
+        .register("beta", "beta", WriteBy::Local, false)
+        .unwrap();
+    // 2-char unauthorized project `zz` redacts to a 6-byte marker (3x UTF-8 expansion!).
+    members
+        .registry
+        .register("zz", "zz", WriteBy::Local, false)
+        .unwrap();
+    members
+        .registry
+        .add_member("alice", "Alice", "member", PASSWORD, WriteBy::Local)
+        .unwrap();
+    members
+        .registry
+        .grant("alice", "alpha", "merge", WriteBy::Local)
+        .unwrap();
+    let (_, alice_tok) = members
+        .registry
+        .new_token("alice", "r23-alice", WriteBy::Local)
+        .unwrap();
+
+    let fleet = Arc::new(alerts::Fleet::new(&db, &root, vec![]).unwrap());
+    let privacy = Arc::new(vessel_intel::Privacy::new(vec![]));
+    let listen_addr: std::net::SocketAddr = "127.0.0.1:8791".parse().unwrap();
+    let (intel_router, intel_app) =
+        intel_bridge::router(&cfg, &db, &[listen_addr], None, members.clone(), None).unwrap();
+    let intel_app = Arc::new(intel_app);
+
+    let slot_entered = Arc::new(Notify::new());
+    let release_slot = Arc::new(Notify::new());
+    let s_enter = slot_entered.clone();
+    let s_rel = release_slot.clone();
+
+    struct HoldBody {
+        rx: tokio::sync::mpsc::Receiver<std::result::Result<bytes::Bytes, std::io::Error>>,
+        on_first_poll: Option<Arc<Notify>>,
+    }
+    impl http_body::Body for HoldBody {
+        type Data = bytes::Bytes;
+        type Error = std::io::Error;
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>>
+        {
+            if let Some(notify) = self.on_first_poll.take() {
+                notify.notify_one();
+            }
+            match self.rx.poll_recv(cx) {
+                std::task::Poll::Ready(Some(Ok(bytes))) => {
+                    std::task::Poll::Ready(Some(Ok(http_body::Frame::data(bytes))))
+                }
+                std::task::Poll::Ready(Some(Err(err))) => std::task::Poll::Ready(Some(Err(err))),
+                std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+                std::task::Poll::Pending => std::task::Poll::Pending,
+            }
+        }
+    }
+
+    let members_srv = members.clone();
+    let intel_srv = intel_app.clone();
+    let fleet_srv = fleet.clone();
+    let privacy_srv = privacy.clone();
+
+    let base = intel_router
+        .route(
+            "/_hold_slot",
+            axum::routing::get(move || {
+                let s_enter = s_enter.clone();
+                let s_rel = s_rel.clone();
+                async move {
+                    let (tx, rx) = tokio::sync::mpsc::channel::<
+                        std::result::Result<bytes::Bytes, std::io::Error>,
+                    >(2);
+                    tokio::spawn(async move {
+                        let _ = tx.send(Ok(bytes::Bytes::from_static(b"{\"hold\":"))).await;
+                        s_rel.notified().await;
+                        let _ = tx.send(Ok(bytes::Bytes::from_static(b"true}"))).await;
+                    });
+                    let body = Body::new(HoldBody {
+                        rx,
+                        on_first_poll: Some(s_enter),
+                    });
+                    axum::response::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(body)
+                        .unwrap()
+                }
+            }),
+        )
+        .fallback(any(move |req: Request<Body>| {
+            let m = members_srv.clone();
+            let i = intel_srv.clone();
+            let f = fleet_srv.clone();
+            let p = privacy_srv.clone();
+            async move {
+                m.vessel_request(
+                    "127.0.0.1".into(),
+                    req,
+                    VesselCtx {
+                        fleet: f.as_ref(),
+                        plugins: None,
+                        intel: Some(&i),
+                        privacy: Some(p.as_ref()),
+                        migration: None,
+                    },
+                )
+                .await
+            }
+        }));
+
+    let wrapped = egress_guard::wrap_router(
+        base,
+        egress_guard::EgressGuardState::with_limits(1, 256 * 1024),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, wrapped).await;
+    });
+    let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();
+
+    // Seed huge 80 KiB entry on `beta` (invisible to `alice`!) while `alpha` is tiny.
+    decisions::update(&db, |doc| {
+        doc["projects"]["name:beta"] = json!({
+            "name": "beta",
+            "status": "active",
+            "note": "b".repeat(80 * 1024),
+        });
+        doc["projects"]["name:alpha"] = json!({
+            "name": "alpha",
+            "status": "active",
+            "note": "initial",
+        });
+        Ok(())
+    })
+    .unwrap();
+
+    // Saturate the single global large-scan slot!
+    let client_hold = client.clone();
+    let holder_task = tokio::spawn(async move {
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("http://{addr}/_hold_slot"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = client_hold.request(req).await.unwrap();
+        assert_eq!(resp.status(), 200);
+        let _ = resp.into_body().collect().await.unwrap();
+    });
+    slot_entered.notified().await;
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+    // 1) Regression (r23 #2a): Non-owner `alice`'s filtered view is <64 KiB even though full
+    //    `decisions.json` is >80 KiB -> MUST succeed 200 OK immediately under saturated slot!
+    let req_filtered_small = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/api/decisions"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "items": [{ "key": "name:alpha", "name": "alpha", "status": "active", "note": "alice small" }] })
+                .to_string(),
+        ))
+        .unwrap();
+    let resp_filtered_small = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client.request(req_filtered_small),
+    )
+    .await
+    .expect("filtered <64 KiB member receipt must NOT block on saturated slot")
+    .unwrap();
+    assert_eq!(resp_filtered_small.status(), 200);
+    let body_small = resp_filtered_small.into_body().collect().await.unwrap().to_bytes();
+    assert!(body_small.len() < 64 * 1024);
+    let parsed_small: Value = serde_json::from_slice(&body_small).unwrap();
+    assert!(parsed_small["decisions"]["projects"].get("name:beta").is_none());
+    assert_eq!(parsed_small["decisions"]["projects"]["name:alpha"]["note"], "alice small");
+
+    // 2) Regression (r23 #2b): Legacy field on `name:alpha` has `"zz "` x 11_000 (~33 KiB raw,
+    //    <64 KiB unfiltered!), which `view::redact` expands to a 6-byte mask plus a space x 11_000 (~77 KiB >= 64 KiB!).
+    //    Under saturated slot -> MUST reject 503 BEFORE disk commit (note stays "alice small")!
+    decisions::update(&db, |doc| {
+        doc["projects"]["name:alpha"]["legacy_pad"] = json!("zz ".repeat(11_000));
+        Ok(())
+    })
+    .unwrap();
+    let expand_body = json!({
+        "items": [{ "key": "name:alpha", "name": "alpha", "status": "active", "note": "expanded post" }]
+    })
+    .to_string();
+    let req_expand_503 = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/api/decisions"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(expand_body.clone()))
+        .unwrap();
+    let resp_expand_503 = tokio::time::timeout(
+        std::time::Duration::from_secs(9),
+        client.request(req_expand_503),
+    )
+    .await
+    .expect("redaction-expanded >=64 KiB receipt must hit 503 under saturation")
+    .unwrap();
+    assert_eq!(resp_expand_503.status(), 503);
+    assert_eq!(
+        decisions::read(&db).unwrap()["projects"]["name:alpha"]["note"],
+        "alice small",
+        "rejected expanded member decision must NOT touch disk"
+    );
+
+    // Release slot -> same request succeeds 200 OK with >64 KiB redacted response!
+    release_slot.notify_one();
+    holder_task.await.unwrap();
+    let req_expand_ok = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/api/decisions"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(expand_body))
+        .unwrap();
+    let resp_expand_ok = client.request(req_expand_ok).await.unwrap();
+    assert_eq!(resp_expand_ok.status(), 200);
+    let expand_bytes = resp_expand_ok.into_body().collect().await.unwrap().to_bytes();
+    assert!(expand_bytes.len() >= 64 * 1024);
+    let expand_str = std::str::from_utf8(&expand_bytes).unwrap();
+    let hidden = super::super::view::Names::from(["zz".to_owned()]);
+    let regex = super::super::view::MatcherCache::default().get(&hidden).unwrap();
+    let replacement = super::super::view::redact(json!("zz"), regex.as_deref(), &hidden);
+    let marker = replacement.as_str().unwrap();
+    assert_eq!(marker.len(), 6);
+    assert!(expand_str.contains(marker));
+    assert!(!expand_str.contains("zz "));
+    assert_eq!(
+        decisions::read(&db).unwrap()["projects"]["name:alpha"]["note"],
+        "expanded post"
+    );
+
+    // 3) Regression (r23 #1 on POST /api/decisions): revoking `alice`'s `merge` grant while
+    //    awaiting quota MUST reject with 403 and leave `decisions.json` untouched!
+    let hit_dec = Arc::new(Notify::new());
+    let go_dec = Arc::new(Notify::new());
+    let hd = hit_dec.clone();
+    let gd = go_dec.clone();
+    let pausing_dec = vessel_intel::LargeResponseReserver(Arc::new(move |needed: usize| {
+        let hd = hd.clone();
+        let gd = gd.clone();
+        Box::pin(async move {
+            hd.notify_one();
+            gd.notified().await;
+            Ok(vessel_intel::LargeResponseHold::new(Arc::new(()), needed))
+        })
+    }));
+    let mut direct_req = Request::builder()
+        .method("POST")
+        .uri("/api/decisions")
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .header("content-length", "0")
+        .body(Body::empty())
+        .unwrap();
+    let revoke_payload = json!({
+        "items": [{ "key": "name:alpha", "name": "alpha", "status": "active", "note": "should not save" }]
+    })
+    .to_string();
+    *direct_req.headers_mut().get_mut("content-length").unwrap() =
+        revoke_payload.len().to_string().parse().unwrap();
+    *direct_req.body_mut() = Body::from(revoke_payload);
+    direct_req.extensions_mut().insert(pausing_dec);
+    let m_dir = members.clone();
+    let f_dir = fleet.clone();
+    let i_dir = intel_app.clone();
+    let p_dir = privacy.clone();
+    let dec_task = tokio::spawn(async move {
+        m_dir
+            .vessel_request(
+                "127.0.0.1".into(),
+                direct_req,
+                VesselCtx {
+                    fleet: f_dir.as_ref(),
+                    plugins: None,
+                    intel: Some(&i_dir),
+                    privacy: Some(p_dir.as_ref()),
+                    migration: None,
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), hit_dec.notified())
+        .await
+        .expect("decision POST must enter quota wait");
+    // Downgrade `alice` from `merge` to `ro` while awaiting quota!
+    members
+        .registry
+        .grant("alice", "alpha", "ro", WriteBy::Local)
+        .unwrap();
+    go_dec.notify_one();
+    let dec_resp = dec_task.await.unwrap();
+    assert_eq!(dec_resp.status(), 403);
+    assert_eq!(
+        decisions::read(&db).unwrap()["projects"]["name:alpha"]["note"],
+        "expanded post",
+        "revoked member decision must NOT modify decisions.json"
+    );
+
+    // 4) Regression (r23 #3 end-to-end through REAL `egress_guard_middleware`!):
+    //    Dynamic-only cookie secret (not caught by static Privacy!) rejects BOTH POST /api/decisions
+    //    (HTTP 400, 0 disk change) and POST /handovers/.../annotate (HTTP 403, 0 DB change) BEFORE commit!
+    members
+        .registry
+        .grant("alice", "alpha", "merge", WriteBy::Local)
+        .unwrap();
+    decisions::update(&db, |doc| {
+        doc["projects"]["name:alpha"].as_object_mut().unwrap().shift_remove("legacy_pad");
+        doc["projects"]["name:alpha"]["note"] = json!("clean before dyn");
+        Ok(())
+    })
+    .unwrap();
+    let dyn_cookie_val = ["Dyn", "Cookie", "Marker", "R23Val"].join("");
+    let req_dyn_dec = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/api/decisions"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("cookie", format!("custom_dyn={dyn_cookie_val}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "items": [{
+                    "key": "name:alpha",
+                    "name": "alpha",
+                    "status": "active",
+                    "note": format!("leaks {dyn_cookie_val}")
+                }]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp_dyn_dec = client.request(req_dyn_dec).await.unwrap();
+    assert_eq!(resp_dyn_dec.status(), 400, "dynamic egress rule must reject BEFORE commit (not 503)");
+    assert_eq!(
+        decisions::read(&db).unwrap()["projects"]["name:alpha"]["note"],
+        "clean before dyn",
+        "dynamic egress rejection must leave decisions.json untouched"
+    );
+
+    // Seed handover with historical markdown containing ONLY `dyn_cookie_val` (passes static Privacy!).
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+             VALUES ('alpha','2026-12-08-dyn','Dyn doc','alice',?1,'[]','draft',100,100)",
+            rusqlite::params![format!("line 1\nmarker {dyn_cookie_val}\nline 3")],
+        )
+        .unwrap();
+    let req_dyn_ann = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/v1/projects/alpha/handovers/2026-12-08-dyn/annotate"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("cookie", format!("custom_dyn={dyn_cookie_val}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "clean comment" })
+                .to_string(),
+        ))
+        .unwrap();
+    let resp_dyn_ann = client.request(req_dyn_ann).await.unwrap();
+    assert_eq!(resp_dyn_ann.status(), 403, "dynamic egress rule must reject handover BEFORE commit (not 503)");
+    let ann_cnt: i64 = Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-dyn'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ann_cnt, 0, "dynamic egress rejection must leave handover_annotations empty");
+
+    // 5) Regression (r24 #2 end-to-end through REAL `egress_guard_middleware`!):
+    //    Dynamic cookie matching ONLY a response header (`content-type: application/json`,
+    //    NOT present in the JSON body!) MUST reject BEFORE DB commit so `handover_annotations`
+    //    has ZERO rows (preventing commit-then-503 duplicate annotations on retry).
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+             VALUES ('alpha','2026-12-08-hdr','Benign doc','alice','line 1\nbenign body\nline 3','[]','draft',100,100)",
+            [],
+        )
+        .unwrap();
+    let req_hdr_only = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/v1/projects/alpha/handovers/2026-12-08-hdr/annotate"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("cookie", "hdr_probe=application/json")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "clean note" })
+                .to_string(),
+        ))
+        .unwrap();
+    let resp_hdr_only = client.request(req_hdr_only).await.unwrap();
+    assert!(
+        !resp_hdr_only.status().is_success(),
+        "header-only dynamic hit must not succeed, got {}",
+        resp_hdr_only.status()
+    );
+    let hdr_ann_cnt: i64 = Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-hdr'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        hdr_ann_cnt, 0,
+        "header-only dynamic egress hit must leave handover_annotations completely untouched"
+    );
+
+    // Clean retry without that cookie succeeds once with exactly 1 annotation (zero duplicates).
+    let req_hdr_retry = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/v1/projects/alpha/handovers/2026-12-08-hdr/annotate"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "clean note" })
+                .to_string(),
+        ))
+        .unwrap();
+    let resp_hdr_retry = client.request(req_hdr_retry).await.unwrap();
+    assert_eq!(resp_hdr_retry.status(), 201);
+    let hdr_ann_after: i64 = Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-hdr'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hdr_ann_after, 1);
+
+    // 6) Regression (r24 #3 end-to-end through REAL `egress_guard_middleware`!):
+    //    `weekly_upload` & `shared_files` PUT MUST check the final planned receipt (headers + body)
+    //    against `EgressSafetyChecker` BEFORE `upload.commit()`, so a filename hitting ONLY a
+    //    per-request dynamic cookie (passing static Privacy!) rejects with 403 and leaves ZERO
+    //    formal attachment files on disk!
+    fs::create_dir_all(root.join("shared/alpha")).unwrap();
+    let dyn_fname = ["report-", "r24dyn", "att99", ".txt"].concat();
+    let req_wk_dyn = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "http://{addr}/api/vessel/weekly/upload?project=alpha&period=2026-W49&filename={dyn_fname}"
+        ))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("cookie", format!("wk_dyn={dyn_fname}"))
+        .header("content-length", "11")
+        .body(Body::from("hello world"))
+        .unwrap();
+    let resp_wk_dyn = client.request(req_wk_dyn).await.unwrap();
+    assert_eq!(
+        resp_wk_dyn.status(),
+        403,
+        "weekly_upload hitting dynamic cookie must reject with 403 BEFORE commit (not 503)"
+    );
+    let weekly_dir = root.join("shared/alpha/weekly");
+    let count_files_recursive = |dir: &PathBuf| -> usize {
+        fn walk(p: &std::path::Path, acc: &mut usize) {
+            if let Ok(rd) = fs::read_dir(p) {
+                for ent in rd.flatten() {
+                    let path = ent.path();
+                    if path.is_dir() {
+                        walk(&path, acc);
+                    } else if path.is_file() {
+                        *acc += 1;
+                    }
+                }
+            }
+        }
+        let mut n = 0;
+        walk(dir, &mut n);
+        n
+    };
+    assert_eq!(
+        count_files_recursive(&weekly_dir),
+        0,
+        "rejected weekly_upload must leave ZERO formal attachment files on disk"
+    );
+
+    // Header-only dynamic hit on `weekly_upload` also leaves ZERO formal files on disk!
+    let req_wk_hdr = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "http://{addr}/api/vessel/weekly/upload?project=alpha&period=2026-W49&filename=clean-r24.txt"
+        ))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("cookie", "hdr_probe=application/json")
+        .header("content-length", "5")
+        .body(Body::from("hello"))
+        .unwrap();
+    let resp_wk_hdr = client.request(req_wk_hdr).await.unwrap();
+    assert!(!resp_wk_hdr.status().is_success());
+    assert_eq!(
+        count_files_recursive(&weekly_dir),
+        0,
+        "header-only rejected weekly_upload must leave ZERO formal attachment files on disk"
+    );
+
+    // Dynamic filename hit on `shared_files` PUT also rejects BEFORE commit with ZERO file on disk!
+    let dyn_shared = ["shared-", "r24dyn", "put88", ".txt"].concat();
+    let req_sh_dyn = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "http://{addr}/api/vessel/files?project=alpha&path={dyn_shared}"
+        ))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("cookie", format!("sh_dyn={dyn_shared}"))
+        .header("content-length", "5")
+        .body(Body::from("hello"))
+        .unwrap();
+    let resp_sh_dyn = client.request(req_sh_dyn).await.unwrap();
+    assert_eq!(
+        resp_sh_dyn.status(),
+        403,
+        "shared_files PUT hitting dynamic cookie must reject with 403 BEFORE commit"
+    );
+    assert!(
+        !root.join("shared/alpha").join(&dyn_shared).exists(),
+        "rejected shared_files PUT must leave ZERO committed file on disk"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn r28_regression_weekly_list_budget_stays_under_real_egress_guard_16mib() {
+    use http_body_util::BodyExt;
+    use hyper_util::{
+        client::legacy::{Client, connect::HttpConnector},
+        rt::TokioExecutor,
+    };
+    use rusqlite::Connection;
+    use tokio::net::TcpListener;
+
+    use crate::vessel::{egress_guard, intel_bridge};
+
+    let root = std::env::temp_dir().join(format!(
+        "bridge-r28-weekly-budget-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    crate::platform::set_mode(&root, 0o700).unwrap();
+    struct Clean(PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean = Clean(root.clone());
+
+    let db = root.join("vessel.db");
+    decisions::initialize(&db).unwrap();
+    vessel_intel::guard::initialize(&db).unwrap();
+    fs::create_dir_all(root.join("shared")).unwrap();
+    let mut raw = serde_json::Map::new();
+    raw.insert(
+        "vessel_shared_root".into(),
+        json!(root.join("shared").to_str().unwrap()),
+    );
+    let cfg = Config { raw, app: root.clone() };
+    let members = Arc::new(Members::new(&cfg, &root, db.clone(), None));
+    members
+        .registry
+        .add_member("owner", "Owner", "owner", PASSWORD, WriteBy::Local)
+        .unwrap();
+    members
+        .registry
+        .register("alpha", "alpha", WriteBy::Local, false)
+        .unwrap();
+    members
+        .registry
+        .add_member("alice", "Alice", "member", PASSWORD, WriteBy::Local)
+        .unwrap();
+    members
+        .registry
+        .grant("alice", "alpha", "merge", WriteBy::Local)
+        .unwrap();
+    let (_, alice_tok) = members
+        .registry
+        .new_token("alice", "r28-alice", WriteBy::Local)
+        .unwrap();
+
+    let listen_addr: std::net::SocketAddr = "127.0.0.1:8791".parse().unwrap();
+    let (intel_router, _intel_app) =
+        intel_bridge::router(&cfg, &db, &[listen_addr], None, members.clone(), None).unwrap();
+    let wrapped =
+        egress_guard::wrap_router(intel_router, egress_guard::EgressGuardState::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, wrapped).await;
+    });
+    let client: Client<HttpConnector, Body> = Client::builder(TokioExecutor::new()).build_http();
+
+    let dir_pad = "d".repeat(200);
+    let heavy_atts: Vec<Value> = (0..20)
+        .map(|i| {
+            let name = format!("att-{i:02}-{}.txt", "a".repeat(95));
+            json!({
+                "path": format!("weekly/2026-W01/{dir_pad}/{name}"),
+                "name": name,
+                "size": 1024,
+            })
+        })
+        .collect();
+    let heavy_body_max = "\"".repeat(32_768);
+    let escaped_body_65k = "\"".repeat(32_000);
+
+    // 1) Populate 200 legal heavy-escaped weekly reports (each ~65 KiB <= 70 KiB, total ~13 MiB) ->
+    //    GET /v1/projects/alpha/weekly through REAL 16 MiB egress_guard_middleware returns 200 with all 200 intact!
+    {
+        let conn = Connection::open(&db).unwrap();
+        for i in 0..199usize {
+            let id = format!("wkrep-r28-ok-{i:03}");
+            let period = format!("2026-W{:02}", (i % 40) + 1);
+            conn.execute(
+                "INSERT INTO vessel_weekly_reports(
+                     project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                 ) VALUES ('alpha',?1,'manual',?2,'重转义合法周报',?3,'alice','[]',?4,?4,'alice')",
+                rusqlite::params![id, period, &escaped_body_65k, 1_700_000_000i64 + i as i64],
+            )
+            .unwrap();
+        }
+    }
+    let post_200 = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/v1/projects/alpha/weekly"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "period": "2026-W42",
+                "title": "第200条重转义合法周报",
+                "body": escaped_body_65k,
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp_200 = client.request(post_200).await.unwrap();
+    assert_eq!(resp_200.status(), 201, "200th heavy-escaped report (~13 MiB total) must succeed 201");
+
+    let list_req_1 = Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/v1/projects/alpha/weekly"))
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .body(Body::empty())
+        .unwrap();
+    let list_resp_1 = client.request(list_req_1).await.unwrap();
+    assert_eq!(
+        list_resp_1.status(),
+        200,
+        "GET /weekly with 200 heavy-escaped legal reports must pass real 16 MiB egress_guard with 200"
+    );
+    let list_bytes_1 = list_resp_1.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        list_bytes_1.len() > 12 * 1024 * 1024 && list_bytes_1.len() <= 14 * 1024 * 1024,
+        "serialized list should be ~13 MiB, got {} bytes",
+        list_bytes_1.len()
+    );
+    let list_json_1: Value = serde_json::from_slice(&list_bytes_1).unwrap();
+    assert_eq!(list_json_1["items"].as_array().unwrap().len(), 200);
+
+    // 2) Try POST & PATCH of a single item > 70 KiB (32 KiB `"` + 20 attachments ~75+ KiB) ->
+    //    both MUST reject with HTTP 400 (rolled back, zero dirty write),
+    //    and GET /v1/projects/alpha/weekly through REAL 16 MiB egress_guard STILL returns 200 with all 200 items!
+    let overflow_post = Request::builder()
+        .method("POST")
+        .uri(format!("http://{addr}/v1/projects/alpha/weekly"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "period": "2026-W49",
+                "title": "单条超70KiB",
+                "body": heavy_body_max,
+                "attachments": heavy_atts,
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let overflow_post_resp = client.request(overflow_post).await.unwrap();
+    assert_eq!(overflow_post_resp.status(), 400);
+    let post_err: Value = serde_json::from_slice(
+        &overflow_post_resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert!(post_err["error"].as_str().unwrap_or("").contains("70 KiB"));
+
+    let overflow_patch = Request::builder()
+        .method("PATCH")
+        .uri(format!("http://{addr}/v1/projects/alpha/weekly/wkrep-r28-ok-000"))
+        .header("x-bridge", "1")
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "body": heavy_body_max,
+                "attachments": heavy_atts,
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let overflow_patch_resp = client.request(overflow_patch).await.unwrap();
+    assert_eq!(overflow_patch_resp.status(), 400);
+    let patch_err: Value = serde_json::from_slice(
+        &overflow_patch_resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert!(patch_err["error"].as_str().unwrap_or("").contains("70 KiB"));
+    {
+        let conn = Connection::open(&db).unwrap();
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM vessel_weekly_reports WHERE project_id='alpha'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cnt, 200, "rejected >70 KiB POST must roll back");
+        let (orig_body, orig_atts): (String, String) = conn
+            .query_row(
+                "SELECT body, attachments FROM vessel_weekly_reports WHERE project_id='alpha' AND id='wkrep-r28-ok-000'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(orig_body, escaped_body_65k, "rejected >70 KiB PATCH must roll back body");
+        assert_eq!(orig_atts, "[]", "rejected >70 KiB PATCH must roll back attachments");
+    }
+
+    let list_req_2 = Request::builder()
+        .method("GET")
+        .uri(format!("http://{addr}/v1/projects/alpha/weekly"))
+        .header("authorization", format!("Bearer {alice_tok}"))
+        .body(Body::empty())
+        .unwrap();
+    let list_resp_2 = client.request(list_req_2).await.unwrap();
+    assert_eq!(
+        list_resp_2.status(),
+        200,
+        "GET /weekly must STILL return 200 through real 16 MiB egress_guard after blocked overflows"
+    );
+    let list_json_2: Value =
+        serde_json::from_slice(&list_resp_2.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(list_json_2["items"].as_array().unwrap().len(), 200);
+
+    server.abort();
+}
