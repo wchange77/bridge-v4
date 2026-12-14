@@ -178,6 +178,7 @@ struct NewThread {
 struct NewMessage {
     text: String,
     request_id: String,
+    expected_member: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -299,21 +300,15 @@ async fn messages(
     ))
 }
 
-async fn new_message(
-    State(app): State<App>,
-    Path((project, thread)): Path<(String, i64)>,
-    headers: HeaderMap,
-    Json(payload): Json<Value>,
-) -> std::result::Result<(StatusCode, Json<Message>), crate::guard::ApiError> {
-    write_intent(&headers)?;
-    let caller = app.project(&headers, &project, Permission::Write)?;
-    let author = caller.member().ok_or(Error::Forbidden)?;
+pub(crate) fn check_message_guard(
+    app: &App, caller: &crate::Identity, headers: &HeaderMap, project: &str, thread: i64, author: &str,
+) -> std::result::Result<(), crate::guard::ApiError> {
     let thread_target = thread.to_string();
-    let confirmed = crate::guard::confirmed_header(&caller, &headers);
+    let confirmed = crate::guard::confirmed_header(caller, headers);
     let decision = app.evaluate_guard(&crate::guard::ActionContext {
         ts: now_sql(),
         actor: author,
-        project_id: &project,
+        project_id: project,
         work_id: None,
         surface: crate::guard::Surface::Pod,
         action: "chat_new_message",
@@ -327,7 +322,7 @@ async fn new_message(
         && decision.has_flag("sensitive_probe_escalation")) || decision.needs_fragment_confirmation(confirmed)
     {
         let _ = app.record_guard_decision(
-            &project,
+            project,
             author,
             None,
             crate::guard::Surface::Pod,
@@ -338,13 +333,34 @@ async fn new_message(
         );
         return Err(crate::guard::ApiError::Guard(decision));
     }
+    Ok(())
+}
+
+async fn new_message(
+    State(app): State<App>,
+    Path((project, thread)): Path<(String, i64)>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> std::result::Result<(StatusCode, Json<Message>), crate::guard::ApiError> {
+    write_intent(&headers)?;
+    let caller = app.project(&headers, &project, Permission::Write)?;
+    let author = caller.member().ok_or(Error::Forbidden)?;
+    check_message_guard(&app, &caller, &headers, &project, thread, author)?;
+    // 旧端可以省略身份校验。已传此字段时（包括显式 null）不能退回旧行为。
+    let bound = payload.get("expected_member").is_some();
     let input: NewMessage = decode(payload)?;
+    if bound && input.expected_member.as_deref() != Some(author) {
+        return Err(Error::Forbidden.into());
+    }
     checked_text(&app, &project, &input.text, 8_192)?;
     if !slug(&input.request_id) {
         return Err(Error::Invalid.into());
     }
     let mut db = app.0.database.lock()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if app.project(&headers, &project, Permission::Write)?.member() != Some(author) {
+        return Err(Error::Forbidden.into());
+    }
     thread_exists(&tx, &project, thread)?;
     let prior = tx.query_row("SELECT id,text,author,kind,created_at FROM chat_messages WHERE project_id=? AND thread_id=? AND author=? AND request_id=?",
         params![project, thread, author, input.request_id], message_row).optional()?;

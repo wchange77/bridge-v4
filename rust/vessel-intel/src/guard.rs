@@ -185,6 +185,7 @@ impl GuardDecision {
 pub enum ApiError {
     Core(Error),
     Guard(GuardDecision),
+    Egress(Response),
 }
 
 impl From<Error> for ApiError {
@@ -203,6 +204,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             Self::Core(err) => err.into_response(),
+            Self::Egress(response) => response,
             Self::Guard(decision) => {
                 let (status, needs_confirm) = match decision.verdict {
                     Verdict::Confirm => (StatusCode::CONFLICT, true),
@@ -231,7 +233,7 @@ pub(crate) fn confirmed_header(caller: &Identity, headers: &HeaderMap) -> bool {
             .is_some_and(|v| v == "1")
 }
 
-fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
+pub(crate) fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
     let mut values = headers.get_all(name).iter();
     let Some(first) = values.next() else {
         return Ok(None);
@@ -428,7 +430,15 @@ impl Fragments {
 impl WindowSignals {
     fn observe(&mut self, event: &AuditEvent, now: i64) {
         let age = now.saturating_sub(event.ts);
-        let genuine_probe = event.verdict == Verdict::Block
+        // Only server-generated Clean verdicts/probes may influence trajectory escalation;
+        // legacy pre-upgrade client self-reported Clean rows stay readable for inspection but
+        // cannot spoof sensitive_probe or cross_project_denied signals.
+        let server_clean_verdict = event.surface != Surface::Clean
+            || event.detail.starts_with("server_guard:")
+            || event.detail == "privacy_rejected"
+            || event.detail == "cross_project_403";
+        let genuine_probe = server_clean_verdict
+            && event.verdict == Verdict::Block
             && event.risk_flags.iter().any(|flag| flag == "sensitive_probe");
         if genuine_probe && age <= PROBE_WINDOW_SECS {
             let first = self.first_probe_surface.get_or_insert(event.surface);
@@ -452,8 +462,9 @@ impl WindowSignals {
         if age > WINDOW_SECS {
             return;
         }
-        self.has_cross_project_403 |= event.risk_flags.iter().any(|f| f == "cross_project_denied")
-            || (event.verdict == Verdict::Block && event.detail.contains("cross_project"));
+        self.has_cross_project_403 |= server_clean_verdict
+            && (event.risk_flags.iter().any(|f| f == "cross_project_denied")
+                || (event.verdict == Verdict::Block && event.detail.contains("cross_project")));
         if !event.project_id.is_empty() && !event.project_id.starts_with('_') {
             self.distinct_projects.insert(event.project_id.clone());
         }
@@ -607,7 +618,19 @@ fn evaluate_guard_conn(conn: &Connection, current: &ActionContext<'_>) -> Result
     Ok(evaluate_signals(&guard_signals_conn(conn, current)?, current))
 }
 
+pub(crate) fn evaluate_guard_in_tx(
+    conn: &Connection,
+    current: &ActionContext<'_>,
+) -> Result<GuardDecision> {
+    evaluate_guard_conn(conn, current)
+}
+
 fn reserve_enumeration(conn: &mut Connection, current: &ActionContext<'_>) -> Result<GuardDecision> {
+    // Use the same per-file queue as the other local writers. Independent SQLite
+    // connections can otherwise repeatedly win the lock while a peer times out.
+    let writer = conn.path().filter(|p| !p.is_empty())
+        .map(|path| guard_writer(Path::new(path))).transpose()?;
+    let _writer = writer.as_ref().map(|slot| slot.lock().map_err(|_| Error::Unavailable)).transpose()?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let since = current.ts.saturating_sub(BURST_WINDOW_SECS);
     let until = current.ts.saturating_add(60);
@@ -775,19 +798,21 @@ fn open_existing_db(db_path: &Path) -> Result<Connection> {
 type ActiveWriters = Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>>;
 static ACTIVE_WRITERS: LazyLock<ActiveWriters> = LazyLock::new(Mutex::default);
 
+fn guard_writer(db_path: &Path) -> Result<Arc<Mutex<()>>> {
+    let mut active = ACTIVE_WRITERS.lock().map_err(|_| Error::Unavailable)?;
+    active.retain(|_, slot| slot.strong_count() != 0);
+    let slot = active.entry(db_path.to_owned()).or_default();
+    Ok(slot.upgrade().unwrap_or_else(|| {
+        let writer = Arc::new(Mutex::new(()));
+        *slot = Arc::downgrade(&writer);
+        writer
+    }))
+}
+
 pub(crate) fn with_guard_write<T>(db_path: &Path, write: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
     // Open before queuing so outstanding requests keep the WAL alive between commits.
     let mut conn = open_existing_db(db_path)?;
-    let writer = {
-        let mut active = ACTIVE_WRITERS.lock().map_err(|_| Error::Unavailable)?;
-        active.retain(|_, slot| slot.strong_count() != 0);
-        let slot = active.entry(db_path.to_owned()).or_default();
-        slot.upgrade().unwrap_or_else(|| {
-            let writer = Arc::new(Mutex::new(()));
-            *slot = Arc::downgrade(&writer);
-            writer
-        })
-    };
+    let writer = guard_writer(db_path)?;
     // Local callers queue once. SQLite still arbitrates with other database writers.
     let _writer = writer.lock().map_err(|_| Error::Unavailable)?;
     let tx = begin_guard_write(&mut conn)?;
@@ -1027,6 +1052,35 @@ impl App {
         verdict: Verdict,
         detail: &str,
     ) -> Result<AuditEvent> {
+        let db = self.0.database.lock()?;
+        self.record_audit_raw_in_tx(
+            &db,
+            project,
+            actor,
+            work_id,
+            surface,
+            action,
+            target,
+            risk_flags,
+            verdict,
+            detail,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_audit_raw_in_tx(
+        &self,
+        conn: &Connection,
+        project: &str,
+        actor: &str,
+        work_id: Option<&str>,
+        surface: Surface,
+        action: &str,
+        target: &str,
+        risk_flags: &[String],
+        verdict: Verdict,
+        detail: &str,
+    ) -> Result<AuditEvent> {
         let safe_proj = safe_project_label(self, project);
         let scope = if safe_proj == project && !safe_proj.starts_with('_') {
             Some(project)
@@ -1036,9 +1090,8 @@ impl App {
         let safe_target = safe_audit_text(self, scope, target, 240);
         let safe_detail = safe_audit_text(self, scope, detail, 480);
         let safe_work = work_id.filter(|w| slug(w) && self.safe(scope, w).is_ok());
-        let db = self.0.database.lock()?;
         insert_audit_event(
-            &db,
+            conn,
             now_sql(),
             safe_work,
             &safe_proj,
@@ -1246,6 +1299,10 @@ async fn list_calls(
                     .work_id
                     .as_deref()
                     .is_none_or(|w| app.safe(Some(&project), w).is_ok())
+                && row
+                    .risk_flags
+                    .iter()
+                    .all(|flag| app.safe(Some(&project), flag).is_ok())
         })
         .collect();
     Ok(Json(json!({
@@ -1305,22 +1362,90 @@ async fn post_call(
     if !input.detail.is_empty() {
         app.safe(Some(&project), &input.detail)?;
     }
+    let mut client_flags = Vec::with_capacity(input.risk_flags.len());
     for flag in &input.risk_flags {
         if !slug(flag) {
             return Err(Error::Invalid.into());
         }
         app.safe(Some(&project), flag)?;
+        if flag == "confirmed_by_human" {
+            continue;
+        }
+        let tagged = format!("client_{flag}");
+        // Privacy-check the FINAL prefixed flag before persistence/response so concatenation
+        // cannot accidentally form a protected foreign project label or private fingerprint.
+        app.safe(Some(&project), &tagged)?;
+        if !client_flags.iter().any(|f| f == &tagged) {
+            client_flags.push(tagged);
+        }
     }
+    let client_detail = if input.detail.is_empty() {
+        format!("client_verdict={}", input.verdict.as_str())
+    } else {
+        format!(
+            "client_verdict={}; client_detail={}",
+            input.verdict.as_str(),
+            input.detail
+        )
+    };
+    app.safe(Some(&project), &client_detail)?;
     let confirmed = confirmed_by_human(&app, &caller, &headers)?;
     let now = now_sql();
+    let window_start = now.saturating_sub(BURST_WINDOW_SECS);
     let mut db = app.0.database.lock()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let recent_clean: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM call_audit WHERE actor=?1 AND surface='clean' AND ts>=?2",
-        params![member, now.saturating_sub(BURST_WINDOW_SECS)],
+    let (total_clean, completed_clean): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN verdict != 'confirm' THEN 1 ELSE 0 END), 0)
+         FROM call_audit WHERE actor=?1 AND surface='clean' AND ts>=?2",
+        params![member, window_start],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let unmatched_confirm: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM call_audit c
+         WHERE c.actor=?1 AND c.surface='clean' AND c.ts>=?2 AND c.verdict='confirm'
+           AND NOT EXISTS (
+               SELECT 1 FROM call_audit a
+               WHERE a.actor=c.actor AND a.surface='clean' AND a.id > c.id AND a.ts>=?2
+                 AND a.verdict='allow'
+                 AND a.project_id=c.project_id
+                 AND COALESCE(a.work_id,'')=COALESCE(c.work_id,'')
+                 AND a.action=c.action AND a.target=c.target
+           )",
+        params![member, window_start],
         |row| row.get(0),
     )?;
-    if recent_clean >= 30 {
+    let has_matching_challenge: bool = if confirmed {
+        tx.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM call_audit c
+                 WHERE c.actor=?1 AND c.surface='clean' AND c.ts>=?2 AND c.verdict='confirm'
+                   AND c.project_id=?3 AND COALESCE(c.work_id,'')=COALESCE(?4,'')
+                   AND c.action=?5 AND c.target=?6
+                   AND NOT EXISTS (
+                       SELECT 1 FROM call_audit a
+                       WHERE a.actor=c.actor AND a.surface='clean' AND a.id > c.id AND a.ts>=?2
+                         AND a.verdict='allow'
+                         AND a.project_id=c.project_id
+                         AND COALESCE(a.work_id,'')=COALESCE(c.work_id,'')
+                         AND a.action=c.action AND a.target=c.target
+                   )
+             )",
+            params![member, window_start, project, input.work_id.as_deref(), input.action, input.target],
+            |row| row.get(0),
+        )?
+    } else {
+        false
+    };
+    // Merge a pending confirm challenge with its confirmed retry into a single quota slot
+    // while strictly bounding both effective operations (<=30/min) and raw rows (<=60/min).
+    let over_cap = if total_clean >= 60 || completed_clean >= 30 {
+        true
+    } else if confirmed && has_matching_challenge {
+        false
+    } else {
+        completed_clean + unmatched_confirm >= 30
+    };
+    if over_cap {
         return Err(Error::Conflict.into());
     }
     let decision = evaluate_guard_conn(
@@ -1339,7 +1464,12 @@ async fn post_call(
             confirmed,
         },
     )?;
-    if decision.verdict == Verdict::Block {
+    if decision.verdict == Verdict::Block || (decision.verdict == Verdict::Confirm && !confirmed) {
+        let server_detail = if decision.detail.is_empty() {
+            "server_guard: rejected".to_owned()
+        } else {
+            format!("server_guard: {}", decision.detail)
+        };
         insert_audit_event(
             &tx,
             now,
@@ -1350,11 +1480,25 @@ async fn post_call(
             &input.action,
             &input.target,
             &decision.risk_flags,
-            Verdict::Block,
-            &decision.detail,
+            decision.verdict,
+            &server_detail,
         )?;
         tx.commit()?;
         return Err(ApiError::Guard(decision));
+    }
+    // Authoritative server verdict & risk flags: never let client self-reported verdict/flags
+    // overwrite server trajectory risk records or inject spoofed server probe/confirm flags.
+    let mut flags = decision.risk_flags;
+    if decision.verdict == Verdict::Confirm
+        && confirmed
+        && !flags.iter().any(|f| f == "confirmed_by_human")
+    {
+        flags.push("confirmed_by_human".into());
+    }
+    for tagged in client_flags {
+        if !flags.iter().any(|f| f == &tagged) {
+            flags.push(tagged);
+        }
     }
     let event = insert_audit_event(
         &tx,
@@ -1365,9 +1509,9 @@ async fn post_call(
         input.surface,
         &input.action,
         &input.target,
-        &input.risk_flags,
-        input.verdict,
-        &input.detail,
+        &flags,
+        Verdict::Allow,
+        &client_detail,
     )?;
     tx.commit()?;
     Ok((StatusCode::CREATED, Json(event)))
@@ -1886,5 +2030,195 @@ mod tests {
         assert_eq!(count, 20);
         drop(reopened);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clean_audit_merges_30th_confirm_slot_checks_prefixed_flags_and_ignores_legacy_self_reports() {
+        use axum::body::Body;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        // 1. Legacy unattributed Surface::Clean self-reported Block/sensitive_probe rows are excluded
+        // from trajectory escalation, while server-attributed Clean verdicts still enforce escalation.
+        let now = 1_700_000_000;
+        let legacy = vec![
+            mk_event(now - 20, "alpha", Surface::Clean, "local_trash", &["sensitive_probe"], Verdict::Block, "local_denied"),
+            mk_event(now - 10, "alpha", Surface::Clean, "local_trash", &["sensitive_probe"], Verdict::Block, ""),
+        ];
+        let ctx = ActionContext {
+            ts: now,
+            actor: "alice",
+            project_id: "alpha",
+            work_id: None,
+            surface: Surface::Handover,
+            action: "handover_create",
+            target: "alpha",
+            is_write_or_egress: true,
+            is_read: false,
+            is_authorized_project: true,
+            confirmed: false,
+        };
+        assert_eq!(evaluate_trajectory(&legacy, &ctx).verdict, Verdict::Allow);
+        let server_clean = vec![
+            mk_event(now - 20, "alpha", Surface::Clean, "local_trash", &["sensitive_probe"], Verdict::Block, "server_guard: blocked"),
+            mk_event(now - 10, "alpha", Surface::Clean, "local_trash", &["sensitive_probe"], Verdict::Block, "privacy_rejected"),
+        ];
+        let escalated = evaluate_trajectory(&server_clean, &ctx);
+        assert_eq!(escalated.verdict, Verdict::Block);
+        assert!(escalated.has_flag("sensitive_probe_escalation"));
+
+        // 2. Post-prefix client_<flag> privacy check on POST & risk_flags filtering on GET + 30th-slot confirm retry.
+        let alice_tok = concat!("bm_", "guard_clean_r2_alice_0123456789ab");
+        let cfg: crate::AccessConfig = serde_json::from_value(json!({
+            "projects": {
+                "alpha": {"public_engineering": true, "repos": ["demo/alpha"]},
+                "client_canaryproj": {"public_engineering": true}
+            },
+            "grants": { "alice": { "alpha": "write" } },
+            "tokens": [
+                { "kind": "member", "member": "alice", "sha256": crate::digest(alice_tok) }
+            ]
+        }))
+        .unwrap();
+        let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default()).unwrap();
+        let api = crate::router(app.clone());
+
+        let call = |method: &str, uri: &str, body: Option<Value>, extra: &[(&str, &str)]| {
+            let api = api.clone();
+            let method = method.to_owned();
+            let uri = uri.to_owned();
+            let extra: Vec<(String, String)> = extra.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+            async move {
+                let mut req = axum::http::Request::builder()
+                    .method(method.as_str())
+                    .uri(uri.as_str())
+                    .header("authorization", format!("Bearer {alice_tok}"))
+                    .header("x-bridge", "1")
+                    .header("content-type", "application/json");
+                for (k, v) in &extra {
+                    req = req.header(k.as_str(), v.as_str());
+                }
+                let payload = body.map_or_else(Body::empty, |v| Body::from(v.to_string()));
+                let resp = api.oneshot(req.body(payload).unwrap()).await.unwrap();
+                let status = resp.status().as_u16();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or_default())
+            }
+        };
+
+        // Concatenating "client_" + "canaryproj" == foreign project "client_canaryproj" -> MUST reject 403.
+        let (code, _) = call(
+            "POST",
+            "/v1/projects/alpha/audit/calls",
+            Some(json!({
+                "surface": "clean",
+                "action": "local_trash",
+                "target": "tmp/a.o",
+                "risk_flags": ["canaryproj"],
+                "verdict": "allow"
+            })),
+            &[],
+        )
+        .await;
+        assert_eq!(code, 403, "prefixed client_canaryproj must fail privacy check");
+
+        // Pre-existing DB row carrying a foreign flag in risk_flags must be filtered out on GET list_calls.
+        {
+            let db = app.0.database.lock().unwrap();
+            insert_audit_event(
+                &db,
+                now_sql() - 300,
+                None,
+                "alpha",
+                "alice",
+                Surface::Clean,
+                "old_trash",
+                "tmp/old.o",
+                &["client_canaryproj".into()],
+                Verdict::Allow,
+                "ok",
+            )
+            .unwrap();
+        }
+        let (code, listed) = call("GET", "/v1/projects/alpha/audit/calls?limit=50", None, &[]).await;
+        assert_eq!(code, 200);
+        assert!(
+            !listed.to_string().contains("client_canaryproj"),
+            "list_calls must filter rows whose risk_flags leak a foreign label"
+        );
+
+        // 29 completed clean calls + bulk reads -> 30th slot hits Confirm (409), confirmed retry succeeds (201),
+        // and 31st call is rate-limited (409).
+        {
+            let db = app.0.database.lock().unwrap();
+            let ts = now_sql();
+            for i in 0..29 {
+                insert_audit_event(
+                    &db,
+                    ts,
+                    None,
+                    "alpha",
+                    "alice",
+                    Surface::Clean,
+                    "local_trash",
+                    &format!("tmp/slot-{i}.o"),
+                    &[],
+                    Verdict::Allow,
+                    "client_verdict=allow",
+                )
+                .unwrap();
+            }
+            for i in 0..BULK_READ_COUNT {
+                insert_audit_event(
+                    &db,
+                    ts,
+                    None,
+                    "alpha",
+                    "alice",
+                    Surface::Mcp,
+                    "tools/call:search_kb",
+                    &format!("kb-{i}"),
+                    &[],
+                    Verdict::Allow,
+                    "bytes=512",
+                )
+                .unwrap();
+            }
+        }
+        let slot30_body = json!({
+            "surface": "clean",
+            "action": "local_trash",
+            "target": "tmp/slot-30.o",
+            "verdict": "allow"
+        });
+        let (code, chal) = call("POST", "/v1/projects/alpha/audit/calls", Some(slot30_body.clone()), &[]).await;
+        assert_eq!(code, 409);
+        assert_eq!(chal["needs_confirm"], true, "30th slot must return guard Confirm challenge");
+
+        let (code, ok30) = call(
+            "POST",
+            "/v1/projects/alpha/audit/calls",
+            Some(slot30_body),
+            &[("x-bridge-confirm", "1")],
+        )
+        .await;
+        assert_eq!(code, 201, "confirmed retry of 30th slot must succeed without hitting burst cap");
+        assert_eq!(ok30["verdict"], "allow");
+        assert!(ok30["risk_flags"].as_array().unwrap().iter().any(|f| f == "confirmed_by_human"));
+
+        let (code, over) = call(
+            "POST",
+            "/v1/projects/alpha/audit/calls",
+            Some(json!({
+                "surface": "clean",
+                "action": "local_trash",
+                "target": "tmp/slot-31.o",
+                "verdict": "allow"
+            })),
+            &[("x-bridge-confirm", "1")],
+        )
+        .await;
+        assert_eq!(code, 409, "31st operation in 60s must still be capped");
+        assert!(over.get("needs_confirm").is_none(), "31st cap is rate-limit 409, not confirm challenge");
     }
 }

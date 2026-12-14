@@ -163,6 +163,37 @@ async fn reverse_link_replays_scoped_events_over_hyper_and_sse() {
 }
 
 #[tokio::test]
+async fn closing_link_subscriptions_wakes_sse_and_long_poll_only() {
+    let (app, ui) = setup();
+    let req = Request::builder()
+        .uri("/v1/projects/alpha/link/events")
+        .header("authorization", format!("Bearer {ALICE}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = ui.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let mut body = response.into_body();
+    let frame = body.frame();
+    let poll = request(&ui, "/v1/projects/alpha/link?wait=25", ALICE, None);
+    tokio::pin!(frame, poll);
+    assert!(futures_util::poll!(frame.as_mut()).is_pending());
+    assert!(futures_util::poll!(poll.as_mut()).is_pending());
+
+    app.close_link_subscriptions();
+    app.close_link_subscriptions();
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        assert!(frame.await.is_none());
+        assert_eq!(poll.await.0, 503);
+        let closed = request(&ui, "/v1/projects/alpha/link/events", ALICE, None).await;
+        let denied = request(&ui, "/v1/projects/beta/link/events", ALICE, None).await;
+        assert_eq!((closed.0, denied.0), (503, 403));
+    })
+    .await
+    .expect("pending link reads should stop before the next keepalive");
+    app.announce_knowledge("alpha").unwrap();
+}
+
+#[tokio::test]
 async fn mcp_protocol_is_read_only_and_rejects_other_origins() {
     let (_, ui) = setup();
     let (_, init) = rpc(

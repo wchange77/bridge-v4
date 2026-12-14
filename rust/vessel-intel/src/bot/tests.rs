@@ -90,7 +90,7 @@ async fn deepseek_mock_checks_scoped_context_deduplication_and_draft_buttons() {
     let mut outbound = Outbound::default()
         .with_deepseek("fixture-model".into(), MODEL_TEST_VALUE.into())
         .unwrap();
-    outbound.deepseek.as_mut().unwrap().url = url::Url::parse(&local).unwrap();
+    outbound.deepseek.as_mut().unwrap().set_url(url::Url::parse(&local).unwrap());
     let app = app(outbound);
     app.import_project_context("alpha", &serde_json::from_value(json!({"repos":[{"repo":"example/alpha","paths":["src/a.rs"],
         "docs":[{"path":"docs/a.md","text":"Explain the plan"}],"commits":[{"sha":"c".repeat(40),"subject":"Keep the interface"}]}]})).unwrap()).unwrap();
@@ -237,7 +237,7 @@ async fn received_paid_call_is_not_replayed_after_reopen_or_legacy_upgrade() {
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     let open = || {
         let mut outbound = Outbound::default().with_deepseek("fixture-model".into(), MODEL_TEST_VALUE.into()).unwrap();
-        outbound.deepseek.as_mut().unwrap().url = url.clone();
+        outbound.deepseek.as_mut().unwrap().set_url(url.clone());
         app_on(Database::open(&path).unwrap(), outbound)
     };
     let first = open();
@@ -358,4 +358,102 @@ async fn prefix_stability_across_adjacent_turns_and_large_context_autospill() {
     assert!(us.starts_with(&prefix));
     assert_eq!(&u1.as_bytes()[..prefix.len()], &u2.as_bytes()[..prefix.len()]);
     assert_ne!(u1, u2);
+}
+
+#[tokio::test]
+async fn disabled_knowledge_skips_kb_search_refresh_and_recall_spill() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct CountingKbSource(Arc<AtomicUsize>);
+    impl crate::KnowledgeSource for CountingKbSource {
+        fn knowledge_tree(&self, _project: &str) -> Option<(String, Option<String>)> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Some(("example/alpha".into(), Some("a".repeat(40))))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> crate::Result<Vec<(String, String)>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![("secret.md".into(), "# Secret\nShould not be read".into())])
+        }
+    }
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let app = app(Outbound::default())
+        .with_knowledge_source(Arc::new(CountingKbSource(reads.clone())))
+        .unwrap()
+        .with_disabled_components(&[crate::ComponentId::Knowledge])
+        .unwrap();
+
+    let big_doc = "Approved context note without recall spill. ".repeat(60);
+    assert!(big_doc.len() > crate::recall::DEFAULT_SPILL_THRESHOLD);
+    let ctx_json = json!({
+        "repos": [{
+            "repo": "example/alpha",
+            "paths": ["docs/a.md"],
+            "docs": [{"path": "docs/a.md", "text": big_doc}],
+            "commits": []
+        }]
+    });
+    app.import_project_context("alpha", &serde_json::from_value(ctx_json.clone()).unwrap()).unwrap();
+    app.index_markdown("alpha", "docs/knowledge/guide-kb.md", "# GuideKB\nMust not be queried when disabled.", &[]).unwrap();
+
+    let ctx = app.model_context("alpha", "GuideKB").await.unwrap();
+    assert_eq!(ctx["knowledge"]["mode"], "disabled");
+    assert_eq!(ctx["knowledge"]["hits"], json!([]));
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "hard-disabled knowledge must not trigger repository KB refresh");
+
+    let doc_a = &ctx["approved_context"]["repos"][0]["docs"][0];
+    assert_eq!(doc_a["truncated"], true);
+    assert!(doc_a.get("recall_id").is_none());
+    assert!(doc_a["text"].as_str().unwrap().len() <= crate::recall::DEFAULT_SPILL_THRESHOLD);
+
+    let recall_count: i64 = app
+        .0
+        .database
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM recall_blobs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(recall_count, 0, "hard-disabled knowledge must not persist recall_blobs");
+
+    // Runtime-toggled disabled Knowledge must behave identically.
+    let rt_reads = Arc::new(AtomicUsize::new(0));
+    let rt_app = self::app(Outbound::default())
+        .with_knowledge_source(Arc::new(CountingKbSource(rt_reads.clone())))
+        .unwrap();
+    rt_app.import_project_context("alpha", &serde_json::from_value(ctx_json).unwrap()).unwrap();
+    rt_app.index_markdown("alpha", "docs/knowledge/guide-kb.md", "# GuideKB\nMust not be queried.", &[]).unwrap();
+    rt_app.set_component_enabled(crate::ComponentId::Knowledge, false, "alice").unwrap();
+    let rt_ctx = rt_app.model_context("alpha", "GuideKB").await.unwrap();
+    assert_eq!(rt_ctx["knowledge"]["mode"], "disabled");
+    assert_eq!(rt_ctx["knowledge"]["hits"], json!([]));
+    assert_eq!(rt_reads.load(Ordering::SeqCst), 0);
+    let rt_recall: i64 = rt_app
+        .0
+        .database
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM recall_blobs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rt_recall, 0);
+
+    // Truncation-boundary privacy re-check: full doc embeds foreign label "other" inside longer identifier
+    // "otherwordtail" (passing import), while truncating at byte 2048 cuts right after "other" -> MUST fail closed!
+    let boundary_doc = format!(
+        "{} otherwordtail",
+        "x".repeat(crate::recall::DEFAULT_SPILL_THRESHOLD - " other".len())
+    );
+    assert_eq!(&boundary_doc[..crate::recall::DEFAULT_SPILL_THRESHOLD].ends_with(" other"), &true);
+    let boundary_ctx = json!({
+        "repos": [{
+            "repo": "example/alpha",
+            "paths": ["docs/b.md"],
+            "docs": [{"path": "docs/b.md", "text": boundary_doc}],
+            "commits": []
+        }]
+    });
+    app.import_project_context("alpha", &serde_json::from_value(boundary_ctx).unwrap()).unwrap();
+    assert!(matches!(
+        app.model_context("alpha", "boundary check").await,
+        Err(crate::Error::Forbidden)
+    ));
 }

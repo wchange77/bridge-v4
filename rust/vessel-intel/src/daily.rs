@@ -239,6 +239,11 @@ fn posted(db: &Connection, project: &str, thread: i64, request: &str) -> Result<
 }
 
 /// 看板上看得到的卡才写：细节和交回的证明过检查，标题和要写出来的人名也过检查。回标题。
+/// 风向标题逐条按本项目过隐私：一条命中别的项目标签只丢这一条，不挡整篇日帖 / 周报（卡片标题同理走 `shown`）。
+pub(crate) fn safe_news(app: &App, project: &str, news: &[String]) -> Vec<String> {
+    news.iter().filter(|title| checked_text(app, project, title.as_str(), 640).is_ok()).cloned().collect()
+}
+
 pub(crate) fn shown(app: &App, project: &str, card: &Card, names: &[&str]) -> Option<String> {
     let title = title_of(&card.details.goal);
     (checked(app, project, &card.details).is_ok()
@@ -251,14 +256,14 @@ pub(crate) fn shown(app: &App, project: &str, card: &Card, names: &[&str]) -> Op
 /// 一个项目昨天的事。
 fn gather(app: &App, project: &str, round: &Round) -> Result<Day> {
     if !app.component_enabled(ComponentId::Cards) {
-        return Ok(Day { news: round.news.clone(), ..Day::default() });
+        return Ok(Day { news: safe_news(app, project, &round.news), ..Day::default() });
     }
     let tasks = app.0.tasks.clone();
     // 等审查的卡由宿主按任务板上记下的证据算，不跑 git。
     let waiting = tasks.as_ref().map(|tasks| tasks.waiting_reviews(project)).unwrap_or_default();
     let (merges, reviews, idle) = {
         let db = app.0.database.lock()?;
-        let card = |work: &str| lookup(&db, project, work).ok().flatten();
+        let card = |work: &str| lookup(app, &db, project, work).ok().flatten();
         // 昨天门卫放行的合并。这条记在真合并之前，合并可能没成：下面再向任务板核一遍。
         let mut statement = db.prepare(
             "SELECT work_id FROM call_audit WHERE project_id=?1 AND surface='pod' AND action='merge' AND verdict='allow'
@@ -281,7 +286,7 @@ fn gather(app: &App, project: &str, round: &Round) -> Result<Day> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         (merges, reviews, idle)
     };
-    let mut day = Day { news: round.news.clone(), ..Day::default() };
+    let mut day = Day { news: safe_news(app, project, &round.news), ..Day::default() };
     // 等审查、昨天合并了的卡不算没动静：活不在接卡人手上。
     let mut busy: BTreeSet<String> = reviews.iter().map(|(_, work, _)| work.clone()).collect();
     for (card, work) in merges {

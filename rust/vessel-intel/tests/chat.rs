@@ -63,6 +63,35 @@ async fn http(app: &Router, token: &str, path: &str, payload: Option<Value>) -> 
 }
 
 #[tokio::test]
+async fn reply_stays_with_the_member_who_opened_the_discussion() {
+    let app = fixture();
+    let thread = "/v1/projects/alpha/threads";
+    let create = json!({"title":"核对草稿","request_id":"draft-discussion"});
+    assert_eq!(http(&app, BOB, thread, Some(create)).await.0, 201);
+    let path = "/v1/projects/alpha/threads/1/messages";
+    let draft = json!({"expected_member":"bob","text":"按第二种方案做","request_id":"reply-004"});
+    for (token, expected) in [
+        (ALICE, json!("bob")),
+        (BOB, json!("alice")),
+        (BOB, json!("Bob")),
+        (BOB, Value::Null),
+        (CAROL, json!("carol")),
+        (DAVE, json!("dave")),
+    ] {
+        let mut input = draft.clone();
+        input["expected_member"] = expected;
+        assert_eq!(http(&app, token, path, Some(input)).await.0, 403);
+    }
+    assert_eq!(http(&app, BOB, path, None).await.1, json!([]));
+    let sent = http(&app, BOB, path, Some(draft.clone())).await;
+    assert_eq!(sent.0, 201);
+    assert_eq!(sent.1["author"], "bob");
+    assert_eq!(http(&app, ALICE, path, Some(draft.clone())).await.0, 403);
+    assert_eq!(http(&app, BOB, path, Some(draft)).await, sent);
+    assert_eq!(http(&app, BOB, path, None).await.1, json!([sent.1]));
+}
+
+#[tokio::test]
 async fn chat_isolated_per_project_thread_and_member_write_grant() {
     let app = fixture();
     let alpha = "/v1/projects/alpha/threads";

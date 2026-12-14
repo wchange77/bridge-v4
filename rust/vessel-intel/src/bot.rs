@@ -2,6 +2,8 @@ use std::sync::LazyLock;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod prefix_tests;
 
 use axum::{
     Json, Router,
@@ -21,6 +23,7 @@ use crate::{
     chat::{
         BOT, Message, append, checked_text, message, safe_message, tell_project, thread_exists,
     },
+    components::ComponentId,
     decode,
     link::LinkKind,
     models::{Provider, canonicalize_json},
@@ -143,28 +146,48 @@ impl App {
         context.validate(self, project)?;
         context.canonicalize();
 
-        // Auto-spill oversized doc excerpts (> 2048 bytes) before embedding into the prompt prefix.
+        let knowledge_enabled = self.component_enabled(ComponentId::Knowledge);
+
+        // Auto-spill oversized doc excerpts (> 2048 bytes) before embedding into the prompt prefix,
+        // or truncate in-place when Knowledge/Recall is disabled (never writing recall_blobs).
         let mut approved_repos = Vec::with_capacity(context.repos.len());
         for repo in context.repos {
             let mut docs = Vec::with_capacity(repo.docs.len());
             for doc in repo.docs {
                 if doc.text.len() > recall::DEFAULT_SPILL_THRESHOLD {
-                    let spill = recall::spill_or_inline(
-                        self,
-                        project,
-                        RecallKind::Kb,
-                        None,
-                        &doc.text,
-                        recall::DEFAULT_SPILL_THRESHOLD,
-                    )?;
-                    docs.push(json!({
-                        "path": doc.path,
-                        "recall_id": spill.recall_id,
-                        "sha256": spill.sha256,
-                        "spilled": true,
-                        "text": spill.summary,
-                        "total_bytes": spill.total_bytes,
-                    }));
+                    if knowledge_enabled {
+                        let spill = recall::spill_or_inline(
+                            self,
+                            project,
+                            RecallKind::Kb,
+                            None,
+                            &doc.text,
+                            recall::DEFAULT_SPILL_THRESHOLD,
+                        )?;
+                        docs.push(json!({
+                            "path": doc.path,
+                            "recall_id": spill.recall_id,
+                            "sha256": spill.sha256,
+                            "spilled": true,
+                            "text": spill.summary,
+                            "total_bytes": spill.total_bytes,
+                        }));
+                    } else {
+                        let mut end = recall::DEFAULT_SPILL_THRESHOLD.min(doc.text.len());
+                        while end > 0 && !doc.text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        let truncated = &doc.text[..end];
+                        // Re-verify privacy on the FINAL truncated slice so truncation cannot split
+                        // a longer identifier and expose a standalone foreign label or fingerprint.
+                        self.safe(Some(project), truncated)?;
+                        docs.push(json!({
+                            "path": doc.path,
+                            "truncated": true,
+                            "text": truncated,
+                            "total_bytes": doc.text.len(),
+                        }));
+                    }
                 } else {
                     docs.push(json!({
                         "path": doc.path,
@@ -181,43 +204,52 @@ impl App {
         }
         let approved_context = canonicalize_json(&json!({ "repos": approved_repos }));
 
-        let mut knowledge = self.search_kb(project, question, 4, None).await?;
-        let knowledge_raw = knowledge.to_string();
-        if knowledge_raw.len() > recall::DEFAULT_SPILL_THRESHOLD {
-            let spill = recall::spill_or_inline(
-                self,
-                project,
-                RecallKind::Kb,
-                None,
-                &knowledge_raw,
-                recall::DEFAULT_SPILL_THRESHOLD,
-            )?;
-            let mode = knowledge["mode"].as_str().unwrap_or("fts5").to_owned();
-            let compact_hits: Vec<Value> = knowledge["hits"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|hit| {
-                    let mut entry = json!({
-                        "path": hit["path"],
-                        "trail": hit["trail"],
-                        "excerpt": hit["excerpt"].as_str().unwrap_or("").chars().take(160).collect::<String>(),
-                    });
-                    if let Some(rc) = hit.get("recall_id") {
-                        entry["recall_id"] = rc.clone();
-                    }
-                    entry
-                })
-                .collect();
-            knowledge = json!({
-                "mode": mode,
-                "spilled": true,
-                "recall_id": spill.recall_id,
-                "summary": spill.summary,
-                "total_bytes": spill.total_bytes,
-                "sha256": spill.sha256,
-                "hits": compact_hits,
-            });
+        let mut knowledge = if knowledge_enabled {
+            self.search_kb(project, question, 4, None).await?
+        } else {
+            json!({
+                "mode": "disabled",
+                "hits": [],
+            })
+        };
+        if knowledge_enabled {
+            let knowledge_raw = knowledge.to_string();
+            if knowledge_raw.len() > recall::DEFAULT_SPILL_THRESHOLD {
+                let spill = recall::spill_or_inline(
+                    self,
+                    project,
+                    RecallKind::Kb,
+                    None,
+                    &knowledge_raw,
+                    recall::DEFAULT_SPILL_THRESHOLD,
+                )?;
+                let mode = knowledge["mode"].as_str().unwrap_or("fts5").to_owned();
+                let compact_hits: Vec<Value> = knowledge["hits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|hit| {
+                        let mut entry = json!({
+                            "path": hit["path"],
+                            "trail": hit["trail"],
+                            "excerpt": hit["excerpt"].as_str().unwrap_or("").chars().take(160).collect::<String>(),
+                        });
+                        if let Some(rc) = hit.get("recall_id") {
+                            entry["recall_id"] = rc.clone();
+                        }
+                        entry
+                    })
+                    .collect();
+                knowledge = json!({
+                    "mode": mode,
+                    "spilled": true,
+                    "recall_id": spill.recall_id,
+                    "summary": spill.summary,
+                    "total_bytes": spill.total_bytes,
+                    "sha256": spill.sha256,
+                    "hits": compact_hits,
+                });
+            }
         }
         Ok(json!({
             "project_id": project,

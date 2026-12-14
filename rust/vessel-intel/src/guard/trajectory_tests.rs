@@ -311,8 +311,17 @@ fn distinct_sensitive_surfaces_extend_the_hold_without_renewing_it() {
 
 #[test]
 fn concurrent_enumeration_reservations_enforce_burst_and_cooldown() {
+    check_concurrent_reservations(false);
+}
+
+#[test]
+fn concurrent_enumeration_reservations_queue_without_sqlite_sleep() {
+    check_concurrent_reservations(true);
+}
+
+fn check_concurrent_reservations(no_sleep: bool) {
     let dir = std::env::temp_dir().join(format!(
-        "guard-admission-{}-{}",
+        "guard-admission-{no_sleep}-{}-{}",
         std::process::id(),
         now_sql()
     ));
@@ -332,6 +341,12 @@ fn concurrent_enumeration_reservations_enforce_burst_and_cooldown() {
             App::new(Database::open(&path).unwrap(), policy, Outbound::default()).unwrap()
         })
         .collect();
+    if no_sleep {
+        // Force contention without relying on slow disks to exhaust the SQLite busy handler.
+        for app in &apps {
+            app.0.database.lock().unwrap().busy_timeout(Duration::ZERO).unwrap();
+        }
+    }
     let start = Barrier::new(apps.len());
     let elapsed = Instant::now();
     let verdicts: Vec<Verdict> = std::thread::scope(|scope| {
