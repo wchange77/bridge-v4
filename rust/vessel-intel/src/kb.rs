@@ -25,8 +25,138 @@ const MAX_SECTIONS: usize = 256;
 const MAX_DIMENSIONS: usize = 4096;
 // One atomic repository import holds its sections and embeddings in memory.
 const MAX_IMPORT_SECTIONS: usize = 16_384;
+// Per-section v2 tokenizer sentinel stored in `kb_tree_terms` alongside legacy `""`.
+// Old v1 binaries write only `""`, so any downgrade write is automatically detected and rebuilt
+// (both `kb_fts` and `kb_tree_terms`) on the next v2 startup without touching stored vectors.
+const TOKENIZER_V2_SENTINEL: &str = "\u{1}v2";
+// Per-section embedding model tag prefix stored in `kb_tree_terms` whenever a vector is written,
+// enabling exact per-section vector reuse gated on BOTH full embedding input and model identity.
+const EMBED_MODEL_TAG_PREFIX: &str = "\u{1}m:";
+
+pub(super) fn section_embed_input(trail: &[String], body: &str) -> String {
+    format!("{}\n{body}", trail.join(" > "))
+}
+
+pub(super) fn embedding_model_tag(model: Option<(&str, &str)>) -> Option<String> {
+    model.map(|(url, name)| format!("{EMBED_MODEL_TAG_PREFIX}{}", digest(&json!([url, name]).to_string())))
+}
+
+/// Persists the verified vector dimensionality for `model_tag` in `kb_model_dims` so overwriting
+/// or deleting all sections of a project NEVER erases the model's dimensionality baseline.
+pub(super) fn record_model_vector_dim(
+    tx: &rusqlite::Connection,
+    model_tag: &str,
+    dim: usize,
+) -> Result<()> {
+    if dim == 0 || dim > MAX_DIMENSIONS {
+        return Err(Error::Invalid);
+    }
+    let dim_i64 = i64::try_from(dim).map_err(|_| Error::Invalid)?;
+    tx.prepare_cached(
+        "INSERT OR IGNORE INTO kb_model_dims(model_tag, dim) VALUES (?1, ?2)",
+    )?
+    .execute(params![model_tag, dim_i64])?;
+    Ok(())
+}
+
+/// Inspects the verified dimensionality for `model_tag` (first checking persistent model-level
+/// metadata `kb_model_dims`, then falling back to existing non-null tagged vectors in `project`
+/// or across any project for pre-upgrade DBs) so foreground queries, foreground indexing, and
+/// background backfill all enforce one consistent dimensionality for the same model.
+pub(super) fn existing_model_vector_dim(
+    conn: &rusqlite::Connection,
+    project: &str,
+    model_tag: &str,
+) -> Result<Option<usize>> {
+    use rusqlite::types::ValueRef;
+    if let Some(saved_dim) = conn
+        .prepare_cached("SELECT dim FROM kb_model_dims WHERE model_tag = ?1")?
+        .query_row(params![model_tag], |row| row.get::<_, i64>(0))
+        .optional()?
+        && let Ok(dim) = usize::try_from(saved_dim)
+        && (1..=MAX_DIMENSIONS).contains(&dim)
+    {
+        return Ok(Some(dim));
+    }
+    let extract = |val: ValueRef<'_>| -> Option<usize> {
+        match val {
+            ValueRef::Blob(raw) if !raw.is_empty() && raw.len() % size_of::<f32>() == 0 => {
+                Some(raw.len() / size_of::<f32>())
+            }
+            ValueRef::Text(raw) => serde_json::from_slice::<Vec<f32>>(raw)
+                .ok()
+                .filter(|vec| valid_vector(vec))
+                .map(|vec| vec.len()),
+            _ => None,
+        }
+    };
+    let mut stmt = conn.prepare_cached(
+        "SELECT coalesce(v.vector, s.vector)
+         FROM kb_sections AS s
+         JOIN kb_tree_terms AS t
+           ON t.section_id = s.id AND t.project_id = s.project_id AND t.term = ?2
+         LEFT JOIN kb_vector_values AS v ON v.section_id = s.id
+         WHERE s.project_id = ?1 AND s.vector IS NOT NULL
+         LIMIT 1",
+    )?;
+    let mut rows = stmt.query(params![project, model_tag])?;
+    while let Some(row) = rows.next()? {
+        if let Some(dim) = extract(row.get_ref(0)?) {
+            return Ok(Some(dim));
+        }
+    }
+    let mut global_stmt = conn.prepare_cached(
+        "SELECT coalesce(v.vector, s.vector)
+         FROM kb_sections AS s
+         JOIN kb_tree_terms AS t
+           ON t.section_id = s.id AND t.project_id = s.project_id AND t.term = ?1
+         LEFT JOIN kb_vector_values AS v ON v.section_id = s.id
+         WHERE s.vector IS NOT NULL
+         LIMIT 1",
+    )?;
+    let mut global_rows = global_stmt.query(params![model_tag])?;
+    while let Some(row) = global_rows.next()? {
+        if let Some(dim) = extract(row.get_ref(0)?) {
+            return Ok(Some(dim));
+        }
+    }
+    Ok(None)
+}
+
+/// Reports whether `project` holds any non-null legacy/manual vectors that carry no embedding
+/// model tag (used by `search_kb` to keep existing global backoff untouched when no model-tagged
+/// vectors exist yet, while still filtering untagged vectors row-by-row for compatible dimensions).
+pub(super) fn project_has_untagged_vectors(
+    conn: &rusqlite::Connection,
+    project: &str,
+) -> Result<bool> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1
+            FROM kb_sections AS s
+            WHERE s.project_id = ?1
+              AND s.vector IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM kb_tree_terms AS t
+                  WHERE t.section_id = s.id AND t.project_id = s.project_id AND t.term LIKE ?2
+              )
+        )",
+        params![project, format!("{EMBED_MODEL_TAG_PREFIX}%")],
+        |row| row.get(0),
+    )?;
+    Ok(exists)
+}
 
 type Section = (Vec<String>, String);
+
+pub(super) enum PageVectorsOutcome {
+    /// No embedding service configured, or zero sections.
+    Disabled,
+    /// Every chunk succeeded with uniform valid dimensionality `dim`.
+    Ok { vectors: Vec<Vec<f32>>, dim: usize },
+    /// Embedding call failed, returned wrong count/NaN, or produced mixed dimensions.
+    Failed { dim_conflict: bool },
+}
 
 #[cfg(unix)]
 fn file_stamp(meta: &fs::Metadata, policy: &str) -> Option<String> {
@@ -112,15 +242,198 @@ fn cjk(ch: char) -> bool {
     matches!(ch, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')
 }
 
+// Hybrid code/CJK tokenizer adapted from luo0629 / agent-history (MIT).
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn push_unique_token(local: &mut Vec<String>, out: &mut Vec<String>, token: String) {
+    let clipped = truncate_utf8_bytes(&token, 240);
+    if clipped.is_empty() {
+        return;
+    }
+    let owned = clipped.to_owned();
+    if !local.contains(&owned) {
+        local.push(owned.clone());
+        out.push(owned);
+    }
+}
+
+fn split_camel_parts(part: &str) -> Vec<&str> {
+    let chars: Vec<(usize, char)> = part.char_indices().collect();
+    if chars.len() <= 1 {
+        return vec![part];
+    }
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for i in 1..chars.len() {
+        let (_, prev) = chars[i - 1];
+        let (byte_idx, cur) = chars[i];
+        let next = chars.get(i + 1).map(|&(_, c)| c);
+        let lower_or_digit_to_upper =
+            (prev.is_lowercase() || prev.is_numeric()) && cur.is_uppercase();
+        let acronym_to_word =
+            prev.is_uppercase() && cur.is_uppercase() && next.is_some_and(char::is_lowercase);
+        if lower_or_digit_to_upper || acronym_to_word {
+            pieces.push(&part[start..byte_idx]);
+            start = byte_idx;
+        }
+    }
+    pieces.push(&part[start..]);
+    pieces
+}
+
+fn emit_code_token(raw: &str, words: &mut Vec<String>) {
+    let cleaned = raw.trim_matches(|ch| matches!(ch, '_' | '-' | '.'));
+    if cleaned.is_empty() {
+        return;
+    }
+    let mut local = Vec::new();
+    // 1. Lowercase whole identifier.
+    push_unique_token(&mut local, words, cleaned.to_lowercase());
+    // 2. Separator-stripped flat concatenation (e.g. bundle_handover -> bundlehandover).
+    let flat: String = cleaned
+        .chars()
+        .filter(|ch| !matches!(ch, '_' | '-' | '.'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    if !flat.is_empty() {
+        push_unique_token(&mut local, words, flat);
+    }
+    // 3. Split on separators (_, -, .) then camelCase / PascalCase / ACRONYMWord before lowercasing.
+    for sep_part in cleaned
+        .split(|ch| matches!(ch, '_' | '-' | '.'))
+        .filter(|s| !s.is_empty())
+    {
+        push_unique_token(&mut local, words, sep_part.to_lowercase());
+        for camel in split_camel_parts(sep_part) {
+            if !camel.is_empty() {
+                push_unique_token(&mut local, words, camel.to_lowercase());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct QueryTermGroup {
+    pub(super) exact_variants: Vec<String>,
+    pub(super) sub_parts: Vec<String>,
+}
+
+fn build_code_term_group(raw: &str) -> Option<QueryTermGroup> {
+    let cleaned = raw.trim_matches(|ch| matches!(ch, '_' | '-' | '.'));
+    if cleaned.is_empty() {
+        return None;
+    }
+    let mut exact_variants = Vec::new();
+    let mut seen_exact = Vec::new();
+    push_unique_token(&mut seen_exact, &mut exact_variants, cleaned.to_lowercase());
+    let flat: String = cleaned
+        .chars()
+        .filter(|ch| !matches!(ch, '_' | '-' | '.'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    if !flat.is_empty() {
+        push_unique_token(&mut seen_exact, &mut exact_variants, flat);
+    }
+    let mut sub_parts = Vec::new();
+    let mut seen_parts = Vec::new();
+    for sep_part in cleaned
+        .split(|ch| matches!(ch, '_' | '-' | '.'))
+        .filter(|s| !s.is_empty())
+    {
+        for camel in split_camel_parts(sep_part) {
+            if !camel.is_empty() {
+                push_unique_token(&mut seen_parts, &mut sub_parts, camel.to_lowercase());
+            }
+        }
+    }
+    // Only keep sub-part AND fallback when the identifier actually splits into 2..=8 distinct parts
+    // (single-word terms are already fully represented by `exact_variants`).
+    if sub_parts.len() < 2 || sub_parts.len() > 8 {
+        sub_parts.clear();
+    }
+    Some(QueryTermGroup {
+        exact_variants,
+        sub_parts,
+    })
+}
+
+/// Splits a query into original-term groups (one group per code/word identifier or CJK gram) so
+/// short-query AND/OR thresholds count original query terms rather than expanded code variants,
+/// and AND matching groups spelling variants of the same identifier inside one OR clause.
+pub(super) fn query_term_groups(text: &str) -> Vec<QueryTermGroup> {
+    let mut groups = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut push_group = |g: QueryTermGroup| {
+        if groups.len() < 48 && seen.insert(g.clone()) {
+            groups.push(g);
+        }
+    };
+    let mut word = String::new();
+    let mut previous = None;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if cjk(ch) {
+            if !word.is_empty()
+                && let Some(g) = build_code_term_group(&std::mem::take(&mut word))
+            {
+                push_group(g);
+            }
+            if let Some(prior) = previous {
+                let gram: String = [prior, ch].iter().collect();
+                push_group(QueryTermGroup {
+                    exact_variants: vec![gram],
+                    sub_parts: Vec::new(),
+                });
+            }
+            if previous.is_none() && !chars.peek().copied().is_some_and(cjk) {
+                push_group(QueryTermGroup {
+                    exact_variants: vec![ch.to_string()],
+                    sub_parts: Vec::new(),
+                });
+            }
+            previous = Some(ch);
+        } else {
+            previous = None;
+            if ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+                if word.len() + ch.len_utf8() > 240
+                    && let Some(g) = build_code_term_group(&std::mem::take(&mut word))
+                {
+                    push_group(g);
+                }
+                word.push(ch);
+            } else if !word.is_empty()
+                && let Some(g) = build_code_term_group(&std::mem::take(&mut word))
+            {
+                push_group(g);
+            }
+        }
+    }
+    if !word.is_empty()
+        && let Some(g) = build_code_term_group(&word)
+    {
+        push_group(g);
+    }
+    groups
+}
+
 fn tokenize(text: &str, unigrams: bool) -> Vec<String> {
     let mut words = vec![];
     let mut word = String::new();
     let mut previous = None;
-    let mut chars = text.chars().flat_map(char::to_lowercase).peekable();
+    let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if cjk(ch) {
             if !word.is_empty() {
-                words.push(std::mem::take(&mut word));
+                emit_code_token(&std::mem::take(&mut word), &mut words);
             }
             if let Some(prior) = previous {
                 words.push([prior, ch].iter().collect());
@@ -131,16 +444,18 @@ fn tokenize(text: &str, unigrams: bool) -> Vec<String> {
             previous = Some(ch);
         } else {
             previous = None;
-            if ch.is_alphanumeric() {
-                if word.len() + ch.len_utf8() > 240 { words.push(std::mem::take(&mut word)); }
+            if ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+                if word.len() + ch.len_utf8() > 240 {
+                    emit_code_token(&std::mem::take(&mut word), &mut words);
+                }
                 word.push(ch);
             } else if !word.is_empty() {
-                words.push(std::mem::take(&mut word));
+                emit_code_token(&std::mem::take(&mut word), &mut words);
             }
         }
     }
     if !word.is_empty() {
-        words.push(word);
+        emit_code_token(&word, &mut words);
     }
     words
 }
@@ -152,6 +467,30 @@ fn valid_vector(v: &[f32]) -> bool {
         && v.iter().any(|&n| n != 0.0)
 }
 
+/// Shared batch dimension consistency check used by both foreground and background indexing:
+/// every vector must be valid AND share one uniform dimension matching `expected_dim` (if known).
+fn valid_vector_batch(vectors: &[Vec<f32>], expected_dim: Option<usize>) -> Option<usize> {
+    let first = vectors.first()?;
+    if !valid_vector(first) {
+        return None;
+    }
+    let dim = first.len();
+    if let Some(exp) = expected_dim
+        && dim != exp
+    {
+        return None;
+    }
+    if vectors
+        .iter()
+        .skip(1)
+        .all(|v| v.len() == dim && valid_vector(v))
+    {
+        Some(dim)
+    } else {
+        None
+    }
+}
+
 fn delete_path(tx: &Transaction<'_>, project: &str, path: &str) -> Result<()> {
     tx.prepare_cached("DELETE FROM kb_fts WHERE rowid IN (SELECT id FROM kb_sections WHERE project_id=?1 AND path=?2)")?
         .execute(params![project, path])?;
@@ -161,8 +500,12 @@ fn delete_path(tx: &Transaction<'_>, project: &str, path: &str) -> Result<()> {
 }
 
 fn index_trail(tx: &Transaction<'_>, id: i64, project: &str, trail: &[String]) -> Result<()> {
-    // An empty term marks an indexed section even when it has no headings.
-    let mut postings = BTreeMap::from([(String::new(), 0)]);
+    // Empty sentinel keeps compatibility with legacy `kb_tree_present`, while `TOKENIZER_V2_SENTINEL`
+    // marks sections tokenized under v2 so downgrade writes by older binaries are always detected.
+    let mut postings = BTreeMap::from([
+        (String::new(), 0),
+        (TOKENIZER_V2_SENTINEL.to_owned(), 0),
+    ]);
     for (i, heading) in trail.iter().enumerate() {
         let weight = if i + 1 == trail.len() { 3 } else { 1 };
         postings.extend(terms(heading).into_iter().map(|term| (term, weight)));
@@ -175,54 +518,103 @@ fn index_trail(tx: &Transaction<'_>, id: i64, project: &str, trail: &[String]) -
 }
 
 pub(crate) fn migrate_page_index(conn: &mut Connection) -> Result<()> {
-    // Section inserts and trail changes leave a missing sentinel until their postings commit.
-    if !conn.query_row("SELECT EXISTS (
+    // Any section missing either the legacy `''` sentinel or the v2 tokenizer sentinel (including
+    // sections inserted/updated while temporarily downgraded to an older binary) has BOTH its
+    // `kb_tree_terms` and `kb_fts` rows rebuilt transactionally without invalidating embeddings.
+    if !conn.query_row(
+        "SELECT EXISTS (
             SELECT 1 FROM kb_sections AS s WHERE NOT EXISTS (
                 SELECT 1 FROM kb_tree_terms WHERE section_id=s.id AND term='' AND project_id=s.project_id)
+            UNION ALL
+            SELECT 1 FROM kb_sections AS s WHERE NOT EXISTS (
+                SELECT 1 FROM kb_tree_terms WHERE section_id=s.id AND term=?1 AND project_id=s.project_id)
             UNION ALL
             SELECT 1 FROM kb_tree_terms AS t WHERE NOT EXISTS (
                 SELECT 1 FROM kb_sections WHERE id=t.section_id)
         )",
-        [], |row| row.get::<_, bool>(0))? {
+        [TOKENIZER_V2_SENTINEL],
+        |row| row.get::<_, bool>(0),
+    )? {
         return Ok(());
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute("DELETE FROM kb_tree_terms AS t WHERE NOT EXISTS (SELECT 1 FROM kb_sections WHERE id=t.section_id)", [])?;
+    tx.execute(
+        "DELETE FROM kb_tree_terms AS t WHERE NOT EXISTS (SELECT 1 FROM kb_sections WHERE id=t.section_id)",
+        [],
+    )?;
+    let has_fts: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name='kb_fts')",
+        [],
+        |row| row.get(0),
+    )?;
     let mut next_id = i64::MIN;
     loop {
-        let pending = tx.prepare_cached("SELECT id,project_id,trail FROM kb_sections AS s
-            WHERE id>=?1 AND NOT EXISTS (
-                SELECT 1 FROM kb_tree_terms WHERE section_id=s.id AND term='' AND project_id=s.project_id)
-            ORDER BY id LIMIT 256")?
-            .query_map([next_id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
+        let pending = tx
+            .prepare_cached(
+                "SELECT id,project_id,path,trail,body FROM kb_sections AS s
+                 WHERE id>=?1 AND (
+                     NOT EXISTS (SELECT 1 FROM kb_tree_terms WHERE section_id=s.id AND term='' AND project_id=s.project_id)
+                     OR NOT EXISTS (SELECT 1 FROM kb_tree_terms WHERE section_id=s.id AND term=?2 AND project_id=s.project_id)
+                 )
+                 ORDER BY id LIMIT 256",
+            )?
+            .query_map(params![next_id, TOKENIZER_V2_SENTINEL], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let Some((last, _, _)) = pending.last() else { break; };
-        for (id, project, trail) in &pending {
-            let trail: Vec<String> = serde_json::from_str(trail).map_err(|_| Error::Storage)?;
-            tx.prepare_cached("DELETE FROM kb_tree_terms WHERE section_id=?1")?.execute([id])?;
+        let Some((last, _, _, _, _)) = pending.last() else {
+            break;
+        };
+        for (id, project, path, trail_raw, body) in &pending {
+            let trail: Vec<String> = serde_json::from_str(trail_raw).map_err(|_| Error::Storage)?;
+            tx.prepare_cached("DELETE FROM kb_tree_terms WHERE section_id=?1 AND term NOT LIKE ?2")?
+                .execute(params![id, format!("{EMBED_MODEL_TAG_PREFIX}%")])?;
             index_trail(&tx, *id, project, &trail)?;
+            if has_fts {
+                tx.prepare_cached("DELETE FROM kb_fts WHERE rowid=?1")?
+                    .execute([id])?;
+                tx.prepare_cached(
+                    "INSERT INTO kb_fts(rowid,headings,body,scope) VALUES (?1,?2,?3,?4)",
+                )?
+                .execute(params![
+                    id,
+                    terms(&format!("{path} {}", trail.join(" "))).join(" "),
+                    terms(body).join(" "),
+                    digest(project),
+                ])?;
+            }
         }
-        let Some(after) = last.checked_add(1) else { break; };
+        let Some(after) = last.checked_add(1) else {
+            break;
+        };
         next_id = after;
     }
     tx.commit()?;
     Ok(())
 }
 
-fn insert_sections(
+fn insert_sections_sparse(
     tx: &Transaction<'_>,
     project: &str,
     path: &str,
     pages: &[Section],
-    vectors: &[Vec<f32>],
+    vectors: &[Option<Vec<f32>>],
+    model_tag: Option<&str>,
 ) -> Result<()> {
     let scope = digest(project);
     let mut sections = tx.prepare_cached("INSERT INTO kb_sections(project_id,path,ordinal,trail,body,vector)
         VALUES (?,?,?,?,?,?) RETURNING id")?;
     let mut fts = tx.prepare_cached("INSERT INTO kb_fts(rowid,headings,body,scope) VALUES (?,?,?,?)")?;
     let mut compact = tx.prepare_cached("INSERT INTO kb_vector_values(section_id,vector) VALUES (?,?)")?;
+    let mut tag_stmt = tx.prepare_cached("INSERT OR IGNORE INTO kb_tree_terms VALUES (?1,?2,?3,0)")?;
     for (ordinal, (trail, body)) in pages.iter().enumerate() {
-        let vector = vectors.get(ordinal);
+        let vector = vectors.get(ordinal).and_then(|v| v.as_ref());
         let stored = vector.map(serde_json::to_string).transpose().map_err(|_| Error::Invalid)?;
         let ordinal = i64::try_from(ordinal).map_err(|_| Error::Invalid)?;
         let id = sections.query_row(
@@ -230,6 +622,10 @@ fn insert_sections(
         if let Some(vector) = vector {
             let bytes = vector.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
             compact.execute(params![id, bytes])?;
+            if let Some(tag) = model_tag {
+                tag_stmt.execute(params![id, project, tag])?;
+                record_model_vector_dim(tx, tag, vector.len())?;
+            }
         }
         index_trail(tx, id, project, trail)?;
         fts.execute(
@@ -244,7 +640,48 @@ fn insert_sections(
     Ok(())
 }
 
+fn insert_sections(
+    tx: &Transaction<'_>,
+    project: &str,
+    path: &str,
+    pages: &[Section],
+    vectors: &[Vec<f32>],
+    model_tag: Option<&str>,
+) -> Result<()> {
+    let sparse: Vec<Option<Vec<f32>>> = pages
+        .iter()
+        .enumerate()
+        .map(|(i, _)| vectors.get(i).cloned())
+        .collect();
+    insert_sections_sparse(tx, project, path, pages, &sparse, model_tag)
+}
+
 impl App {
+    /// Single-source-of-truth privacy & path validator for EVERY actual section embedding input
+    /// (`trail` + `body` + `section_embed_input(trail, body)`), shared identically across
+    /// foreground `replace_followed`, manual `index_markdown`/`import_directory`, and background
+    /// `backfill_one_followed_batch` so Markdown section-split boundaries never diverge.
+    pub(super) fn check_section_embed_safe(
+        &self,
+        path: &str,
+        trail: &[String],
+        body: &str,
+        foreign: &[String],
+    ) -> Result<()> {
+        if !relative_path(path) || !path.ends_with(".md") {
+            return Err(Error::Invalid);
+        }
+        self.0.privacy.check(path, foreign)?;
+        for heading in trail {
+            self.0.privacy.check(heading, foreign)?;
+        }
+        self.0.privacy.check(body, foreign)?;
+        self.0
+            .privacy
+            .check(&section_embed_input(trail, body), foreign)?;
+        Ok(())
+    }
+
     fn checked_pages(&self, project: &str, path: &str, markdown: &str) -> Result<Vec<Section>> {
         if !self
             .0
@@ -257,11 +694,15 @@ impl App {
         if !relative_path(path) || !path.ends_with(".md") || markdown.len() > MAX_DOCUMENT {
             return Err(Error::Invalid);
         }
-        self.safe(Some(project), path)?;
-        self.safe(Some(project), markdown)?;
+        let foreign = self.other_project_labels(Some(project))?;
+        self.0.privacy.check(path, &foreign)?;
+        self.0.privacy.check(markdown, &foreign)?;
         let pages = sections(markdown);
         if pages.len() > MAX_SECTIONS {
             return Err(Error::Invalid);
+        }
+        for (trail, body) in &pages {
+            self.check_section_embed_safe(path, trail, body, &foreign)?;
         }
         Ok(pages)
     }
@@ -274,7 +715,7 @@ impl App {
         vectors: &[Vec<f32>],
     ) -> Result<()> {
         let pages = self.checked_pages(project, path, markdown)?;
-        self.store_markdown(project, path, &pages, vectors)
+        self.store_markdown(project, path, &pages, vectors, None)
     }
 
     pub async fn index_with_embeddings(
@@ -284,26 +725,55 @@ impl App {
         markdown: &str,
     ) -> Result<()> {
         let pages = self.checked_pages(project, path, markdown)?;
-        let vectors = self.page_vectors(&pages).await;
-        self.store_markdown(project, path, &pages, &vectors)
+        let model_tag = embedding_model_tag(self.0.outbound.embedding_source());
+        match self.page_vectors(&pages).await {
+            PageVectorsOutcome::Ok { vectors, .. } => {
+                self.store_markdown(project, path, &pages, &vectors, model_tag.as_deref())
+            }
+            PageVectorsOutcome::Disabled => {
+                self.store_markdown(project, path, &pages, &[], None)
+            }
+            PageVectorsOutcome::Failed { dim_conflict: true } => {
+                // Reject intra-file / intra-batch mixed or invalid dimensions fail-closed BEFORE
+                // deleting the existing document so prior semantic vectors stay intact.
+                self.note_embed_failure();
+                Err(Error::Invalid)
+            }
+            PageVectorsOutcome::Failed { dim_conflict: false } => {
+                self.store_markdown(project, path, &pages, &[], model_tag.as_deref())?;
+                self.note_embed_failure();
+                Ok(())
+            }
+        }
     }
 
-    async fn page_vectors(&self, pages: &[Section]) -> Vec<Vec<f32>> {
+    async fn page_vectors(&self, pages: &[Section]) -> PageVectorsOutcome {
+        if pages.is_empty() || self.0.outbound.embedding_source().is_none() {
+            return PageVectorsOutcome::Disabled;
+        }
         let mut vectors = vec![];
+        let mut batch_dim: Option<usize> = None;
         for group in pages.chunks(16) {
             let input = group
                 .iter()
-                .map(|(trail, body)| format!("{}\n{body}", trail.join(" > ")))
+                .map(|(trail, body)| section_embed_input(trail, body))
                 .collect::<Vec<_>>();
             let Some(batch) = self.0.outbound.embed(&input).await else {
-                return vec![];
+                return PageVectorsOutcome::Failed { dim_conflict: false };
             };
-            if !batch.iter().all(|v| valid_vector(v)) {
-                return vec![];
+            if batch.len() != group.len() {
+                return PageVectorsOutcome::Failed { dim_conflict: false };
             }
+            let Some(dim) = valid_vector_batch(&batch, batch_dim) else {
+                return PageVectorsOutcome::Failed { dim_conflict: true };
+            };
+            batch_dim = Some(dim);
             vectors.extend(batch);
         }
-        vectors
+        match batch_dim {
+            Some(dim) => PageVectorsOutcome::Ok { vectors, dim },
+            None => PageVectorsOutcome::Disabled,
+        }
     }
 
     fn store_markdown(
@@ -312,6 +782,7 @@ impl App {
         path: &str,
         pages: &[Section],
         vectors: &[Vec<f32>],
+        model_tag: Option<&str>,
     ) -> Result<()> {
         if !vectors.is_empty()
             && (vectors.len() != pages.len()
@@ -321,12 +792,39 @@ impl App {
         {
             return Err(Error::Invalid);
         }
-        let mut db = self.0.database.lock()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        delete_path(&tx, project, path)?;
-        insert_sections(&tx, project, path, pages, vectors)?;
-        store_import_stamp(&tx, project, path, None, pages.len())?;
-        tx.commit()?;
+        let mut dim_mismatch = false;
+        {
+            let mut db = self.0.database.lock()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let existing_dim = match model_tag {
+                Some(tag) => {
+                    let dim = existing_model_vector_dim(&tx, project, tag)?;
+                    if let Some(d) = dim {
+                        // Backfill persistent model-level dim BEFORE `delete_path` so overwriting
+                        // the last vector-bearing document never forgets the model's baseline dim.
+                        record_model_vector_dim(&tx, tag, d)?;
+                    }
+                    dim
+                }
+                None => None,
+            };
+            let effective_vectors: &[Vec<f32>] = if let (Some(expected), false) =
+                (existing_dim, vectors.is_empty())
+                && vectors[0].len() != expected
+            {
+                dim_mismatch = true;
+                &[]
+            } else {
+                vectors
+            };
+            delete_path(&tx, project, path)?;
+            insert_sections(&tx, project, path, pages, effective_vectors, model_tag)?;
+            store_import_stamp(&tx, project, path, None, pages.len())?;
+            tx.commit()?;
+        }
+        if dim_mismatch {
+            self.note_embed_failure();
+        }
         Ok(())
     }
 
@@ -419,28 +917,116 @@ impl App {
             }
         }
         let mut indexed = vec![];
+        let mut batch_dim: Option<usize> = None;
+        let mut batch_dim_conflict = false;
+        let mut any_embed_failed = false;
         for (name, pages, stamp) in pending {
-            let vectors = self.page_vectors(&pages).await;
-            let stamp = stamp.filter(|_| self.0.outbound.embedding_source().is_none() || vectors.len() == pages.len());
+            if !self
+                .0
+                .access
+                .project(project)
+                .is_some_and(|p| p.public_engineering && p.repos.iter().any(|r| r == repo))
+            {
+                return Err(Error::Forbidden);
+            }
+            if self.import_policy(project)? != policy {
+                return Err(Error::Conflict);
+            }
+            let vectors = match self.page_vectors(&pages).await {
+                PageVectorsOutcome::Ok { vectors, dim } => {
+                    if batch_dim.is_some_and(|expected| expected != dim) {
+                        batch_dim_conflict = true;
+                        vec![]
+                    } else {
+                        batch_dim = Some(dim);
+                        vectors
+                    }
+                }
+                PageVectorsOutcome::Failed { dim_conflict } => {
+                    any_embed_failed = true;
+                    if dim_conflict {
+                        batch_dim_conflict = true;
+                    }
+                    vec![]
+                }
+                PageVectorsOutcome::Disabled => vec![],
+            };
+            let stamp = stamp.filter(|_| {
+                self.0.outbound.embedding_source().is_none() || vectors.len() == pages.len()
+            });
             indexed.push((name, pages, vectors, stamp));
         }
-        if self.import_policy(project)? != policy { return Err(Error::Conflict); }
-        let mut db = self.0.database.lock()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        {
-            if import_stamps(&tx, project, &prefix, &ceiling)? != previous { return Err(Error::Conflict); }
-            let paths = tx.prepare_cached("SELECT path FROM kb_sections WHERE project_id=?1 AND path>=?2 AND path<?3
-                UNION SELECT path FROM kb_import_stamps WHERE project_id=?1 AND path>=?2 AND path<?3")?
-                .query_map(params![project, prefix, ceiling], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for path in paths.into_iter().filter(|path| !seen.contains(path)) { delete_path(&tx, project, &path)?; }
-            for (name, pages, vectors, stamp) in &indexed {
-                delete_path(&tx, project, name)?;
-                insert_sections(&tx, project, name, pages, vectors)?;
-                store_import_stamp(&tx, project, name, stamp.as_deref(), pages.len())?;
+        if batch_dim_conflict {
+            // Intra-file or cross-file mixed dimensions in one repository import: refuse to
+            // persist ANY vectors under `model_tag` and drop skip stamps so retry re-embeds all.
+            for (_, _, vectors, stamp) in &mut indexed {
+                vectors.clear();
+                *stamp = None;
             }
         }
-        tx.commit()?;
+        if !self
+            .0
+            .access
+            .project(project)
+            .is_some_and(|p| p.public_engineering && p.repos.iter().any(|r| r == repo))
+        {
+            return Err(Error::Forbidden);
+        }
+        if self.import_policy(project)? != policy { return Err(Error::Conflict); }
+        let mut tx_dim_mismatch = false;
+        {
+            let mut db = self.0.database.lock()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            {
+                if import_stamps(&tx, project, &prefix, &ceiling)? != previous { return Err(Error::Conflict); }
+                let model_tag = embedding_model_tag(self.0.outbound.embedding_source());
+                let mut committed_dim = match model_tag.as_deref() {
+                    Some(tag) => {
+                        let dim = existing_model_vector_dim(&tx, project, tag)?;
+                        if let Some(d) = dim {
+                            // Persist baseline dim BEFORE deleting any paths so overwriting or
+                            // removing the last document never erases the model's dimensionality.
+                            record_model_vector_dim(&tx, tag, d)?;
+                        }
+                        dim
+                    }
+                    None => None,
+                };
+                // Verify ALL pending files in this repository import against `committed_dim`
+                // BEFORE deleting or writing ANY paths so partial mismatched vectors never enter DB.
+                for (_, _, vectors, _) in &indexed {
+                    if !vectors.is_empty() {
+                        match valid_vector_batch(vectors, committed_dim) {
+                            Some(dim) => committed_dim = Some(dim),
+                            None => {
+                                tx_dim_mismatch = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if tx_dim_mismatch {
+                    for (_, _, vectors, stamp) in &mut indexed {
+                        vectors.clear();
+                        *stamp = None;
+                    }
+                }
+                let paths = tx.prepare_cached("SELECT path FROM kb_sections WHERE project_id=?1 AND path>=?2 AND path<?3
+                    UNION SELECT path FROM kb_import_stamps WHERE project_id=?1 AND path>=?2 AND path<?3")?
+                    .query_map(params![project, prefix, ceiling], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for path in paths.into_iter().filter(|path| !seen.contains(path)) { delete_path(&tx, project, &path)?; }
+                for (name, pages, vectors, stamp) in &indexed {
+                    delete_path(&tx, project, name)?;
+                    insert_sections(&tx, project, name, pages, vectors, model_tag.as_deref())?;
+                    store_import_stamp(&tx, project, name, stamp.as_deref(), pages.len())?;
+                }
+            }
+            tx.commit()?;
+        }
+        if batch_dim_conflict || tx_dim_mismatch || any_embed_failed {
+            self.note_embed_failure();
+        }
         Ok(seen.len())
     }
 
@@ -448,6 +1034,8 @@ impl App {
         let mut labels = self.other_project_labels(Some(project))?;
         labels.sort_unstable();
         let model = self.0.outbound.embedding_source();
+        // Keep import_policy decoupled from lexical tokenizer upgrades (migrate_page_index
+        // rebuilds kb_fts and kb_tree_terms in place without invalidating stored embeddings).
         Ok(digest(&json!([1, model, self.0.privacy.policy_digest(), labels]).to_string()))
     }
 }
