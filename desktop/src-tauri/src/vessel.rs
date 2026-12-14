@@ -852,8 +852,6 @@ impl Vessel {
             has_member_token: session.client.has_member_token(),
             lan_http_direct: session.client.is_lan_http(),
             notice,
-            accepted: inbox.accepted.iter().cloned().collect(),
-            local_execution: !cfg!(target_os = "macos"),
             help: inbox
                 .help
                 .values()
@@ -864,6 +862,8 @@ impl Vessel {
                 })
                 .cloned()
                 .collect(),
+            accepted: inbox.accepted.iter().cloned().collect(),
+            local_execution: !cfg!(target_os = "macos"),
             cleanup: inbox
                 .cleanup
                 .values()
