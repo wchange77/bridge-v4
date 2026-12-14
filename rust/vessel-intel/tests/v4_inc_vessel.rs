@@ -738,28 +738,93 @@ async fn guard_bulk_read_and_rapid_burst_and_work_id_timeline_acl() {
         200
     );
 
-    // POST /v1/projects/alpha/audit/calls records desktop clean event with privacy enforcement.
+    // POST /v1/projects/alpha/audit/calls enforces Verdict::Confirm (409) after Alice's bulk reads:
+    // unconfirmed bvl_ link token (and single-header X-Bridge-Confirm without bm_ token) MUST return 409
+    // and persist server-authoritative confirm verdict + bulk_read_then_egress (never client's "allow").
+    let clean_payload = json!({
+        "work_id": wk,
+        "surface": "clean",
+        "action": "local_trash",
+        "target": "build/stale.o",
+        "risk_flags": [],
+        "verdict": "allow",
+        "detail": "confirmed_by_owner"
+    });
+    let (code, clean_409) = send(
+        &ui,
+        "POST",
+        "/v1/projects/alpha/audit/calls",
+        ALICE_LINK,
+        Some(clean_payload.clone()),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 409);
+    assert_eq!(clean_409["needs_confirm"], true);
+    assert_eq!(clean_409["verdict"], "confirm");
+    assert!(clean_409["risk_flags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f == "bulk_read_then_egress"));
+
+    // Link token alone with X-Bridge-Confirm: 1 (missing same-member bm_ token) still gets 409.
     assert_eq!(
         send(
             &ui,
             "POST",
             "/v1/projects/alpha/audit/calls",
             ALICE_LINK,
-            Some(json!({
-                "work_id": wk,
-                "surface": "clean",
-                "action": "local_trash",
-                "target": "build/stale.o",
-                "risk_flags": [],
-                "verdict": "allow",
-                "detail": "confirmed_by_owner"
-            })),
-            &[],
+            Some(clean_payload.clone()),
+            &[("x-bridge-confirm", "1")],
         )
         .await
         .0,
-        201
+        409
     );
+
+    // Dual-header human confirmation (X-Bridge-Confirm: 1 + same-member bm_ token) succeeds (201)
+    // and preserves server risk_flags + confirmed_by_human + source-tagged client report.
+    let (code, clean_ok) = send(
+        &ui,
+        "POST",
+        "/v1/projects/alpha/audit/calls",
+        ALICE_LINK,
+        Some(clean_payload),
+        &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", ALICE_MEMBER)],
+    )
+    .await;
+    assert_eq!(code, 201);
+    assert_eq!(clean_ok["verdict"], "allow");
+    let clean_flags = clean_ok["risk_flags"].as_array().unwrap();
+    assert!(clean_flags.iter().any(|f| f == "bulk_read_then_egress"));
+    assert!(clean_flags.iter().any(|f| f == "confirmed_by_human"));
+    assert_eq!(clean_ok["detail"], "client_verdict=allow; client_detail=confirmed_by_owner");
+
+    // Client self-reported verdict="block" and risk_flags=["sensitive_probe"] cannot forge server verdict/probe flags.
+    let (code, self_rep) = send(
+        &ui,
+        "POST",
+        "/v1/projects/alpha/audit/calls",
+        ALICE_LINK,
+        Some(json!({
+            "work_id": wk,
+            "surface": "clean",
+            "action": "local_check",
+            "target": "build/ok.o",
+            "risk_flags": ["sensitive_probe", "confirmed_by_human"],
+            "verdict": "block",
+            "detail": "local_only"
+        })),
+        &[("x-bridge-confirm", "1"), ("x-bridge-confirm-token", ALICE_MEMBER)],
+    )
+    .await;
+    assert_eq!(code, 201);
+    assert_eq!(self_rep["verdict"], "allow");
+    let self_flags = self_rep["risk_flags"].as_array().unwrap();
+    assert!(!self_flags.iter().any(|f| f == "sensitive_probe"));
+    assert!(self_flags.iter().any(|f| f == "client_sensitive_probe"));
+    assert_eq!(self_rep["detail"], "client_verdict=block; client_detail=local_only");
     // Reject private path / foreign project / read-only member on POST /audit/calls.
     assert_eq!(
         send(
@@ -803,7 +868,8 @@ async fn guard_bulk_read_and_rapid_burst_and_work_id_timeline_acl() {
     assert!(calls.iter().any(|c| c["surface"] == "mcp" && c["work_id"] == wk));
     assert!(calls.iter().any(|c| c["surface"] == "handover" && c["verdict"] == "confirm"));
     assert!(calls.iter().any(|c| c["surface"] == "handover" && c["verdict"] == "allow"));
-    assert!(calls.iter().any(|c| c["surface"] == "clean" && c["action"] == "local_trash"));
+    assert!(calls.iter().any(|c| c["surface"] == "clean" && c["action"] == "local_trash" && c["verdict"] == "confirm"));
+    assert!(calls.iter().any(|c| c["surface"] == "clean" && c["action"] == "local_trash" && c["verdict"] == "allow"));
     assert!(calls.iter().all(|c| c["project_id"] == "alpha" && c["work_id"] == wk));
 
     // Cross-project GET audit/calls returns 403 and beta never leaks alpha records.

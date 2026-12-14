@@ -4,6 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
+    response::Response,
     routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -378,6 +379,22 @@ fn verify_doc_safe(app: &App, project: &str, doc: &HandoverDoc) -> Result<()> {
     Ok(())
 }
 
+/// 只公开验过正文摘要且当前仍可读的定稿标题，不从草稿、批注或回忆正文摘字。
+pub(crate) fn finalized_reference(
+    app: &App, db: &Connection, project: &str, work: &str,
+) -> Result<Option<(String, String, i64)>> {
+    let Some(doc) = load_handover(db, project, work)? else { return Ok(None) };
+    if doc.status != HandoverStatus::Finalized || verify_doc_safe(app, project, &doc).is_err() {
+        return Ok(None);
+    }
+    if let (Some(text), Some(hash)) = (doc.final_markdown, doc.final_sha256)
+        && digest(&text) == hash
+    {
+        return Ok(Some((doc.title, hash, doc.updated_at)));
+    }
+    Ok(None)
+}
+
 fn check_handover_guard(
     app: &App,
     caller: &Identity,
@@ -417,7 +434,7 @@ fn check_handover_guard(
     Ok((decision, confirmed))
 }
 
-fn audit_handover_allowed(
+pub(crate) fn audit_handover_allowed(
     app: &App,
     project: &str,
     member: &str,
@@ -788,7 +805,7 @@ fn authorize_handover(
     Ok(caller)
 }
 
-fn check_handover_read_guard(
+pub(crate) fn check_handover_read_guard(
     app: &App,
     caller: &Identity,
     headers: &HeaderMap,
@@ -933,16 +950,76 @@ async fn get_handover(
     Ok(Json(doc))
 }
 
+const LARGE_WRITE_RESPONSE_THRESHOLD: usize = 64 * 1024;
+
+fn egress_payload_safe(
+    checker: Option<&crate::EgressSafetyChecker>,
+    bytes: &[u8],
+) -> Result<()> {
+    crate::egress_json_response_safe(checker, bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recheck_handover_write(
+    app: &App,
+    headers: &HeaderMap,
+    project: &str,
+    expected_member: &str,
+    work_id: &str,
+    auth_work_id: Option<&str>,
+    action: &str,
+    require_member_identity: bool,
+) -> std::result::Result<(guard::GuardDecision, bool), ApiError> {
+    if !app.component_enabled(crate::components::ComponentId::Cards) {
+        return Err(Error::NotFound.into());
+    }
+    let caller = authorize_handover(
+        app,
+        headers,
+        project,
+        Permission::Write,
+        action,
+        auth_work_id,
+    )?;
+    let same_caller = if require_member_identity {
+        matches!(&caller, Identity::Member(m) if m == expected_member)
+    } else {
+        caller.member() == Some(expected_member)
+    };
+    if !same_caller {
+        return Err(Error::Forbidden.into());
+    }
+    check_handover_guard(
+        app,
+        &caller,
+        headers,
+        project,
+        expected_member,
+        work_id,
+        action,
+    )
+}
+
+fn json_bytes_response(
+    status: StatusCode,
+    bytes: Vec<u8>,
+    hold: Option<crate::LargeResponseHold>,
+) -> Response {
+    crate::json_bytes_response(status, bytes, hold)
+}
+
 async fn create_handover(
     State(app): State<App>,
     Path(project): Path<String>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<(StatusCode, Json<HandoverDoc>), ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
     let caller =
         authorize_handover(&app, &headers, &project, Permission::Write, "create", None)?;
-    let member = caller.member().ok_or(Error::Forbidden)?;
+    let member = caller.member().ok_or(Error::Forbidden)?.to_owned();
     let input: CreateHandover = decode(payload)?;
     if !slug(&input.work_id)
         || input.title.trim().is_empty()
@@ -968,7 +1045,7 @@ async fn create_handover(
             guard::record_denied_probe(
                 &app,
                 &project,
-                member,
+                &member,
                 Some(&input.work_id),
                 Surface::Handover,
                 "create",
@@ -979,66 +1056,123 @@ async fn create_handover(
         }
         return Err(err.into());
     }
-    let (decision, confirmed) =
-        check_handover_guard(&app, &caller, &headers, &project, member, &input.work_id, "create")?;
+    let (mut decision, mut confirmed) =
+        check_handover_guard(&app, &caller, &headers, &project, &member, &input.work_id, "create")?;
 
-    let now = now_sql();
     let recalls_json = serde_json::to_string(&input.recall_ids).map_err(|_| Error::Storage)?;
-    let doc = {
-        let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(existing) = load_handover(&tx, &project, &input.work_id)? {
-            if existing.author == member
-                && existing.title == input.title
-                && existing.source_markdown == input.source_markdown
-                && existing.recall_ids == input.recall_ids
-                && existing.status == HandoverStatus::Draft
-            {
-                existing
-            } else {
-                return Err(Error::Conflict.into());
-            }
-        } else {
-            tx.execute(
-                "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,'draft',?7,?7)",
-                params![
-                    project,
-                    input.work_id,
-                    input.title,
-                    member,
-                    input.source_markdown,
-                    recalls_json,
-                    now,
-                ],
+    let egress_checker = checker.as_ref().map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let exact_bytes = loop {
+        if attempts > 0 {
+            (decision, confirmed) = recheck_handover_write(
+                &app,
+                &headers,
+                &project,
+                &member,
+                &input.work_id,
+                None,
+                "create",
+                false,
             )?;
-            tx.commit()?;
-            HandoverDoc {
-                project_id: project.clone(),
-                work_id: input.work_id.clone(),
-                title: input.title,
-                author: member.to_owned(),
-                source_markdown: input.source_markdown,
-                recall_ids: input.recall_ids,
-                status: HandoverStatus::Draft,
-                annotations: Vec::new(),
-                final_markdown: None,
-                final_sha256: None,
-                created_at: now,
-                updated_at: now,
+        }
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        enum Step {
+            Done(Vec<u8>),
+            NeedsQuota(usize),
+        }
+        let step: Step = {
+            let mut db = app.0.database.lock()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(existing) = load_handover(&tx, &project, &input.work_id)? {
+                if existing.author == member
+                    && existing.title == input.title
+                    && existing.source_markdown == input.source_markdown
+                    && existing.recall_ids == input.recall_ids
+                    && existing.status == HandoverStatus::Draft
+                {
+                    verify_doc_safe(&app, &project, &existing)?;
+                    let exact = serde_json::to_vec(&existing).map_err(|_| Error::Storage)?;
+                    if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len() {
+                        Step::NeedsQuota(exact.len())
+                    } else {
+                        egress_payload_safe(egress_checker, &exact)?;
+                        Step::Done(exact)
+                    }
+                } else {
+                    return Err(Error::Conflict.into());
+                }
+            } else {
+                let now = now_sql();
+                tx.execute(
+                    "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,'draft',?7,?7)",
+                    params![
+                        project,
+                        input.work_id,
+                        input.title,
+                        member,
+                        input.source_markdown,
+                        recalls_json,
+                        now,
+                    ],
+                )?;
+                let doc = HandoverDoc {
+                    project_id: project.clone(),
+                    work_id: input.work_id.clone(),
+                    title: input.title.clone(),
+                    author: member.clone(),
+                    source_markdown: input.source_markdown.clone(),
+                    recall_ids: input.recall_ids.clone(),
+                    status: HandoverStatus::Draft,
+                    annotations: Vec::new(),
+                    final_markdown: None,
+                    final_sha256: None,
+                    created_at: now,
+                    updated_at: now,
+                };
+                verify_doc_safe(&app, &project, &doc)?;
+                let exact = serde_json::to_vec(&doc).map_err(|_| Error::Storage)?;
+                if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len() {
+                    Step::NeedsQuota(exact.len())
+                } else {
+                    egress_payload_safe(egress_checker, &exact)?;
+                    tx.commit()?;
+                    Step::Done(exact)
+                }
+            }
+        };
+        match step {
+            Step::Done(bytes) => break bytes,
+            Step::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
             }
         }
     };
-    audit_handover_allowed(&app, &project, member, &doc.work_id, "create", decision, confirmed);
-    Ok((StatusCode::CREATED, Json(doc)))
+    audit_handover_allowed(&app, &project, &member, &input.work_id, "create", decision, confirmed);
+    Ok(json_bytes_response(StatusCode::CREATED, exact_bytes, hold))
 }
 
 async fn annotate_handover(
     State(app): State<App>,
     Path((project, work_id)): Path<(String, String)>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<(StatusCode, Json<HandoverDoc>), ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
     let caller = authorize_handover(
         &app,
@@ -1051,139 +1185,197 @@ async fn annotate_handover(
     let Identity::Member(member) = &caller else {
         return Err(Error::Forbidden.into());
     };
+    let member = member.clone();
     if !slug(&work_id) {
         return Err(Error::Invalid.into());
     }
     let input: AnnotateRequest = decode(payload)?;
-    let (decision, confirmed) =
-        check_handover_guard(&app, &caller, &headers, &project, member, &work_id, "annotate")?;
+    let (mut decision, mut confirmed) =
+        check_handover_guard(&app, &caller, &headers, &project, &member, &work_id, "annotate")?;
 
-    let now = now_sql();
-    let doc = {
-        let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = load_handover(&tx, &project, &work_id)?.ok_or(Error::NotFound)?;
-        if existing.status == HandoverStatus::Finalized {
-            return Err(Error::Conflict.into());
+    let egress_checker = checker.as_ref().map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let exact_bytes = loop {
+        if attempts > 0 {
+            (decision, confirmed) = recheck_handover_write(
+                &app,
+                &headers,
+                &project,
+                &member,
+                &work_id,
+                Some(&work_id),
+                "annotate",
+                true,
+            )?;
         }
-        if existing.annotations.len() >= MAX_ANNOTATIONS {
-            return Err(Error::Invalid.into());
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        enum Step {
+            Done(Vec<u8>),
+            NeedsQuota(usize),
         }
-        let total_lines = existing.source_markdown.lines().count();
-        let stored_text = match input.op {
-            ReviewOp::Strike => {
-                if input.line_start == 0
-                    || input.line_end < input.line_start
-                    || input.line_end > total_lines
-                {
-                    return Err(Error::Invalid.into());
-                }
-                if input
-                    .text
-                    .as_deref()
-                    .is_some_and(|t| !t.trim().is_empty())
-                {
-                    return Err(Error::Invalid.into());
-                }
-                None
+        let step: Step = {
+            let mut db = app.0.database.lock()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let existing = load_handover(&tx, &project, &work_id)?.ok_or(Error::NotFound)?;
+            if existing.status == HandoverStatus::Finalized {
+                return Err(Error::Conflict.into());
             }
-            ReviewOp::Comment => {
-                if input.line_start == 0
-                    || input.line_end < input.line_start
-                    || input.line_end > total_lines
-                {
-                    return Err(Error::Invalid.into());
-                }
-                let text = input
-                    .text
-                    .as_deref()
-                    .filter(|t| !t.trim().is_empty() && t.len() <= MAX_COMMENT_TEXT)
-                    .ok_or(Error::Invalid)?;
-                if let Err(err) = app.safe(Some(&project), text) {
-                    drop(tx);
-                    drop(db);
-                    if err == Error::Forbidden {
-                        guard::record_denied_probe(
-                            &app,
-                            &project,
-                            &member,
-                            Some(&work_id),
-                            Surface::Handover,
-                            "annotate",
-                            &work_id,
-                            &["sensitive_probe"],
-                            "privacy_rejected",
-                        );
-                    }
-                    return Err(err.into());
-                }
-                Some(text.to_owned())
+            if existing.annotations.len() >= MAX_ANNOTATIONS {
+                return Err(Error::Invalid.into());
             }
-            ReviewOp::Insert => {
-                if input.line_start > total_lines || input.line_end != input.line_start {
-                    return Err(Error::Invalid.into());
-                }
-                let text = input
-                    .text
-                    .as_deref()
-                    .filter(|t| !t.trim().is_empty() && t.len() <= MAX_INSERT_TEXT)
-                    .ok_or(Error::Invalid)?;
-                if let Err(err) = app.safe(Some(&project), text) {
-                    drop(tx);
-                    drop(db);
-                    if err == Error::Forbidden {
-                        guard::record_denied_probe(
-                            &app,
-                            &project,
-                            &member,
-                            Some(&work_id),
-                            Surface::Handover,
-                            "annotate",
-                            &work_id,
-                            &["sensitive_probe"],
-                            "privacy_rejected",
-                        );
+            let total_lines = existing.source_markdown.lines().count();
+            let stored_text = match input.op {
+                ReviewOp::Strike => {
+                    if input.line_start == 0
+                        || input.line_end < input.line_start
+                        || input.line_end > total_lines
+                    {
+                        return Err(Error::Invalid.into());
                     }
-                    return Err(err.into());
+                    if input
+                        .text
+                        .as_deref()
+                        .is_some_and(|t| !t.trim().is_empty())
+                    {
+                        return Err(Error::Invalid.into());
+                    }
+                    None
                 }
-                Some(text.to_owned())
+                ReviewOp::Comment => {
+                    if input.line_start == 0
+                        || input.line_end < input.line_start
+                        || input.line_end > total_lines
+                    {
+                        return Err(Error::Invalid.into());
+                    }
+                    let text = input
+                        .text
+                        .as_deref()
+                        .filter(|t| !t.trim().is_empty() && t.len() <= MAX_COMMENT_TEXT)
+                        .ok_or(Error::Invalid)?;
+                    if let Err(err) = app.safe(Some(&project), text) {
+                        drop(tx);
+                        drop(db);
+                        if err == Error::Forbidden {
+                            guard::record_denied_probe(
+                                &app,
+                                &project,
+                                &member,
+                                Some(&work_id),
+                                Surface::Handover,
+                                "annotate",
+                                &work_id,
+                                &["sensitive_probe"],
+                                "privacy_rejected",
+                            );
+                        }
+                        return Err(err.into());
+                    }
+                    Some(text.to_owned())
+                }
+                ReviewOp::Insert => {
+                    if input.line_start > total_lines || input.line_end != input.line_start {
+                        return Err(Error::Invalid.into());
+                    }
+                    let text = input
+                        .text
+                        .as_deref()
+                        .filter(|t| !t.trim().is_empty() && t.len() <= MAX_INSERT_TEXT)
+                        .ok_or(Error::Invalid)?;
+                    if let Err(err) = app.safe(Some(&project), text) {
+                        drop(tx);
+                        drop(db);
+                        if err == Error::Forbidden {
+                            guard::record_denied_probe(
+                                &app,
+                                &project,
+                                &member,
+                                Some(&work_id),
+                                Surface::Handover,
+                                "annotate",
+                                &work_id,
+                                &["sensitive_probe"],
+                                "privacy_rejected",
+                            );
+                        }
+                        return Err(err.into());
+                    }
+                    Some(text.to_owned())
+                }
+            };
+            let max_ann_ts = existing
+                .annotations
+                .iter()
+                .map(|a| a.created_at)
+                .max()
+                .unwrap_or(0);
+            let now = now_sql().max(existing.updated_at).max(max_ann_ts);
+            let next_num = existing.annotations.len() + 1;
+            let ann_id = format!("ann-{next_num:04}");
+            tx.execute(
+                "INSERT INTO handover_annotations(project_id,work_id,ann_id,op,line_start,line_end,text,author,decision,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9)",
+                params![
+                    project,
+                    work_id,
+                    ann_id,
+                    input.op.as_str(),
+                    input.line_start as i64,
+                    input.line_end as i64,
+                    stored_text,
+                    member,
+                    now,
+                ],
+            )?;
+            tx.execute(
+                "UPDATE handover_docs SET status='in_review', updated_at=?1 WHERE project_id=?2 AND work_id=?3",
+                params![now, project, work_id],
+            )?;
+            let updated = load_handover(&tx, &project, &work_id)?.ok_or(Error::Storage)?;
+            // Verify ENTIRE outgoing handover document (including historical markdown & annotations)
+            // BEFORE committing so a legacy privacy violation never commits and trips 503!
+            verify_doc_safe(&app, &project, &updated)?;
+            let exact = serde_json::to_vec(&updated).map_err(|_| Error::Storage)?;
+            if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len() {
+                Step::NeedsQuota(exact.len())
+            } else {
+                egress_payload_safe(egress_checker, &exact)?;
+                tx.commit()?;
+                Step::Done(exact)
             }
         };
-        let next_num = existing.annotations.len() + 1;
-        let ann_id = format!("ann-{next_num:04}");
-        tx.execute(
-            "INSERT INTO handover_annotations(project_id,work_id,ann_id,op,line_start,line_end,text,author,decision,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9)",
-            params![
-                project,
-                work_id,
-                ann_id,
-                input.op.as_str(),
-                input.line_start as i64,
-                input.line_end as i64,
-                stored_text,
-                member,
-                now,
-            ],
-        )?;
-        tx.execute(
-            "UPDATE handover_docs SET status='in_review', updated_at=?1 WHERE project_id=?2 AND work_id=?3",
-            params![now, project, work_id],
-        )?;
-        let updated = load_handover(&tx, &project, &work_id)?.ok_or(Error::Storage)?;
-        tx.commit()?;
-        updated
+        match step {
+            Step::Done(bytes) => break bytes,
+            Step::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
+            }
+        }
     };
     audit_handover_allowed(&app, &project, &member, &work_id, "annotate", decision, confirmed);
-    Ok((StatusCode::CREATED, Json(doc)))
+    Ok(json_bytes_response(StatusCode::CREATED, exact_bytes, hold))
 }
 
 async fn decide_handover(
     State(app): State<App>,
     Path((project, work_id)): Path<(String, String)>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<Json<HandoverDoc>, ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
     let caller = authorize_handover(
         &app,
@@ -1196,6 +1388,7 @@ async fn decide_handover(
     let Identity::Member(member) = &caller else {
         return Err(Error::Forbidden.into());
     };
+    let member = member.clone();
     if !slug(&work_id) {
         return Err(Error::Invalid.into());
     }
@@ -1208,50 +1401,99 @@ async fn decide_handover(
             return Err(Error::Invalid.into());
         }
     }
-    let (decision, confirmed) =
-        check_handover_guard(&app, &caller, &headers, &project, member, &work_id, "decide")?;
+    let (mut decision, mut confirmed) =
+        check_handover_guard(&app, &caller, &headers, &project, &member, &work_id, "decide")?;
 
-    let now = now_sql();
-    let doc = {
-        let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = load_handover(&tx, &project, &work_id)?.ok_or(Error::NotFound)?;
-        if existing.status == HandoverStatus::Finalized {
-            return Err(Error::Conflict.into());
-        }
-        for item in &input.decisions {
-            let changed = tx.execute(
-                "UPDATE handover_annotations SET decision=?1
-                 WHERE project_id=?2 AND work_id=?3 AND ann_id=?4",
-                params![
-                    item.decision.as_decision().as_str(),
-                    project,
-                    work_id,
-                    item.id,
-                ],
+    let egress_checker = checker.as_ref().map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let exact_bytes = loop {
+        if attempts > 0 {
+            (decision, confirmed) = recheck_handover_write(
+                &app,
+                &headers,
+                &project,
+                &member,
+                &work_id,
+                Some(&work_id),
+                "decide",
+                true,
             )?;
-            if changed != 1 {
-                return Err(Error::NotFound.into());
+        }
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        enum Step {
+            Done(Vec<u8>),
+            NeedsQuota(usize),
+        }
+        let step: Step = {
+            let mut db = app.0.database.lock()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let existing = load_handover(&tx, &project, &work_id)?.ok_or(Error::NotFound)?;
+            if existing.status == HandoverStatus::Finalized {
+                return Err(Error::Conflict.into());
+            }
+            for item in &input.decisions {
+                let changed = tx.execute(
+                    "UPDATE handover_annotations SET decision=?1
+                     WHERE project_id=?2 AND work_id=?3 AND ann_id=?4",
+                    params![
+                        item.decision.as_decision().as_str(),
+                        project,
+                        work_id,
+                        item.id,
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(Error::NotFound.into());
+                }
+            }
+            let now = now_sql().max(existing.updated_at);
+            tx.execute(
+                "UPDATE handover_docs SET status='in_review', updated_at=?1 WHERE project_id=?2 AND work_id=?3",
+                params![now, project, work_id],
+            )?;
+            let updated = load_handover(&tx, &project, &work_id)?.ok_or(Error::Storage)?;
+            verify_doc_safe(&app, &project, &updated)?;
+            let exact = serde_json::to_vec(&updated).map_err(|_| Error::Storage)?;
+            if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len() {
+                Step::NeedsQuota(exact.len())
+            } else {
+                egress_payload_safe(egress_checker, &exact)?;
+                tx.commit()?;
+                Step::Done(exact)
+            }
+        };
+        match step {
+            Step::Done(bytes) => break bytes,
+            Step::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
             }
         }
-        tx.execute(
-            "UPDATE handover_docs SET status='in_review', updated_at=?1 WHERE project_id=?2 AND work_id=?3",
-            params![now, project, work_id],
-        )?;
-        let updated = load_handover(&tx, &project, &work_id)?.ok_or(Error::Storage)?;
-        tx.commit()?;
-        updated
     };
     audit_handover_allowed(&app, &project, &member, &work_id, "decide", decision, confirmed);
-    Ok(Json(doc))
+    Ok(json_bytes_response(StatusCode::OK, exact_bytes, hold))
 }
 
 async fn finalize_handover(
     State(app): State<App>,
     Path((project, work_id)): Path<(String, String)>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<Json<HandoverDoc>, ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
     let caller = authorize_handover(
         &app,
@@ -1264,42 +1506,96 @@ async fn finalize_handover(
     let Identity::Member(member) = &caller else {
         return Err(Error::Forbidden.into());
     };
+    let member = member.clone();
     if !slug(&work_id) {
         return Err(Error::Invalid.into());
     }
     let _: FinalizeRequest = decode(payload)?;
-    let (decision, confirmed) =
-        check_handover_guard(&app, &caller, &headers, &project, member, &work_id, "finalize")?;
+    let (mut decision, mut confirmed) =
+        check_handover_guard(&app, &caller, &headers, &project, &member, &work_id, "finalize")?;
 
-    let now = now_sql();
-    let (doc, newly_finalized) = {
-        let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = load_handover(&tx, &project, &work_id)?.ok_or(Error::NotFound)?;
-        if existing.status == HandoverStatus::Finalized {
-            verify_doc_safe(&app, &project, &existing)?;
-            (existing, false)
-        } else {
-            let (final_md, final_sha) =
-                finalize_markdown(&existing.source_markdown, &existing.annotations)?;
-            app.safe(Some(&project), &final_md)?;
-            tx.execute(
-                "UPDATE handover_docs
-                 SET status='finalized', final_markdown=?1, final_sha256=?2, updated_at=?3
-                 WHERE project_id=?4 AND work_id=?5",
-                params![final_md, final_sha, now, project, work_id],
+    let egress_checker = checker.as_ref().map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let (exact_bytes, newly_finalized) = loop {
+        if attempts > 0 {
+            (decision, confirmed) = recheck_handover_write(
+                &app,
+                &headers,
+                &project,
+                &member,
+                &work_id,
+                Some(&work_id),
+                "finalize",
+                true,
             )?;
-            tell_project(&app, &tx, &project, LinkKind::HandoverFinalized, &work_id)?;
-            let updated = load_handover(&tx, &project, &work_id)?.ok_or(Error::Storage)?;
-            tx.commit()?;
-            (updated, true)
+        }
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        enum Step {
+            Done(Vec<u8>, bool),
+            NeedsQuota(usize),
+        }
+        let step: Step = {
+            let mut db = app.0.database.lock()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let existing = load_handover(&tx, &project, &work_id)?.ok_or(Error::NotFound)?;
+            if existing.status == HandoverStatus::Finalized {
+                verify_doc_safe(&app, &project, &existing)?;
+                let exact = serde_json::to_vec(&existing).map_err(|_| Error::Storage)?;
+                if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len() {
+                    Step::NeedsQuota(exact.len())
+                } else {
+                    egress_payload_safe(egress_checker, &exact)?;
+                    Step::Done(exact, false)
+                }
+            } else {
+                let (final_md, final_sha) =
+                    finalize_markdown(&existing.source_markdown, &existing.annotations)?;
+                app.safe(Some(&project), &final_md)?;
+                let now = now_sql().max(existing.updated_at);
+                tx.execute(
+                    "UPDATE handover_docs
+                     SET status='finalized', final_markdown=?1, final_sha256=?2, updated_at=?3
+                     WHERE project_id=?4 AND work_id=?5",
+                    params![final_md, final_sha, now, project, work_id],
+                )?;
+                tell_project(&app, &tx, &project, LinkKind::HandoverFinalized, &work_id)?;
+                let updated = load_handover(&tx, &project, &work_id)?.ok_or(Error::Storage)?;
+                verify_doc_safe(&app, &project, &updated)?;
+                let exact = serde_json::to_vec(&updated).map_err(|_| Error::Storage)?;
+                if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len() {
+                    Step::NeedsQuota(exact.len())
+                } else {
+                    egress_payload_safe(egress_checker, &exact)?;
+                    tx.commit()?;
+                    Step::Done(exact, true)
+                }
+            }
+        };
+        match step {
+            Step::Done(bytes, newly) => break (bytes, newly),
+            Step::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
+            }
         }
     };
     if newly_finalized {
         app.0.link_changed.send_replace(());
     }
     audit_handover_allowed(&app, &project, &member, &work_id, "finalize", decision, confirmed);
-    Ok(Json(doc))
+    Ok(json_bytes_response(StatusCode::OK, exact_bytes, hold))
 }
 
 pub(crate) fn routes() -> Router<App> {
@@ -1386,5 +1682,508 @@ mod tests {
         ];
         let (final_md, _) = finalize_markdown(src, &non_overlapping).unwrap();
         assert_eq!(final_md, "c\nd");
+    }
+
+    #[tokio::test]
+    async fn r22_regression_historical_handover_privacy_violation_rejects_before_db_commit() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let alice_tok = concat!("bm_", "review_r22_alice_member_0123456789a");
+        let cfg: crate::AccessConfig = serde_json::from_value(json!({
+            "projects": {
+                "alpha": { "public_engineering": true, "repos": ["demo/alpha"] },
+                "beta": { "public_engineering": true, "repos": ["demo/beta"] }
+            },
+            "grants": {
+                "alice": { "alpha": "write" }
+            },
+            "tokens": [
+                { "kind": "member", "member": "alice", "sha256": crate::digest(alice_tok) }
+            ],
+            "private_fingerprints": [crate::digest("classified-codename")]
+        }))
+        .unwrap();
+        let app = App::new(crate::Database::memory().unwrap(), cfg, crate::Outbound::default())
+            .unwrap();
+        let leaked_secret = ["sk-", "r22HistoricalLeakToken0123456789"].concat();
+        {
+            let db = app.0.database.lock().unwrap();
+            // Seed a legacy handover whose historical source_markdown hits current privacy rules,
+            // plus one pre-existing pending annotation.
+            db.execute(
+                "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+                 VALUES ('alpha','2026-12-08-a','Legacy doc','alice',?1,'[]','draft',100,100)",
+                params![format!("line 1\nlegacy secret {leaked_secret}\nline 3")],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO handover_annotations(project_id,work_id,ann_id,op,line_start,line_end,text,author,decision,created_at)
+                 VALUES ('alpha','2026-12-08-a','ann-0001','comment',1,1,'clean note','alice','pending',101)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let app_router = crate::router(app.clone());
+
+        // 1) Clean HTTP annotate on doc with poisoned historical markdown -> 403 BEFORE commit!
+        let ann_req = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-a/annotate")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "clean follow-up" })
+                    .to_string(),
+            ))
+            .unwrap();
+        let ann_resp = app_router.clone().oneshot(ann_req).await.unwrap();
+        assert_eq!(ann_resp.status(), StatusCode::FORBIDDEN);
+        {
+            let db = app.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-a'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "rejected annotate must not commit a new annotation row");
+            let status: String = db
+                .query_row(
+                    "SELECT status FROM handover_docs WHERE project_id='alpha' AND work_id='2026-12-08-a'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(status, "draft", "rejected annotate must leave status unchanged");
+        }
+
+        // 2) Clean HTTP decide on doc with poisoned historical markdown -> 403 BEFORE commit!
+        let dec_req = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-a/decide")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "decisions": [{ "id": "ann-0001", "decision": "accepted" }] }).to_string(),
+            ))
+            .unwrap();
+        let dec_resp = app_router.oneshot(dec_req).await.unwrap();
+        assert_eq!(dec_resp.status(), StatusCode::FORBIDDEN);
+        {
+            let db = app.0.database.lock().unwrap();
+            let decision: String = db
+                .query_row(
+                    "SELECT decision FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-a' AND ann_id='ann-0001'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(decision, "pending", "rejected decide must leave annotation decision unchanged");
+        }
+    }
+
+    #[tokio::test]
+    async fn r23_regressions_reauth_after_quota_wait_dynamic_egress_and_monotonic_timestamp() {
+        use axum::{body::Body, http::Request};
+        use http_body_util::BodyExt;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use tower::ServiceExt;
+
+        struct LiveAccess {
+            token: String,
+            can_write: Arc<AtomicBool>,
+        }
+        impl crate::EmbeddedAccess for LiveAccess {
+            fn authenticate(&self, headers: &HeaderMap) -> Result<Identity> {
+                let raw = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+                    .ok_or(Error::Auth)?;
+                if raw == self.token {
+                    Ok(Identity::Member("alice".into()))
+                } else {
+                    Err(Error::Auth)
+                }
+            }
+            fn project(&self, project: &str) -> Option<crate::Project> {
+                (project == "alpha").then(|| crate::Project {
+                    public_engineering: true,
+                    repos: vec!["demo/alpha".into()],
+                    aliases: vec![],
+                    allow_deepseek: false,
+                })
+            }
+            fn permits(&self, member: &str, project: &str, permission: Permission) -> bool {
+                if member != "alice" || project != "alpha" {
+                    return false;
+                }
+                match permission {
+                    Permission::Read => true,
+                    Permission::Write => self.can_write.load(Ordering::SeqCst),
+                }
+            }
+            fn projects(&self) -> Vec<String> {
+                vec!["alpha".into()]
+            }
+            fn members(&self, project: &str) -> Vec<String> {
+                if project == "alpha" {
+                    vec!["alice".into()]
+                } else {
+                    vec![]
+                }
+            }
+            fn other_project_labels(&self, _project: Option<&str>) -> Result<Vec<String>> {
+                Ok(vec![])
+            }
+        }
+
+        let alice_tok = concat!("bm_", "review_r23_alice_member_0123456789a");
+        let make_app = |can_write: Arc<AtomicBool>| {
+            let access = Arc::new(LiveAccess {
+                token: alice_tok.into(),
+                can_write,
+            });
+            App::with_embedded_policy(
+                crate::Database::memory().unwrap(),
+                access,
+                crate::Privacy::new(vec![]),
+                vec![],
+                None,
+            )
+            .unwrap()
+        };
+
+        // Seed >64 KiB handover doc (40 KiB of `"` JSON-escapes to >80 KiB!) plus a dynamic-only marker.
+        let dyn_marker = ["r23", "dyn", "review", "987654"].join("-");
+        let large_md = format!("line 1\nline 2\n{dyn_marker}\n{}", "\"".repeat(40_000));
+
+        // 1a) Regression (r23 #1): Revoking Permission::Write while awaiting quota MUST reject with
+        //     403 and leave DB completely untouched!
+        let can_write_1 = Arc::new(AtomicBool::new(true));
+        let app1 = make_app(can_write_1.clone());
+        {
+            let db = app1.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+                 VALUES ('alpha','2026-12-08-r23','Large handover','alice',?1,'[]','draft',100,100)",
+                params![large_md],
+            )
+            .unwrap();
+        }
+        let reserved_hit = Arc::new(tokio::sync::Notify::new());
+        let allow_return = Arc::new(tokio::sync::Notify::new());
+        let r_hit = reserved_hit.clone();
+        let a_ret = allow_return.clone();
+        let pausing_reserver = crate::LargeResponseReserver(Arc::new(move |needed: usize| {
+            let r_hit = r_hit.clone();
+            let a_ret = a_ret.clone();
+            Box::pin(async move {
+                r_hit.notify_one();
+                a_ret.notified().await;
+                Ok(crate::LargeResponseHold::new(Arc::new(()), needed))
+            })
+        }));
+
+        let mut req1 = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-r23/annotate")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "during-revoke" })
+                    .to_string(),
+            ))
+            .unwrap();
+        req1.extensions_mut().insert(pausing_reserver);
+        let router1 = crate::router(app1.clone());
+        let handle1 = tokio::spawn(async move { router1.oneshot(req1).await.unwrap() });
+        tokio::time::timeout(std::time::Duration::from_secs(5), reserved_hit.notified())
+            .await
+            .expect("must enter quota reserve");
+        // Revoke write permission while request is suspended awaiting quota!
+        can_write_1.store(false, Ordering::SeqCst);
+        allow_return.notify_one();
+        let resp1 = handle1.await.unwrap();
+        assert_eq!(resp1.status(), StatusCode::FORBIDDEN);
+        {
+            let db = app1.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-r23'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "revoked writer must not commit annotation after quota wait");
+        }
+
+        // 1b) Regression (r23 #1 guard): New guard block triggered while awaiting quota (even with
+        //     write permission intact!) MUST reject before DB commit with zero DB changes!
+        let app1b = make_app(Arc::new(AtomicBool::new(true)));
+        {
+            let db = app1b.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+                 VALUES ('alpha','2026-12-08-guard','Guard handover','alice',?1,'[]','draft',100,100)",
+                params![large_md],
+            )
+            .unwrap();
+        }
+        let hit1b = Arc::new(tokio::sync::Notify::new());
+        let go1b = Arc::new(tokio::sync::Notify::new());
+        let h1b = hit1b.clone();
+        let g1b = go1b.clone();
+        let wait1b = crate::LargeResponseReserver(Arc::new(move |needed: usize| {
+            let h1b = h1b.clone();
+            let g1b = g1b.clone();
+            Box::pin(async move {
+                h1b.notify_one();
+                g1b.notified().await;
+                Ok(crate::LargeResponseHold::new(Arc::new(()), needed))
+            })
+        }));
+        let mut req1b = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-guard/annotate")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "guard-wait" })
+                    .to_string(),
+            ))
+            .unwrap();
+        req1b.extensions_mut().insert(wait1b);
+        let router1b = crate::router(app1b.clone());
+        let handle1b = tokio::spawn(async move { router1b.oneshot(req1b).await.unwrap() });
+        tokio::time::timeout(std::time::Duration::from_secs(5), hit1b.notified())
+            .await
+            .expect("guard test must enter quota reserve");
+        // Record a fresh denied sensitive probe while suspended -> guard now requires confirm/blocks!
+        guard::record_denied_probe(
+            &app1b,
+            "alpha",
+            "alice",
+            Some("2026-12-08-guard"),
+            Surface::Handover,
+            "annotate",
+            "2026-12-08-guard",
+            &["cross_project_denied", "cross_project_probe"],
+            "cross_project_403",
+        );
+        go1b.notify_one();
+        let resp1b = handle1b.await.unwrap();
+        assert!(
+            matches!(resp1b.status(), StatusCode::FORBIDDEN | StatusCode::CONFLICT),
+            "expected guard rejection (403/409), got {}",
+            resp1b.status()
+        );
+        {
+            let db = app1b.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-guard'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "guard-rejected write after quota wait must leave DB unchanged");
+        }
+
+        // 2) Regression (r23 #3): Dynamic-only EgressSafetyChecker hit rejects BEFORE DB commit
+        //    with 403 (NOT committing and tripping 503!).
+        let app2 = make_app(Arc::new(AtomicBool::new(true)));
+        {
+            let db = app2.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+                 VALUES ('alpha','2026-12-08-r23','Large handover','alice',?1,'[]','draft',100,100)",
+                params![large_md],
+            )
+            .unwrap();
+        }
+        let checker_called = Arc::new(AtomicBool::new(false));
+        let c_called = checker_called.clone();
+        let dyn_needle = dyn_marker.into_bytes();
+        let dyn_checker =
+            crate::EgressSafetyChecker(Arc::new(move |_headers: &HeaderMap, bytes: &[u8]| {
+                c_called.store(true, Ordering::SeqCst);
+                !bytes
+                    .windows(dyn_needle.len())
+                    .any(|w| w == dyn_needle.as_slice())
+            }));
+        let instant_reserver = crate::LargeResponseReserver(Arc::new(|needed: usize| {
+            Box::pin(async move { Ok(crate::LargeResponseHold::new(Arc::new(()), needed)) })
+        }));
+        let mut req2 = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-r23/annotate")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "op": "comment", "line_start": 1, "line_end": 1, "text": "clean note" })
+                    .to_string(),
+            ))
+            .unwrap();
+        req2.extensions_mut().insert(instant_reserver.clone());
+        req2.extensions_mut().insert(dyn_checker);
+        let resp2 = crate::router(app2.clone()).oneshot(req2).await.unwrap();
+        assert_eq!(resp2.status(), StatusCode::FORBIDDEN);
+        assert!(
+            checker_called.load(Ordering::SeqCst),
+            "EgressSafetyChecker must be invoked before DB commit"
+        );
+        {
+            let db = app2.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM handover_annotations WHERE project_id='alpha' AND work_id='2026-12-08-r23'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "dynamic egress failure must leave DB unchanged");
+        }
+
+        // 3) Regression (r23 #4): Timestamp generated inside actual write tx preserves monotonic
+        //    `updated_at` and deterministic same-line insert ordering after quota wait!
+        let app = make_app(Arc::new(AtomicBool::new(true)));
+        let clean_large_md = format!("line 1\nline 2\n{}", "\"".repeat(40_000));
+        {
+            let db = app.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO handover_docs(project_id,work_id,title,author,source_markdown,recall_ids,status,created_at,updated_at)
+                 VALUES ('alpha','2026-12-08-order','Order doc','alice',?1,'[]','draft',100,100)",
+                params![clean_large_md],
+            )
+            .unwrap();
+        }
+        let hit3 = Arc::new(tokio::sync::Notify::new());
+        let go3 = Arc::new(tokio::sync::Notify::new());
+        let paused_once = Arc::new(AtomicBool::new(false));
+        let h3 = hit3.clone();
+        let g3 = go3.clone();
+        let p3 = paused_once.clone();
+        let wait_reserver = crate::LargeResponseReserver(Arc::new(move |needed: usize| {
+            let h3 = h3.clone();
+            let g3 = g3.clone();
+            let p3 = p3.clone();
+            Box::pin(async move {
+                if !p3.swap(true, Ordering::SeqCst) {
+                    h3.notify_one();
+                    g3.notified().await;
+                }
+                Ok(crate::LargeResponseHold::new(Arc::new(()), needed))
+            })
+        }));
+        let mut req_late = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-order/annotate")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "op": "insert", "line_start": 1, "line_end": 1, "text": "late-quota-insert" })
+                    .to_string(),
+            ))
+            .unwrap();
+        req_late.extensions_mut().insert(wait_reserver);
+        let router_late = crate::router(app.clone());
+        let late_handle = tokio::spawn(async move { router_late.oneshot(req_late).await.unwrap() });
+        tokio::time::timeout(std::time::Duration::from_secs(5), hit3.notified())
+            .await
+            .expect("late request must pause at quota reserve");
+
+        // While `req_late` is paused, a concurrent annotation commits at a strictly newer timestamp!
+        let concurrent_ts = now_sql() + 5;
+        {
+            let db = app.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO handover_annotations(project_id,work_id,ann_id,op,line_start,line_end,text,author,decision,created_at)
+                 VALUES ('alpha','2026-12-08-order','ann-0001','insert',1,1,'early-concurrent-insert','alice','pending',?1)",
+                params![concurrent_ts],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE handover_docs SET status='in_review', updated_at=?1 WHERE project_id='alpha' AND work_id='2026-12-08-order'",
+                params![concurrent_ts],
+            )
+            .unwrap();
+        }
+        go3.notify_one();
+        let late_resp = late_handle.await.unwrap();
+        assert_eq!(late_resp.status(), StatusCode::CREATED);
+        let late_doc: HandoverDoc =
+            serde_json::from_slice(&late_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert!(
+            late_doc.updated_at >= concurrent_ts,
+            "updated_at {} must not regress below concurrent_ts {}",
+            late_doc.updated_at,
+            concurrent_ts
+        );
+        assert_eq!(late_doc.annotations.len(), 2);
+        assert_eq!(
+            late_doc.annotations[0].text.as_deref(),
+            Some("early-concurrent-insert")
+        );
+        assert_eq!(
+            late_doc.annotations[1].text.as_deref(),
+            Some("late-quota-insert")
+        );
+        assert!(late_doc.annotations[1].created_at >= late_doc.annotations[0].created_at);
+
+        // Accept both annotations and finalize -> early-concurrent-insert MUST precede late-quota-insert!
+        let mut req_dec = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-order/decide")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "decisions": [
+                        { "id": "ann-0001", "decision": "accepted" },
+                        { "id": "ann-0002", "decision": "accepted" }
+                    ]
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        req_dec.extensions_mut().insert(instant_reserver.clone());
+        let dec_resp = crate::router(app.clone()).oneshot(req_dec).await.unwrap();
+        assert_eq!(dec_resp.status(), StatusCode::OK);
+
+        let mut req_fin = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/handovers/2026-12-08-order/finalize")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        req_fin.extensions_mut().insert(instant_reserver);
+        let fin_resp = crate::router(app.clone()).oneshot(req_fin).await.unwrap();
+        assert_eq!(fin_resp.status(), StatusCode::OK);
+        let fin_doc: HandoverDoc =
+            serde_json::from_slice(&fin_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let final_md = fin_doc.final_markdown.as_deref().unwrap();
+        assert!(
+            final_md.starts_with("line 1\nearly-concurrent-insert\nlate-quota-insert\nline 2\n"),
+            "finalize order must preserve commit order, got prefix: {:?}",
+            &final_md[..final_md.len().min(90)]
+        );
     }
 }
