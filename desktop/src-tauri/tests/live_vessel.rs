@@ -43,6 +43,7 @@ fn client(
 
 fn card(work: &str, repo: &str, branch: &str, criteria: Vec<String>) -> Help {
     Help {
+        task: None,
         project_id: PROJECT.into(),
         work_id: work.into(),
         repo: repo.into(),
@@ -162,7 +163,7 @@ async fn check_integrated(kernel: &Process, users: &Accounts, repo: &Path, bare:
     let work = task["work_id"].as_str().unwrap();
     let source = task["source_ref"].as_str().unwrap();
     assert!(source.starts_with("refs/heads/handback/alice/"));
-    let help = card(
+    let mut help = card(
         work,
         PROJECT,
         source.strip_prefix("refs/heads/").unwrap(),
@@ -170,6 +171,10 @@ async fn check_integrated(kernel: &Process, users: &Accounts, repo: &Path, bare:
     );
     let thread = issue(kernel, &users.owner, &help).await;
     let cursor = next_card(&worker, 0, "help-offered", work).await;
+    // Only the integrated kernel can attest to an execution task. Never send this flag in the offer.
+    help.task = Some(true);
+    assert_eq!(worker.find_card(PROJECT, work).await.unwrap().card.help, help);
+    assert_eq!(worker.help(PROJECT).await.unwrap()[0].help, help);
     worker.accept(&help).await.unwrap();
     worker.launch(&help, &"1".repeat(32)).await.unwrap();
     worker.launch(&help, &"1".repeat(32)).await.unwrap();
@@ -624,8 +629,14 @@ async fn real_vessel_processes_round_trip() {
     let fleet = kernel
         .call(Method::GET, "/api/fleet", &accounts.alice, None, 200)
         .await;
-    assert_eq!(fleet["devices"].as_array().unwrap().len(), 1);
-    assert_eq!(fleet["devices"][0]["disks"][0]["mount"], "disk-1");
+    let devices = fleet["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 2);
+    let hub = devices.iter().find(|row| row["name"] == "_vessel:host").unwrap();
+    assert_eq!(hub["hub"], true);
+    let name = format!("{MEMBER}:{DEVICE}");
+    let desk = devices.iter().find(|row| row["name"] == name).unwrap();
+    assert_eq!(desk["hub"], false);
+    assert_eq!(desk["disks"][0]["mount"], "disk-1");
     assert!(!fleet.to_string().contains("127.0.0.1"));
     println!("real fleet: bvl reporter accepted, anonymous disk projection read back");
 }

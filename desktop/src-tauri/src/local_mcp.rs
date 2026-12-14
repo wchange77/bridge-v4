@@ -35,6 +35,69 @@ const MAX_DIFF_LINES: usize = 400;
 const DEFAULT_DIFF_LINES: usize = 200;
 const MAX_AUDIT_TOOL_CHARS: usize = 64;
 
+/// 普通会话只问正在运行的本机桌面。设备令牌和舰艇地址始终由桌面持有。
+pub async fn list_vessel_projects() -> Result<Value, &'static str> {
+    if cfg!(target_os = "macos") {
+        return Err("macOS 请在桌面舰桥查看项目，普通会话不开放此入口");
+    }
+    query_projects(&control_info()?).await
+}
+
+pub(crate) fn control_info() -> Result<ControlInfo, &'static str> {
+    let root = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        discover::user_home().map(|home| home.join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| discover::user_home().map(|home| home.join(".local/share")))
+    };
+    let dir = std::env::var_os("BRIDGE_DESKTOP_STATE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| root.map(|dir| dir.join("work.bridge.desktop")))
+        .filter(|dir| dir.is_absolute())
+        .ok_or("找不到桌面舰桥目录")?;
+    let raw = crate::vessel::read_regular_nofollow(&dir.join("instance.json"), 4096, true)
+        .ok_or("请先启动本机桌面舰桥")?;
+    serde_json::from_str(&raw).map_err(|_| "本机舰桥信息无效")
+}
+
+async fn query_projects(info: &ControlInfo) -> Result<Value, &'static str> {
+    let unavailable = "请启动本机 0.4.2 或更新版本的桌面舰桥并连接舰艇";
+    let addr = info.address.parse::<std::net::SocketAddrV4>().map_err(|_| unavailable)?;
+    if *addr.ip() != std::net::Ipv4Addr::LOCALHOST || addr.port() == 0
+        || info.token.len() != 64 || !info.token.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err(unavailable);
+    }
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(6))
+        .build().map_err(|_| unavailable)?
+        .post(format!("http://{addr}/mcp"))
+        .bearer_auth(&info.token)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"list_vessel_projects","arguments":{}}}))
+        .send().await.map_err(|_| unavailable)?;
+    let result: Value = brain::read_json_checked(response, 1024 * 1024).await.map_err(|_| unavailable)?;
+    if result["id"] != 1 || result["result"]["isError"] != false || result.get("error").is_some() {
+        return Err(unavailable);
+    }
+    let rows = result.pointer("/result/structuredContent/projects")
+        .and_then(Value::as_array).ok_or(unavailable)?;
+    let mut projects = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row["project_id"].as_str().ok_or(unavailable)?;
+        let repo = row["repo"].as_str().ok_or(unavailable)?;
+        vessel_client::project_id(id).map_err(|_| unavailable)?;
+        if !vessel_client::repo_id(repo) { return Err(unavailable); }
+        projects.push(json!({"project_id":id,"repo":repo}));
+    }
+    Ok(json!({"projects":projects}))
+}
+
 #[derive(Clone)]
 pub struct LocalMcpState {
     pub info: ControlInfo,
@@ -245,7 +308,7 @@ pub fn is_high_risk_tool(name: &str) -> bool {
 }
 
 fn tool_definitions() -> Value {
-    json!([
+    let mut tools = json!([
         {
             "name": "desktop_status",
             "description": "只读：返回本机工作台快照、舰艇连接状态、终端列表以及自动发现的 Orca / Claude Cage / agy / 本地仓库。",
@@ -339,7 +402,16 @@ fn tool_definitions() -> Value {
                 "additionalProperties": false
             }
         }
-    ])
+    ]);
+    if !cfg!(target_os = "macos") {
+        tools.as_array_mut().unwrap().push(json!({
+            "name": "list_vessel_projects",
+            "description": "只读查看当前设备有权访问的舰艇公开项目，仅返回项目 ID 和仓库名。",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }));
+    }
+    tools
 }
 
 fn collect_trusted_scan_roots(state: &LocalMcpState) -> Vec<PathBuf> {
@@ -569,6 +641,21 @@ async fn dispatch_tool(
                     "discovery": discovery,
                 }),
             )
+        }
+        "list_vessel_projects" if !cfg!(target_os = "macos") => {
+            if serde_json::from_value::<EmptyArgs>(args).is_err() {
+                return rpc_err(StatusCode::OK, id, -32602, "Invalid params", None);
+            }
+            let entries = match state.vessel.available_projects().await {
+                Ok(rows) => rows,
+                Err(_) => return tool_err(id, "请检查桌面舰桥的连接和项目授权"),
+            };
+            let projects: Vec<_> = entries.into_iter().map(|row| {
+                json!({"project_id": row.project_id, "repo": row.repo})
+            }).collect();
+            state.guard.record_event("local_mcp", name, None, "desktop", vec![], "allow",
+                &format!("count={}", projects.len()));
+            tool_ok(id, json!({ "projects": projects }))
         }
         "list_local_repos" => {
             if serde_json::from_value::<EmptyArgs>(args).is_err() {

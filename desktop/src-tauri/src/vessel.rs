@@ -1,8 +1,15 @@
 mod card;
+mod discussion;
 mod launch;
+mod projects;
+mod template;
+mod queue;
 mod team;
 
-pub use card::{Attention, CardBoard, CardView, Tidied, TidyView, ToolError, Verdict};
+pub use queue::TaskLookup;
+
+pub use projects::{ProjectCheckout, ProjectEntry, Readiness};
+pub use card::{Attention, CardBoard, CardView, HotHandover, ReturnPin, Tidied, TidyView, ToolError, Verdict};
 pub use team::{GivenCard, Team, TeamAsk};
 
 #[cfg(test)]
@@ -47,6 +54,8 @@ pub struct Connect {
     pub endpoint: String,
     #[serde(default)]
     pub intel_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<wire::Fallback>,
     pub token: String,
     #[serde(default)]
     pub member_token: Option<String>,
@@ -131,9 +140,6 @@ pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
     if let Some(name) = &bundle.local_llm_model {
         brain::parse_model_name(name)?;
     }
-    if bundle.projects.len() > 16 {
-        return Err("最多登记 16 个公开项目".into());
-    }
     let mut ids = BTreeSet::new();
     for project in &mut bundle.projects {
         project.project_id = project.project_id.trim().to_owned();
@@ -143,6 +149,8 @@ pub fn parse_join_bundle(raw: &str) -> Result<JoinBundle, String> {
             return Err("舰艇项目授权无效或重复".into());
         }
     }
+    // 整包校验后只订阅前 16 个。项目页单独向舰艇查询完整的实时授权。
+    bundle.projects.truncate(16);
     Ok(bundle)
 }
 
@@ -161,16 +169,21 @@ pub struct HelpLaunch {
 
 #[derive(Clone, Default, Serialize)]
 pub struct View {
+    /// 同一舰艇、成员、设备的稳定标识。草稿和待核对的请求不能跨身份复用。
+    scope: Option<String>,
     connected: bool,
     configured: bool,
     endpoint: Option<String>,
     projects: Vec<String>,
+    sources: Vec<queue::Source>,
     revoked_projects: Vec<String>,
     auth_expired: bool,
     has_member_token: bool,
     lan_http_direct: bool,
     notice: Option<String>,
     help: Vec<Help>,
+    accepted: Vec<(String, String)>,
+    local_execution: bool,
     cleanup: Vec<Offer>,
     /// 还没人点「知道了」的设备告警（要成员令牌才收得到）。
     alerts: Vec<DeviceAlert>,
@@ -190,12 +203,35 @@ pub struct View {
     pub local_llm_model: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct CardReceipt {
+    project_id: String,
+    work_id: String,
+    to_member: String,
+    status: CardState,
+}
+
+impl From<HelpCard> for CardReceipt {
+    fn from(card: HelpCard) -> Self {
+        Self {
+            project_id: card.help.project_id,
+            work_id: card.help.work_id,
+            to_member: card.help.to_member,
+            status: card.status,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inbox {
     online: BTreeSet<String>,
+    partial: BTreeSet<String>,
+    sources: BTreeMap<String, queue::Source>,
+    dirty: BTreeSet<String>,
     revoked_projects: BTreeSet<String>,
     auth_expired: bool,
     help: BTreeMap<(String, String), Help>,
+    accepted: BTreeSet<(String, String)>,
     cleanup: BTreeMap<String, CleanCard>,
     alerts: Vec<DeviceAlert>,
     alerts_error: Option<String>,
@@ -242,6 +278,8 @@ pub struct Vessel {
     runtime: Mutex<Option<(Arc<Session>, JoinHandle<()>)>>,
     generation: AtomicU64,
     accepting: tokio::sync::Mutex<()>,
+    pulling: tokio::sync::Mutex<()>,
+    connect_note: Mutex<Option<&'static str>>,
     launched: Mutex<BTreeMap<String, LocalApproval>>,
     config_dir: Option<PathBuf>,
     config: Mutex<VesselConfig>,
@@ -261,8 +299,22 @@ pub(crate) fn read_regular_nofollow(path: &Path, limit: u64, require_private: bo
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let file = opts.open(path).ok()?;
     let meta = file.metadata().ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
     if !meta.is_file() || meta.len() > limit {
         return None;
     }
@@ -398,8 +450,21 @@ impl Vessel {
         cleaner: Arc<Cleaner>,
         notify: impl Fn(bool) + Send + Sync + 'static,
     ) -> Result<(), String> {
+        self.connect_checked(input, cleaner, notify, None).await
+    }
+
+    async fn connect_checked(
+        &self,
+        input: Connect,
+        cleaner: Arc<Cleaner>,
+        notify: impl Fn(bool) + Send + Sync + 'static,
+        previous: Option<&Arc<Session>>,
+    ) -> Result<(), String> {
         let _serial = self.accepting.lock().await;
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if previous.is_some_and(|session| !self.still(session)) {
+            return Err("连接已切换，请刷新项目列表".into());
+        }
         if input.projects.len() > 16 {
             return Err("最多登记 16 个公开项目".into());
         }
@@ -430,6 +495,10 @@ impl Vessel {
             device_token.clone(),
             member_token.clone(),
         )?;
+        if let Some(fallback) = &input.fallback {
+            client.configure_failover(fallback)?;
+            client.refresh_failover().await;
+        }
         let who = client.whoami().await?;
         let mut projects: BTreeMap<String, (String, Option<PathBuf>)> = BTreeMap::new();
         for project in input.projects {
@@ -462,7 +531,7 @@ impl Vessel {
                         model_name = advertised.local_llm_model;
                     }
                 }
-                if intel_endpoint.is_none()
+                if intel_endpoint.is_none() && input.fallback.is_none()
                     && let Some(intel) = advertised.intel_url
                     && let Ok(rebuilt) = VesselClient::with_intel(
                         &endpoint,
@@ -491,6 +560,9 @@ impl Vessel {
             .collect();
         let member = who.member.clone();
         let launch_binding = client.help_binding(&who);
+        if previous.is_some_and(|session| session.launch_binding != launch_binding) {
+            return Err("设备身份已变更，请重新连接".into());
+        }
         let clean = CleanLink::new(client.clone(), who, clean_signing_key.as_deref())?;
         let (auth_expired_tx, _) = watch::channel(false);
         let session = Arc::new(Session {
@@ -515,6 +587,17 @@ impl Vessel {
         if self.generation.load(Ordering::SeqCst) != generation {
             return Err("舰艇连接已断开".into());
         }
+        if let Some(prev) = previous {
+            // 同一设备补登记项目时保留订阅状态，不能因重连暂时恢复已撤销的权限。
+            let old = prev.inbox.lock();
+            if old.auth_expired || old.revoked_projects.iter()
+                .any(|id| prev.projects.get(id) != session.projects.get(id)) {
+                return Err("项目权限已变更，请刷新项目列表".into());
+            }
+            let mut inbox = session.inbox.lock();
+            inbox.online.clone_from(&old.online);
+            inbox.revoked_projects.clone_from(&old.revoked_projects);
+        }
         let model_url_str = model.map(|url| url.to_string());
         let health = self.config.lock().health;
         self.save_config(VesselConfig {
@@ -526,6 +609,7 @@ impl Vessel {
         self.save_session(&Connect {
             endpoint,
             intel_endpoint,
+            fallback: input.fallback,
             token: device_token,
             member_token,
             clean_signing_key,
@@ -538,6 +622,7 @@ impl Vessel {
         }
         let task = tokio::spawn(async move { worker.run(cleaner, Arc::new(notify)).await });
         *runtime = Some((session, task));
+        *self.connect_note.lock() = None;
         Ok(())
     }
 
@@ -553,6 +638,7 @@ impl Vessel {
         Some(Connect {
             endpoint: bundle.vessel_url,
             intel_endpoint: bundle.intel_url,
+            fallback: None,
             token,
             member_token: None,
             clean_signing_key: bundle.clean_signing_key,
@@ -579,20 +665,28 @@ impl Vessel {
             return false;
         }
         let Some(request) = self.load_auto_connect_request() else {
+            if self.user_config && user_bridge_config_dir().is_some_and(|dir| dir.join("join-bundle.json").is_file()) {
+                *self.connect_note.lock() = Some("本机入舰配置或设备授权不可用，请在「本机」检查连接。");
+                notify(false);
+            }
             return false;
         };
         let notify = Arc::new(notify);
         let on_event = notify.clone();
-        if self
-            .connect(request, cleaner, move |gold| on_event(gold))
-            .await
-            .is_ok()
-        {
-            notify(false);
-            true
-        } else {
-            false
+        let result = self.connect(request, cleaner, move |gold| on_event(gold)).await;
+        if result.as_ref().is_err_and(|err| err == "舰艇连接已断开") {
+            return false;
         }
+        *self.connect_note.lock() = result.as_ref().err().map(|message| match message.as_str() {
+            "舰艇连接中断或超时" => "未能连接舰艇，请检查网络和舰艇地址。",
+            "舰艇拒绝该请求（HTTP 401）" | "舰艇拒绝该请求（HTTP 403）" | "设备令牌身份无效" =>
+                "舰艇拒绝了本机的设备授权，请重新连接。",
+            "项目目录不可访问" | "请选择 Git 工作区根目录" | "Git 操作失败" =>
+                "已登记的项目目录不可用，请在「本机」检查项目路径。",
+            _ => "未能自动连接舰艇，请在「本机」检查入舰设置。",
+        });
+        notify(false);
+        result.is_ok()
     }
 
     fn save_session(&self, session: &Connect) -> Result<(), String> {
@@ -640,6 +734,7 @@ impl Vessel {
 
     pub fn disconnect(&self) {
         self.stop_runtime();
+        *self.connect_note.lock() = None;
         // 断开连接不改健康上报的开关：你关过，再入舰也还是关着。
         let health = self.config.lock().health;
         let _ = self.save_config(VesselConfig {
@@ -676,6 +771,20 @@ impl Vessel {
         Ok(web_url(&session.endpoint, project))
     }
 
+    /// 只定位原卡。浏览器按自己登录的成员重新核对共享范围。
+    pub fn card_page(&self, project: &str, work: &str, scope: &str) -> Result<String, String> {
+        let session = self.authorized_session(project)?;
+        if session.launch_binding != scope {
+            return Err("登录身份已变化，请重新打开".into());
+        }
+        wire::project_id(project)?;
+        if !git::is_work_id(work) {
+            return Err("工作号无效".into());
+        }
+        let pod = web_url(&session.endpoint, Some(project));
+        Ok(format!("{pod}&work_id={work}&tab=summary"))
+    }
+
     pub fn project_paths(&self) -> Vec<PathBuf> {
         let Ok(session) = self.session() else {
             return Vec::new();
@@ -695,6 +804,7 @@ impl Vessel {
             return View {
                 local_llm_url,
                 local_llm_model,
+                notice: self.connect_note.lock().map(str::to_owned),
                 ..View::default()
             };
         };
@@ -729,15 +839,19 @@ impl Vessel {
             None
         };
         View {
+            scope: (!auth_expired).then(|| session.launch_binding.clone()),
             connected: !auth_expired && (session.projects.is_empty() || !inbox.online.is_empty()),
             configured: true,
             endpoint: Some(session.endpoint.clone()),
+            sources: projects.iter().map(|id| inbox.source(id)).collect(),
             projects,
             revoked_projects,
             auth_expired,
             has_member_token: session.client.has_member_token(),
             lan_http_direct: session.client.is_lan_http(),
             notice,
+            accepted: inbox.accepted.iter().cloned().collect(),
+            local_execution: !cfg!(target_os = "macos"),
             help: inbox
                 .help
                 .values()
@@ -789,7 +903,7 @@ impl Vessel {
 
     /// 一个项目里和你有关的卡（最近一次取到的）。
     fn team(&self, project: &str) -> Option<Team> {
-        self.session().ok()?.inbox.lock().team.get(project).cloned()
+        self.authorized_session(project).ok()?.inbox.lock().team.get(project).cloned()
     }
 
     /// 这个链接是不是现在风向里的一条：首页只打开这些。
@@ -799,57 +913,88 @@ impl Vessel {
     }
 
     /// 马上再取一次看板和任务板。
-    pub fn refresh_team_soon(&self) {
+    pub fn refresh_team_soon(&self, project: &str) {
         if let Ok(session) = self.session() {
-            session.team_now.notify_one();
+            session.schedule(project);
         }
     }
 
-    /// 出卡给别人（第 4 步「帮忙」）：只在舰艇上出卡，标准档，由你审；对方在「等你拍板」里接，本机不开工。
-    pub async fn give_card(&self, project: &str, goal: &str, to: &str) -> Result<(), String> {
-        let session = self.authorized_session(project)?;
+    /// 在派卡、查回执前核对当前登录身份，不能把前一位成员的草稿发到新连接。
+    async fn dispatch_session(&self, project: &str, scope: &str) -> Result<Arc<Session>, String> {
+        let session = self.session()?;
+        if session.launch_binding != scope {
+            return Err("舰艇、成员或设备已变化，请刷新后重新核对收件人".into());
+        }
+        // 给别人出卡不占本机的 16 个接卡位置。
+        if !self.entries(&session).await?.iter().any(|row| row.project_id == project) {
+            return Err("项目不在当前授权列表中".into());
+        }
+        Ok(session)
+    }
+
+    pub async fn give_card(
+        &self, project: &str, goal: &str, to: &str, check: Option<pow::CardCheck>,
+        request: &str, scope: &str,
+    ) -> Result<CardReceipt, String> {
+        let session = self.dispatch_session(project, scope).await?;
         if to == session.member {
             return Err("出给自己不用写 @，直接写目标".into());
         }
-        let request = crate::random_token::<12>().map_err(|_| "出卡请求号生成失败")?;
-        session
-            .client
-            .create_card(project, goal, Some(to), None, &request)
-            .await
-            .map_err(|error| format!("没出成：{error}。给的人要是这个项目里能交回的成员"))?;
-        session.team_now.notify_one();
+        let card = session.client.create_card(project, goal, Some(to), check, request).await?;
+        if !self.still(&session) {
+            return Err("连接已变更，请在原登录身份下核对出卡结果".into());
+        }
+        session.schedule(project);
+        Ok(card.into())
+    }
+
+    pub async fn card_lookup(
+        &self, project: &str, request: &str, scope: &str,
+    ) -> Result<Option<CardReceipt>, String> {
+        let session = self.dispatch_session(project, scope).await?;
+        let result = session.client.lookup_request(project, request).await?;
+        if !self.still(&session) {
+            return Err("连接已变更，请在原登录身份下核对出卡结果".into());
+        }
+        Ok(result.map(Into::into))
+    }
+
+    /// 只接单。即使目标仓库未关联、未安装 Orca，也不冒充已经开工。
+    pub async fn accept_card(&self, project: &str, work: &str, scope: &str) -> Result<(), String> {
+        let session = self.authorized_session(project)?;
+        if session.launch_binding != scope { return Err("登录身份已变化，请重新打开".into()); }
+        let row = session.client.find_card(project, work).await?.card;
+        if !session.has_authorized_project(&row.help) || !session.kernel_card(&row.help)
+            || row.status == CardState::Returned || !self.still(&session)
+        { return Err("当前身份无法接下这张卡".into()); }
+        if row.status == CardState::Offered { session.client.accept(&row.help).await?; }
+        if !self.still(&session) { return Err("登录已变化，请在原身份下核对接单结果".into()); }
+        let mut inbox = session.inbox.lock();
+        if inbox.auth_expired || inbox.revoked_projects.contains(project) { return Err("项目授权已变化".into()); }
+        inbox.accepted.insert((project.into(), work.into()));
+        drop(inbox);
+        session.schedule(project);
         Ok(())
     }
 
-    /// 「合并」卡：测试和审查都过了，替你合进主线（第 4 步）。先按舰艇现在的任务板再核一遍，谁先点算谁。
-    pub async fn merge_card(&self, project: &str, work: &str) -> Result<(), String> {
+    /// 单独确认合并。核对初次显示的完整版本，不能取新发现的提交替用户作决定。
+    pub async fn merge_card(&self, project: &str, scope: &str, pin: &wire::MergePin) -> Result<(), String> {
         let session = self.authorized_session(project)?;
-        let pod = session.client.pod(Some(project)).await?;
-        let task = wire::board_tasks(&pod)
-            .into_iter()
-            .find(|task| task.work_id == work)
-            .ok_or("任务板上没有这张卡")?;
+        if session.launch_binding != scope { return Err("登录身份已变化，请刷新任务列表".into()); }
+        let pod = session.client.task_for_work(project, &pin.work_id).await?;
+        let task = wire::board_tasks(&pod).into_iter()
+            .find(|task| pin.matches(task))
+            .ok_or("提交、基线或验收已变化，请重新核对后再合并")?;
         if !task.merged {
-            if !task.ready {
-                return Err("还没过验收：测试或审查还差一样，不能合并".into());
+            if !task.ready || !task.commit || !task.test {
+                return Err("当前版本没有通过验收，请先核对证据".into());
             }
-            let merge = wire::PodMerge {
-                work_id: work.to_owned(),
-                head_sha: task.head_sha.clone(),
-            };
-            if let Err(error) = session.client.pod_merge(project, &merge).await {
-                // 别人先合了：当成合了。
-                let merged = session
-                    .client
-                    .pod(Some(project))
-                    .await
-                    .is_ok_and(|pod| wire::board_tasks(&pod).iter().any(|task| task.work_id == work && task.merged));
-                if !merged {
-                    return Err(error);
-                }
+            if !self.still(&session) || self.authorized_session(project)?.launch_binding != scope {
+                return Err("登录身份已变化，请刷新任务列表".into());
             }
+            session.client.merge_pinned(project, pin).await?;
         }
-        session.team_now.notify_one();
+        session.schedule(project);
         Ok(())
     }
 
@@ -1389,7 +1534,8 @@ impl Drop for Vessel {
 
 impl Session {
     fn kernel_card(&self, help: &Help) -> bool {
-        self.client.embedded_intel()
+        help.task != Some(false)
+            && self.client.embedded_intel()
             && help.branch == format!("handback/{}/{}", help.to_member, help.work_id)
     }
 
@@ -1425,6 +1571,9 @@ impl Session {
 
     fn save_cards(&self, project: &str, cards: Vec<HelpCard>) -> bool {
         let mut inbox = self.inbox.lock();
+        if inbox.auth_expired || inbox.revoked_projects.contains(project) { return false; }
+        let accepted = inbox.accepted.clone();
+        inbox.accepted.retain(|(id, _)| id != project);
         let mut previous = std::mem::take(&mut inbox.help);
         let mut changed = false;
         for card in cards
@@ -1436,18 +1585,25 @@ impl Session {
                 continue;
             }
             let key = (help.project_id.clone(), help.work_id.clone());
+            if card.status == CardState::Accepted { inbox.accepted.insert(key.clone()); }
             changed |= previous.remove(&key).as_ref() != Some(&help);
             inbox.help.insert(key, help);
         }
+        changed |= previous.keys().any(|(id, _)| id == project);
         inbox
             .help
             .extend(previous.into_iter().filter(|((id, _), _)| id != project));
-        changed
+        changed || accepted != inbox.accepted
     }
 
     fn mark_project_revoked(&self, project: &str) {
-        self.save_cards(project, vec![]);
         let mut inbox = self.inbox.lock();
+        inbox.help.retain(|(id, _), _| id != project);
+        inbox.accepted.retain(|(id, _)| id != project);
+        inbox.team.remove(project);
+        inbox.sources.remove(project);
+        inbox.dirty.remove(project);
+        inbox.partial.remove(project);
         inbox.online.remove(project);
         inbox.revoked_projects.insert(project.to_owned());
     }
@@ -1457,6 +1613,7 @@ impl Session {
         let mut inbox = self.inbox.lock();
         inbox.online.clear();
         inbox.help.clear();
+        inbox.accepted.clear();
         inbox.cleanup.clear();
         inbox.alerts.clear();
         inbox.team.clear();
@@ -1492,9 +1649,17 @@ impl Session {
     /// 取一个项目的看板和任务板（第 4 步），只留和你有关的：你出的、给你的、等验收的。
     /// 返回有没有变。任务板要成员令牌；没有就只看看板，写明原因。
     async fn refresh_team(&self, project: &str) -> bool {
-        let board = self.client.cards(project).await;
+        let board = self.client.board_pages(project).await;
+        if matches!(board, Err(LinkError::Unauthorized(_))) {
+            self.mark_auth_expired();
+            return true;
+        }
+        if matches!(board, Err(LinkError::Forbidden(_))) {
+            self.mark_project_revoked(project);
+            return true;
+        }
         let pod = if self.client.has_member_token() {
-            Some(self.client.pod(Some(project)).await)
+            Some(self.client.task_pages(project).await)
         } else {
             None
         };
@@ -1502,14 +1667,17 @@ impl Session {
             return false;
         }
         let mut inbox = self.inbox.lock();
+        if inbox.auth_expired || inbox.revoked_projects.contains(project) { return false; }
         let previous = inbox.team.get(project).cloned();
         let mut team = previous.clone().unwrap_or_else(|| Team {
             project: project.to_owned(),
             ..Team::default()
         });
         team.note = None;
+        let complete = matches!(&board, Ok((_, true))) && matches!(&pod, Some(Ok((_, true))));
+        let available = board.is_ok() && !matches!(pod, Some(Err(_)));
         match board {
-            Ok(cards) => {
+            Ok((cards, _)) => {
                 team.board = cards
                     .into_iter()
                     .filter(|card| {
@@ -1526,10 +1694,10 @@ impl Session {
                     })
                     .collect();
             }
-            Err(error) => team.note = Some(format!("看板这次没取到：{error}")),
+            Err(error) => team.note = Some(format!("看板这次没取到：{}", error.message())),
         }
         match pod {
-            Some(Ok(pod)) => {
+            Some(Ok((pod, _))) => {
                 team.access = pod
                     .pointer("/project/access")
                     .and_then(Value::as_str)
@@ -1542,14 +1710,19 @@ impl Session {
                     .collect();
             }
             Some(Err(error)) => {
-                team.note.get_or_insert(format!("任务板这次没取到：{error}"));
+                if matches!(error, LinkError::Unauthorized(_) | LinkError::Forbidden(_)) {
+                    team.tasks.clear();
+                    team.access.clear();
+                }
+                team.note.get_or_insert(format!("任务板这次没取到：{}", error.message()));
             }
             None => {
                 team.tasks.clear();
                 team.note = Some("要成员令牌（bm_）才看得到审查和合并".into());
             }
         }
-        let changed = previous.as_ref() != Some(&team);
+        let coverage_changed = inbox.record_source(project, available, complete, team.note.clone());
+        let changed = coverage_changed || previous.as_ref() != Some(&team);
         inbox.team.insert(project.to_owned(), team);
         changed
     }
@@ -1559,26 +1732,25 @@ impl Session {
         team::asks(&teams, &self.member).iter().map(TeamAsk::key).collect()
     }
 
-    /// 每 5 分钟取一次看板和任务板；收到舰艇的事件、舰桥自己交了审查或合了卡，马上再取。
-    /// 多了等你审查、等你合并的卡就提醒你。
+    /// 同项目的连续事件合并成一次刷新。每五分钟做一次完整核对。
     async fn team_loop(&self, notify: &(dyn Fn(bool) + Send + Sync)) {
+        let period = Duration::from_secs(300);
+        let mut next = tokio::time::Instant::now() + period;
         loop {
-            if *self.auth_expired_tx.borrow() {
-                return;
-            }
-            let before = self.team_asks();
-            let mut changed = false;
-            for project in self.projects.keys() {
-                if !self.inbox.lock().revoked_projects.contains(project) {
-                    changed |= self.refresh_team(project).await;
+            if *self.auth_expired_tx.borrow() { return; }
+            let all = tokio::select! {
+                _ = self.team_now.notified() => {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    false
                 }
-            }
-            if changed {
-                notify(self.team_asks().difference(&before).next().is_some());
-            }
-            tokio::select! {
-                _ = self.team_now.notified() => {}
-                _ = tokio::time::sleep(Duration::from_secs(300)) => {}
+                _ = tokio::time::sleep_until(next) => { next += period; true }
+            };
+            let pending = self.take_projects(all);
+            let before = self.team_asks();
+            for project in pending {
+                if self.refresh_team(&project).await {
+                    notify(self.team_asks().difference(&before).next().is_some());
+                }
             }
         }
     }
@@ -1628,6 +1800,15 @@ impl Session {
     ) {
         let mut stop = self.auth_expired_tx.subscribe();
         let mut workers = JoinSet::new();
+        if self.client.has_failover() {
+            let client = self.client.clone();
+            workers.spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    client.refresh_failover().await;
+                }
+            });
+        }
         for project in self.projects.keys() {
             let project = project.to_owned();
             let session = self.clone();
@@ -1698,18 +1879,18 @@ impl Session {
             if *self.auth_expired_tx.borrow() {
                 return;
             }
-            match self.client.help_with_status(project).await {
-                Ok(cards) => {
+            match self.client.help_pages(project).await {
+                Ok((cards, complete)) => {
                     if *self.auth_expired_tx.borrow() {
                         return;
                     }
-                    let became_online = self.inbox.lock().online.insert(project.into());
+                    let became_online = self.mark_online(project, complete);
                     let new_cards = self.save_cards(project, cards);
                     if new_cards || became_online {
                         notify(new_cards);
                     }
                     // 卡有动静（交回、审查、进展）：看板和任务板也马上再取一次。
-                    self.team_now.notify_one();
+                    self.schedule(project);
                 }
                 Err(LinkError::Forbidden(_)) => {
                     self.mark_project_revoked(project);
@@ -1722,9 +1903,7 @@ impl Session {
                     return;
                 }
                 Err(LinkError::Other(_)) => {
-                    let was_online = self.inbox.lock().online.remove(project);
-                    let changed = self.save_cards(project, vec![]);
-                    if was_online || changed {
+                    if self.inbox.lock().online.remove(project) {
                         notify(false);
                     }
                 }
@@ -1766,9 +1945,7 @@ impl Session {
                             return;
                         }
                         Err(LinkError::Other(_)) => {
-                            let was_online = self.inbox.lock().online.remove(project);
-                            let changed = self.save_cards(project, vec![]);
-                            if was_online || changed {
+                            if self.inbox.lock().online.remove(project) {
                                 notify(false);
                             }
                             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -1882,6 +2059,7 @@ mod tests {
 
     fn help() -> Help {
         Help {
+            task: None,
             project_id: "alpha".into(),
             work_id: "wk-20261201-2100-1234".into(),
             repo: "team/project".into(),

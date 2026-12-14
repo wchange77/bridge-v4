@@ -13,7 +13,7 @@ use std::{
 };
 
 const ROOT: &str = "BRIDGE_SOAK_ORCA_FIXTURE";
-const TEST: &str = "orca::one_hundred_dual_worktrees_resume_mailbox_and_rotate_tokens";
+const TEST: &str = "orca::one_hundred_dual_worktrees_resume_legacy_cache";
 const ORCA_CLI: &str = r#"#!/usr/bin/python3
 import json, pathlib, subprocess, sys
 args = sys.argv[1:]
@@ -27,14 +27,13 @@ print(json.dumps({'result':{'worktree':{'path':str(path)}}}))
 "#;
 const PARTNER: &str = r#"#!/usr/bin/python3
 import os, pathlib, signal
-os.umask(0o077)
-pathlib.Path('fixture-key-next').write_text(os.environ['BRIDGE_MAILBOX_TOKEN'])
-os.replace('fixture-key-next', 'fixture-key')
+assert 'BRIDGE_MAILBOX_URL' not in os.environ and 'BRIDGE_MAILBOX_TOKEN' not in os.environ
+pathlib.Path('partner-started').write_text('ready')
 while True: signal.pause()
 "#;
 
 #[test]
-fn one_hundred_dual_worktrees_resume_mailbox_and_rotate_tokens() {
+fn one_hundred_dual_worktrees_resume_legacy_cache() {
     if let Some(root) = env::var_os(ROOT) {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -62,6 +61,8 @@ fn one_hundred_dual_worktrees_resume_mailbox_and_rotate_tokens() {
         .env(ROOT, fixture.path())
         .env("PATH", path)
         .env("BRIDGE_ORCA_CLI", bin.join("orca"))
+        .env_remove("BRIDGE_MAILBOX_URL")
+        .env_remove("BRIDGE_MAILBOX_TOKEN")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .spawn()
@@ -81,13 +82,10 @@ fn one_hundred_dual_worktrees_resume_mailbox_and_rotate_tokens() {
     assert!(status.success(), "isolated Orca soak subprocess");
 }
 
-fn mailbox_keys(worktrees: &[Worktree], prior: Option<&[String; 2]>) -> [String; 2] {
-    std::array::from_fn(|index| {
-        wait_for("partner mailbox offer", || {
-            let key = fs::read_to_string(worktrees[index].path.join("fixture-key")).ok()?;
-            (key.len() == 48 && prior.is_none_or(|old| old[index] != key)).then_some(key)
-        })
-    })
+fn wait_ready(worktrees: &[Worktree]) {
+    wait_for("both partners are running without mailbox injection", || {
+        worktrees.iter().all(|work| work.path.join("partner-started").is_file()).then_some(())
+    });
 }
 
 fn stop_pair(terminals: &Terminals, worktrees: &[Worktree]) {
@@ -106,8 +104,7 @@ async fn resume_pair(
     state: &Path,
     id: &str,
     prior: &[Worktree],
-    old: &[String; 2],
-) -> (Orca, Terminals, Vec<Worktree>, [String; 2]) {
+) -> (Orca, Terminals, Vec<Worktree>) {
     let orca = Orca::new(state);
     let terminals = Terminals::new(|_| {});
     assert_eq!(
@@ -117,7 +114,9 @@ async fn resume_pair(
             .count(),
         2
     );
-    assert!(orca.mail(id, &old[0], None).is_err());
+    for work in prior {
+        fs::remove_file(work.path.join("partner-started")).unwrap();
+    }
     let works = orca.resume(id, "127.0.0.1:1", &terminals).await.unwrap();
     assert!(
         works
@@ -125,10 +124,9 @@ async fn resume_pair(
             .zip(prior)
             .all(|(work, prior)| work.path == prior.path && work.base == prior.base)
     );
-    let keys = mailbox_keys(&works, Some(old));
-    assert!(orca.mail(id, &old[0], None).is_err());
+    wait_ready(&works);
     assert!(orca.resume(id, "127.0.0.1:1", &terminals).await.is_err());
-    (orca, terminals, works, keys)
+    (orca, terminals, works)
 }
 
 async fn drive(root: &Path) {
@@ -174,71 +172,33 @@ async fn drive(root: &Path) {
             fs::read_to_string(worktrees[1].path.join("progress.txt")).unwrap(),
             format!("{run}/1")
         );
-        let mut keys = mailbox_keys(&worktrees, None);
-        let length = if run == 99 { 13 } else { 16 };
-        for note in 0..length {
-            if run == 49 && note == 8 {
-                git_run(&worktrees[0].path, &["add", "progress.txt"]).await;
-                git_run(
-                    &worktrees[0].path,
-                    &["commit", "-qm", "progress before restart"],
-                )
-                .await;
-                let saved_head = git_run(&worktrees[0].path, &["rev-parse", "HEAD"]).await;
+        wait_ready(&worktrees);
+        if run == 49 {
+            git_run(&worktrees[0].path, &["add", "progress.txt"]).await;
+            git_run(&worktrees[0].path, &["commit", "-qm", "progress before restart"]).await;
+            let saved_head = git_run(&worktrees[0].path, &["rev-parse", "HEAD"]).await;
+            let cache = dir.join("orca.yaml");
+            let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+            old["mail"] = serde_json::json!({
+                (id.clone()): {"notes": [{"sender": 0, "round": 1, "text": "legacy fixture"}], "tripped": false}
+            });
+            fs::write(&cache, serde_json::to_vec(&old).unwrap()).unwrap();
+            for _ in 0..2 {
                 stop_pair(&terminals, &worktrees);
                 drop(terminals);
                 drop(orca);
-                (orca, terminals, worktrees, keys) =
-                    resume_pair(&dir, &id, &worktrees, &keys).await;
-                assert_eq!(
-                    git_run(&worktrees[0].path, &["rev-parse", "HEAD"]).await,
-                    saved_head
-                );
-                assert_eq!(orca.mail(&id, &keys[0], None).unwrap().len(), 8);
+                (orca, terminals, worktrees) = resume_pair(&dir, &id, &worktrees).await;
+                assert_eq!(git_run(&worktrees[0].path, &["rev-parse", "HEAD"]).await, saved_head);
+                assert_eq!(fs::read_to_string(worktrees[1].path.join("progress.txt")).unwrap(), "49/1");
+                let saved: serde_json::Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+                assert!(saved.get("mail").is_none());
             }
-            let sender = note % 2;
-            let entries = orca
-                .mail(
-                    &id,
-                    &keys[sender],
-                    Some(((note / 4 + 1) as u8, format!("public note {note}"))),
-                )
-                .unwrap();
-            assert_eq!(entries.len(), note + 1);
-            assert_eq!(entries[note].sender as usize, sender);
-        }
-        let refused_round = if run == 99 { 5 } else { 4 };
-        assert!(
-            orca.mail(&id, &keys[0], Some((refused_round, "overflow".into())))
-                .is_err()
-        );
-        assert!(
-            orca.mail(&id, &keys[1], Some((4, "still latched".into())))
-                .is_err()
-        );
-        assert_eq!(orca.mail(&id, &keys[1], None).unwrap().len(), length);
-        if run == 49 {
-            let saved = fs::read_to_string(dir.join("orca.yaml")).unwrap();
-            assert!(keys.iter().all(|token| !saved.contains(token)));
-            stop_pair(&terminals, &worktrees);
-            drop(terminals);
-            drop(orca);
-            (orca, terminals, worktrees, keys) = resume_pair(&dir, &id, &worktrees, &keys).await;
-            assert_eq!(orca.mail(&id, &keys[0], None).unwrap().len(), 16);
-            assert!(
-                orca.mail(
-                    &id,
-                    &keys[0],
-                    Some((4, "still latched after restart".into()))
-                )
-                .is_err()
-            );
         }
         assert!(orca.worktrees().len() <= 24);
         stop_pair(&terminals, &worktrees);
     }
     assert_eq!(git_run(&repo, &["rev-parse", "HEAD"]).await, base);
     println!(
-        "Orca 100/100: 200 independent Git worktrees, both mailbox limits, two in-flight restarts, rotated tokens"
+        "Orca 100/100: 200 independent Git worktrees, legacy cache and two restarts"
     );
 }

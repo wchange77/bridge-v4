@@ -1,5 +1,5 @@
 use crate::{
-    git, osc::AgentState, pow::Suite, process::capture, random_token, terminal::Terminals,
+    git, osc::AgentState, pow::Suite, process::capture, terminal::Terminals,
 };
 use parking_lot::Mutex;
 use portable_pty::CommandBuilder;
@@ -13,7 +13,6 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use subtle::ConstantTimeEq;
 use tokio::process::Command;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -47,21 +46,6 @@ pub struct Worktree {
     pub suite: Suite,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-pub struct Note {
-    pub sender: u8,
-    pub round: u8,
-    pub text: String,
-}
-
-#[derive(Clone, Default, Deserialize, Serialize)]
-struct Mailbox {
-    #[serde(skip)]
-    secrets: Option<[String; 2]>,
-    notes: Vec<Note>,
-    tripped: bool,
-}
-
 const HISTORY_LIMIT: usize = 24;
 const CACHE_LIMIT: u64 = 2 * 1024 * 1024;
 
@@ -69,7 +53,6 @@ const CACHE_LIMIT: u64 = 2 * 1024 * 1024;
 struct Tasks {
     worktrees: Vec<Worktree>,
     repos: BTreeMap<String, PathBuf>,
-    mail: BTreeMap<String, Mailbox>,
 }
 
 pub struct Orca {
@@ -101,7 +84,7 @@ impl Orca {
     }
 
     /// 测试用：换成一个假的 Orca 命令行。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_program(state_dir: &Path, program: PathBuf) -> Self {
         let mut orca = Self::new(state_dir);
         orca.program = program.into_os_string();
@@ -120,11 +103,11 @@ impl Orca {
     pub async fn start_for(
         &self,
         request: WorkRequest,
-        endpoint: &str,
+        _endpoint: &str,
         terminals: &Terminals,
         work_id: Option<&str>,
     ) -> Result<Vec<Worktree>, String> {
-        self.start_inner(request, endpoint, terminals, work_id, false)
+        self.start_inner(request, terminals, work_id, false)
             .await
     }
 
@@ -136,13 +119,12 @@ impl Orca {
         if request.partner != Partner::Agy || request.scopes.len() > 1 {
             return Err("agy 轻外壳模式仅支持单个 Agy 隔离工作树".into());
         }
-        self.start_inner(request, "", terminals, None, true).await
+        self.start_inner(request, terminals, None, true).await
     }
 
     async fn start_inner(
         &self,
         request: WorkRequest,
-        endpoint: &str,
         terminals: &Terminals,
         work_id: Option<&str>,
         acp_mode: bool,
@@ -239,23 +221,12 @@ impl Orca {
             });
         }
         let mut tasks = self.tasks.lock();
-        // Mail may have changed while Git was preparing the new worktrees.
-        next.mail.retain(|id, mail| {
-            if let Some(current) = tasks.mail.get(id) {
-                *mail = current.clone();
-            }
-            next.repos.contains_key(id)
-        });
-        next.repos.insert(id.clone(), repo);
-        if worktrees.len() == 2 {
-            next.mail.insert(id, Mailbox::default());
-        }
+        next.repos.insert(id, repo);
         self.activate(
             &mut tasks,
             next,
             worktrees,
             &request.prompt,
-            endpoint,
             terminals,
             acp_mode,
         )
@@ -264,7 +235,7 @@ impl Orca {
     pub async fn resume(
         &self,
         id: &str,
-        endpoint: &str,
+        _endpoint: &str,
         terminals: &Terminals,
     ) -> Result<Vec<Worktree>, String> {
         let _serial = self
@@ -299,33 +270,20 @@ impl Orca {
             next,
             worktrees,
             "从本机工作树的当前状态续接。请先查看已有提交和未提交改动。",
-            endpoint,
             terminals,
             false,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn activate(
         &self,
         tasks: &mut Tasks,
         mut next: Tasks,
         mut worktrees: Vec<Worktree>,
         prompt: &str,
-        endpoint: &str,
         terminals: &Terminals,
         acp_mode: bool,
     ) -> Result<Vec<Worktree>, String> {
-        let id = worktrees[0].id.clone();
-        let tokens = next
-            .mail
-            .get_mut(&id)
-            .map(|mailbox| {
-                let pair = [secret()?, secret()?];
-                mailbox.secrets = Some(pair.clone());
-                Ok::<_, String>(pair)
-            })
-            .transpose()?;
         let first = next.worktrees.len();
         for work in &mut worktrees {
             work.session = 0;
@@ -334,7 +292,7 @@ impl Orca {
         self.save(&next)?;
         let mut started = Vec::new();
         let open = (|| {
-            for (index, work) in worktrees.iter_mut().enumerate() {
+            for work in &mut worktrees {
                 let mut command = partner_command(work.partner);
                 command.cwd(&work.path);
                 if work.partner == Partner::Agy {
@@ -353,14 +311,6 @@ impl Orca {
                     if let Some(scope) = &work.scope {
                         text.push_str(&format!("\n只在目录 {scope} 中写入，其他目录只读。"));
                     }
-                    if let Some(tokens) = &tokens {
-                        command.env(
-                            "BRIDGE_MAILBOX_URL",
-                            format!("http://{endpoint}/api/mailbox/{}", work.id),
-                        );
-                        command.env("BRIDGE_MAILBOX_TOKEN", &tokens[index]);
-                        text.push_str("\n可用本机 BRIDGE_MAILBOX_URL、BRIDGE_MAILBOX_TOKEN 同另一工作树通报，最多 16 条和 4 轮。只发必要任务摘要。");
-                    }
                     if !text.trim().is_empty() {
                         let flag = match work.partner {
                             Partner::Codex => "--",
@@ -378,9 +328,6 @@ impl Orca {
         if let Err(error) = open {
             for session in started {
                 let _ = terminals.stop(Some(session));
-            }
-            if let Some(mailbox) = next.mail.get_mut(&id) {
-                mailbox.secrets = None;
             }
             *tasks = next;
             return Err(error);
@@ -419,34 +366,6 @@ impl Orca {
         self.tasks.lock().worktrees.clone()
     }
 
-    pub fn mail(
-        &self,
-        id: &str,
-        token: &str,
-        note: Option<(u8, String)>,
-    ) -> Result<Vec<Note>, String> {
-        let mut tasks = self.tasks.lock();
-        let mailbox = tasks.mail.get_mut(id).ok_or("无此任务小邮箱")?;
-        let sender = mailbox
-            .secrets
-            .as_ref()
-            .ok_or("任务小邮箱尚未续接")?
-            .iter()
-            .position(|secret| bool::from(secret.as_bytes().ct_eq(token.as_bytes())))
-            .ok_or("任务小邮箱未授权")?;
-        if let Some((round, text)) = note {
-            let previous = mailbox.clone();
-            let result = mailbox.post(sender as u8, round, text);
-            let changed =
-                previous.tripped != mailbox.tripped || previous.notes.len() != mailbox.notes.len();
-            if changed && let Err(error) = self.save(&tasks) {
-                tasks.mail.insert(id.to_owned(), previous);
-                return Err(error);
-            }
-            result?;
-        }
-        Ok(tasks.mail[id].notes.clone())
-    }
 }
 
 /// 卡的闭环在 Orca 里能起的智能体。Claude 走 Cage 的固定出口，不经这里起。
@@ -564,9 +483,20 @@ impl Orca {
         Ok(selector)
     }
 
+    /// 限定在这台电脑可接入台上任务的执行器，只问本机 Orca 的状态和命令。
+    pub async fn card_ready(&self, dir: &Path, agent: &str) -> Result<(), String> {
+        if cfg!(target_os = "macos") { return Err("此设备仅接单和查看，请在台上执行机开工".into()); }
+        if !CARD_AGENTS.contains(&agent) { return Err("该执行器不支持台上任务".into()); }
+        if self.cli_path().is_none() { return Err("本机未找到 Orca 命令行".into()); }
+        if !self.running(dir).await { return Err("本机 Orca 离线，请先打开后重试".into()); }
+        check_card_caps(&self.caps(dir).await)
+    }
+
     /// 新建工作树并起智能体。Orca 认 `--surface` 就要对话型，舰桥才能按会话发话。
-    pub async fn launch(&self, job: &AgentLaunch<'_>) -> Result<Launched, String> {
-        if !CARD_AGENTS.contains(&job.agent) {
+    pub async fn launch(
+        &self, job: &AgentLaunch<'_>, before_create: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Launched, String> {
+        if cfg!(target_os = "macos") || !CARD_AGENTS.contains(&job.agent) {
             return Err("Orca 里不能起这个智能体".into());
         }
         if job.prompt.trim().is_empty() || job.prompt.len() > 20 * 1024 || job.prompt.contains('\0') {
@@ -586,6 +516,7 @@ impl Orca {
             args.extend(["--surface", "chat"]);
         }
         args.extend(["--setup", "skip", "--no-parent", "--json"]);
+        before_create()?;
         let value = self.call(job.repo, &args).await?;
         let path = checked_worktree(job.repo, &returned_path(&value)?, job.base, false).await?;
         let result = result_of(&value);
@@ -600,16 +531,13 @@ impl Orca {
     }
 
     /// 起动中崩溃后认领：仓库已有的工作树里，目录名或分支名带着这个名字、又从基线长出来的那个。
-    pub async fn find_worktree(&self, repo: &Path, name: &str, base: &str) -> Option<PathBuf> {
-        let listed = git::git_text(repo, &["worktree", "list", "--porcelain", "-z"], 256 * 1024)
-            .await
-            .ok()?;
-        for path in worktree_candidates(&listed, name) {
-            if let Ok(found) = checked_worktree(repo, Path::new(path), base, true).await {
-                return Some(found);
-            }
+    pub async fn find_worktree(&self, repo: &Path, name: &str, base: &str) -> Result<Option<PathBuf>, String> {
+        let listed = git::git_text(repo, &["worktree", "list", "--porcelain", "-z"], 256 * 1024).await?;
+        match worktree_candidates(&listed, name).as_slice() {
+            [] => Ok(None),
+            [path] => checked_worktree(repo, Path::new(path), base, true).await.map(Some),
+            _ => Err("同一张卡有多个工作树，请到 Orca 核对原现场".into()),
         }
-        None
     }
 
     /// 所有工作树上智能体的状态。
@@ -853,6 +781,14 @@ fn result_of(value: &Value) -> &Value {
     value.get("result").unwrap_or(value)
 }
 
+fn check_card_caps(caps: &Caps) -> Result<(), String> {
+    if !caps.has("worktree create") || !caps.has("worktree ps") {
+        Err("本机 Orca 不支持派卡所需的创建或查看工作树命令".into())
+    } else if !caps.has("terminal send") && !caps.has("agent send") {
+        Err("本机 Orca 不支持按终端或会话答复".into())
+    } else { Ok(()) }
+}
+
 fn parse_caps(value: &Value) -> Caps {
     let mut caps = Caps::default();
     let mut stack = vec![value];
@@ -982,7 +918,35 @@ fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
     Ok(agents)
 }
 
-/// 这个工作树上的智能体；有几个时先看在做的，再看等人的。
+/// 不按活动程度猜会话。路径、会话、终端三项只要已记录就必须相符。
+pub(crate) fn original_agent<'a>(
+    rows: &'a [AgentRow], id: Option<&str>, path: &Path, session: Option<&str>, terminal: Option<&str>,
+) -> Result<&'a AgentRow, &'static str> {
+    fn unprefixed(id: &str) -> &str { id.strip_prefix(SESSION_PREFIX).unwrap_or(id) }
+    let suffix = format!("::{}", path.display());
+    let candidates = rows.iter().filter(|row| {
+        let path_ok = row.path.as_deref().map(|other| {
+            Path::new(other) == path || Path::new(other).canonicalize().ok().as_deref() == Some(path)
+        });
+        if path_ok == Some(false) || id.is_some_and(|id| id != row.worktree_id) { return false; }
+        path_ok == Some(true) || id.is_some() || row.worktree_id.ends_with(&suffix)
+    });
+    let mut chosen = None;
+    let mut exists = false;
+    for row in candidates {
+        exists = true;
+        let address = row.address.as_deref();
+        let current = row.orca_session_id.as_deref()
+            .or_else(|| address.filter(|s| s.starts_with(SESSION_PREFIX)));
+        if session.is_some_and(|id| current.map(unprefixed) != Some(unprefixed(id)))
+            || terminal.is_some_and(|id| address != Some(id)) { continue; }
+        if chosen.is_some() { return Err("同树有多个会话，未确定原会话，请在 Orca 核对"); }
+        chosen = Some(row);
+    }
+    chosen.ok_or(if exists { "原会话或终端已退出，不会自动换人" } else { "Orca 暂未找到原工作树上的执行者" })
+}
+
+/// 清理保护需要判断工作树上是否有任一智能体在活动。
 pub fn agent_for<'a>(rows: &'a [AgentRow], worktree_id: Option<&str>, path: &Path) -> Option<&'a AgentRow> {
     let suffix = format!("::{}", path.display());
     let same = |row: &AgentRow| {
@@ -1067,7 +1031,6 @@ impl Tasks {
             let id = idle.id.clone();
             self.worktrees.retain(|work| work.id != id);
             self.repos.remove(&id);
-            self.mail.remove(&id);
         }
         Ok(())
     }
@@ -1106,25 +1069,8 @@ fn load_tasks(cache: &Path) -> Tasks {
             return None;
         }
         let mut tasks: Tasks = serde_json::from_slice(&bytes).ok()?;
-        if tasks.worktrees.len() > HISTORY_LIMIT
-            || tasks.repos.len() > HISTORY_LIMIT
-            || tasks.mail.len() > HISTORY_LIMIT
-        {
+        if tasks.worktrees.len() > HISTORY_LIMIT || tasks.repos.len() > HISTORY_LIMIT {
             return None;
-        }
-        for (id, mailbox) in &tasks.mail {
-            if tasks.worktrees.iter().filter(|work| &work.id == id).count() != 2 {
-                return None;
-            }
-            let mut checked = Mailbox::default();
-            for note in &mailbox.notes {
-                if note.sender > 1 {
-                    return None;
-                }
-                checked
-                    .post(note.sender, note.round, note.text.clone())
-                    .ok()?;
-            }
         }
         for tree in &mut tasks.worktrees {
             if !git::is_work_id(&tree.id)
@@ -1145,11 +1091,7 @@ fn load_tasks(cache: &Path) -> Tasks {
                 [single] => {
                     validate_scopes(&single.scope.iter().cloned().collect::<Vec<_>>()).ok()?
                 }
-                [left, right]
-                    if left.path != right.path
-                        && left.base == right.base
-                        && tasks.mail.contains_key(id) =>
-                {
+                [left, right] if left.path != right.path && left.base == right.base => {
                     validate_scopes(&[left.scope.clone()?, right.scope.clone()?]).ok()?;
                 }
                 _ => return None,
@@ -1160,7 +1102,7 @@ fn load_tasks(cache: &Path) -> Tasks {
     read().unwrap_or_default()
 }
 
-async fn checked_worktree(
+pub(crate) async fn checked_worktree(
     repo: &Path,
     path: &Path,
     base: &str,
@@ -1211,36 +1153,6 @@ fn partner_command(partner: Partner) -> CommandBuilder {
     command
 }
 
-fn secret() -> Result<String, String> {
-    random_token::<24>().map_err(|_| "任务小邮箱令牌生成失败".into())
-}
-
-impl Mailbox {
-    fn post(&mut self, sender: u8, round: u8, text: String) -> Result<(), String> {
-        let last_round = self.notes.last().map_or(1, |note| note.round);
-        if self.notes.len() >= 16 || round > 4 {
-            self.tripped = true;
-        }
-        if self.tripped {
-            return Err("任务小邮箱已达 16 条或 4 轮上限".into());
-        }
-        if round < last_round
-            || round > last_round + u8::from(!self.notes.is_empty())
-            || text.is_empty()
-            || text.len() > 1024
-            || !crate::brain::shareable_hint(&text)
-        {
-            return Err("任务小邮箱轮次或内容无效".into());
-        }
-        self.notes.push(Note {
-            sender,
-            round,
-            text,
-        });
-        Ok(())
-    }
-}
-
 fn returned_path(value: &Value) -> Result<PathBuf, String> {
     let result = value.get("result").unwrap_or(value);
     let path = result
@@ -1279,25 +1191,6 @@ mod tests {
     }
 
     #[test]
-    fn mailbox_latches_at_sixteen_messages_and_four_rounds() {
-        fn mailbox() -> Mailbox {
-            Mailbox {
-                secrets: Some(["a".into(), "b".into()]),
-                notes: Vec::new(),
-                tripped: false,
-            }
-        }
-        let mut first = mailbox();
-        for n in 0..16 {
-            first.post(n % 2, n / 4 + 1, "ready".into()).unwrap();
-        }
-        assert!(first.post(1, 4, "last".into()).is_err());
-        let mut second = mailbox();
-        assert!(second.post(0, 5, "overflow".into()).is_err());
-        assert!(second.post(0, 1, "after the trip".into()).is_err());
-    }
-
-    #[test]
     fn orca_ide_is_found_when_orca_is_missing() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(pick_program(&[dir.path().to_owned()]), None);
@@ -1333,6 +1226,23 @@ mod tests {
                 .is_err(),
             "truncated ps 必须报错，让清理保守保留工作树"
         );
+    }
+
+    #[test]
+    fn card_preflight_and_event_selection_fail_closed() {
+        let offline = serde_json::json!({"ok":true,"result":{"app":{"running":false}}});
+        assert!(!app_running(&offline));
+        assert!(check_card_caps(&Caps::default()).is_err());
+        let caps = parse_caps(&serde_json::json!({"commands":[
+            {"path":["worktree","create"]},{"path":["worktree","ps"]},{"path":["agent","send"]}
+        ]}));
+        assert!(check_card_caps(&caps).is_ok());
+        let row = AgentRow { worktree_id: "a".into(), path: Some("/foo".into()), state: "done".into(),
+            orca_session_id: Some("s1".into()), address: Some("term-1".into()), preview: None, updated_at: 0. };
+        let rows = [row];
+        assert!(original_agent(&rows, Some("a"), Path::new("/wrong"), Some("s1"), None).is_err());
+        assert!(original_agent(&rows, Some("a"), Path::new("/foo"), Some("other"), None).is_err());
+        assert!(original_agent(&rows, Some("a"), Path::new("/foo"), Some("orca_session_id:s1"), Some("term-1")).is_ok());
     }
 
     #[test]

@@ -47,11 +47,19 @@ async fn send_raw(
         body.len()
     );
     stream.write_all(req.as_bytes()).await.unwrap();
-    let mut raw = String::new();
-    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut raw))
+    let mut bytes = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut bytes))
         .await
-        .unwrap()
         .unwrap();
+    let raw = String::from_utf8(bytes).unwrap();
+    // 超限请求只看请求头就返回。macOS 可在完整 413 后因请求体未读完而重置连接。
+    if let Err(error) = read {
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        assert!(body.len() > MAX_MCP_REQUEST_BYTES && raw.starts_with("HTTP/1.1 413 "));
+        let (headers, response) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(headers.lines().any(|h| h.eq_ignore_ascii_case("content-length: 0")));
+        assert!(response.is_empty());
+    }
     let status = raw
         .lines()
         .next()
@@ -104,6 +112,9 @@ async fn local_mcp_enforces_loopback_auth_origin_size_and_serves_safe_tools() {
                 }))
             }),
         )
+        .route("/api/vessel/join-info", get(|| async {
+            Json(json!({"projects":[{"project_id":"new-project","repo":"source"}]}))
+        }))
         .fallback(get(|| async { Json(json!([])) }));
     let vessel_server = tokio::spawn(async move {
         let _ = axum::serve(vessel_listener, vessel_app).await;
@@ -131,6 +142,7 @@ async fn local_mcp_enforces_loopback_auth_origin_size_and_serves_safe_tools() {
             Connect {
                 endpoint: vessel_origin,
                 intel_endpoint: None,
+                fallback: None,
                 token: format!("bvl_{}", "A".repeat(43)),
                 member_token: None,
                 clean_signing_key: None,
@@ -234,9 +246,7 @@ async fn local_mcp_enforces_loopback_auth_origin_size_and_serves_safe_tools() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(
-        names,
-        vec![
+    let mut expected = vec![
             "desktop_status",
             "list_local_repos",
             "get_local_diff",
@@ -244,8 +254,22 @@ async fn local_mcp_enforces_loopback_auth_origin_size_and_serves_safe_tools() {
             "run_local_verify",
             "list_pending_cards",
             "start_orca_worktree",
-        ]
-    );
+        ];
+    if !cfg!(target_os = "macos") {
+        expected.push("list_vessel_projects");
+        let mut bad = info.clone();
+        bad.token.clear();
+        assert!(super::query_projects(&bad).await.is_err());
+        bad = info.clone();
+        bad.address = format!("{}:1", Ipv4Addr::UNSPECIFIED);
+        assert!(super::query_projects(&bad).await.is_err());
+        assert_eq!(super::query_projects(&info).await.unwrap(),
+            json!({"projects":[{"project_id":"new-project","repo":"source"}]}));
+        let invalid = r#"{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"list_vessel_projects","arguments":{"project":"other"}}}"#;
+        let (_, body) = send_http(&info.address, &info.address, &auth, invalid).await;
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["error"]["code"], -32602);
+    }
+    assert_eq!(names, expected);
 
     // 3. list_local_repos MUST reject caller-supplied extra_roots and hide private-* ancestors
     let extra_roots_req = json!({

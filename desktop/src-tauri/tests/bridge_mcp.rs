@@ -19,7 +19,13 @@ fn assert_mcp_transcript(replies: &[Value]) {
     // 通知不回话，第二条就是工具清单的回答。
     let listed = &replies[1];
     assert_eq!(listed["id"], 2);
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 6);
+    let names: Vec<_> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, bridge_v4_desktop::card_tools::TOOLS);
 
     // 临时目录不是卡的工作树：拒绝，不放行。
     let called = &replies[2];

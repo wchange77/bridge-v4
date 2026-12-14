@@ -9,6 +9,7 @@ use bridge_v4_desktop::{
     desk::{CageRequest, Desk, Snapshot, TestView},
     discover::{self, HostDiscovery},
     egress::{self, Egress},
+    fleet,
     git::DiffWindow,
     guard::{CallAuditEvent, DEFAULT_RECALL_LIMIT, LocalGuard, LocalRecall, RecallSlice},
     local_clean::{Cleaner, Preview, Receipt, Settings as CleanSettings, UndoItem},
@@ -19,12 +20,13 @@ use bridge_v4_desktop::{
         TailscaleHealResult, TailscaleProbeResult,
     },
     orca::{Partner, SetupItem, WorkRequest, Worktree},
-    pow::Suite,
+    pow::{CardCheck, Suite},
     prisoner::{Provider, UPDATE_INTERVAL},
+    telemetry::{Overview, Query, Telemetry},
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
     vessel::{
-        Attention, CardBoard, CardView, Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle,
-        Tidied, TidyView, Verdict, Vessel, View as VesselView, discover_local_join_bundle,
+        CardBoard, CardView, Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle,
+        ProjectCheckout, ProjectEntry, Tidied, TidyView, Verdict, Vessel, View as VesselView, discover_local_join_bundle,
         parse_join_bundle,
     },
     vessel_client::{
@@ -76,6 +78,7 @@ struct Desktop {
     guard: Arc<LocalGuard>,
     recall: Arc<LocalRecall>,
     brain: Brain,
+    telemetry: Telemetry,
     dirty: Dirty,
     instance: SingleInstance,
 }
@@ -124,6 +127,18 @@ async fn terminal_stop(state: State<'_, Desktop>, id: Option<u32>) -> Result<(),
 #[tauri::command]
 fn local_control(state: State<Desktop>) -> ControlInfo {
     state.control.clone()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn telemetry_overview(
+    state: State<'_, Desktop>,
+    start_ms: i64,
+    end_ms: i64,
+    tz_offset_minutes: i32,
+    year_days: u16,
+) -> Result<Option<Overview>, String> {
+    let query = Query { start_ms, end_ms, tz_offset_minutes, year_days };
+    Ok(state.telemetry.overview(query).await)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -451,17 +466,22 @@ fn cage_release() -> Result<(), String> {
     open_url(release).map_err(|_| "无法打开 Cage 官方发布页".into())
 }
 
-/// 在浏览器里打开舰艇的网页项目舱；给了项目就直接打开那个项目。
-#[tauri::command]
+/// 浏览器只打开当前舰艇的固定页面，任务页须带上原登录范围。
+#[tauri::command(rename_all = "snake_case")]
 fn vessel_open_web(
     state: State<Desktop>,
     project: Option<String>,
     page: Option<String>,
+    work_id: Option<String>,
+    scope: Option<String>,
 ) -> Result<(), String> {
-    let url = match page.as_deref() {
-        Some("devices") => state.vessel.devices_page()?,
-        Some(_) => return Err("没有这个舰艇网页".into()),
-        None => state.vessel.web_page(project.as_deref())?,
+    let url = match (page.as_deref(), project.as_deref(), work_id.as_deref(), scope.as_deref()) {
+        (Some("devices"), None, None, None) => state.vessel.devices_page()?,
+        (None, project, None, None) => state.vessel.web_page(project)?,
+        (Some("card"), Some(project), Some(work), Some(scope)) => {
+            state.vessel.card_page(project, work, scope)?
+        }
+        _ => return Err("没有这个舰艇网页".into()),
     };
     open_url(&url).map_err(|_| "无法打开舰艇网页".into())
 }
@@ -479,27 +499,70 @@ fn open_url(url: &str) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+fn vessel_notify(app: tauri::AppHandle, dirty: Dirty) -> impl Fn(bool) + Send + Sync + 'static {
+    move |gold| {
+        dirty.emit();
+        if gold {
+            let _ = app.emit("vessel-gold", ());
+            let _ = app
+                .notification()
+                .builder()
+                .title("舰桥 · 等你拍板")
+                .body("舰艇有一件事等你查看")
+                .show();
+        }
+    }
+}
+
+#[tauri::command]
+async fn vessel_projects(state: State<'_, Desktop>) -> Result<Vec<ProjectEntry>, String> {
+    state.vessel.available_projects().await
+}
+
+#[tauri::command]
+async fn vessel_template_catalog(
+    state: State<'_, Desktop>, project: String, scope: String,
+) -> Result<serde_json::Value,String> {
+    state.vessel.template_catalog(&project,&scope).await
+}
+
+#[tauri::command]
+async fn vessel_project_readiness(
+    state: State<'_, Desktop>, project: String, repo: String,
+) -> Result<bridge_v4_desktop::vessel::Readiness, String> {
+    state.vessel.project_readiness(&project, &repo, &state.desk).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn vessel_task_lookup(
+    state: State<'_, Desktop>, project: String, work_id: String, scope: String,
+) -> Result<bridge_v4_desktop::vessel::TaskLookup, String> {
+    state.vessel.task_lookup(&project, &work_id, &scope).await
+}
+
+#[tauri::command]
+async fn vessel_pull_project(
+    app: tauri::AppHandle,
+    state: State<'_, Desktop>,
+    project: String,
+    repo: String,
+    path: PathBuf,
+) -> Result<ProjectCheckout, String> {
+    let result = state.vessel.pull_project(
+        &project, &repo, &path, state.cleaner.clone(), vessel_notify(app, state.dirty.clone()),
+    ).await?;
+    state.dirty.emit();
+    Ok(result)
+}
+
 #[tauri::command]
 async fn vessel_connect(
     app: tauri::AppHandle,
     state: State<'_, Desktop>,
     request: Connect,
 ) -> Result<(), String> {
-    let dirty = state.dirty.clone();
-    state
-        .vessel
-        .connect(request, state.cleaner.clone(), move |gold| {
-            dirty.emit();
-            if gold {
-                let _ = app.emit("vessel-gold", ());
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("舰桥 · 等你拍板")
-                    .body("舰艇有一件事等你查看")
-                    .show();
-            }
-        })
+    state.vessel
+        .connect(request, state.cleaner.clone(), vessel_notify(app, state.dirty.clone()))
         .await?;
     state.dirty.emit();
     Ok(())
@@ -951,12 +1014,64 @@ async fn card_create(
     project: String,
     goal: String,
     agent: Option<String>,
+    check: Option<CardCheck>,
+    request_id: String,
+    scope: String,
 ) -> Result<CardView, String> {
     let agent = agent.unwrap_or_else(|| "codex".into());
     let result = state
         .cards
-        .create(&state.vessel, &state.desk, &project, &goal, &agent)
+        .create(&state.vessel, &state.desk, &project, &goal, &agent, check, &request_id, &scope)
         .await;
+    state.dirty.emit();
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_accept(
+    state: State<'_, Desktop>, project: String, work_id: String, scope: String,
+) -> Result<(), String> {
+    let result = state.vessel.accept_card(&project, &work_id, &scope).await;
+    state.dirty.emit();
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_discussion(
+    state: State<'_, Desktop>, scope: String, project: String, work_id: String, query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state.vessel.card_discussion(&scope, &project, &work_id, query).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_children(
+    state: State<'_, Desktop>, scope: String, project: String, work_id: String, run_id: String, query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let write = query["action"] == "create";
+    let result = state.cards.card_children(&state.vessel, &scope, &project, &work_id, &run_id, query).await;
+    if write { state.dirty.emit(); }
+    result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_artifacts(
+    state: State<'_, Desktop>, scope: String, project: String, work_id: String, run_id: String, query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state.cards.card_artifacts(&scope, &project, &work_id, &run_id, query).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_inspect(
+    state: State<'_, Desktop>, scope: String, project: String, work_id: String, run_id: String, query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state.cards.card_inspect(&scope, &project, &work_id, &run_id, query).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn card_execution(
+    state: State<'_, Desktop>, project: String, work_id: String, scope: String, query: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let result = state.cards.card_execution(&state.vessel, &state.desk, &scope, &project, &work_id, query).await;
     state.dirty.emit();
     result
 }
@@ -966,22 +1081,37 @@ async fn card_start(
     state: State<'_, Desktop>,
     project: String,
     work_id: String,
+    scope: String,
     agent: Option<String>,
 ) -> Result<CardView, String> {
     let agent = agent.unwrap_or_else(|| "codex".into());
     let result = state
         .cards
-        .start(&state.vessel, &state.desk, &project, &work_id, &agent)
+        .start(&state.vessel, &state.desk, &project, &work_id, &agent, &scope)
         .await;
     state.dirty.emit();
     result
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn card_hand_back(state: State<'_, Desktop>, work_id: String) -> Result<CardView, String> {
-    let result = state.cards.hand_back(&state.vessel, &work_id).await;
+async fn card_hand_back(
+    state: State<'_, Desktop>, work_id: String, project: String, scope: String, run_id: String,
+    pin: bridge_v4_desktop::vessel::ReturnPin, include_merge: bool,
+) -> Result<CardView, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    let result = state.cards.hand_back(&state.vessel, &run_id, &pin, include_merge).await;
     state.dirty.emit();
     result
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn card_hot_handover(
+    state: State<'_, Desktop>,
+    work_id: String, project: String, scope: String, run_id: String,
+    budget_chars: Option<usize>,
+) -> Result<bridge_v4_desktop::vessel::HotHandover, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    state.cards.hot_handover(&run_id, budget_chars)
 }
 
 /// 审别人交回的卡（第 4 步）：在 Orca 里起你的智能体只读地审一遍。
@@ -990,10 +1120,11 @@ async fn card_review_start(
     state: State<'_, Desktop>,
     project: String,
     work_id: String,
+    scope: String,
 ) -> Result<CardView, String> {
     let result = state
         .cards
-        .start_review(&state.vessel, &state.desk, &project, &work_id, "codex")
+        .start_review(&state.vessel, &state.desk, &project, &work_id, "codex", &scope)
         .await;
     state.dirty.emit();
     result
@@ -1003,11 +1134,12 @@ async fn card_review_start(
 #[tauri::command(rename_all = "snake_case")]
 async fn card_review_submit(
     state: State<'_, Desktop>,
-    work_id: String,
+    work_id: String, project: String, scope: String, run_id: String,
     verdict: String,
     brief: Option<bool>,
     note: Option<String>,
 ) -> Result<CardView, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
     let verdict = match verdict.as_str() {
         "pass" => Verdict::Pass,
         "fail" => Verdict::Fail,
@@ -1015,8 +1147,19 @@ async fn card_review_submit(
     };
     let result = state
         .cards
-        .submit_review(&state.vessel, &work_id, verdict, brief.unwrap_or(false), note.as_deref())
+        .submit_review(&state.vessel, &run_id, verdict, brief.unwrap_or(false), note.as_deref())
         .await;
+    state.dirty.emit();
+    result
+}
+
+/// 人工核验通过要提交锁定的 SHA 和人工填写的依据。
+#[tauri::command(rename_all = "snake_case")]
+async fn card_review_manual_pass(
+    state: State<'_, Desktop>, work_id: String, project: String, scope: String, run_id: String, head_sha: String, statement: String,
+) -> Result<CardView, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    let result = state.cards.submit_manual_review_pass(&state.vessel, &run_id, &head_sha, &statement).await;
     state.dirty.emit();
     result
 }
@@ -1051,16 +1194,30 @@ async fn card_give(
     project: String,
     goal: String,
     to_member: String,
-) -> Result<(), String> {
-    let result = state.vessel.give_card(&project, &goal, &to_member).await;
+    check: Option<CardCheck>,
+    request_id: String,
+    scope: String,
+) -> Result<bridge_v4_desktop::vessel::CardReceipt, String> {
+    let result = state.vessel.give_card(&project, &goal, &to_member, check, &request_id, &scope).await;
     state.dirty.emit();
     result
 }
 
+#[tauri::command(rename_all = "snake_case")]
+async fn card_give_lookup(
+    state: State<'_, Desktop>, project: String, request_id: String, scope: String,
+) -> Result<Option<bridge_v4_desktop::vessel::CardReceipt>, String> {
+    state.vessel.card_lookup(&project, &request_id, &scope).await
+}
+
 /// 「合并」卡：测试和审查都过了，合进主线。
 #[tauri::command(rename_all = "snake_case")]
-async fn card_merge(state: State<'_, Desktop>, project: String, work_id: String) -> Result<(), String> {
-    let result = state.vessel.merge_card(&project, &work_id).await;
+async fn card_merge(
+    state: State<'_, Desktop>, project: String, work_id: String, scope: String,
+    head_sha: String, base_sha: String, acceptance_sha256: String,
+) -> Result<(), String> {
+    let pin = bridge_v4_desktop::vessel_client::MergePin { work_id, head_sha, base_sha, acceptance_sha256 };
+    let result = state.vessel.merge_card(&project, &scope, &pin).await;
     state.dirty.emit();
     result
 }
@@ -1068,38 +1225,49 @@ async fn card_merge(state: State<'_, Desktop>, project: String, work_id: String)
 #[tauri::command(rename_all = "snake_case")]
 async fn card_nudge(
     state: State<'_, Desktop>,
-    work_id: String,
+    work_id: String, project: String, scope: String, run_id: String,
     text: Option<String>,
 ) -> Result<CardView, String> {
-    let result = state.cards.nudge(&state.desk, &work_id, text).await;
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    let result = state.cards.nudge(&state.desk, &run_id, text).await;
     state.dirty.emit();
     result
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn card_verify(state: State<Desktop>, work_id: String) -> Result<CardView, String> {
-    let view = state.cards.verify(&work_id)?;
+fn card_verify(state: State<Desktop>, work_id: String, project: String, scope: String, run_id: String) -> Result<CardView, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    let view = state.cards.verify(&run_id)?;
     state.dirty.emit();
     Ok(view)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn card_retry(state: State<Desktop>, work_id: String) -> Result<CardView, String> {
-    let view = state.cards.retry(&work_id)?;
+fn card_retry(state: State<Desktop>, work_id: String, project: String, scope: String, run_id: String) -> Result<CardView, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    let view = state.cards.retry(&run_id)?;
     state.dirty.emit();
     Ok(view)
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn card_seen(state: State<Desktop>, work_id: String) -> Result<(), String> {
-    state.cards.seen(&work_id)?;
+fn card_seen(state: State<Desktop>, work_id: String, project: String, scope: String, run_id: String) -> Result<(), String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    state.cards.seen(&run_id)?;
     state.dirty.emit();
     Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn card_open_orca(state: State<'_, Desktop>, work_id: Option<String>) -> Result<(), String> {
-    let worktree = work_id.and_then(|work| state.cards.worktree(&work));
+async fn card_open_orca(
+    state: State<'_, Desktop>, work_id: Option<String>, scope: Option<String>,
+    project: Option<String>, run_id: Option<String>,
+) -> Result<(), String> {
+    let worktree = if let Some(work) = work_id {
+        let id = run_id.ok_or("请重新打开原卡")?;
+        state.cards.check_action(&scope.unwrap_or_default(), &project.unwrap_or_default(), &work, &id)?;
+        Some(state.cards.original_worktree(&id).await?)
+    } else { None };
     state
         .desk
         .orca
@@ -1148,11 +1316,12 @@ async fn card_tools_install() -> Result<SetupItem, String> {
 #[tauri::command(rename_all = "snake_case")]
 async fn card_answer(
     state: State<'_, Desktop>,
-    work_id: String,
+    work_id: String, project: String, scope: String, run_id: String,
     ask: u32,
     text: String,
 ) -> Result<CardView, String> {
-    let result = state.cards.answer(&state.desk, &work_id, ask, &text).await;
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
+    let result = state.cards.answer(&state.desk, &run_id, ask, &text).await;
     state.dirty.emit();
     result
 }
@@ -1161,13 +1330,14 @@ async fn card_answer(
 #[tauri::command(rename_all = "snake_case")]
 async fn card_decide(
     state: State<'_, Desktop>,
-    work_id: String,
+    work_id: String, project: String, scope: String, run_id: String,
     ask: u32,
     approve: bool,
 ) -> Result<CardView, String> {
+    state.cards.check_action(&scope, &project, &work_id, &run_id)?;
     let result = state
         .cards
-        .decide(&state.vessel, &state.desk, &work_id, ask, approve)
+        .decide(&state.vessel, &state.desk, &run_id, ask, approve)
         .await;
     state.dirty.emit();
     result
@@ -1223,8 +1393,7 @@ fn waiting_for_you(cards: &CardBoard) -> BTreeSet<String> {
     cards
         .views()
         .into_iter()
-        .filter(|view| matches!(view.attention, Attention::You | Attention::Error))
-        .map(|view| view.work_id)
+        .flat_map(|view| view.notification_keys())
         .collect()
 }
 
@@ -1298,6 +1467,29 @@ fn background(desk: Arc<Desk>, dirty: Dirty) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--fleet-probe") {
+        let args = std::env::args_os().skip(2).collect::<Vec<_>>();
+        let result = match args.as_slice() {
+            [batch] => tauri::async_runtime::block_on(fleet::probe(batch.to_str().unwrap_or(""))),
+            _ => Err("请提供本次四机实测批号"),
+        };
+        match result {
+            Ok(data) => println!("{data}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return;
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--vessel-projects") {
+        let result = tauri::async_runtime::block_on(local_mcp::list_vessel_projects());
+        match result {
+            Ok(list) => println!("{list}"),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Codex 起舰桥的工具时，舰桥只当标准输入输出上的小程序用，不开窗口。
     if std::env::args_os()
         .nth(1)
@@ -1305,6 +1497,7 @@ fn main() {
     {
         std::process::exit(card_tools::run_stdio());
     }
+    let fleet_start = fleet::start();
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
@@ -1314,6 +1507,7 @@ fn main() {
             terminal_resize,
             terminal_stop,
             local_control,
+            telemetry_overview,
             classify_intent,
             cancel_intent,
             local_git_diff,
@@ -1338,6 +1532,11 @@ fn main() {
             verify_work,
             cage_release,
             vessel_connect,
+            vessel_projects,
+            vessel_project_readiness,
+            vessel_template_catalog,
+            vessel_task_lookup,
+            vessel_pull_project,
             vessel_local_join_bundle,
             vessel_parse_join_bundle,
             vessel_disconnect,
@@ -1374,13 +1573,22 @@ fn main() {
             local_tailscale_heal,
             cards_view,
             card_create,
+            card_accept,
             card_start,
+            card_execution,
+            card_inspect,
+            card_artifacts,
+            card_children,
+            card_discussion,
             card_hand_back,
+            card_hot_handover,
             card_nudge,
             card_review_start,
             card_review_submit,
+            card_review_manual_pass,
             card_merge,
             card_give,
+            card_give_lookup,
             card_tidy_view,
             card_tidy,
             vessel_open_link,
@@ -1395,7 +1603,7 @@ fn main() {
             card_decide,
             card_tools_install
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let dirty = Dirty::new(app.handle().clone());
             let handle = app.handle().clone();
             let state_dirty = dirty.clone();
@@ -1444,7 +1652,8 @@ fn main() {
             } else {
                 Vessel::open(&state_dir)
             });
-            let cards = Arc::new(CardBoard::open(&state_dir));
+            let telemetry = Telemetry::open(&state_dir);
+            let cards = Arc::new(CardBoard::for_vessel(&state_dir, vessel.clone()));
             cards.serve_tools(&loopback.info.address);
             let notice = app.handle().clone();
             let notice_dirty = dirty.clone();
@@ -1475,7 +1684,8 @@ fn main() {
                 cleaner: cleaner.clone(),
                 guard: guard.clone(),
                 recall: recall.clone(),
-                brain: Brain::default(),
+                brain: Brain::with_telemetry(telemetry.clone()),
+                telemetry,
                 dirty: dirty.clone(),
                 instance,
             });
@@ -1493,18 +1703,7 @@ fn main() {
             let auto_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = auto_vessel
-                    .auto_connect(auto_cleaner, move |gold| {
-                        auto_dirty.emit();
-                        if gold {
-                            let _ = auto_app.emit("vessel-gold", ());
-                            let _ = auto_app
-                                .notification()
-                                .builder()
-                                .title("舰桥 · 等你拍板")
-                                .body("舰艇有一件事等你查看")
-                                .show();
-                        }
-                    })
+                    .auto_connect(auto_cleaner, vessel_notify(auto_app, auto_dirty))
                     .await;
             });
             let mcp_dirty = dirty.clone();
@@ -1514,6 +1713,7 @@ fn main() {
                 desk.prison.clone(),
                 desk.orca.clone(),
             )
+            .merge(fleet::router(fleet_start, loopback.info.clone(), vessel.clone()))
             .merge(local_mcp::router(LocalMcpState {
                 info: loopback.info.clone(),
                 desk: desk.clone(),
