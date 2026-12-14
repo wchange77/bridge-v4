@@ -1,0 +1,43 @@
+// Materialize only the pinned public source. Never run a push or reuse a user's checkout.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, lstatSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const source = 'https://github.com/makecindy/cindy.git';
+const revision = '3e89db93f0de7f7400e54e945eeb07fbd4836e9a';
+const expectedTree = 'cb85731e2c3c5e96abd0492f6a7e59916a597f04';
+const root = fileURLToPath(new URL('../.work/', import.meta.url));
+const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
+const dest = path.join(root, 'cindy');
+const env = { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' };
+for (const key of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) delete env[key];
+function git(...args) {
+  return execFileSync('git', ['-C', dest, ...args], { env, encoding: 'utf8' }).trim();
+}
+
+mkdirSync(root, { recursive: true });
+if (lstatSync(root).isSymbolicLink()) throw Error('Refusing a symlinked work directory');
+const fresh = !existsSync(dest);
+if (fresh) {
+  execFileSync('git', [
+    'clone', '--depth', '1', '--single-branch', '--branch', 'v0.1.174',
+    '--no-checkout', '--config', 'remote.origin.pushurl=disabled://upstream-read-only',
+    source, dest,
+  ], { env, stdio: 'inherit' });
+}
+if (lstatSync(dest).isSymbolicLink() || !existsSync(path.join(dest, '.git'))
+    || git('rev-parse', 'HEAD') !== revision
+    || git('config', '--get', 'remote.origin.url') !== source
+    || git('remote', 'get-url', '--push', '--all', 'origin') !== 'disabled://upstream-read-only') {
+  throw Error('Unexpected checkout or upstream revision. Existing files were left alone.');
+}
+if (fresh) {
+  git('checkout', '--detach', revision);
+  git('apply', '--check', '--index', '--unidiff-zero', patch);
+  git('apply', '--index', '--unidiff-zero', patch);
+}
+if (git('write-tree') !== expectedTree || git('diff', '--name-only')) {
+  throw Error('Source differs from the tested Bridge tree. No local changes were reset.');
+}
+console.log('Verified Bridge source', expectedTree, dest);

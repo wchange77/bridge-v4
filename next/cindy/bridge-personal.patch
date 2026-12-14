@@ -1,0 +1,514 @@
+diff --git a/BRIDGE_PERSONAL.md b/BRIDGE_PERSONAL.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b72ee41e6cb6fa3812f94c31fe20317db51eb327
+--- /dev/null
++++ b/BRIDGE_PERSONAL.md
+@@ -0,0 +1,22 @@
++# 舰桥个人版 · Ubuntu 验证分支
++
++派生自 [Cindy v0.1.174](https://github.com/makecindy/cindy/releases/tag/v0.1.174)，提交 `3e89db93f0de7f7400e54e945eeb07fbd4836e9a`。原项目版权与适用授权见 [NOTICE](NOTICE)、[LICENSE](LICENSE) 及 [第三方声明](docs/legal/)。该分支用于个人开发验证，尚未作为独立产品发行。
++
++## 修改记录 · 2026-12-14
++
++本分支仅在构建时显式设置 `VITE_BRIDGE_PERSONAL=1` 才启用个人入口。默认上游构建保留原流程。以下源码均为此次派生版新增或修改，路径相对 `apps/desktop/src/renderer/`。
++
++- `lib/bridgePersonal.ts`、`components/auth/BridgePersonalStart.tsx`、`router.tsx` 改用本机启动流程。只在空白未登录状态请求原有的本地数据所有者，不设置认证成功标志，不更改授权、计费或权限判定。
++- `components/layout/MainLayout.tsx`、`features/cc-agent/HomeZeroModelAction.tsx`、`components/onboarding/ConnectProviderBanner.tsx`、`components/onboarding/ConnectProviderCard.tsx` 收起首次登录与平台营销引导，未配置模型时进入供应商设置。
++- `components/settings/ProvidersSection.tsx`、`components/settings/UserProfileCard.tsx`、`components/sidebar/UserInfoSection.tsx`、`hooks/useSignInToCindy.ts` 隐藏个人入口中的 Cindy 账号、切换与官方付费推荐。保留用户自己的模型连接。
++- `components/auth/__tests__/BridgePersonalStart.test.tsx` 验证首启、本机失败、已有数据所有者、凭据不可用及供应商入口。
++- `components/branding/`、`components/login/LoginBrandStage.tsx`、`i18n/index.ts` 和渲染进程构建配置使用舰桥标记。新建对话页可直接在侧栏打开网页和进入插件页，无需先绑定项目。
++- 主进程构建配置、`bootstrap-electron.ts`、`serverApiClient.ts` 及其测试、`CodexResponsesTextModelClient.ts` 修改窗口标题，关闭 Multibox 自动更新和语音预热，在通用 API 客户端拦截官方云域名。
++
++- `releaseNotesService.ts`、`maker-host/createDesktopProviderService.ts` 和 `plugin-market/service.ts` 停止默认公告、云端模型目录和官方市场刷新，保留内置模型目录、自设来源和本地文件安装。`features/plugin/GhostPluginPage.tsx` 隐藏官方发布入口。
++
++## 使用边界
++
++不迁移现有账号，不写入用户同意记录。测试使用独立数据目录，主机错误、身份切换和凭据错误时不自动接管。没有改动官方服务端、付费资格、系统签名、第三方登录和插件授权。上游云服务和账号相关代码仍保留。预览运行在隔离网络中，不代表所有上游网络调用都已移除。
++
++舰艇项目、对话库和本机执行引擎由独立插件接入。保留本地进入能力和单写入者约束。涉及官方账号、市场、设备目录与远程通信的功能单独评估。
+diff --git a/apps/desktop/src/main/__tests__/serverApiClient.test.ts b/apps/desktop/src/main/__tests__/serverApiClient.test.ts
+index 64a8e15070b66bfb490183a4076e998ff425830f..7ab9d9a0e2511d29e9db615d28485dfbcb4eeae7 100644
+--- a/apps/desktop/src/main/__tests__/serverApiClient.test.ts
++++ b/apps/desktop/src/main/__tests__/serverApiClient.test.ts
+@@ -62,0 +63,16 @@ describe('serverApiFetch', () => {
++  it('does not read credentials or dispatch Cindy cloud API calls in personal builds', async () => {
++    vi.stubEnv('BRIDGE_PERSONAL_BUILD', '1');
++    try {
++      for (const baseUrl of ['https://api.cindy.app', 'https://model-access.cindy.com.cn', 'https://cindy.cn.']) {
++        await expect(serverApiFetch('/api/test', { baseUrl })).rejects.toMatchObject({ code: 'REQUEST_NOT_SENT' });
++      }
++      expect(mocks.getAccessToken).not.toHaveBeenCalled();
++      expect(mocks.netFetch).not.toHaveBeenCalled();
++      mocks.netFetch.mockResolvedValueOnce(new Response('{}', { status: 200 }));
++      await serverApiFetch('/test', { baseUrl: 'https://cindy.app.example.test', token: null });
++      expect(mocks.netFetch).toHaveBeenCalledOnce();
++    } finally {
++      vi.unstubAllEnvs();
++    }
++  });
++
+diff --git a/apps/desktop/src/main/bootstrap-electron.ts b/apps/desktop/src/main/bootstrap-electron.ts
+index 9f085f689a79311236d7e717a345557a98bab26f..418da17e17d6b6ec855db3dd13b1e8cdc370250f 100644
+--- a/apps/desktop/src/main/bootstrap-electron.ts
++++ b/apps/desktop/src/main/bootstrap-electron.ts
+@@ -5244 +5244 @@ const createWindow = () => {
+-    title: BRAND_NAME,
++    title: process.env.BRIDGE_PERSONAL_BUILD === '1' ? '舰桥' : BRAND_NAME,
+@@ -7788 +7788 @@ const registerIpcHandlers = () => {
+-    startMultiboxAutoUpdate({
++    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') startMultiboxAutoUpdate({
+diff --git a/apps/desktop/src/main/maker-host/createDesktopProviderService.ts b/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
+index 90809158d8ae30af69339e156cf32baa423df109..e0e79216326feb75c2c33c07924ff4d510b23289 100644
+--- a/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
++++ b/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
+@@ -240 +240 @@ function buildSource(): CatalogSourceConfig {
+-    fallbackBaseUrl: !usesBuildRealm ? undefined : getBaseUrl(),
++    fallbackBaseUrl: !usesBuildRealm || process.env.BRIDGE_PERSONAL_BUILD === '1' ? undefined : getBaseUrl(),
+@@ -242 +242,2 @@ function buildSource(): CatalogSourceConfig {
+-    disableFetch: process.env.XDT_DISABLE_MODELS_FETCH === '1',
++    disableFetch: process.env.XDT_DISABLE_MODELS_FETCH === '1'
++      || (process.env.BRIDGE_PERSONAL_BUILD === '1' && usesBuildRealm && !explicitUrl?.trim()),
+diff --git a/apps/desktop/src/main/plugin-market/service.ts b/apps/desktop/src/main/plugin-market/service.ts
+index c66252f032d60a7ed9c521cce11f0b699e76ed24..3d4c3c15f1ecba130e76bc308e85ccf186864553 100644
+--- a/apps/desktop/src/main/plugin-market/service.ts
++++ b/apps/desktop/src/main/plugin-market/service.ts
+@@ -2296 +2296 @@ export class PluginMarketService {
+-    if (!endpointConfigured || options.customSourcesOnly) {
++    if (!endpointConfigured || options.customSourcesOnly || process.env.BRIDGE_PERSONAL_BUILD === '1') {
+diff --git a/apps/desktop/src/main/releaseNotesService.ts b/apps/desktop/src/main/releaseNotesService.ts
+index cb54900803a3825eb6a888c7cc687c19c9b78b80..98b40027af39a3b6697a7bb4b8f015b1a33e9611 100644
+--- a/apps/desktop/src/main/releaseNotesService.ts
++++ b/apps/desktop/src/main/releaseNotesService.ts
+@@ -129,0 +130 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
++  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return null;
+@@ -158,0 +160 @@ export async function fetchReleaseNotesIndex(): Promise<string[] | null> {
++  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return null;
+diff --git a/apps/desktop/src/main/serverApiClient.ts b/apps/desktop/src/main/serverApiClient.ts
+index 581e9a8605cbbe4a08e51fcd4459b84acda60ac4..961106d80dda9fd8abe498c7c48f4fc8d589b6cd 100644
+--- a/apps/desktop/src/main/serverApiClient.ts
++++ b/apps/desktop/src/main/serverApiClient.ts
+@@ -140,0 +141,6 @@ async function rawFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<RawR
++  if (process.env.BRIDGE_PERSONAL_BUILD === '1') {
++    const hostname = new URL(baseUrl).hostname.replace(/\.$/, '');
++    if (/(^|\.)cindy\.(app|com\.cn|cn)$/i.test(hostname)) {
++      throw new RequestNotSentError(new Error('Cindy cloud API is disabled in Bridge personal builds'));
++    }
++  }
+diff --git a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts b/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
+index 268b611ca3fb8b7440eb0d5d2f3513c6dec08300..ee4350ae763a7a0a6861132737096ff5a58bf359 100644
+--- a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
++++ b/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
+@@ -19 +19,2 @@ const MAX_ACCUMULATED_CHARS = 64_000;
+-const DISABLE_PREWARM = process.env.XDT_VOICE_INPUT_DISABLE_REFINER_PREWARM === '1';
++const DISABLE_PREWARM = process.env.BRIDGE_PERSONAL_BUILD === '1'
++  || process.env.XDT_VOICE_INPUT_DISABLE_REFINER_PREWARM === '1';
+diff --git a/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..d645e0ca8019d0a55c03d916f3e3c35b65937a97
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
+@@ -0,0 +1,36 @@
++import { useEffect, useRef, useState } from 'react';
++import { useTranslation } from 'react-i18next';
++import { useAuth } from '@/contexts/AuthContext';
++import { Button } from '@/components/ui/button';
++import { bridgePersonalLabel } from '@/lib/bridgePersonal';
++
++export function BridgePersonalStart() {
++  const { i18n } = useTranslation();
++  const auth = useAuth();
++  const tried = useRef(false);
++  const [failed, setFailed] = useState(false);
++  const available = auth.mode === 'signed-out' && !auth.isAuthenticated
++    && !auth.isInitializing && !auth.ownerBoundaryPending && !auth.recoveringSession
++    && !auth.credentialStoreUnavailable && !auth.hostUnavailableReason
++    && !auth.hasAccountDeletionReceipt && auth.dataOwnerId === null
++    && !!auth.enterLocalMode;
++  const enter = auth.enterLocalMode;
++  useEffect(() => {
++    if (tried.current || !available || !enter) return;
++    tried.current = true;
++    void enter().catch(() => setFailed(true));
++  }, [available, enter]);
++  const zh = i18n.language.startsWith('zh');
++  const unavailable = failed || !available;
++  return (
++    <section className="flex h-screen flex-col items-center justify-center gap-4" data-testid="bridge-personal-start">
++      <h1 className="text-18 font-medium">{bridgePersonalLabel(i18n.language)}</h1>
++      <p role="status">{unavailable
++        ? (zh ? '无法打开本机工作区，请检查本机服务和数据目录。' : 'Local workspace unavailable. Check the host and data directory.')
++        : (zh ? '正在打开本机工作区…' : 'Opening local workspace…')}</p>
++      {unavailable && <Button type="button" onClick={() => window.location.reload()}>
++        {zh ? '重试' : 'Retry'}
++      </Button>}
++    </section>
++  );
++}
+diff --git a/apps/desktop/src/renderer/components/auth/__tests__/BridgePersonalStart.test.tsx b/apps/desktop/src/renderer/components/auth/__tests__/BridgePersonalStart.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..4df80822c247f0285679f88f1547ff4229cb2280
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/auth/__tests__/BridgePersonalStart.test.tsx
+@@ -0,0 +1,57 @@
++// @vitest-environment jsdom
++import { StrictMode } from 'react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { MemoryRouter, useLocation } from 'react-router-dom';
++
++const { state, enter, leave } = vi.hoisted(() => ({ state: {} as Record<string, unknown>, enter: vi.fn(), leave: vi.fn() }));
++vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => state }));
++vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'zh-CN' }, t: (key: string) => key }) }));
++vi.mock('@/lib/bridgePersonal', () => ({ bridgePersonal: true, bridgePersonalLabel: () => '舰桥 · 本机' }));
++
++import { BridgePersonalStart } from '../BridgePersonalStart';
++import { HomeZeroModelAction } from '@/features/cc-agent/HomeZeroModelAction';
++
++function Target() {
++  const location = useLocation();
++  return <output>{location.pathname + location.search}</output>;
++}
++
++describe('personal desktop entry', () => {
++  beforeEach(() => {
++    for (const key in state) delete state[key];
++    enter.mockReset().mockResolvedValue(undefined);
++    leave.mockReset();
++    Object.assign(state, { mode: 'signed-out', dataOwnerId: null, isAuthenticated: false, enterLocalMode: enter, exitLocalMode: leave });
++  });
++  afterEach(cleanup);
++  it('enters only once through the local host operation', () => {
++    render(<StrictMode><BridgePersonalStart /></StrictMode>);
++    expect(enter).toHaveBeenCalledTimes(1);
++    expect(leave).not.toHaveBeenCalled();
++  });
++  it.each([
++    { dataOwnerId: 'existing' }, { mode: 'cloud' }, { isAuthenticated: true },
++    { credentialStoreUnavailable: true }, { ownerBoundaryPending: true },
++    { hostUnavailableReason: 'offline' }, { recoveringSession: true },
++    { hasAccountDeletionReceipt: true }, { enterLocalMode: null },
++  ])('preserves existing state and fails closed: %o', extra => {
++    Object.assign(state, extra);
++    render(<BridgePersonalStart />);
++    expect(enter).not.toHaveBeenCalled();
++  });
++  it('keeps recovery available if the host fails', async () => {
++    enter.mockRejectedValue(new Error('unavailable'));
++    render(<BridgePersonalStart />);
++    await waitFor(() => expect(screen.getByText('重试')).toBeTruthy());
++    expect(enter).toHaveBeenCalledTimes(1);
++  });
++  it('offers provider configuration without signing out of local mode', () => {
++    state.mode = 'local';
++    render(<MemoryRouter><HomeZeroModelAction authMode="local" narrow={false}/><Target/></MemoryRouter>);
++    expect(screen.queryByTestId('home-zero-model-cta')).toBeNull();
++    fireEvent.click(screen.getByRole('button'));
++    expect(screen.getByText('/settings?tab=providers')).toBeTruthy();
++    expect(leave).not.toHaveBeenCalled();
++  });
++});
+diff --git a/apps/desktop/src/renderer/components/branding/BridgeMark.tsx b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d3f014dbe598aa12e34e7d24ce6df8ad0bffe89
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
+@@ -0,0 +1,16 @@
++import { Sailboat } from 'lucide-react';
++import { cn } from '@/lib/utils';
++
++export function BridgeMark({ className, testId }: { className?: string; testId?: string }) {
++  return (
++    <div data-testid={testId} className={cn('flex h-[50px] select-none items-center gap-3', className)}>
++      <span className="grid size-11 place-items-center rounded-[14px] bg-teal-700 text-white">
++        <Sailboat size={28} strokeWidth={1.7} aria-hidden />
++      </span>
++      <span className="flex flex-col gap-1 leading-none">
++        <strong className="text-[25px] font-semibold tracking-[0.12em]">舰桥</strong>
++        <span className="text-[10px] font-medium tracking-[0.22em] opacity-65">BRIDGE</span>
++      </span>
++    </div>
++  );
++}
+diff --git a/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx b/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx
+index fd35175434d2dcbe9613f25db2a8262207324e55..673beae4e611de1e128a33dfecf7ed4211e67a53 100644
+--- a/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx
++++ b/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx
+@@ -2,0 +3,2 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
++import { bridgePersonal } from '@/lib/bridgePersonal';
++import { BridgeMark } from './BridgeMark';
+@@ -95,0 +98 @@ export function ThemeBrandLockup({ theme, className, testId }: ThemeBrandLockupP
++  if (bridgePersonal) return <BridgeMark className={className} testId={testId} />;
+diff --git a/apps/desktop/src/renderer/components/layout/MainLayout.tsx b/apps/desktop/src/renderer/components/layout/MainLayout.tsx
+index b9d52567a1c03777af702552cf3d61511ab9d4f4..6e970a5231e1826fb6c3ef9b868d1972305913c2 100644
+--- a/apps/desktop/src/renderer/components/layout/MainLayout.tsx
++++ b/apps/desktop/src/renderer/components/layout/MainLayout.tsx
+@@ -6,0 +7 @@ import { FirstRunGuide } from '@/features/first-run-guide/FirstRunGuide';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -2089 +2090 @@ export function MainLayout() {
+-      <FirstRunGuide />
++      {!bridgePersonal && <FirstRunGuide />}
+diff --git a/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx b/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx
+index e0bf0ce9c040b28098ab08938314f80b9d36a9da..69f9ac17a416b88aff527d4a92b4442fef407b07 100644
+--- a/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx
++++ b/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx
+@@ -2,0 +3,2 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
++import { bridgePersonal } from '@/lib/bridgePersonal';
++import { BridgeMark } from '@/components/branding/BridgeMark';
+@@ -99,0 +102,6 @@ export function LoginBrandStage() {
++  useEffect(() => {
++    if (bridgePersonal && handoff.brandStageMounted && !reportedRef.current) {
++      reportedRef.current = true;
++      handoff.reportBrandAssetsReady();
++    }
++  }, [handoff]);
+@@ -108,0 +117,7 @@ export function LoginBrandStage() {
++  if (bridgePersonal) return (
++    <div aria-hidden className="pointer-events-none fixed inset-0 z-[9980] grid place-items-center"
++      style={{ backgroundColor: LOGIN_COLORS.bgBase, ...contentStyle }}>
++      <BridgeMark />
++    </div>
++  );
++
+diff --git a/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx b/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
+index 6b4272118e55ca46eeaf52013cc07c17b9740bf1..13070c9a1428158b2fabbe5c77ff9aaab8098c17 100644
+--- a/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
++++ b/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
+@@ -8,0 +9 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -26 +27 @@ export function ConnectProviderBanner({
+-  const cloudMode = onboarding.authMode === 'cloud';
++  const useProviderSettings = bridgePersonal || onboarding.authMode === 'cloud';
+@@ -44 +45 @@ export function ConnectProviderBanner({
+-        onClick={() => (cloudMode ? navigate('/settings?tab=providers') : void signInToCindy())}
++        onClick={() => (useProviderSettings ? navigate('/settings?tab=providers') : void signInToCindy())}
+@@ -47 +48 @@ export function ConnectProviderBanner({
+-        {cloudMode
++        {useProviderSettings
+diff --git a/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx b/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
+index b0dd6a120b0d46a6e3ea8e22ec4c5325748f94c1..fc9a0ba22d3f79b6a44f7c323f719f0d7ffa7902 100644
+--- a/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
++++ b/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
+@@ -16,0 +17 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -94 +95 @@ export function ConnectProviderCard({ className, dismissible = true }: {
+-        <ProviderRow
++        {!bridgePersonal && <ProviderRow
+@@ -108 +109 @@ export function ConnectProviderCard({ className, dismissible = true }: {
+-        />
++        />}
+diff --git a/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx b/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
+index 9ad567aecfcdc539d36818921db3cf692a3c563a..5d16de9549ca511a6de859ad644e8b52094873e0 100644
+--- a/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
++++ b/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
+@@ -54,0 +55 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -2535 +2536,4 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
+-  const providers = useMemo(() => currentProviders.map(withSubscriptionDisplayModels), [currentProviders]);
++  const providers = useMemo(
++    () => currentProviders.filter(provider => !bridgePersonal || provider.id !== 'xd').map(withSubscriptionDisplayModels),
++    [currentProviders],
++  );
+@@ -3082 +3086 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
+-        selectProvider(CINDY_SIGNIN_ID);
++        if (!bridgePersonal) selectProvider(CINDY_SIGNIN_ID);
+@@ -3102 +3106 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
+-  const showCindySignin = !byId.has('xd');
++  const showCindySignin = !bridgePersonal && !byId.has('xd');
+diff --git a/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx b/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx
+index 80d5234300b3a8d0f0b1456c2a30bce27c178e93..b5d9026e96de092309589111ee3feaa47e94440e 100644
+--- a/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx
++++ b/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx
+@@ -9,0 +10 @@ import { useAuth } from '@/contexts/AuthContext';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -73,0 +75 @@ export function UserProfileCard() {
++    if (bridgePersonal) return null;
+diff --git a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
+index 26c7aaac1f0df0c51b0f5d02aed1e6f471fffa31..2001a18e10c5610908bde754ced05156c938ea4b 100644
+--- a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
++++ b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
+@@ -33,0 +34 @@ import type { DesktopSavedAccount } from '@/lib/authService';
++import { bridgePersonal, bridgePersonalLabel } from '@/lib/bridgePersonal';
+@@ -105 +106,2 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+-  const displayName = user?.name ?? (isLocal ? t('settings.userProfile.local.name') : '');
++  const displayName = bridgePersonal && isLocal ? bridgePersonalLabel(navigator.language) :
++    user?.name ?? (isLocal ? t('settings.userProfile.local.name') : '');
+@@ -304 +306 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+-    <DropdownMenu onOpenChange={(open) => open && void refreshSavedAccounts()}>
++    <DropdownMenu onOpenChange={(open) => open && !bridgePersonal && void refreshSavedAccounts()}>
+@@ -312 +314 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+-        {renderSavedAccountItems()}
++        {!bridgePersonal && renderSavedAccountItems()}
+@@ -318 +320 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+-        {mode === 'local' ? (
++        {!bridgePersonal && mode === 'local' ? (
+diff --git a/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..45d4a7ff6bd50e2929a91a59e65053309b5ad6ac
+--- /dev/null
++++ b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
+@@ -0,0 +1,41 @@
++import { useState } from 'react';
++import { Globe, Blocks } from 'lucide-react';
++import { openUrlInSidebarBrowser } from '@/features/right-sidebar/lib/openInSidebarBrowser';
++
++const websites = [
++  ['Gemini', 'https://gemini.google.com/app'],
++  ['ChatGPT', 'https://chatgpt.com/'],
++  ['Claude', 'https://claude.ai/'],
++] as const;
++const chip = 'inline-flex items-center gap-1.5 rounded-full border border-current/15 px-3 py-1.5 text-[12px] hover:bg-current/5';
++
++export function BridgeQuickLinks({ sessionId, zh, showPlugins }: {
++  sessionId: string;
++  zh: boolean;
++  showPlugins: () => void;
++}) {
++  const [failed, setFailed] = useState(false);
++  const open = async (url: string) => {
++    setFailed(false);
++    try {
++      await openUrlInSidebarBrowser(sessionId, url, { userInitiated: true });
++    } catch {
++      setFailed(true);
++    }
++  };
++  return (
++    <nav aria-label={zh ? '网页与插件' : 'Web and plugins'} className="mb-4 flex flex-wrap justify-center gap-2">
++      {websites.map(([name, url]) => (
++        <button key={url} type="button" className={chip} onClick={() => void open(url)}>
++          <Globe size={13} aria-hidden />{name} {zh ? '网页' : 'Web'}
++        </button>
++      ))}
++      <button type="button" className={chip} onClick={showPlugins}>
++        <Blocks size={13} aria-hidden />{zh ? '舰艇与插件' : 'Vessel & plugins'}
++      </button>
++      {failed && <span role="alert" className="w-full text-center text-[12px]">
++        {zh ? '无法打开内置浏览器，请重试。' : 'Unable to open the in-app browser. Try again.'}
++      </span>}
++    </nav>
++  );
++}
+diff --git a/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx b/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
+index 60180a52735cc8e9879e7d0dce398dd0a8ae061a..cee7e054f1432a4f803e6689679a35c7336981e5 100644
+--- a/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
++++ b/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
+@@ -7,0 +8 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -19,0 +21,10 @@ export function HomeZeroModelAction({
++  if (bridgePersonal) {
++    return (
++      <div data-testid="bridge-provider-setup" className="mt-4 flex flex-wrap items-center justify-between gap-3">
++        <p className="text-13 text-[var(--text-secondary)]">{t('onboarding.connectProvider.desc')}</p>
++        <Button type="button" size="sm" variant="secondary" onClick={() => navigate('/settings?tab=providers')}>
++          {t('onboarding.connectProvider.banner.connectCta')}
++        </Button>
++      </div>
++    );
++  }
+diff --git a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
+index ca7e9a1302b2735130ee0c7d435ac96d76b9ff9b..f61cd47232771ee1b3282388dd61d7ba941be27f 100644
+--- a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
++++ b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
+@@ -74,0 +75,2 @@ import { ThemeBrandLockup } from '@/components/branding/ThemeBrandLockup';
++import { bridgePersonal } from '@/lib/bridgePersonal';
++import { BridgeQuickLinks } from './BridgeQuickLinks';
+@@ -9419,0 +9422,4 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++                  {bridgePersonal && draftRightSidebar.sessionId && (
++                    <BridgeQuickLinks sessionId={draftRightSidebar.sessionId}
++                      zh={i18n.language.startsWith('zh')} showPlugins={() => navigate('/plugins')} />
++                  )}
+@@ -9448 +9454,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-                    placeholder={t('newChat.chatInput.createAgentPlaceholder')}
++                    placeholder={bridgePersonal
++                      ? (i18n.language.startsWith('zh') ? '想先聊什么？' : 'What would you like to work on?')
++                      : t('newChat.chatInput.createAgentPlaceholder')}
+diff --git a/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts b/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
+index 31fba1931e7ea01afd761072d7b00dc1759d06cb..96e97f3f3f1fefe51d2aaf9371fd829564a38c8b 100644
+--- a/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
++++ b/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
+@@ -3,0 +4 @@ import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -41,0 +43,3 @@ export function resolveNewMakerDraftRightSidebar(
++  if (bridgePersonal && !workdir && !remoteHostId && !deviceLinkDeviceId) {
++    return { available: true, sessionId: NEW_MAKER_DRAFT_KEY, workdir, remoteHostId, deviceLinkDeviceId };
++  }
+diff --git a/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx b/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx
+index 827019e391e8209bd2a7e4d5c7adf2a687300e66..5d6f96b45fff77db9b504f60cd623169eb6ef58d 100644
+--- a/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx
++++ b/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx
+@@ -11,0 +12 @@ import { localPublishingUnavailableKey, teamPublishingUnavailableKey } from './l
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -2282 +2283 @@ function LocalPluginCatalogSource({
+-        publication: { onClick: () => openMyPlugins(), unreadTone: unreadReviewTone },
++        publication: bridgePersonal ? undefined : { onClick: () => openMyPlugins(), unreadTone: unreadReviewTone },
+diff --git a/apps/desktop/src/renderer/hooks/useSignInToCindy.ts b/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
+index 48577f4e890d89c3acb349802f2c8884e5226240..61b22c072a60bdf76c86de9b306c2226317a300e 100644
+--- a/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
++++ b/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
+@@ -4,0 +5 @@ import { useAuth } from '@/contexts/AuthContext';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -10,0 +12,4 @@ export function useSignInToCindy(returnTo?: string): () => Promise<void> {
++    if (bridgePersonal) {
++      void navigate('/settings?tab=providers');
++      return;
++    }
+diff --git a/apps/desktop/src/renderer/i18n/index.ts b/apps/desktop/src/renderer/i18n/index.ts
+index b39fdc8c29d8f96f664e6e598f2e631525bc1384..0781cf341441c2c5c055353e87517d81d1a14d9e 100644
+--- a/apps/desktop/src/renderer/i18n/index.ts
++++ b/apps/desktop/src/renderer/i18n/index.ts
+@@ -3,0 +4 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -146 +147 @@ const initialize = () => {
+-          appName: BRAND_NAME,
++          appName: bridgePersonal ? '舰桥' : BRAND_NAME,
+diff --git a/apps/desktop/src/renderer/lib/bridgePersonal.ts b/apps/desktop/src/renderer/lib/bridgePersonal.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..271c7872687f22331683a4e8ba8ba6e19049abde
+--- /dev/null
++++ b/apps/desktop/src/renderer/lib/bridgePersonal.ts
+@@ -0,0 +1,5 @@
++export const bridgePersonal = import.meta.env.VITE_BRIDGE_PERSONAL === '1';
++
++export function bridgePersonalLabel(locale: string) {
++  return locale.startsWith('zh') ? '舰桥 · 本机' : 'Bridge · Local';
++}
+diff --git a/apps/desktop/src/renderer/router.tsx b/apps/desktop/src/renderer/router.tsx
+index 01ff4c7797e96197b32fb51ab2f71bd48e7b3baa..dbbd0bb1af703b034c4e8d1e2b19be39b85fd719 100644
+--- a/apps/desktop/src/renderer/router.tsx
++++ b/apps/desktop/src/renderer/router.tsx
+@@ -7,0 +8,2 @@ import { GuestRoute } from '@/components/auth/GuestRoute';
++import { bridgePersonal } from '@/lib/bridgePersonal';
++import { BridgePersonalStart } from '@/components/auth/BridgePersonalStart';
+@@ -43 +45,3 @@ export const router = createHashRouter([
+-        lazy: () => import('@/components/login/LoginPage').then(({ LoginPage }) => ({ Component: LoginPage })),
++        ...(bridgePersonal
++          ? { element: <BridgePersonalStart /> }
++          : { lazy: () => import('@/components/login/LoginPage').then(({ LoginPage }) => ({ Component: LoginPage })) }),
+@@ -55 +59,3 @@ export const router = createHashRouter([
+-        lazy: () => import('@/components/login/AddAccountLoginPage').then(({ AddAccountLoginPage }) => ({ Component: AddAccountLoginPage })),
++        ...(bridgePersonal
++          ? { element: <Navigate to="/" replace /> }
++          : { lazy: () => import('@/components/login/AddAccountLoginPage').then(({ AddAccountLoginPage }) => ({ Component: AddAccountLoginPage })) }),
+@@ -274 +280 @@ export const router = createHashRouter([
+-                    element: <Navigate to="/settings?tab=billing" replace />,
++                    element: <Navigate to={bridgePersonal ? '/settings?tab=providers' : '/settings?tab=billing'} replace />,
+diff --git a/apps/desktop/vite.main.config.ts b/apps/desktop/vite.main.config.ts
+index 15dcc6b229c5348ace02ff94a1b4d84e8645f2a3..c39e0d3a6e01b0cd175c42ef29aa69221e7dc819 100644
+--- a/apps/desktop/vite.main.config.ts
++++ b/apps/desktop/vite.main.config.ts
+@@ -113,0 +114 @@ export default defineConfig(({ mode }) => {
++      'process.env.BRIDGE_PERSONAL_BUILD': JSON.stringify(env.VITE_BRIDGE_PERSONAL || ''),
+diff --git a/apps/desktop/vite.renderer.config.ts b/apps/desktop/vite.renderer.config.ts
+index 295aa4f8d13a25049393d1f9e01919176fe75c0c..31f8c866c0585c1969b7c70e2b8e483bc73fc822 100644
+--- a/apps/desktop/vite.renderer.config.ts
++++ b/apps/desktop/vite.renderer.config.ts
+@@ -300 +300,8 @@ const rendererConfig = {
+-  plugins: [react(), pdfjsAssetsPlugin(), zodLocaleSideEffectsPlugin()],
++  plugins: [react(), pdfjsAssetsPlugin(), zodLocaleSideEffectsPlugin(), {
++    name: 'bridge-personal-title',
++    transformIndexHtml(html: string) {
++      return process.env.VITE_BRIDGE_PERSONAL === '1'
++        ? html.replace('<title>Cindy</title>', '<title>舰桥</title>')
++        : html;
++    },
++  }],

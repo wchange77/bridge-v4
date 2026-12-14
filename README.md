@@ -1,8 +1,16 @@
+# 舰桥和舰艇 · Bridge & Vessel
+
+当前是 `develop/bridge-vessel` 开发分支。新版桌面以对话为首页，可在同一窗口打开 AI 网页。舰艇项目、对话库和本机 Agent 都可以独立安装、停用和卸载。
+
+**[新桌面与插件的构建方法](next/README.md)** · [当前进度](next/docs/HANDOFF.md) · [验证范围](next/reports/2026-12-14.md)
+
+下面保留 0.4.5 的发行说明和下载入口。新版尚未发布安装包。
+
 <div align="center">
 
 <img src="docs/assets/hero-banner.jpg" alt="Bridge v4 · 舰桥与舰艇" width="100%" />
 
-# ⚓ Bridge v4 · 舰桥 × 舰艇
+## ⚓ Bridge v4 · 舰桥 × 舰艇
 
 **把本机的 AI 写码工具收进自己的舰桥，顺手在局域网给小队架一艘舰艇。**
 

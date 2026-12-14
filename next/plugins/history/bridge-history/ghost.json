@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 3,
+  "id": "bridge-history",
+  "name": "舰桥 · 对话库",
+  "version": "0.1.0",
+  "description": "在本机保存手选的对话摘录，按来源、项目或正文离线检索。",
+  "minCindyVersion": "0.1.174",
+  "entry": "main.js",
+  "launch": "on-demand",
+  "library": true,
+  "tools": [
+    {
+      "name": "archive_search",
+      "description": "在本机作品库检索已保存的文本，按页返回标题和摘要。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 140
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "舰桥",
+              "Gemini 网页",
+              "ChatGPT 网页",
+              "Claude 网页",
+              "DeepSeek 网页",
+              "Codex",
+              "Claude Code",
+              "Gemini CLI",
+              "Antigravity",
+              "DeepSeek Harness",
+              "其他"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "query",
+          "source",
+          "offset"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "archive_read",
+      "description": "按记录编号读取本机已保存的对话文本。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "archive_save",
+      "description": "保存用户刚刚确认的摘录，同一来源、项目和内容仅留一份。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "舰桥",
+              "Gemini 网页",
+              "ChatGPT 网页",
+              "Claude 网页",
+              "DeepSeek 网页",
+              "Codex",
+              "Claude Code",
+              "Gemini CLI",
+              "Antigravity",
+              "DeepSeek Harness",
+              "其他"
+            ]
+          },
+          "project": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 60000
+          }
+        },
+        "required": [
+          "source",
+          "project",
+          "title",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "mcpApps": {
+    "ui": {
+      "resources": [
+        {
+          "uri": "ui://bridge-history/archive",
+          "file": "ui/history.html",
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      ],
+      "tools": {
+        "archive_search": {
+          "visibility": [
+            "app"
+          ]
+        },
+        "archive_read": {
+          "visibility": [
+            "app"
+          ]
+        },
+        "archive_save": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    "host": {
+      "views": [
+        {
+          "id": "history",
+          "title": "对话库",
+          "resourceUri": "ui://bridge-history/archive",
+          "scope": "global"
+        },
+        {
+          "id": "capture",
+          "title": "保存到对话库",
+          "resourceUri": "ui://bridge-history/archive",
+          "scope": "task"
+        }
+      ],
+      "contributions": [
+        {
+          "id": "history-entry",
+          "title": "对话库",
+          "position": "sidebar.navigation",
+          "view": "history",
+          "icon": "puzzle"
+        },
+        {
+          "id": "message-capture",
+          "title": "保存选文",
+          "position": "message.menu",
+          "view": "capture"
+        }
+      ],
+      "capabilities": [
+        "context"
+      ]
+    }
+  }
+}

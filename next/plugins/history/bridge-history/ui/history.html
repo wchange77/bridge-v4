@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>舰桥 · 对话库</title>
+<style>
+:root{color-scheme:light dark;--ink:var(--color-text-primary,CanvasText);--paper:var(--color-background-primary,Canvas);--pale:color-mix(in srgb,var(--ink) 4%,var(--paper));--border:color-mix(in srgb,var(--ink) 18%,var(--paper));--muted:color-mix(in srgb,var(--ink) 68%,var(--paper));--brand:light-dark(#12675e,#79d8be)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:850px;padding:clamp(14px,4vw,32px);margin:auto}
+h1,h2,p{margin:0}h1{font-size:22px;font-weight:650}h2{font-size:18px}
+.top,.row,nav{display:flex;gap:9px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.top{margin-bottom:16px}.row>label{flex:1;min-width:min(162px,100%)}
+small,.hint,#status,time{font-size:12px;color:var(--muted)}
+#status{margin-bottom:12px;overflow-wrap:anywhere}#status.bad{color:light-dark(#982f3c,#ff9fa7)}
+button,select,textarea,input{font:inherit;color:inherit;background:var(--paper);padding:8px 10px;border:1px solid var(--border);border-radius:9px;min-width:0;max-width:100%}
+input,select,textarea{width:100%;font-size:14px}
+button{cursor:pointer}button:hover:not(:disabled){background:var(--pale)}button:disabled{opacity:.48;cursor:default}
+button.action{font-weight:560;color:var(--paper);background:var(--brand);border-color:var(--brand)}
+button.action:hover:not(:disabled){background:color-mix(in srgb,var(--brand) 90%,var(--ink))}
+button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+label{display:grid;gap:5px;font-size:13px}
+#sourceFilter{flex:1;min-width:min(140px,100%)}#query{flex:2;min-width:min(220px,100%)}
+#catalog{margin-top:12px}#items{display:grid;gap:3px;margin:14px 0}
+.record{display:grid;gap:4px;padding:14px 8px;border:0;border-bottom:1px solid var(--border);border-radius:0;text-align:left;overflow-wrap:anywhere}
+.record strong{font-size:15px;font-weight:600}.record small{color:var(--brand)}.record p{white-space:pre-line;max-height:4.8em;overflow:hidden;color:var(--muted)}
+#empty{text-align:center;color:var(--muted);padding:36px 5px}
+.grid{display:grid;gap:15px}textarea{min-height:185px;resize:vertical;line-height:1.65}
+#bodyDisplay{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;user-select:text}
+#detail h2,#byline{overflow-wrap:anywhere}#byline{color:var(--brand)}
+#saveNotice{padding:10px 12px;border-radius:8px;background:var(--pale);color:var(--muted);font-size:13px}
+[hidden]{display:none!important}
+@media(pointer:coarse){button,select,input{min-height:44px}textarea,input,select{font-size:16px}}
+</style></head>
+<body>
+<main>
+<header class="top">
+<div><small>舰桥 · 本机资料</small><h1>对话库</h1></div>
+<button id="add" class="action" disabled>＋ 保存对话</button>
+</header>
+<p id="status" role="status" aria-live="polite">正在连接对话库…</p>
+<section id="catalog" hidden>
+<div class="row">
+<input id="query" type="search" maxlength="140" placeholder="搜索标题、项目或正文" aria-label="搜索对话">
+<select id="sourceFilter" aria-label="筛选来源"><option value="">全部来源</option></select>
+<button id="refresh">查询</button>
+</div>
+<div id="items"></div>
+<p id="empty" hidden>尚未保存对话。从网页复制需要的内容，再点击「保存对话」。</p>
+<nav id="pages" aria-label="检索分页" hidden>
+<button id="prev">上一页</button><span class="hint" id="page"></span><button id="next">下一页</button>
+</nav>
+</section>
+<section id="editor" class="grid" hidden>
+<h2>保存对话</h2>
+<div class="row"><label>来源<select id="origin"></select></label><label>所属项目<input id="project" placeholder="可留空" maxlength="80" autocomplete="off"></label></div>
+<label>标题<input id="title" maxlength="160" placeholder="默认使用正文首行" autocomplete="off"></label>
+<label>正文<textarea id="body" spellcheck="false" placeholder="粘贴想要留存的选文、整段对话或 Markdown 文本。"></textarea></label>
+<div class="row"><span class="hint" id="size"></span><button id="selection" hidden>填入当前选区</button></div>
+<p id="saveNotice">请核对内容后保存。文本保留在本机插件作品库，不主动上传或发送给模型。请勿保存密钥和敏感信息。</p>
+<div class="row"><button id="cancel">取消</button><button class="action" id="save">确认保存</button></div>
+</section>
+<article id="detail" class="grid" hidden>
+<header class="row"><button id="back">返回列表</button><time id="stamp"></time></header>
+<h2 id="heading"></h2><div id="byline"></div><div id="bodyDisplay"></div>
+</article>
+</main>
+<script type="module">
+import { App } from "@modelcontextprotocol/ext-apps";
+
+const app = new App({name:"舰桥 · 对话库",version:"0.1.0"}, {}, {autoResize:true});
+const $ = id => document.getElementById(id);
+const sources = ["舰桥","Gemini 网页","ChatGPT 网页","Claude 网页","DeepSeek 网页","Codex","Claude Code","Gemini CLI","Antigravity","DeepSeek Harness","其他"];
+const pageSize = 20;
+const requestOptions = {timeout:15000,maxTotalTimeout:15000};
+let offset = 0, revision = 0, timer, editing = false, saving = false;
+const date = time => new Date(time).toLocaleString("zh-CN", {year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
+for(const source of sources){
+  $("origin").add(new Option(source,source));
+  $("sourceFilter").add(new Option(source,source));
+}
+function show(id) {
+  revision += 1;
+  clearTimeout(timer);
+  for(const page of ["detail","catalog","editor"]) $(page).hidden=page!==id;
+  editing=id==="editor";
+  $("add").hidden=editing;
+}
+function status(text,bad=false){
+  $("status").textContent=text;
+  $("status").classList.toggle("bad",bad);
+}
+async function call(name,args) {
+  const response=await app.callServerTool({name,arguments:args}, requestOptions);
+  if(response?.isError || !response?._meta?.archive) throw Error(response?.content?.[0]?.text||"未收到确认。请重试。");
+  return response._meta.archive;
+}
+function problem(error) {
+  const message=error?.message||"";
+  status(/^(本机作品库|记录已不可用|请检查输入|未收到确认)/.test(message) ? message : "操作未完成，请检查作品库和插件授权后重试。",true);
+}
+function renderItem(item){
+  const row=document.createElement("button"), heading=document.createElement("strong"),
+    meta=document.createElement("small"), summary=document.createElement("p");
+  heading.textContent=item.title;
+  meta.textContent=[item.source,item.project||"未归类",date(item.created)].join(" · ");
+  summary.textContent=item.excerpt;
+  row.className="record";row.append(heading,meta,summary);
+  row.onclick=()=>read(item.id);
+  return row;
+}
+async function list(nextOffset=0){
+  show("catalog");
+  const ticket=revision;
+  $("items").replaceChildren();
+  $("empty").hidden=true;$("pages").hidden=true;
+  status("正在查找…");
+  try{
+    const reply=await call("archive_search",{query:$("query").value,source:$("sourceFilter").value,offset:nextOffset});
+    if(ticket!==revision)return;
+    offset=nextOffset;
+    $("items").replaceChildren(...reply.items.map(renderItem));
+    $("empty").textContent=$("query").value||$("sourceFilter").value?"没有匹配的记录。":"还没有记录。复制网页内容后，点击「保存对话」。";
+    $("empty").hidden=reply.items.length>0;$("prev").disabled=offset===0;
+    $("next").disabled=!reply.more;$("pages").hidden=!reply.more && offset===0;
+    $("page").textContent="第 "+(offset/pageSize+1)+" 页";
+    status("仅检索已确认保存的内容。");
+  }catch(e){if(ticket===revision)problem(e)}
+}
+async function read(id,note=""){
+  const ticket=++revision;
+  clearTimeout(timer);
+  status("正在打开…");
+  try{
+    const {item}=await call("archive_read",{id});
+    if(ticket!==revision)return;
+    $("heading").textContent=item.title;
+    $("stamp").textContent=date(item.created);
+    $("byline").textContent=item.source+" · "+(item.project||"未归类");
+    $("bodyDisplay").textContent=item.body;
+    show("detail");status(note||"已保存的本地副本");
+  }catch(e){
+    if(ticket===revision)problem(e);
+  }
+}
+function context(){
+  return app.getHostContext()?.cindy??{};
+}
+function selection(){
+  const c=context();
+  return c.source?.sessionId && typeof c.selection==="string"?c.selection:"";
+}
+function updateEditor(){
+  const body=$("body").value;
+  $("size").textContent=body.length.toLocaleString("zh-CN")+" / 60,000";
+  $("save").disabled=saving||body.length>60000||!body.trim();
+  $("selection").hidden=!context().source?.sessionId;
+  $("selection").disabled=saving||!!body||!selection();
+}
+function edit(fromMessage=false){
+  show("editor");
+  $("title").value="";
+  $("project").value="";
+  $("origin").value=fromMessage?"舰桥":"其他";
+  $("body").value=fromMessage?selection():"";
+  status(fromMessage&&!$("body").value?"当前没有可用选区，请手动粘贴或重新选择文字。":"填写后点击「确认保存」。");
+  updateEditor();
+}
+function savingState(value){
+  saving=value;
+  for(const id of ["cancel","origin","project","title","body"]) $(id).disabled=value;
+  updateEditor();
+}
+async function save(){
+  if(!editing||saving||$("save").disabled)return;
+  const ticket=++revision;
+  savingState(true);status("正在保存…");
+  try{
+    const reply=await call("archive_save",{source:$("origin").value,project:$("project").value,
+        title:$("title").value,body:$("body").value});
+    if(ticket!==revision)return;
+    $("query").value="";$("sourceFilter").value="";offset=0;
+    await read(reply.item.id,reply.duplicate?"此内容已在对话库中，已打开原记录。":"已保存到本机对话库。");
+    if(!editing)$("body").value="";
+  }catch(e){if(ticket===revision)problem(e)}
+  finally{savingState(false)}
+}
+$("add").onclick=()=>edit();
+$("body").oninput=updateEditor;
+$("selection").onclick=()=>{if(!$("body").value){$("body").value=selection();updateEditor()}};
+$("cancel").onclick=()=>{$("body").value="";list(offset)};
+$("save").onclick=save;
+$("back").onclick=()=>list(offset);
+$("refresh").onclick=()=>list();
+$("query").oninput=()=>{revision++;clearTimeout(timer);timer=setTimeout(()=>list(),300)};
+$("query").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)list()};
+$("sourceFilter").onchange=()=>list();
+$("prev").onclick=()=>list(Math.max(0,offset-pageSize));
+$("next").onclick=()=>list(offset+pageSize);
+app.onhostcontextchanged=()=>{if(editing)updateEditor()};
+app.onteardown=async()=>{revision++;clearTimeout(timer);return {}};
+try{
+  await app.connect(undefined,requestOptions);
+  $("add").disabled=false;
+  if(context().source?.viewId==="capture")edit(true);
+  else await list();
+}catch{
+  status("对话库尚未连接，重新打开页面后再试。",true);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+/.work/
+/out/
+/plugins/agents/out/
+/plugins/agents/bridge-*/
+/plugins/agents/.host-*/
+/plugins/agents/.test-home/
+/plugins/history/.test-tmp/
+/tests/.host-*/
+__pycache__/
