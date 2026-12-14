@@ -2462,3 +2462,1118 @@ async fn kb_backfill_recovers_after_old_worker_exited_before_new_tree_and_upgrad
 
     server.abort();
 }
+
+#[tokio::test]
+async fn kb_backfill_rechecks_privacy_policy_version_and_retries_idle_start_cooldown() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    struct StaticSource {
+        tree: Mutex<(String, Vec<(String, String)>)>,
+    }
+    impl KnowledgeSource for StaticSource {
+        fn knowledge_tree(&self, _project: &str) -> Option<(String, Option<String>)> {
+            Some(("alpha-repo".into(), Some(self.tree.lock().unwrap().0.clone())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(self.tree.lock().unwrap().1.clone())
+        }
+    }
+
+    let embed_mode = Arc::new(AtomicUsize::new(1));
+    let recorded_inputs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mode_srv = embed_mode.clone();
+    let rec_srv = recorded_inputs.clone();
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let mode = mode_srv.clone();
+            let rec = rec_srv.clone();
+            async move {
+                if mode.load(Ordering::SeqCst) == 0 {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        AxumJson(json!({"error": "embed down"})),
+                    );
+                }
+                let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                {
+                    let mut guard = rec.lock().unwrap();
+                    for item in &inputs {
+                        if let Some(s) = item.as_str() {
+                            guard.push(s.to_owned());
+                        }
+                    }
+                }
+                let data: Vec<Value> = (0..inputs.len())
+                    .map(|i| json!({"index": i, "embedding": [0.7, 0.3, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    // Runtime-constructed newly blocked credential (mixed fullwidth + percent `\uFF0d`) so zero
+    // continuous secret literals appear in source.
+    let leaked_tok = [
+        "\u{ff58}\u{ff4f}\u{ff58}\u{ff42}%5cuFF0d",
+        "123456789012-abcdefghijkl",
+    ]
+    .concat();
+    let unsafe_doc = format!("## LeakedSec\n\nLegacy note {leaked_tok} ok.\n");
+    let safe_doc = "## SafeSec\n\n公开架构说明文档。\n".to_owned();
+
+    // Part A (r13 #3a): Legacy DB upgraded after privacy rules tightened — old `kb_git_sources.tree`
+    // used unversioned policy digest (without `PRIVACY_RULES_VERSION`). `follow_repository` MUST
+    // detect the policy digest change, re-sync via `replace_followed`, drop the unsafe doc, and
+    // NEVER send the unsafe section to `/v1/embeddings`!
+    let src_a = Arc::new(StaticSource {
+        tree: Mutex::new((
+            "tree-upgrade-1".into(),
+            vec![
+                ("unsafe.md".into(), unsafe_doc.clone()),
+                ("safe.md".into(), safe_doc.clone()),
+            ],
+        )),
+    });
+    let app_a = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "privacy-upgrade-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_a.clone())
+    .unwrap();
+    let current_policy = app_a.import_policy("alpha").unwrap();
+    // Compute the exact pre-version legacy policy digest (no `v{PRIVACY_RULES_VERSION}\n` prefix).
+    let legacy_privacy_digest = crate::acl::digest("");
+    let mut legacy_labels = app_a.other_project_labels(Some("alpha")).unwrap();
+    legacy_labels.sort_unstable();
+    let legacy_policy = crate::acl::digest(
+        &json!([1, app_a.0.outbound.embedding_source(), legacy_privacy_digest, legacy_labels])
+            .to_string(),
+    );
+    assert_ne!(
+        current_policy, legacy_policy,
+        "PRIVACY_RULES_VERSION must change import_policy digest on upgrade"
+    );
+    let legacy_key = format!("tree-upgrade-1:{legacy_policy}");
+    {
+        let db = app_a.0.database.lock().unwrap();
+        db.execute(
+            "INSERT INTO kb_sections(project_id, path, ordinal, trail, body, vector)
+             VALUES ('alpha', 'alpha-repo/docs/knowledge/unsafe.md', 0, '[\"LeakedSec\"]', ?1, NULL)",
+            params![format!("Legacy note {leaked_tok} ok.")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO kb_sections(project_id, path, ordinal, trail, body, vector)
+             VALUES ('alpha', 'alpha-repo/docs/knowledge/safe.md', 0, '[\"SafeSec\"]', '公开架构说明文档。', NULL)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO kb_git_sources(project_id, repo, tree) VALUES ('alpha', 'alpha-repo', ?1)",
+            params![legacy_key],
+        )
+        .unwrap();
+    }
+    app_a.follow_repository("alpha").await;
+    {
+        let db = app_a.0.database.lock().unwrap();
+        let unsafe_rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND path LIKE '%unsafe.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let safe_vec_rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND path LIKE '%safe.md' AND vector IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unsafe_rows, 0, "unsafe legacy doc must be purged after privacy upgrade");
+        assert_eq!(safe_vec_rows, 1, "safe doc must still be embedded cleanly");
+    }
+    {
+        let sent = recorded_inputs.lock().unwrap();
+        assert!(
+            !sent.iter().any(|s| s.contains(&leaked_tok)),
+            "unsafe legacy section must NEVER be sent to embedding service: {sent:?}"
+        );
+        assert!(
+            sent.iter().any(|s| s.contains("公开架构说明文档")),
+            "safe doc must be embedded: {sent:?}"
+        );
+    }
+
+    // Part B (r13 #3b): Defense-in-depth inside `backfill_one_followed_batch` — even when
+    // `kb_git_sources.tree` already matches `<current_key>:pending_vec`, any pending row violating
+    // current privacy policy (content OR path) is purged BEFORE calling `/v1/embeddings`!
+    recorded_inputs.lock().unwrap().clear();
+    let app_b = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "privacy-backfill-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_a.clone())
+    .unwrap();
+    let policy_b = app_b.import_policy("alpha").unwrap();
+    let key_b = format!("tree-upgrade-1:{policy_b}");
+    {
+        let db = app_b.0.database.lock().unwrap();
+        db.execute(
+            "INSERT INTO kb_sections(project_id, path, ordinal, trail, body, vector)
+             VALUES ('alpha', 'alpha-repo/docs/knowledge/01_bad.md', 0, '[\"Bad\"]', ?1, NULL)",
+            params![format!("Leaked {leaked_tok} body")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO kb_sections(project_id, path, ordinal, trail, body, vector)
+             VALUES ('alpha', 'alpha-repo/docs/knowledge/02_good.md', 0, '[\"Good\"]', '安全段落内容。', NULL)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO kb_git_sources(project_id, repo, tree) VALUES ('alpha', 'alpha-repo', ?1)",
+            params![format!("{key_b}:pending_vec")],
+        )
+        .unwrap();
+    }
+    // Step 1 purges `01_bad.md` WITHOUT calling `/v1/embeddings` and returns `Continue`.
+    let step1 = app_b
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key_b)
+        .await
+        .unwrap();
+    assert_eq!(step1, super::follow::BackfillStep::Continue);
+    assert!(
+        recorded_inputs.lock().unwrap().is_empty(),
+        "batch containing rejected doc must purge it before calling embeddings"
+    );
+    // Step 2 embeds ONLY `02_good.md` and finishes cleanly.
+    let step2 = app_b
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key_b)
+        .await
+        .unwrap();
+    assert_eq!(step2, super::follow::BackfillStep::Finished);
+    {
+        let sent = recorded_inputs.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("安全段落内容"));
+        assert!(!sent[0].contains(&leaked_tok));
+    }
+
+    // Part C (r13 #4): Idle-started backfill task whose FIRST batch fails into cooldown (503) MUST
+    // retain bounded cooldown retries and auto-complete all vectors once the embedding service
+    // comes back — with ZERO second query!
+    embed_mode.store(0, Ordering::SeqCst);
+    let doc_c = (0..20)
+        .map(|i| format!("## IdleRetrySec{i:02}\n\n空闲启动首批失败后自动补齐第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src_c = Arc::new(StaticSource {
+        tree: Mutex::new(("tree-idle-retry".into(), vec![("idle.md".into(), doc_c.clone())])),
+    });
+    let app_c = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "idle-retry-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_c.clone())
+    .unwrap();
+    app_c.set_embed_retry_override_for_test(Some(Duration::from_millis(120)));
+    let policy_c = app_c.import_policy("alpha").unwrap();
+    let key_c = format!("tree-idle-retry:{policy_c}");
+    assert!(
+        app_c
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("idle.md".into(), doc_c)],
+                &policy_c,
+                &key_c,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap()
+    );
+    // Slot is IDLE and NOT cooling down when `spawn_kb_backfill` is called!
+    assert!(!app_c.embed_cooling_down());
+    app_c.spawn_kb_backfill("alpha", src_c.clone());
+    // Wait until its first batch fails on 503 and enters cooldown.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !app_c.embed_cooling_down() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("idle-started backfill first batch must fail into cooldown");
+    // Bring embedding service up WITHOUT issuing any second query; worker must auto-complete!
+    embed_mode.store(1, Ordering::SeqCst);
+    let done_c = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let tree = app_c.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_c.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key_c.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("idle-started backfill must survive first-batch cooldown and auto-complete with no 2nd query");
+    assert!(done_c);
+
+    // Part D (r14 #2): 4096-byte Markdown section-split boundary can turn an embedded substring
+    // (`notbeta`) into a standalone foreign project label (`beta`) inside the actual embedding
+    // input! Foreground `replace_followed`, manual `index_markdown`, AND background backfill MUST
+    // ALL reject it identically via shared `check_section_embed_safe`!
+    recorded_inputs.lock().unwrap().clear();
+    let boundary_md = format!("## SplitTest\n\n{}notbeta\n", "a".repeat(4092));
+    let foreign_labels = app_a.other_project_labels(Some("alpha")).unwrap();
+    assert!(
+        foreign_labels.iter().any(|l| l.eq_ignore_ascii_case("beta")),
+        "fixture must have foreign project beta: {foreign_labels:?}"
+    );
+    // Raw markdown alone passes privacy check because `beta` is embedded in `notbeta`...
+    assert!(app_a.0.privacy.check(&boundary_md, &foreign_labels).is_ok());
+    // ...but section splitting exposes standalone `beta` at byte 4096 -> manual `index_markdown`
+    // AND foreground `replace_followed` MUST reject it and send ZERO bytes to `/v1/embeddings`!
+    assert_eq!(
+        app_a.index_markdown("alpha", "alpha-repo/docs/knowledge/split.md", &boundary_md, &[]),
+        Err(Error::Forbidden)
+    );
+    let key_split = format!("tree-split:{current_policy}");
+    let _ = app_a
+        .replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("split.md".into(), boundary_md.clone())],
+            &current_policy,
+            &key_split,
+            Some(Instant::now() + Duration::from_secs(2)),
+        )
+        .await
+        .unwrap();
+    assert!(
+        recorded_inputs.lock().unwrap().is_empty(),
+        "foreground replace_followed must NOT send section-split-violating doc to embeddings"
+    );
+
+    // Part E (r14 #1): Concurrent manual import replacing a previously-unsafe path while backfill
+    // was validating outside the DB lock MUST NOT be deleted by backfill!
+    let app_e = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "race-import-v1")
+            .unwrap(),
+    );
+    let policy_e = app_e.import_policy("alpha").unwrap();
+    let key_e = format!("tree-race:{policy_e}");
+    let race_path = "alpha-repo/docs/knowledge/contested.md";
+    {
+        let db = app_e.0.database.lock().unwrap();
+        db.execute(
+            "INSERT INTO kb_sections(project_id, path, ordinal, trail, body, vector)
+             VALUES ('alpha', ?1, 0, '[\"OldBad\"]', ?2, NULL)",
+            params![race_path, format!("Old bad {leaked_tok}")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO kb_import_stamps(project_id, path, stamp, sections)
+             VALUES ('alpha', ?1, 'git:old:000', 1)",
+            params![race_path],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO kb_git_sources(project_id, repo, tree) VALUES ('alpha', 'alpha-repo', ?1)",
+            params![format!("{key_e}:pending_vec")],
+        )
+        .unwrap();
+    }
+    // Concurrent manual import replaces `contested.md` with a clean embedded document while
+    // `kb_git_sources.tree` stays unchanged (`<key_e>:pending_vec`)!
+    app_e
+        .index_markdown(
+            "alpha",
+            race_path,
+            "## FreshClean\n\n手动导入的新合规文档。\n",
+            &[vec![0.5, 0.5, 0.0]],
+        )
+        .unwrap();
+    let mut stale_rejected = std::collections::BTreeMap::new();
+    stale_rejected.insert(
+        race_path.to_owned(),
+        vec![(1i64, "[\"OldBad\"]".to_owned(), format!("Old bad {leaked_tok}"))],
+    );
+    let mut stale_stamps = std::collections::BTreeMap::new();
+    stale_stamps.insert(race_path.to_owned(), Some("git:old:000".to_owned()));
+    let purge_step = app_e
+        .purge_rejected_followed_paths(
+            "alpha",
+            "alpha-repo",
+            &key_e,
+            &format!("{key_e}:pending_vec"),
+            &stale_rejected,
+            &stale_stamps,
+        )
+        .unwrap();
+    assert_eq!(purge_step, super::follow::BackfillStep::Finished);
+    {
+        let db = app_e.0.database.lock().unwrap();
+        let kept_body: String = db
+            .query_row(
+                "SELECT body FROM kb_sections WHERE project_id='alpha' AND path=?1",
+                params![race_path],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            kept_body.contains("手动导入的新合规文档"),
+            "concurrently imported clean doc must NEVER be deleted by stale backfill reject: {kept_body}"
+        );
+    }
+
+    // Part F (r14 #4 + r15 #6): Deterministic barrier ordering! Batch 1 fails with 503
+    // (`BackfillStep::RetryableFail`), setting a 60s cooldown. IMMEDIATELY AFTER `RetryableFail`
+    // returns and BEFORE `spawn_kb_backfill` inspects `embed_cooldown_remaining()`, the test hook
+    // simulates a concurrent request calling `note_embed_success()` and clearing global cooldown.
+    // The old implementation (`retry_after_cooldown = app.embed_cooling_down()`) would see
+    // `false`, exit the worker immediately, and leave all 20 vectors NULL; the fixed code sets
+    // `retry_after_cooldown = true` unconditionally and auto-completes all 20 vectors!
+    let f_calls = Arc::new(AtomicUsize::new(0));
+    let f_calls_srv = f_calls.clone();
+    let f_router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let calls = f_calls_srv.clone();
+            async move {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        AxumJson(json!({"error": "single transient 503"})),
+                    );
+                }
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [0.8, 0.2, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let f_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let f_addr = f_listener.local_addr().unwrap();
+    let f_endpoint = format!("http://{f_addr}/v1/embeddings");
+    let f_server = tokio::spawn(async move {
+        let _ = axum::serve(f_listener, f_router).await;
+    });
+    let doc_f = (0..20)
+        .map(|i| format!("## InterleaveSec{i:02}\n\n并发成功清冷却后自动重试第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src_f = Arc::new(StaticSource {
+        tree: Mutex::new(("tree-interleave".into(), vec![("interleave.md".into(), doc_f.clone())])),
+    });
+    let app_f = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&f_endpoint, "interleave-clear-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_f.clone())
+    .unwrap();
+    app_f.set_embed_retry_override_for_test(Some(Duration::from_secs(60)));
+    let policy_f = app_f.import_policy("alpha").unwrap();
+    let key_f = format!("tree-interleave:{policy_f}");
+    assert!(
+        app_f
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("interleave.md".into(), doc_f)],
+                &policy_f,
+                &key_f,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap()
+    );
+    let hook_fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook_fired_cb = hook_fired.clone();
+    let app_f_cb = app_f.clone();
+    *app_f.0.kb_backfill_after_retryable_fail.lock().unwrap() = Some(Arc::new(move || {
+        // Runs synchronously INSIDE `spawn_kb_backfill` right after `RetryableFail` returned
+        // (cooldown is active: 60s) and strictly BEFORE `spawn_kb_backfill` checks
+        // `embed_cooldown_remaining()` or parks on `kb_backfill_wake`!
+        assert!(app_f_cb.embed_cooling_down(), "batch 1 failure must have set 60s cooldown");
+        app_f_cb.note_embed_success();
+        assert!(!app_f_cb.embed_cooling_down(), "concurrent success cleared cooldown pre-check");
+        hook_fired_cb.store(true, Ordering::SeqCst);
+    }));
+    app_f.spawn_kb_backfill("alpha", src_f.clone());
+
+    let done_f = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let tree = app_f.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_f.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if hook_fired.load(Ordering::SeqCst)
+                && tree.as_deref() == Some(key_f.as_str())
+                && null_vecs == 0
+            {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("RetryableFail interleaved BEFORE cooldown check must still retry and auto-complete");
+    assert!(done_f);
+    assert!(f_calls.load(Ordering::SeqCst) >= 3);
+    f_server.abort();
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn r15_regressions_slow_backfill_invalid_query_vector_and_grouped_code_and() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    struct SlowStaticSource {
+        tree: Mutex<(String, Vec<(String, String)>)>,
+    }
+    impl crate::KnowledgeSource for SlowStaticSource {
+        fn knowledge_tree(&self, _project: &str) -> Option<(String, Option<String>)> {
+            let g = self.tree.lock().unwrap();
+            Some(("alpha-repo".into(), Some(g.0.clone())))
+        }
+        fn knowledge_documents(
+            &self,
+            _project: &str,
+            _tree: &str,
+        ) -> crate::Result<Vec<(String, String)>> {
+            let g = self.tree.lock().unwrap();
+            Ok(g.1.clone())
+        }
+    }
+
+    // 1. Regression (r15 #2): embedding service takes 650ms per batch (>500ms foreground cap,
+    //    well within client's 2s timeout). Foreground search stays snappy (falls back to FTS5),
+    //    and background backfill uses the full 2s timeout to auto-complete ALL vectors with ZERO
+    //    second query!
+    let slow_calls = Arc::new(AtomicUsize::new(0));
+    let slow_calls_srv = slow_calls.clone();
+    let slow_router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let calls = slow_calls_srv.clone();
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(650)).await;
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [0.7, 0.3, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let slow_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_addr = slow_listener.local_addr().unwrap();
+    let slow_endpoint = format!("http://{slow_addr}/v1/embeddings");
+    let slow_server = tokio::spawn(async move {
+        let _ = axum::serve(slow_listener, slow_router).await;
+    });
+    let doc_slow = (0..8)
+        .map(|i| format!("## SlowSec{i:02}\n\n慢速但健康的嵌入服务补建第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let src_slow = Arc::new(SlowStaticSource {
+        tree: Mutex::new(("tree-slow650".into(), vec![("slow.md".into(), doc_slow)])),
+    });
+    let app_slow = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&slow_endpoint, "slow-650ms-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_slow.clone())
+    .unwrap();
+    let policy_slow = app_slow.import_policy("alpha").unwrap();
+    let key_slow = format!("tree-slow650:{policy_slow}");
+
+    let fg = app_slow.search_kb("alpha", "慢速 嵌入", 3, None).await.unwrap();
+    assert_eq!(fg["mode"], "fts5");
+    assert!(!fg["hits"].as_array().unwrap().is_empty());
+
+    let filled = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let tree = app_slow.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_slow.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key_slow.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("background backfill must finish 650ms healthy batches within 2s client timeout");
+    assert!(filled);
+    slow_server.abort();
+
+    // 2. Regression (r15 #3): query embedding returning empty `[]` or all-zero `[0.0, 0.0, 0.0]`
+    //    MUST NOT call `note_embed_success()`; it MUST record failure and enter embed cooldown!
+    let return_empty = Arc::new(AtomicBool::new(true));
+    let return_empty_srv = return_empty.clone();
+    let badvec_router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let empty_mode = return_empty_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let vec_val = if empty_mode.load(Ordering::SeqCst) {
+                    json!([])
+                } else {
+                    json!([0.0, 0.0, 0.0])
+                };
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": vec_val.clone()}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let badvec_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let badvec_addr = badvec_listener.local_addr().unwrap();
+    let badvec_endpoint = format!("http://{badvec_addr}/v1/embeddings");
+    let badvec_server = tokio::spawn(async move {
+        let _ = axum::serve(badvec_listener, badvec_router).await;
+    });
+    let app_bad = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&badvec_endpoint, "badvec-v1")
+            .unwrap(),
+    );
+    app_bad.set_embed_retry_override_for_test(Some(Duration::from_secs(30)));
+    app_bad
+        .index_markdown(
+            "alpha",
+            "docs/badvec.md",
+            "# BadVec\n\nfallback fts document\n",
+            &[],
+        )
+        .unwrap();
+    app_bad.note_embed_success();
+    assert!(!app_bad.embed_cooling_down());
+
+    // Empty vector `[]` -> must enter cooldown (NOT clear backoff!).
+    let res_empty = app_bad.search_kb("alpha", "fallback", 3, None).await.unwrap();
+    assert_eq!(res_empty["mode"], "fts5");
+    assert!(
+        app_bad.embed_cooling_down(),
+        "empty query vector must record failure and enter cooldown"
+    );
+
+    // Clear cooldown and test all-zero vector `[0.0, 0.0, 0.0]` -> must also enter cooldown!
+    return_empty.store(false, Ordering::SeqCst);
+    app_bad.note_embed_success();
+    assert!(!app_bad.embed_cooling_down());
+    let res_zero = app_bad.search_kb("alpha", "fallback", 3, None).await.unwrap();
+    assert_eq!(res_zero["mode"], "fts5");
+    assert!(
+        app_bad.embed_cooling_down(),
+        "all-zero query vector must record failure and enter cooldown"
+    );
+    badvec_server.abort();
+
+    // 3. Regression (r15 #4): short-query AND threshold counts ORIGINAL query terms, not expanded
+    //    code variants, and groups spelling variants of the same identifier inside one OR clause!
+    let app_q = app(Database::memory().unwrap());
+    app_q
+        .index_markdown(
+            "alpha",
+            "docs/status_spam.md",
+            "# Status Overview\n\nstatus status status status status status status status status status\n",
+            &[],
+        )
+        .unwrap();
+    app_q
+        .index_markdown(
+            "alpha",
+            "docs/bundle_only.md",
+            "# Bundle Config\n\nbundle status bundle status bundle status\n",
+            &[],
+        )
+        .unwrap();
+    app_q
+        .index_markdown(
+            "alpha",
+            "docs/handover_camel.md",
+            "# Handover Guide\n\nCheck bundleHandover status once before handoff.\n",
+            &[],
+        )
+        .unwrap();
+    let hit = app_q
+        .search_kb("alpha", "bundle_handover status", 1, None)
+        .await
+        .unwrap();
+    let hits = hit["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits[0]["path"], "docs/handover_camel.md",
+        "2-term query `bundle_handover status` must use grouped AND and rank dual-match camelCase doc above status-spam/bundle-only docs: {hits:?}"
+    );
+}
+
+#[tokio::test]
+async fn r16_regressions_slow_query_no_backoff_and_backfill_dim_consistency_and_stable_stamp() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    struct DualProjectSource {
+        projects: Mutex<BTreeMap<String, (String, String, Vec<(String, String)>)>>,
+    }
+    impl crate::KnowledgeSource for DualProjectSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            let g = self.projects.lock().unwrap();
+            g.get(project)
+                .map(|(repo, tree, _)| (repo.clone(), Some(tree.clone())))
+        }
+        fn knowledge_documents(
+            &self,
+            project: &str,
+            _tree: &str,
+        ) -> crate::Result<Vec<(String, String)>> {
+            let g = self.projects.lock().unwrap();
+            Ok(g.get(project).map(|(_, _, docs)| docs.clone()).unwrap_or_default())
+        }
+    }
+
+    // 1. Regression (r16 #2): foreground query hitting its 500ms wait cap MUST fall back to
+    //    lexical FTS5 WITHOUT triggering global embed cooldown, so a healthy 650ms embedding
+    //    service keeps completing concurrent background backfill without stalling!
+    let delay_ms = Arc::new(AtomicUsize::new(650));
+    let delay_ms_srv = delay_ms.clone();
+    let slow_router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let d = delay_ms_srv.clone();
+            async move {
+                let ms = d.load(Ordering::SeqCst) as u64;
+                if ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [0.6, 0.8, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let slow_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_addr = slow_listener.local_addr().unwrap();
+    let slow_endpoint = format!("http://{slow_addr}/v1/embeddings");
+    let slow_server = tokio::spawn(async move {
+        let _ = axum::serve(slow_listener, slow_router).await;
+    });
+
+    let mut proj_map = BTreeMap::new();
+    proj_map.insert(
+        "alpha".into(),
+        (
+            "alpha-repo".into(),
+            "tree-r16-slow".into(),
+            vec![
+                ("keep.md".into(), "## KeepA\n\n未修改文档甲正文。\n".into()),
+                ("other.md".into(), "## OtherB\n\n待改文档乙正文。\n".into()),
+            ],
+        ),
+    );
+    proj_map.insert(
+        "beta".into(),
+        (
+            "beta-repo".into(),
+            "tree-r16-beta-slow".into(),
+            vec![("guide.md".into(), "## Guide\n\n跨项目并发后台补建文档。\n".into())],
+        ),
+    );
+    let src_slow = Arc::new(DualProjectSource {
+        projects: Mutex::new(proj_map),
+    });
+    let app_slow = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&slow_endpoint, "r16-slow-650-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_slow.clone())
+    .unwrap();
+    // Long cooldown override (60s): if foreground query timeout wrongly called `note_embed_failure()`,
+    // background backfill for alpha AND beta would stall for 60s instead of completing in ~2s!
+    app_slow.set_embed_retry_override_for_test(Some(Duration::from_secs(60)));
+    let policy_slow = app_slow.import_policy("alpha").unwrap();
+    let key_slow = format!("tree-r16-slow:{policy_slow}");
+    let policy_beta = app_slow.import_policy("beta").unwrap();
+    let key_beta = format!("tree-r16-beta-slow:{policy_beta}");
+
+    // Concurrent slow foreground search on `alpha` and repository sync/backfill on `beta`!
+    let (res_fg, res_beta) = tokio::join!(
+        app_slow.search_kb("alpha", "未修改文档", 3, None),
+        app_slow.search_kb("beta", "并发后台", 3, None),
+    );
+    assert_eq!(res_fg.unwrap()["mode"], "fts5");
+    assert_eq!(res_beta.unwrap()["mode"], "fts5");
+    assert!(
+        !app_slow.embed_cooling_down(),
+        "500ms foreground query timeout must NOT trigger global embed cooldown!"
+    );
+
+    let done_slow = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let tree_a = app_slow.followed("alpha", "alpha-repo").unwrap();
+            let tree_b = app_slow.followed("beta", "beta-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_slow.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id IN ('alpha','beta') AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree_a.as_deref() == Some(key_slow.as_str())
+                && tree_b.as_deref() == Some(key_beta.as_str())
+                && null_vecs == 0
+            {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("healthy 650ms service must complete background backfill for both projects without being stalled by 500ms query timeout");
+    assert!(done_slow);
+
+    // 2. Regression (r16 #5): after background backfill finished `keep.md` and `other.md`, switch
+    //    tree editing ONLY `other.md` -> unchanged `keep.md` MUST NOT be rewritten (verified
+    //    deterministically via SQLite write-audit triggers on `kb_sections` + body/stamp checks,
+    //    immune to SQLite max-rowid reuse!).
+    let (keep_stamp_before, other_stamp_before): (String, String) = {
+        let db = app_slow.0.database.lock().unwrap();
+        db.execute_batch(
+            "CREATE TEMP TABLE test_kb_writes (op TEXT NOT NULL, path TEXT NOT NULL);
+             CREATE TEMP TRIGGER tr_test_kb_del AFTER DELETE ON kb_sections BEGIN
+               INSERT INTO test_kb_writes(op, path) VALUES ('del', OLD.path);
+             END;
+             CREATE TEMP TRIGGER tr_test_kb_ins AFTER INSERT ON kb_sections BEGIN
+               INSERT INTO test_kb_writes(op, path) VALUES ('ins', NEW.path);
+             END;",
+        )
+        .unwrap();
+        let ks: String = db
+            .query_row(
+                "SELECT stamp FROM kb_import_stamps WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/keep.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let os: String = db
+            .query_row(
+                "SELECT stamp FROM kb_import_stamps WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/other.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (ks, os)
+    };
+    assert!(
+        keep_stamp_before.starts_with("git:"),
+        "backfilled doc must retain deterministic git content stamp: {keep_stamp_before}"
+    );
+    delay_ms.store(0, Ordering::SeqCst);
+    {
+        let mut g = src_slow.projects.lock().unwrap();
+        g.insert(
+            "alpha".into(),
+            (
+                "alpha-repo".into(),
+                "tree-r16-slow-v2".into(),
+                vec![
+                    ("keep.md".into(), "## KeepA\n\n未修改文档甲正文。\n".into()),
+                    ("other.md".into(), "## OtherB\n\n已更新文档乙新正文。\n".into()),
+                ],
+            ),
+        );
+    }
+    app_slow.follow_repository("alpha").await;
+    let (write_log, keep_stamp_after, other_stamp_after, other_body_after): (
+        Vec<(String, String)>,
+        String,
+        String,
+        String,
+    ) = {
+        let db = app_slow.0.database.lock().unwrap();
+        let mut stmt = db
+            .prepare("SELECT op, path FROM test_kb_writes ORDER BY rowid")
+            .unwrap();
+        let log: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let ks: String = db
+            .query_row(
+                "SELECT stamp FROM kb_import_stamps WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/keep.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let os: String = db
+            .query_row(
+                "SELECT stamp FROM kb_import_stamps WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/other.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let ob: String = db
+            .query_row(
+                "SELECT body FROM kb_sections WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/other.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (log, ks, os, ob)
+    };
+    assert!(
+        write_log.iter().all(|(_, p)| p != "alpha-repo/docs/knowledge/keep.md"),
+        "unchanged backfilled doc `keep.md` MUST incur ZERO deletes/inserts on next tree switch: {write_log:?}"
+    );
+    assert_eq!(
+        write_log,
+        vec![
+            ("del".to_owned(), "alpha-repo/docs/knowledge/other.md".to_owned()),
+            ("ins".to_owned(), "alpha-repo/docs/knowledge/other.md".to_owned()),
+        ],
+        "ONLY edited doc `other.md` should be deleted and re-inserted on tree switch"
+    );
+    assert_eq!(keep_stamp_after, keep_stamp_before);
+    assert_ne!(other_stamp_after, other_stamp_before);
+    assert!(
+        other_body_after.contains("已更新文档乙新正文"),
+        "edited doc body must be updated: {other_body_after}"
+    );
+    slow_server.abort();
+
+    // 3. Regression (r16 #3): when grouped AND matches < `limit` (e.g. 1 exact match with `limit=3`
+    //    and 5 docs spamming `status`), privacy-checked exact AND matches MUST stay ranked FIRST
+    //    and remaining slots are backfilled with deduplicated OR hits!
+    let app_rank = app(Database::memory().unwrap());
+    for i in 0..5 {
+        app_rank
+            .index_markdown(
+                "alpha",
+                &format!("docs/spam_{i}.md"),
+                &format!(
+                    "# Status Spam {i}\n\nstatus status status status status status status status\n"
+                ),
+                &[],
+            )
+            .unwrap();
+    }
+    app_rank
+        .index_markdown(
+            "alpha",
+            "docs/exact_match.md",
+            "# Handover Check\n\nSingle mention of bundleHandover and status.\n",
+            &[],
+        )
+        .unwrap();
+    let res_rank = app_rank
+        .search_kb("alpha", "bundle_handover status", 3, None)
+        .await
+        .unwrap();
+    let rank_hits = res_rank["hits"].as_array().unwrap();
+    assert_eq!(rank_hits.len(), 3, "expected 1 exact AND hit + 2 OR backfill hits: {rank_hits:?}");
+    assert_eq!(
+        rank_hits[0]["path"], "docs/exact_match.md",
+        "exact grouped-AND match MUST stay #1 even when exact.len() < limit: {rank_hits:?}"
+    );
+    // Ensure zero duplicate paths across the returned 3 hits.
+    let unique_paths: BTreeSet<&str> = rank_hits
+        .iter()
+        .filter_map(|h| h["path"].as_str())
+        .collect();
+    assert_eq!(unique_paths.len(), 3, "OR backfill must deduplicate against exact AND hits: {rank_hits:?}");
+
+    // 4. Regression (r16 #4): mixed-dimension embedding batch (e.g. 3D + 4D in the same batch, OR
+    //    a later batch mismatching an already-committed 3D vector) MUST be rejected by BOTH
+    //    foreground and background indexing, leaving `:pending_vec` intact and writing ZERO
+    //    mismatched vectors until a uniform-dimension response arrives!
+    let mixed_mode = Arc::new(AtomicBool::new(true));
+    let mixed_mode_srv = mixed_mode.clone();
+    let mixed_router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let mixed = mixed_mode_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let data: Vec<Value> = (0..count)
+                    .map(|i| {
+                        let emb = if mixed.load(Ordering::SeqCst) && i % 2 == 1 {
+                            json!([0.5, 0.5, 0.5, 0.5]) // 4D mismatch!
+                        } else {
+                            json!([0.8, 0.2, 0.0]) // 3D
+                        };
+                        json!({"index": i, "embedding": emb})
+                    })
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let mixed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mixed_addr = mixed_listener.local_addr().unwrap();
+    let mixed_endpoint = format!("http://{mixed_addr}/v1/embeddings");
+    let mixed_server = tokio::spawn(async move {
+        let _ = axum::serve(mixed_listener, mixed_router).await;
+    });
+    let mut mixed_map = BTreeMap::new();
+    mixed_map.insert(
+        "alpha".into(),
+        (
+            "alpha-repo".into(),
+            "tree-r16-mixed".into(),
+            vec![(
+                "mixed.md".into(),
+                "## Sec1\n\n第一段正文。\n\n## Sec2\n\n第二段正文。\n".into(),
+            )],
+        ),
+    );
+    let src_mixed = Arc::new(DualProjectSource {
+        projects: Mutex::new(mixed_map),
+    });
+    let app_mixed = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&mixed_endpoint, "r16-mixed-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_mixed.clone())
+    .unwrap();
+    app_mixed.set_embed_retry_override_for_test(Some(Duration::from_millis(120)));
+    let policy_mixed = app_mixed.import_policy("alpha").unwrap();
+    let key_mixed = format!("tree-r16-mixed:{policy_mixed}");
+    let pending_key_mixed = format!("{key_mixed}:pending_vec");
+
+    // Foreground replace with mixed-dim batch -> MUST keep `:pending_vec` and store ZERO vectors!
+    app_mixed
+        .replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![(
+                "mixed.md".into(),
+                "## Sec1\n\n第一段正文。\n\n## Sec2\n\n第二段正文。\n".into(),
+            )],
+            &policy_mixed,
+            &key_mixed,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        app_mixed.followed("alpha", "alpha-repo").unwrap().as_deref(),
+        Some(pending_key_mixed.as_str()),
+        "mixed-dimension foreground batch must keep :pending_vec"
+    );
+    {
+        let db = app_mixed.0.database.lock().unwrap();
+        let non_null: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(non_null, 0, "mixed-dimension foreground batch must write ZERO vectors");
+    }
+
+    // Background backfill step with mixed-dim batch -> MUST return RetryableFail, keep `:pending_vec`!
+    let step_mixed = app_mixed
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key_mixed)
+        .await
+        .unwrap();
+    assert!(
+        matches!(step_mixed, super::follow::BackfillStep::RetryableFail),
+        "mixed-dimension backfill batch must fail retryably"
+    );
+    assert_eq!(
+        app_mixed.followed("alpha", "alpha-repo").unwrap().as_deref(),
+        Some(pending_key_mixed.as_str())
+    );
+
+    // Once service returns uniform 3D vectors -> backfill completes cleanly!
+    mixed_mode.store(false, Ordering::SeqCst);
+    let step_ok = app_mixed
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key_mixed)
+        .await
+        .unwrap();
+    assert!(matches!(step_ok, super::follow::BackfillStep::Finished));
+    assert_eq!(
+        app_mixed.followed("alpha", "alpha-repo").unwrap().as_deref(),
+        Some(key_mixed.as_str())
+    );
+    mixed_server.abort();
+}
