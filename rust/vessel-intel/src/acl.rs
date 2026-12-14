@@ -279,6 +279,10 @@ impl AccessPolicy for AccessConfig {
     }
 }
 
+/// Bumped whenever built-in privacy or static outbound secret rules tighten so persisted
+/// `kb_git_sources` tree keys and `kb_import_stamps` automatically invalidate legacy imports.
+pub(crate) const PRIVACY_RULES_VERSION: u32 = 2;
+
 #[derive(Default)]
 pub struct Privacy(std::collections::HashSet<String>);
 
@@ -286,14 +290,14 @@ impl Privacy {
     pub(crate) fn policy_digest(&self) -> String {
         let mut fingerprints: Vec<_> = self.0.iter().map(String::as_str).collect();
         fingerprints.sort_unstable();
-        digest(&fingerprints.join("\n"))
+        digest(&format!("v{PRIVACY_RULES_VERSION}\n{}", fingerprints.join("\n")))
     }
 }
 
 static PRIVATE: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
     r"(?i)(?:^|[\s(\[=:])(?:[a-z]:[\\/]|~[\\/]|[\\/](?:home|users|root|mnt|volumes|private|media|tmp|run/user|var/(?:log|lib))[\\/]|file://|\\\\[a-z0-9])",
-    r"(?i)(\.env(?:\b|_)|\.ssh\b|id_(?:rsa|ed25519)\b|\.netrc\b|(?:oauth[_-]?(?:creds|token)|credentials|secrets|auth)\.(?:json|ya?ml)|\b(?:bearer\s+\S|(?:sk|gh[pousr]|github_pat|bm|bvl|brf|bvp)[_-][\w-]{12,}|akia[a-z0-9]{16}|begin [\w ]*private key|(?:api[_ -]?key|(?:access|refresh)[_ -]?token|client[_ -]?secret|secret[_ -]?(?:access[_ -]?)?key|password|passwd|cookie|authorization)\s*[=:]))",
+    r"(?i)(\.env(?:\b|_)|\.ssh\b|id_(?:rsa|ed25519)\b|\.netrc\b|(?:oauth[_-]?(?:creds|token)|credentials|secrets|auth)\.(?:json|ya?ml)|\b(?:bearer\s+\S|(?:sk|gh[pousr]|github_pat|brf|bvp)[_-][\w-]{12,}|(?:bm|bvl)(?:_[\w-]{16,}|-[\w-]{12,})|akia[a-z0-9]{16}|begin [\w ]*private key|(?:api[_ -]?key|(?:access|refresh)[_ -]?token|client[_ -]?secret|secret[_ -]?(?:access[_ -]?)?key|password|passwd|cookie|authorization)\s*[=:]))",
     r"(?i)(■■|台下|安全课题|\b(?:restricted[-_ ]repo|private[-_ ]repo|git-priv)\b)",
     r"(?i)(个人会话|聊天记录|\.(?:codex|claude)[\\/](?:sessions|projects|history)|(?:personal|private)[-_ ](?:conversation|session|transcript)|(?:rollout|session)[-_][^\s/\\]*\.jsonl)",
     r"(?i)(私密日志|个人日志|private[-_ ]logs?|debug[-_ ]dump|\btrace[^\s/\\]*\.jsonl|[\\/]logs?[\\/])",
@@ -315,6 +319,487 @@ fn path_search_form(text: &str) -> String {
         return text.to_lowercase();
     }
     text.chars().map(path_symbol).flat_map(char::to_lowercase).collect()
+}
+
+/// Decodes a self-synchronizing 3-byte UTF-8 fullwidth/lookalike symbol mapped by `path_symbol`
+/// directly to its 1-byte ASCII equivalent. Every mapping in `path_symbol` shrinks 3 bytes -> 1 byte.
+#[inline]
+fn fold_fullwidth_3byte_utf8(b0: u8, b1: u8, b2: u8) -> Option<u8> {
+    if !(0xE0..=0xEF).contains(&b0) || (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 {
+        return None;
+    }
+    let cp = (((b0 & 0x0F) as u32) << 12) | (((b1 & 0x3F) as u32) << 6) | ((b2 & 0x3F) as u32);
+    if cp < 0x0800 || (0xD800..=0xDFFF).contains(&cp) {
+        return None;
+    }
+    let ch = char::from_u32(cp)?;
+    let mapped = path_symbol(ch);
+    if mapped != ch && mapped.is_ascii() {
+        Some(mapped as u8)
+    } else {
+        None
+    }
+}
+
+/// Folds fullwidth ASCII (`U+FF01..=U+FF5E`) and slash/dot lookalikes via `path_symbol` while
+/// preserving ASCII case. Strictly shrinking (3-byte UTF-8 -> 1-byte ASCII); returns `None` with
+/// ZERO allocation for pure-ASCII or unchanged inputs.
+fn fold_fullwidth_once_bytes(input: &[u8]) -> Option<Vec<u8>> {
+    if input.iter().all(|&b| b < 0x80) {
+        return None;
+    }
+    let n = input.len();
+    let mut first_hit = None;
+    let mut i = 0usize;
+    while i + 2 < n {
+        if fold_fullwidth_3byte_utf8(input[i], input[i + 1], input[i + 2]).is_some() {
+            first_hit = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let start = first_hit?;
+    let mut out = Vec::with_capacity(n);
+    out.extend_from_slice(&input[..start]);
+    let mut r = start;
+    while r < n {
+        if r + 2 < n
+            && let Some(ascii) = fold_fullwidth_3byte_utf8(input[r], input[r + 1], input[r + 2])
+        {
+            out.push(ascii);
+            r += 3;
+            continue;
+        }
+        out.push(input[r]);
+        r += 1;
+    }
+    Some(out)
+}
+
+/// True in-place fullwidth folding via dual read/write cursors (`w <= r`, strictly shrinking
+/// 3-byte UTF-8 -> 1-byte ASCII): ZERO heap allocation, preserving peak scan memory <= 2x body.
+fn fold_fullwidth_in_place_bytes(buf: &mut Vec<u8>) -> bool {
+    let n = buf.len();
+    let mut r = 0usize;
+    let mut w = 0usize;
+    let mut changed = false;
+    while r < n {
+        if r + 2 < n
+            && let Some(ascii) = fold_fullwidth_3byte_utf8(buf[r], buf[r + 1], buf[r + 2])
+        {
+            buf[w] = ascii;
+            w += 1;
+            r += 3;
+            changed = true;
+            continue;
+        }
+        if w != r {
+            buf[w] = buf[r];
+        }
+        w += 1;
+        r += 1;
+    }
+    if changed {
+        buf.truncate(w);
+    }
+    changed
+}
+
+/// Scans `body` across raw, case-preserving fullwidth-folded, 1x/2x `%XX` percent-decoded, and
+/// bounded backslash/JSON-unescaped (including unquoted plain-text `\uXXXX` and UTF-16 surrogate
+/// pairs, as well as fullwidth-backslash `＼uXXXX`) + 1x/2x `%XX` views (with in-place folding and
+/// unescaping on decoded views too), keeping AT MOST ONE intermediate buffer (`<= body.len()`)
+/// alive at any instant. Shared by both `vessel_intel::Privacy` and `bridge-kernel::egress_guard`.
+pub fn scan_outbound_views<F>(body: &[u8], mut view_matches: F) -> bool
+where
+    F: FnMut(&[u8]) -> bool,
+{
+    if body.is_empty() {
+        return false;
+    }
+    if view_matches(body) {
+        return true;
+    }
+    if let Some(mut folded) = fold_fullwidth_once_bytes(body) {
+        if view_matches(&folded) {
+            return true;
+        }
+        if unescape_json_escapes_in_place_bytes(&mut folded) {
+            if view_matches(&folded) {
+                return true;
+            }
+            if fold_fullwidth_in_place_bytes(&mut folded) && view_matches(&folded) {
+                return true;
+            }
+        }
+        if percent_decode_in_place_bytes(&mut folded) {
+            if view_matches(&folded) {
+                return true;
+            }
+            if percent_decode_in_place_bytes(&mut folded) && view_matches(&folded) {
+                return true;
+            }
+            if fold_fullwidth_in_place_bytes(&mut folded) && view_matches(&folded) {
+                return true;
+            }
+            if unescape_json_escapes_in_place_bytes(&mut folded) {
+                if view_matches(&folded) {
+                    return true;
+                }
+                if fold_fullwidth_in_place_bytes(&mut folded) && view_matches(&folded) {
+                    return true;
+                }
+            }
+        }
+        drop(folded);
+    }
+    if let Some(mut pct) = percent_decode_once_bytes(body) {
+        if view_matches(&pct) {
+            return true;
+        }
+        if percent_decode_in_place_bytes(&mut pct) && view_matches(&pct) {
+            return true;
+        }
+        if fold_fullwidth_in_place_bytes(&mut pct) && view_matches(&pct) {
+            return true;
+        }
+        if unescape_json_escapes_in_place_bytes(&mut pct) {
+            if view_matches(&pct) {
+                return true;
+            }
+            if fold_fullwidth_in_place_bytes(&mut pct) && view_matches(&pct) {
+                return true;
+            }
+        }
+        drop(pct);
+    }
+    if let Some(mut unescaped) = unescape_json_escapes_bytes(body) {
+        if view_matches(&unescaped) {
+            return true;
+        }
+        if fold_fullwidth_in_place_bytes(&mut unescaped) && view_matches(&unescaped) {
+            return true;
+        }
+        if percent_decode_in_place_bytes(&mut unescaped) {
+            if view_matches(&unescaped) {
+                return true;
+            }
+            if percent_decode_in_place_bytes(&mut unescaped) && view_matches(&unescaped) {
+                return true;
+            }
+            if fold_fullwidth_in_place_bytes(&mut unescaped) && view_matches(&unescaped) {
+                return true;
+            }
+            if unescape_json_escapes_in_place_bytes(&mut unescaped) {
+                if view_matches(&unescaped) {
+                    return true;
+                }
+                if fold_fullwidth_in_place_bytes(&mut unescaped) && view_matches(&unescaped) {
+                    return true;
+                }
+            }
+        }
+        drop(unescaped);
+    }
+    false
+}
+
+#[inline]
+fn hex_val_byte(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_once_bytes(input: &[u8]) -> Option<Vec<u8>> {
+    let mut has_pct = false;
+    let mut i = 0;
+    while i + 2 < input.len() {
+        if input[i] == b'%'
+            && hex_val_byte(input[i + 1]).is_some()
+            && hex_val_byte(input[i + 2]).is_some()
+        {
+            has_pct = true;
+            break;
+        }
+        i += 1;
+    }
+    if !has_pct {
+        return None;
+    }
+    let mut out = Vec::with_capacity(input.len());
+    let mut idx = 0;
+    while idx < input.len() {
+        if idx + 2 < input.len()
+            && input[idx] == b'%'
+            && let (Some(hi), Some(lo)) =
+                (hex_val_byte(input[idx + 1]), hex_val_byte(input[idx + 2]))
+        {
+            out.push((hi << 4) | lo);
+            idx += 3;
+            continue;
+        }
+        out.push(input[idx]);
+        idx += 1;
+    }
+    Some(out)
+}
+
+fn percent_decode_in_place_bytes(buf: &mut Vec<u8>) -> bool {
+    let n = buf.len();
+    let mut r = 0usize;
+    let mut w = 0usize;
+    let mut changed = false;
+    while r < n {
+        if r + 2 < n
+            && buf[r] == b'%'
+            && let (Some(hi), Some(lo)) = (hex_val_byte(buf[r + 1]), hex_val_byte(buf[r + 2]))
+        {
+            buf[w] = (hi << 4) | lo;
+            w += 1;
+            r += 3;
+            changed = true;
+            continue;
+        }
+        if w != r {
+            buf[w] = buf[r];
+        }
+        w += 1;
+        r += 1;
+    }
+    if changed {
+        buf.truncate(w);
+    }
+    changed
+}
+
+fn parse_hex4_bytes(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let a = hex_val_byte(bytes[0])? as u16;
+    let b = hex_val_byte(bytes[1])? as u16;
+    let c = hex_val_byte(bytes[2])? as u16;
+    let d = hex_val_byte(bytes[3])? as u16;
+    Some((a << 12) | (b << 8) | (c << 4) | d)
+}
+
+/// Unescapes backslash-escaped JSON sequences (`\"`, `\\`, `\/`, `\n`, `\r`, `\t`, `\uXXXX`,
+/// and UTF-16 surrogate pairs) inside raw text so both JSON-quoted and plain-text payloads match
+/// `egress_guard`'s JSON-unescaped scan view.
+fn unescape_json_escapes_bytes(input: &[u8]) -> Option<Vec<u8>> {
+    if !input.contains(&b'\\') {
+        return None;
+    }
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0usize;
+    let n = input.len();
+    let mut changed = false;
+    while i < n {
+        let b = input[i];
+        if b == b'\\' && i + 1 < n {
+            match input[i + 1] {
+                b'"' => {
+                    out.push(b'"');
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'\\' => {
+                    out.push(b'\\');
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'/' => {
+                    out.push(b'/');
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'b' => {
+                    out.push(0x08);
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'f' => {
+                    out.push(0x0C);
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'n' => {
+                    out.push(b'\n');
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'r' => {
+                    out.push(b'\r');
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b't' => {
+                    out.push(b'\t');
+                    i += 2;
+                    changed = true;
+                    continue;
+                }
+                b'u' if i + 6 <= n => {
+                    if let Some(u1) = parse_hex4_bytes(&input[i + 2..i + 6]) {
+                        let mut utf8 = [0u8; 4];
+                        if (0xD800..=0xDBFF).contains(&u1)
+                            && i + 12 <= n
+                            && input[i + 6] == b'\\'
+                            && input[i + 7] == b'u'
+                            && let Some(u2) = parse_hex4_bytes(&input[i + 8..i + 12])
+                            && (0xDC00..=0xDFFF).contains(&u2)
+                        {
+                            let cp = 0x10000
+                                + (((u1 as u32) - 0xD800) << 10)
+                                + ((u2 as u32) - 0xDC00);
+                            if let Some(ch) = char::from_u32(cp) {
+                                out.extend_from_slice(ch.encode_utf8(&mut utf8).as_bytes());
+                                i += 12;
+                                changed = true;
+                                continue;
+                            }
+                        } else if let Some(ch) = char::from_u32(u1 as u32) {
+                            out.extend_from_slice(ch.encode_utf8(&mut utf8).as_bytes());
+                            i += 6;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(b);
+        i += 1;
+    }
+    changed.then_some(out)
+}
+
+/// True in-place backslash/JSON unescape via dual read/write cursors (`w <= r`, strictly shrinking:
+/// 2->1, 6->1..3, 12->4 bytes): ZERO heap allocation, preserving peak scan memory <= 2x body.
+fn unescape_json_escapes_in_place_bytes(buf: &mut Vec<u8>) -> bool {
+    if !buf.contains(&b'\\') {
+        return false;
+    }
+    let n = buf.len();
+    let mut r = 0usize;
+    let mut w = 0usize;
+    let mut changed = false;
+    while r < n {
+        let b = buf[r];
+        if b == b'\\' && r + 1 < n {
+            match buf[r + 1] {
+                b'"' => {
+                    buf[w] = b'"';
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'\\' => {
+                    buf[w] = b'\\';
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'/' => {
+                    buf[w] = b'/';
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'b' => {
+                    buf[w] = 0x08;
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'f' => {
+                    buf[w] = 0x0C;
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'n' => {
+                    buf[w] = b'\n';
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'r' => {
+                    buf[w] = b'\r';
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b't' => {
+                    buf[w] = b'\t';
+                    w += 1;
+                    r += 2;
+                    changed = true;
+                    continue;
+                }
+                b'u' if r + 6 <= n => {
+                    if let Some(u1) = parse_hex4_bytes(&buf[r + 2..r + 6]) {
+                        let mut utf8 = [0u8; 4];
+                        if (0xD800..=0xDBFF).contains(&u1)
+                            && r + 12 <= n
+                            && buf[r + 6] == b'\\'
+                            && buf[r + 7] == b'u'
+                            && let Some(u2) = parse_hex4_bytes(&buf[r + 8..r + 12])
+                            && (0xDC00..=0xDFFF).contains(&u2)
+                        {
+                            let cp = 0x10000
+                                + (((u1 as u32) - 0xD800) << 10)
+                                + ((u2 as u32) - 0xDC00);
+                            if let Some(ch) = char::from_u32(cp) {
+                                let enc = ch.encode_utf8(&mut utf8).as_bytes();
+                                buf[w..w + enc.len()].copy_from_slice(enc);
+                                w += enc.len();
+                                r += 12;
+                                changed = true;
+                                continue;
+                            }
+                        } else if let Some(ch) = char::from_u32(u1 as u32) {
+                            let enc = ch.encode_utf8(&mut utf8).as_bytes();
+                            buf[w..w + enc.len()].copy_from_slice(enc);
+                            w += enc.len();
+                            r += 6;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if w != r {
+            buf[w] = b;
+        }
+        w += 1;
+        r += 1;
+    }
+    if changed {
+        buf.truncate(w);
+    }
+    changed
 }
 
 impl Privacy {
