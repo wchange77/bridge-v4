@@ -31,6 +31,7 @@ impl CardBoard {
 
     /// 给这张卡发这一次的工具令牌：小纸条写进它工作树的 git 目录，舰桥只留摘要。
     pub(super) fn arm(&self, run: &Run) {
+        if !self.allowed(run) || run.execution.paused { return; }
         let Some(address) = self.tools.lock().clone() else {
             return;
         };
@@ -49,7 +50,7 @@ impl CardBoard {
         if card_tools::write_card_file(&run.repo, path, &file).is_ok() {
             self.keys
                 .lock()
-                .insert(run.card.work_id.clone(), digest(&file.token));
+                .insert(run.key().to_owned(), digest(&file.token));
         }
     }
 
@@ -71,9 +72,11 @@ impl CardBoard {
         name: &str,
         args: Value,
     ) -> Result<(Value, bool), ToolError> {
-        self.recognize(work, token, worktree)?;
-        let _lane = self.lane_wait(work).await.map_err(ToolError::Refused)?;
-        let mut run = self.get(work).ok_or(ToolError::Unknown)?;
+        let key = self.recognize(work, token, worktree)?;
+        let _lane = self.lane_wait(&key).await.map_err(ToolError::Refused)?;
+        // 排队时可能已换轮次、撤权或更新了令牌。
+        if self.recognize(work, token, worktree)? != key { return Err(ToolError::Unknown); }
+        let mut run = self.get(&key).ok_or(ToolError::Unknown)?;
         let at = now();
         let args = if args.is_null() { json!({}) } else { args };
         let doing = [
@@ -95,7 +98,12 @@ impl CardBoard {
                 live(&run, &doing)?;
                 // 做活的卡：进展也进舰艇上卡的讨论（第 4 步）；审查卡的只留在本机。
                 let team = if run.kind == Kind::Work { Share::Pending } else { Share::Local };
-                run.progress.push(Note { text, at, team });
+                if run.progress.last().is_some_and(|note| note.text == text) {
+                    return Ok((json!({"text":"这条进展已记录。"}), false));
+                }
+                let note = Note { text, at, team };
+                run.queue_note(&note, false).map_err(refused)?;
+                run.progress.push(note);
                 if run.progress.len() > NOTE_KEEP {
                     run.progress.remove(0);
                 }
@@ -130,6 +138,17 @@ impl CardBoard {
                     "ask": id,
                 })
             }
+            "review_read_source" => {
+                let args: SourceArgs = parse(args)?;
+                self.recognize(work, token, worktree)?;
+                live(&run, &[Phase::Working, Phase::Waiting, Phase::Ready])?;
+                if run.kind != Kind::Review {
+                    return Err(refused("只有审查卡能读取锁定的审查源码"));
+                }
+                let diff = review::read_source(&mut run, &args.head_sha).await.map_err(ToolError::Refused)?;
+                self.store(&run).map_err(ToolError::Refused)?;
+                return Ok((json!({ "head_sha": args.head_sha, "diff": diff }), false));
+            }
             "submit_evidence" => {
                 let args: EvidenceArgs = parse(args)?;
                 let text = clean(&args.summary, 2000, true)
@@ -140,13 +159,12 @@ impl CardBoard {
                     if open_question(&run) {
                         return Err(refused("你问机主的话还没答复，先停下等答复"));
                     }
-                    let verdict = review::verdict_of(&text);
-                    if let Some(review) = run.review.as_mut() {
-                        review.text = text.clone();
-                        review.verdict = Some(verdict);
-                        review.at = at;
-                        review.refused = false;
-                    }
+                    self.recognize(work, token, worktree)?;
+                    let head = args.head_sha.as_deref().ok_or_else(|| refused("审查报告需要 head_sha"))?;
+                    let reproduction = args.reproduction.ok_or_else(|| refused("审查报告需要 reproduction"))?;
+                    run.review.as_mut().ok_or_else(|| refused("找不到审查记录"))?
+                        .record_evidence(&run.base, head, reproduction, &text, at)
+                        .map_err(ToolError::Refused)?;
                     run.summary = Some(Note { text, at, team: Share::Local });
                     run.phase = Phase::Ready;
                     run.note = None;
@@ -156,6 +174,9 @@ impl CardBoard {
                         json!({ "text": "交了。机主看过你的报告再定通过还是要改。现在停下。" }),
                         true,
                     ));
+                }
+                if args.head_sha.is_some() || args.reproduction.is_some() {
+                    return Err(refused("仅审查卡接受 head_sha 和 reproduction"));
                 }
                 if run.phase == Phase::Verifying {
                     return Ok((json!({ "text": "舰桥已经在验收了，停下等结果。" }), false));
@@ -167,7 +188,9 @@ impl CardBoard {
                 if open_question(&run) {
                     return Err(refused("你问机主的话还没答复，先停下等答复"));
                 }
-                run.summary = Some(Note { text, at, team: Share::Pending });
+                let note = Note { text, at, team: Share::Pending };
+                run.queue_note(&note, true).map_err(refused)?;
+                run.summary = Some(note);
                 run.phase = Phase::Verifying;
                 run.note = None;
                 run.updated_at = at;
@@ -215,17 +238,12 @@ impl CardBoard {
     }
 
     /// 认卡：令牌是这张卡这一次的，工作树是这张卡的。哪样对不上都当不认识。
-    pub(super) fn recognize(&self, work: &str, token: &str, worktree: &Path) -> Result<(), ToolError> {
-        let expected = self
-            .keys
-            .lock()
-            .get(work)
-            .copied()
-            .ok_or(ToolError::Unknown)?;
-        if !bool::from(expected.as_slice().ct_eq(digest(token).as_slice())) {
-            return Err(ToolError::Unknown);
-        }
-        let run = self.get(work).ok_or(ToolError::Unknown)?;
+    pub(super) fn recognize(&self, work: &str, token: &str, worktree: &Path) -> Result<String, ToolError> {
+        let actual = digest(token);
+        let key = self.keys.lock().iter().find_map(|(key, hash)|
+            bool::from(hash.as_slice().ct_eq(actual.as_slice())).then(|| key.clone())
+        ).ok_or(ToolError::Unknown)?;
+        let run = self.get(&key).filter(|r| !r.execution.paused && r.card.work_id == work).ok_or(ToolError::Unknown)?;
         let mine = run
             .worktree
             .as_deref()
@@ -233,7 +251,7 @@ impl CardBoard {
         if mine.is_none() || mine != worktree.canonicalize().ok() {
             return Err(ToolError::Unknown);
         }
-        Ok(())
+        Ok(key)
     }
 
     /// 智能体的调用等一会儿车道：舰桥看 Orca 时会短暂占着。在验收或交回就不等了。
@@ -282,6 +300,7 @@ impl CardBoard {
             return Err("这个问题已经答过了".into());
         }
         item.reply = Some(Reply {
+            delivery: None,
             text,
             at: now(),
             sent: false,
@@ -292,19 +311,31 @@ impl CardBoard {
         Ok(run)
     }
 
-    /// 把答好还没送的话一次送过去。送过一次就算送过：说不清送没送到也不自动再送。调用方占着车道。
+    /// 只发送未尝试的答复，运行许可由原会话单独处理。调用方已占住这张卡。
     pub(super) async fn deliver(&self, desk: &Desk, run: Run) -> Run {
         let text = replies_text(&run);
         if text.is_empty() {
             return run;
         }
         let fallback = run.clone();
+        let mut run = run;
+        let mut selected = BTreeSet::new();
+        for ask in &mut run.asks {
+            if let (AskKind::Question { .. }, Some(reply)) = (&ask.what, &mut ask.reply)
+                && !reply.sent && reply.delivery.is_none()
+            {
+                selected.insert(ask.id);
+                reply.delivery = Some(Delivery::Unknown);
+            }
+        }
+        // say 先把未知结果和本批问题号写到本机，进程中断后不重发。
         match self.say(desk, run, text).await {
             Ok(mut run) => {
+                let delivery = run.said.as_ref().map_or(Delivery::Unknown, |s| s.delivery.clone());
                 for ask in &mut run.asks {
-                    if let (AskKind::Question { .. }, Some(reply)) = (&ask.what, ask.reply.as_mut())
-                    {
-                        reply.sent = true;
+                    if selected.contains(&ask.id) && let Some(reply) = ask.reply.as_mut() {
+                        reply.sent = matches!(delivery, Delivery::Sent { .. });
+                        reply.delivery = Some(delivery.clone());
                     }
                 }
                 let _ = self.store(&run);
@@ -324,13 +355,14 @@ impl CardBoard {
         ask: u32,
         approve: bool,
     ) -> Result<CardView, String> {
-        let (project, goal, to, agent) = {
+        let (project, goal, to, agent, parent, scope) = {
             let _lane = self.lane(work)?;
             let mut run = self.get(work).ok_or(MISSING)?;
             let (goal, to) = proposal(&run, ask)?;
             if !approve {
                 if let Some(item) = run.asks.iter_mut().find(|item| item.id == ask) {
                     item.reply = Some(Reply {
+                        delivery: None,
                         text: "不出".into(),
                         at: now(),
                         sent: false,
@@ -341,13 +373,16 @@ impl CardBoard {
                 self.store(&run)?;
                 return Ok(view(&run));
             }
-            (run.card.project_id.clone(), goal, to, run.agent.clone())
+            (run.card.project_id.clone(), goal, to, run.agent.clone(), run.card.work_id.clone(), run.scope.clone())
         };
         // 同一件事同一个请求号：断线重点、点了两次，舰艇也只出一张。
-        let request = format!("ask-{work}-{ask}");
+        let request = format!("ask-{parent}-{ask}");
         let created = match to.as_deref() {
             Some(member) => {
-                let session = vessel.session()?;
+                let session = vessel.authorized_session(&project)?;
+                if session.launch_binding != scope {
+                    return Err("登录身份已变化，请重新核对出卡目标".into());
+                }
                 session
                     .client
                     .create_card(&project, &goal, Some(member), None, &request)
@@ -356,7 +391,7 @@ impl CardBoard {
                     .work_id
             }
             None => {
-                self.create_with(vessel, desk, &project, &goal, &agent, &request)
+                self.create(vessel, desk, &project, &goal, &agent, None, &request, &scope)
                     .await?
                     .work_id
             }
@@ -367,6 +402,7 @@ impl CardBoard {
             && item.reply.is_none()
         {
             item.reply = Some(Reply {
+                delivery: None,
                 text: "出了".into(),
                 at: now(),
                 sent: false,
@@ -401,6 +437,14 @@ struct AskArgs {
 #[serde(deny_unknown_fields)]
 struct EvidenceArgs {
     summary: String,
+    head_sha: Option<String>,
+    reproduction: Option<review::Reproduction>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceArgs {
+    head_sha: String,
 }
 
 /// 出卡只有目标和给谁：档位、合并权限不是这里的字段，多给一项就整个拒绝。
@@ -535,7 +579,7 @@ pub(super) fn replies_text(run: &Run) -> String {
     run.asks
         .iter()
         .filter_map(|ask| match (&ask.what, &ask.reply) {
-            (AskKind::Question { text, .. }, Some(reply)) if !reply.sent => {
+            (AskKind::Question { text, .. }, Some(reply)) if !reply.sent && reply.delivery.is_none() => {
                 Some(format!("你问：{text}\n机主答：{}", reply.text))
             }
             _ => None,
@@ -551,7 +595,7 @@ fn brief(run: &Run) -> Value {
         let review = run.review.as_ref();
         let (base, head) = review.map_or(("", run.base.as_str()), |review| (review.base_sha.as_str(), review.head_sha.as_str()));
         let text = format!(
-            "审查：{} 交回的卡。\n卡的目标：{}\n验收命令：{}\n交回的提交：{head}\n锁定的基线：{base}\n现在：{}\n规矩：只读，不要改文件、不要提交、不要推送；看 git diff {base}..{head}；审完用 submit_evidence 交审查报告，最后一行只写「结论：通过」或「结论：要改」，交完就停下。",
+            "审查：{} 交回的卡。\n卡的目标：{}\n验收命令：{}\n交回的提交：{head}\n锁定的基线：{base}\n现在：{}\n规矩：只读，不要改文件、不要提交、不要推送；用 review_read_source 读取 head_sha={head}；用 submit_evidence 交同一 head_sha、reproduction 和报告，最后一行只写「结论：通过」或「结论：要改」，交完就停下。",
             card.to_member,
             card.goal,
             card.criteria.join(" "),

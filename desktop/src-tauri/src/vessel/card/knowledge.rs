@@ -53,10 +53,10 @@ impl CardBoard {
         worktree: &Path,
         args: Value,
     ) -> Result<(Value, bool), ToolError> {
-        self.recognize(work, token, worktree)?;
+        let key = self.recognize(work, token, worktree)?;
         let args: Args = serde_json::from_value(if args.is_null() { json!({}) } else { args })
             .map_err(|_| refused("参数不对：op 填 search、list 或 read"))?;
-        let run = self.get(work).ok_or(ToolError::Unknown)?;
+        let run = self.get(&key).ok_or(ToolError::Unknown)?;
         if !matches!(
             run.phase,
             Phase::Working | Phase::Waiting | Phase::Verifying | Phase::Ready | Phase::Failed
@@ -79,12 +79,15 @@ impl CardBoard {
         let (reply, used) = fetch(&session.client, &project, work, args)
             .await
             .map_err(ToolError::Refused)?;
+        if self.recognize(work, token, worktree)? != key || !vessel.still(&session) {
+            return Err(ToolError::Unknown);
+        }
         let Some(used) = used else {
             return Ok((reply, false));
         };
         // 读到了就给它；记账赶上车道正忙就不记，不挡这次读。
-        if let Ok(_lane) = self.lane_wait(work).await
-            && let Some(mut run) = self.get(work)
+        if let Ok(_lane) = self.lane_wait(&key).await
+            && let Some(mut run) = self.get(&key)
         {
             record(&mut run.used, used);
             return Ok((reply, self.store(&run).is_ok()));

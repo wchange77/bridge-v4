@@ -22,6 +22,12 @@ const SCAN_EVERY: i64 = 300;
 /// 卡的记录里已经没有、工作树还在 Orca 里的：记录太多被裁掉的卡、被新一轮审查替掉的审查卡。
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Leftover {
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    key: String,
     pub work_id: String,
     pub goal: String,
     pub kind: Kind,
@@ -36,6 +42,12 @@ pub struct Leftover {
 /// 一棵用完的工作树。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Spent {
+    #[serde(skip)]
+    scope: String,
+    #[serde(skip)]
+    project: String,
+    #[serde(skip)]
+    key: String,
     pub work_id: String,
     pub goal: String,
     pub kind: Kind,
@@ -81,6 +93,9 @@ pub(super) fn leftover(run: &Run, replaced: bool) -> Option<Leftover> {
         _ => return None,
     };
     git::sha(&head).then(|| Leftover {
+        scope: run.scope.clone(),
+        project: run.card.project_id.clone(),
+        key: run.key().to_owned(),
         work_id: run.card.work_id.clone(),
         goal: run.card.goal.clone(),
         kind: run.kind,
@@ -104,6 +119,9 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 fn spent(left: Leftover, kept: Option<String>) -> Spent {
     Spent {
+        scope: left.scope,
+        project: left.project,
+        key: left.key,
         work_id: left.work_id,
         goal: left.goal,
         kind: left.kind,
@@ -219,12 +237,22 @@ impl CardBoard {
         self.tidy.lock().stale = true;
     }
 
+    fn can_see_tree(&self, scope: &str, project: &str, path: &Path) -> bool {
+        let Some(vessel) = &self.vessel else { return cfg!(test) };
+        vessel.authorized_session(project).is_ok_and(|session| {
+            session.launch_binding == scope
+                && session.inbox.lock().online.contains(project)
+                && session.projects.get(project).and_then(|(_, root)| root.as_deref()) == Some(path)
+        })
+    }
+
     /// 用完的工作树，还没核过。仍在 `runs` 里的活跃/在册工作树不从 `leftovers` 重复出列。
     fn candidates(&self) -> Vec<Spent> {
         let runs = self.runs.lock();
         let held: Vec<PathBuf> = runs.values().filter_map(|run| run.worktree.clone()).collect();
         let mut list: Vec<Spent> = runs
             .values()
+            .filter(|run| self.allowed(run))
             .filter_map(|run| {
                 let open = run.asks.iter().any(|ask| ask.reply.is_none());
                 leftover(run, false).map(|left| spent(left, open.then(|| "它问你的话、想出的卡还没定".to_owned())))
@@ -235,6 +263,7 @@ impl CardBoard {
             self.leftovers
                 .lock()
                 .iter()
+                .filter(|left| self.can_see_tree(&left.scope, &left.project, &left.repo))
                 .filter(|left| !held.iter().any(|path| same_path(path, &left.worktree)))
                 .cloned()
                 .map(|left| {
@@ -246,7 +275,11 @@ impl CardBoard {
     }
 
     pub fn tidy_view(&self) -> TidyView {
-        self.tidy.lock().view.clone()
+        let mut view = self.tidy.lock().view.clone();
+        let allowed = |s: &Spent| self.can_see_tree(&s.scope, &s.project, &s.repo);
+        view.ready.retain(allowed);
+        view.kept.retain(allowed);
+        view
     }
 
     /// 核一遍用完的工作树：五分钟一次，卡合并了、审查交了提前核。已经不在的不再记。返回界面要不要刷新。
@@ -293,7 +326,10 @@ impl CardBoard {
                 None => check(&spent, &rows).await,
             };
             let result = match ready {
-                Ok(()) => desk.orca.remove_worktree(&spent.repo, &spent.worktree).await,
+                Ok(()) if self.can_see_tree(&spent.scope, &spent.project, &spent.repo) => {
+                    desk.orca.remove_worktree(&spent.repo, &spent.worktree).await
+                }
+                Ok(()) => return Err("登录身份已变更，停止处理".into()),
                 Err(why) => Err(why),
             };
             match result {
@@ -311,8 +347,8 @@ impl CardBoard {
 
     /// 这棵清掉了，或者已经不在了：卡的记录里去掉工作树，另记的那份删掉。
     fn forget(&self, spent: &Spent) {
-        if let Ok(_lane) = self.lane(&spent.work_id)
-            && let Some(mut run) = self.get(&spent.work_id).filter(|run| run.worktree.as_deref() == Some(spent.worktree.as_path()))
+        if let Ok(_lane) = self.lane(&spent.key)
+            && let Some(mut run) = self.get(&spent.key).filter(|run| run.worktree.as_deref() == Some(spent.worktree.as_path()))
         {
             run.worktree = None;
             let _ = self.store(&run);

@@ -1,7 +1,6 @@
 //! 额度（参考项目第 9 节，用户 12-04 说「接着做额度规则」）。
 //!
-//! 数据只用智能体自己说的：它在 Orca 里输出「额度用完，几点恢复」，舰桥从 `worktree ps` 的画面摘要里看到。
-//! 不读各命令行的登录凭证去查额度（`CONTRIBUTING.md`「Compliance First」）。
+//! 停卡以 Orca 终端的额度提示为准。启用且匹配本机绑定的 Codex 会话可用独立额度查询补恢复时间。
 //!
 //! 规则照参考项目：用完了不派新卡，直接说几点恢复，不偷偷排队；到恢复时间加 5 秒接着做；
 //! 接着做以后 2 分钟内又撞上，改等 15 分钟；自动接了 3 次就交给人；只提醒三次：快用完、用完、恢复。
@@ -35,6 +34,8 @@ pub struct Hold {
     pub resumed_at: i64,
     /// 智能体的原话（一行）。
     pub line: String,
+    #[serde(default)]
+    pub(super) slot_reset: bool,
 }
 
 /// 从输出里认出来的「额度用完」。
@@ -42,6 +43,7 @@ pub struct Hold {
 pub(super) struct Limit {
     pub until: Option<i64>,
     pub line: String,
+    pub slot_reset: bool,
 }
 
 const HIT: [&str; 7] = [
@@ -86,7 +88,32 @@ pub(super) fn limit(text: &str, now: i64) -> Option<Limit> {
             && !lower.contains("heads up")
     })?;
     let until = recovery(line, now).or_else(|| recovery(text, now));
-    Some(Limit { until, line: line.chars().take(160).collect() })
+    Some(Limit { until, line: line.chars().take(160).collect(), slot_reset: false })
+}
+
+pub(super) fn with_slot_reset(mut limit: Limit, recovery: Option<i64>, now: i64) -> Limit {
+    if limit.until.is_none()
+        && let Some(at) = recovery.filter(|at| (now - PAST..=now + FUTURE).contains(at))
+    {
+        limit.until = Some(at.max(now));
+        limit.slot_reset = true;
+    }
+    limit
+}
+
+#[cfg(test)]
+#[test]
+fn slot_reset_only_fills_a_missing_terminal_time() {
+    let now = 1_800_000_000;
+    let known = limit("usage limit, try again in 30 minutes", now).unwrap();
+    assert_eq!(with_slot_reset(known, Some(now + 120), now).until, Some(now + 1800));
+    let known = limit("usage limit", now).unwrap();
+    let supplied = with_slot_reset(known, Some(now + 120), now);
+    let held = hold(None, supplied, now);
+    assert!(held.slot_reset);
+    assert_eq!(held.resume_at, Some(now + 125));
+    let unknown = limit("usage limit", now).unwrap();
+    assert_eq!(with_slot_reset(unknown, None, now).until, None);
 }
 
 /// 输出里有没有「快用完了」：Codex 说用了 90% 以上，Claude 说快到上限。
@@ -191,7 +218,7 @@ pub(super) fn hold(previous: Option<&Hold>, limit: Limit, now: i64) -> Hold {
     } else {
         limit.until.map(|until| until.max(now) + AFTER)
     };
-    Hold { until: limit.until, resume_at, tries, resumed_at, line: limit.line }
+    Hold { until: limit.until, resume_at, tries, resumed_at, line: limit.line, slot_reset: limit.slot_reset }
 }
 
 /// 卡上写的那句话。
@@ -381,7 +408,7 @@ mod tests {
 
     #[test]
     fn resume_five_seconds_after_recovery_back_off_then_hand_over() {
-        let hit = |until| Limit { until, line: "usage limit".into() };
+        let hit = |until| Limit { until, line: "usage limit".into(), slot_reset: false };
         let first = hold(None, hit(Some(NOW + 600)), NOW);
         assert_eq!((first.resume_at, first.tries), (Some(NOW + 605), 0));
         assert!(note(&first, NOW).starts_with("额度用完，") && note(&first, NOW).ends_with("恢复，到时候自动接着做"));
