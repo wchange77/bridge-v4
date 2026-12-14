@@ -9,6 +9,7 @@ mod host;
 pub(crate) mod init;
 pub(crate) mod intel_bridge;
 mod join;
+mod workspace;
 mod paths;
 pub(crate) mod plugins;
 pub(crate) mod pod;
@@ -140,6 +141,7 @@ pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, p
     let router = egress_guard::wrap_router(
         Router::new()
             .route("/api/vessel/join-info", get(join_info))
+            .route("/api/vessel/workspace", get(workspace::read).post(workspace::presence))
             .fallback(handle)
             .with_state(vessel)
             .merge(intel),

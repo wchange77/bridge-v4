@@ -4,13 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="panel.css" />
-    <title>舰艇项目</title>
+    <title>舰艇</title>
   </head>
   <body>
     <main>
+      <strong style="font-size:18px">舰艇</strong>
       <div class="actions">
         <button id="refresh" type="button">读取项目</button>
-        <button id="verify" type="button">核对本机</button>
+        <button id="verify" type="button">设备与权限</button>
       </div>
       <p role="status" id="status">按需读取本机已授权的项目，或核对当前设备的连接和版本。</p>
       <section hidden id="report" aria-label="本机连接">
@@ -23,7 +24,7 @@
         <input type="search" id="query" maxlength="120" autocomplete="off" placeholder="项目名或仓库名" />
       </label>
       <ul id="projects"></ul>
-      <footer>只读查询 · 列表不表示 Git、分派或执行权限。数据仅保留在本次查看中。</footer>
+      <footer>仅展示已授权内容，点击项目可查看协作成员。设备在线状态将在离线后 95 秒内过期。</footer>
     </main>
     <script src="panel.js"></script>
   </body>

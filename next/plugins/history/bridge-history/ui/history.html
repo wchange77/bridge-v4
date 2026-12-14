@@ -203,7 +203,14 @@ app.onteardown=async()=>{revision++;clearTimeout(timer);return {}};
 try{
   await app.connect(undefined,requestOptions);
   $("add").disabled=false;
-  if(context().source?.viewId==="capture")edit(true);
+  const incoming=context().input;
+  if(typeof incoming?.webSelection==="string" && incoming.webSelection.trim() && incoming.webSelection.length<=60000){
+    edit(false);
+    $("body").value=incoming.webSelection;
+    $("origin").value=["Gemini 网页","ChatGPT 网页","Claude 网页","DeepSeek 网页"].includes(incoming.webSource)?incoming.webSource:"其他";
+    status("请核对网页选文，再确认保存。");
+    updateEditor();
+  } else if(context().source?.viewId==="capture")edit(true);
   else await list();
 }catch{
   status("对话库尚未连接，重新打开页面后再试。",true);

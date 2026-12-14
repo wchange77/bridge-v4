@@ -2,7 +2,7 @@ const channel = new BroadcastChannel("bridge-vessel-v2");
 const recent = new Set();
 channel.onmessage = async ({ data }) => {
   if (
-    !["projects", "check"].includes(data?.kind) ||
+    !["projects", "check", "team"].includes(data?.kind) ||
     typeof data.request !== "string" ||
     !/^[a-f0-9-]{36}$/.test(data.request)
   )
@@ -14,8 +14,9 @@ channel.onmessage = async ({ data }) => {
   channel.postMessage({ kind: "ack", request });
   let result = { status: "unavailable", projects: [] };
   try {
-    const method = data.kind === "projects" ? "vessel/list" : "vessel/check";
-    const res = await cindy.node.request({ method, params: {}, timeoutMs: 26000 });
+    const method = data.kind === "team" ? "vessel/team" : data.kind === "projects" ? "vessel/list" : "vessel/check";
+    const params = data.kind === "team" ? { project: data.project } : {};
+    const res = await cindy.node.request({ method, params, timeoutMs: 26000 });
     if (res.ok && res.result) result = res.result;
   } catch {}
   channel.postMessage({ kind: "list", request, result });

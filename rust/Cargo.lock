@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-kernel"
-version = "0.4.5"
+version = "0.5.0"
 dependencies = [
  "axum",
  "bytes",

@@ -337,7 +337,7 @@ pub(super) fn public_project_name(name: &str, privacy: &Privacy) -> bool {
     name.len() <= 80 && public_name(name, privacy)
 }
 
-fn project_entries(data: &Value, member: &str, privacy: &Privacy) -> Vec<(String, String)> {
+pub(super) fn project_entries(data: &Value, member: &str, privacy: &Privacy) -> Vec<(String, String)> {
     let mut projects: Vec<_> = map(&data["projects"])
         .filter_map(|(id, _)| {
             let repo = public_repo(data, id, privacy)?;

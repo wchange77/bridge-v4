@@ -1,138 +1,154 @@
-"use strict";
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const http = require('node:http');
+const https = require('node:https');
 
-const { execFile } = require("node:child_process");
-const { createHash, randomBytes } = require("node:crypto");
-const { promisify } = require("node:util");
-
-const providers = {
-  linux: "/usr/bin/bridge-v4-desktop",
-  win32: "C:\\Program Files\\Bridge\\bridge-v4-desktop.exe",
-  darwin: "/Applications/Bridge.app/Contents/MacOS/bridge-v4-desktop",
-};
-const empty = (status) => ({ status, projects: [] });
-const hex = (value, length) =>
-  typeof value === "string" && value.length === length && /^[a-f0-9]+$/.test(value);
-
-function slug(value, limit) {
-  return (
-    typeof value === "string" &&
-    value.length <= limit &&
-    /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) &&
-    !value.includes("..") &&
-    !/private|\.env|\.ssh|\.gemini|\.claude|\.codex|oauth|credential|cookie|api_key|access_token|refresh_token|secret_key|client_secret|passwd/i.test(
-      value,
-    )
-  );
-}
-
-function normalize(raw) {
-  const { projects } = JSON.parse(raw);
-  if (!Array.isArray(projects) || projects.length > 5000) throw Error("Invalid list");
-  const ids = new Set();
-  return projects.map(({ project_id, repo }) => {
-    const parts = typeof repo === "string" ? repo.split("/") : [];
-    if (
-      !slug(project_id, 80) ||
-      ids.has(project_id) ||
-      !parts.length ||
-      parts.length > 2 ||
-      !parts.every((p) => slug(p, parts.length === 1 ? 100 : 80))
-    )
-      throw Error("Invalid project");
-    ids.add(project_id);
-    return { project_id, repo };
-  });
-}
-
-function fingerprint(projects) {
-  const pairs = projects.map((p) => [p.project_id, p.repo]);
-  pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return createHash("sha256").update(JSON.stringify(pairs)).digest("hex");
-}
-
-function checkProbe(raw, batch, platform, start, end) {
-  const p = JSON.parse(raw);
-  const run = p.process,
-    test = p.retest;
-  if (
-    p.schema !== 1 ||
-    p.platform !== platform ||
-    p.online !== true ||
-    !hex(batch, 32) ||
-    p.batch_id !== batch ||
-    test?.batch_id !== batch ||
-    run?.running !== true ||
-    !hex(run.instance_id, 32) ||
-    test.instance_id !== run.instance_id ||
-    !Number.isSafeInteger(run.pid) ||
-    run.pid <= 0 ||
-    !hex(run.sha256, 64) ||
-    typeof run.version !== "string" ||
-    !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(run.version) ||
-    ![run.started_at, test.at, p.observed_at].every(Number.isSafeInteger) ||
-    !(
-      run.started_at > 0 &&
-      run.started_at <= test.at &&
-      start <= test.at &&
-      test.at <= p.observed_at &&
-      p.observed_at <= end
-    ) ||
-    test.passed !== true ||
-    !Number.isSafeInteger(test.project_count) ||
-    test.project_count < 1 ||
-    test.project_count > 5000 ||
-    !hex(test.projects_sha256, 64)
-  )
-    throw Error("Inconsistent observation");
-  return { version: run.version, count: test.project_count, digest: test.projects_sha256 };
-}
-
-async function invoke(bin, args) {
-  const env = {};
-  for (const key of ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA", "SystemRoot", "USERPROFILE", "LANG"])
-    if (process.env[key]) env[key] = process.env[key];
-  const result = await promisify(execFile)(bin, args, {
-    env,
-    windowsHide: true,
-    timeout: 12000,
-    maxBuffer: 1048576,
-    encoding: "utf8",
-    shell: false,
-  });
-  return result.stdout;
-}
-
-async function read(kind, platform = process.platform, run = invoke) {
-  const bin = providers[platform];
-  if (!bin || (platform === "darwin" && kind === "vessel/list")) return empty("unsupported");
+function loadLocal(file, maxBytes, sensitive) {
+  if (!path.isAbsolute(file)) throw Error('configuration');
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes) throw Error('configuration');
+  if (process.getuid && (stat.uid !== process.getuid() || (stat.mode & (sensitive ? 0o077 : 0o022)))) throw Error('permissions');
+  const fd=fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
-    const projects = platform === "darwin" ? [] : normalize(await run(bin, ["--vessel-projects"]));
-    if (kind === "vessel/list") return { status: "ok", projects };
-    if (!projects.length && platform !== "darwin") return empty("empty");
-    const batch = randomBytes(16).toString("hex");
-    const start = Math.floor(Date.now() / 1000);
-    const raw = await run(bin, ["--fleet-probe", batch]);
-    const { version, count, digest } = checkProbe(raw, batch, platform, start, Math.floor(Date.now() / 1000));
-    if (platform === "darwin") return { status: "summary", projects: [], device: { version, count } };
-    if (projects.length !== count || fingerprint(projects) !== digest) return empty("changed");
-    return { status: "verified", projects, device: { version, count } };
+    const current=fs.fstatSync(fd);
+    if (current.ino!==stat.ino || current.dev!==stat.dev || current.size>maxBytes) throw Error('changed');
+    return fs.readFileSync(fd,'utf8').replace(/^\uFEFF/,'');
+  } finally { fs.closeSync(fd); }
+}
+
+function origin(input) {
+  if (typeof input!=='string' || !/^https?:\/\/[^/?#\\%\s@]+\/?$/.test(input)) throw Error('origin');
+  const url=new URL(input);
+  const host=url.hostname.replace(/^\[|\]$/g,'');
+  const [a,b,c,d]=host.split('.').map(Number);
+  const local = net.isIPv4(host) && (
+    (a===127 && b===0 && c===0 && d===1) || a===10 || (a===172 && b>=16 && b<=31)
+    || (a===192 && b===168) || (a===100 && b>=64 && b<=127)
+  );
+  const local6=net.isIPv6(host) && (host==='::1' || /^f[cd]/i.test(host));
+  if (url.protocol!=='https:' && !local && !local6) throw Error('origin');
+  return url;
+}
+
+// Only the native component opens the existing per-user device binding. Never expose it via RPC.
+function binding() {
+  const win=process.platform==='win32';
+  const home=os.homedir();
+  const state=win ? process.env.LOCALAPPDATA || path.join(home,'AppData','Local')
+    : process.platform==='darwin' ? path.join(home,'Library','Application Support')
+    : process.env.XDG_DATA_HOME || path.join(home,'.local','share');
+  const config=win ? path.join(process.env.APPDATA || path.join(home,'AppData','Roaming'),'Bridge') : path.join(home,'.config','bridge');
+  let target, auth;
+  try {
+    const saved=JSON.parse(loadLocal(path.join(state,'work.bridge.desktop','vessel-session.json'),65536,true));
+    target=saved.endpoint;
+    auth=saved.token;
   } catch (e) {
-    if (e?.code === "ENOENT") return empty("missing");
-    if (e?.killed) return empty("timeout");
-    return empty("unavailable");
+    if(e.code!=='ENOENT') throw e;
+    target=JSON.parse(loadLocal(path.join(config,'join-bundle.json'),65536,false)).vessel_url;
+    auth=loadLocal(path.join(config,'vessel-token'),512,true).trim();
+  }
+  if(typeof auth!=='string'||!/^bvl_[A-Za-z0-9_-]{32,80}$/.test(auth)) throw Error('configuration');
+  return {base:origin(target),auth};
+}
+
+function connect() {
+  const {base,auth}=binding();
+  // Fixed routes only. No redirects, cookies, proxies or caller-provided hosts.
+  return (route, method='GET') => new Promise((resolve,reject)=>{
+    const transport=base.protocol==='https:'?https:http;
+    const req=transport.request(new URL(route,base),{method,agent:false,
+      headers:{Authorization:'Bearer '+auth,'X-Bridge':'1',Accept:'application/json'}},response=>{
+      const fail=(code)=>{response.destroy();reject(Error(code));};
+      if (response.statusCode!==200) return fail(response.statusCode===404?'unsupported':'denied');
+      const data=[];let size=0;
+      response.on('data',buf=>{
+        if((size+=buf.length)>524288) return fail('invalid');
+        data.push(buf);
+      });
+      response.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(data).toString('utf8')))}catch{reject(Error('invalid'))}});
+      response.on('error',()=>reject(Error('connection')));
+    });
+    const limit=setTimeout(()=>req.destroy(Error('timeout')),5500);
+    req.once('close',()=>clearTimeout(limit));
+    req.once('error',e=>reject(Error(e.message==='timeout'?'timeout':'connection')));
+    req.end();
+  });
+}
+
+const valid=(s)=>typeof s==='string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(s) &&
+  !s.includes('..') && !/private|credential|oauth|api_key|access_token|secret_key|passwd/i.test(s);
+function normalize(projects) {
+  if (!Array.isArray(projects) || projects.length>5000) throw Error('invalid');
+  const seen=new Set();
+  return projects.map(({project_id,repo,access})=>{
+    const parts=typeof repo==='string'?repo.split('/'):[];
+    if(!valid(project_id)||seen.has(project_id)||!parts.length||parts.length>2||!parts.every(valid))throw Error('invalid');
+    if(access!==undefined && !['ro','handback','owner','merge'].includes(access))throw Error('invalid');
+    seen.add(project_id);
+    return {project_id,repo,...(access ? {access}: {})};
+  });
+}
+function devices(rows) {
+  if(!Array.isArray(rows)||rows.length>4096)throw Error('invalid');
+  return rows.map(({name,current,age})=>{
+    if(!valid(name)||typeof current!=='boolean'||!Number.isSafeInteger(age)||age<0||age>=95)throw Error('invalid');
+    return {name,current,age};
+  });
+}
+async function read(kind, platform=process.platform, request=null, project) {
+  const empty=status=>({status,projects:[]});
+  if(!['vessel/list','vessel/check','vessel/pulse','vessel/team'].includes(kind))return empty('unsupported');
+  if(platform==='darwin' && ['vessel/list','vessel/team'].includes(kind))return empty('unsupported');
+  try {
+    const api=request||connect();
+    if (kind==='vessel/team') {
+      if(!valid(project)) return empty('unavailable');
+      const row=(await api('/api/vessel/join-info?project='+encodeURIComponent(project))).projects?.[0];
+      if(row?.project_id!==project || !['handback','owner','merge','ro'].includes(row.access))return empty('denied');
+      const recipients=row.recipients;
+      if(!Array.isArray(recipients)||recipients.length>5000)throw Error('invalid');
+      return {status:'team',project,access:row.access,recipients:recipients.map(({member,access})=>{
+        if(!valid(member)||!['handback','merge','owner'].includes(access))throw Error('invalid');
+        return {member,access};
+      })};
+    }
+    const route='/api/vessel/workspace';
+    const pulse=kind==='vessel/pulse';
+    let snapshot;
+    try {
+      snapshot=await api(route,pulse?'POST':'GET');
+    } catch(e) {
+      // Existing join-info installations expose projects only. Never invent access or presence.
+      if(e.message!=='unsupported'||pulse)throw e;
+      const who=await api('/api/vessel/link/whoami');
+      if(who?.ok!==true || who.who!=='node')throw Error('denied');
+      const rows=normalize((await api('/api/vessel/join-info')).projects);
+      return {status:platform==='darwin'?'summary':'ok',projects:platform==='darwin'?[]:rows,
+        device:{count:rows.length,version:'基础接口',peers:[]}};
+    }
+    if(snapshot?.schema!=='bridge.workspace/1'||!/^\d+\.\d+\.\d+$/.test(snapshot.version)||!valid(snapshot.current))throw Error('invalid');
+    const peers=devices(snapshot.devices);
+    if(pulse)return {status:'online',peers:peers.length,version:snapshot.version};
+    const rows=normalize(snapshot.projects);
+    const device={version:snapshot.version,count:rows.length,peers:platform==='darwin'?[]:peers,online:peers.length};
+    return {status:platform==='darwin'?'summary':'verified',projects:platform==='darwin'?[]:rows,device};
+  } catch(e) {
+    const status=e.code==='ENOENT'?'missing':['denied','timeout','unsupported','connection'].includes(e.message)?e.message:'unavailable';
+    return empty(status);
   }
 }
-
-async function handle(r, call = read) {
-  const id = (typeof r?.id === "string" && r.id.length <= 120) || Number.isSafeInteger(r?.id) ? r.id : null;
-  const error = (code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
-  if (r?.jsonrpc !== "2.0" || id === null) return error(-32600, "Invalid Request");
-  if (r.method !== "vessel/list" && r.method !== "vessel/check") return error(-32601, "Method not found");
-  if (
-    r.params != null &&
-    (typeof r.params !== "object" || Array.isArray(r.params) || Object.keys(r.params).length)
-  )
-    return error(-32602, "No arguments allowed");
-  return { jsonrpc: "2.0", id, result: await call(r.method) };
+async function handle(row, handler=read) {
+  const reply=(code,message)=>({jsonrpc:'2.0',id:row?.id??null,error:{code,message}});
+  if(row?.jsonrpc!=='2.0'||!(Number.isSafeInteger(row.id)||typeof row.id==='string'))return reply(-32600,'Invalid request');
+  if(!['vessel/list','vessel/check','vessel/team'].includes(row.method))return reply(-32601,'Unknown method');
+  const params=row.params??{};
+  if(Array.isArray(params)||typeof params!=='object'||(row.method==='vessel/team'
+    ? Object.keys(params).length!==1||!valid(params.project)
+    : Object.keys(params).length!==0))return reply(-32602,'No custom options');
+  return {jsonrpc:'2.0',id:row.id,result:await handler(row.method,process.platform,null,params.project)};
 }
-module.exports = { handle, read, checkProbe, normalize, fingerprint };
+module.exports={read,handle,normalize,origin};

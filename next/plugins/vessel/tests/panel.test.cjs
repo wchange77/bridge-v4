@@ -70,7 +70,7 @@ function fixture() {
 }
 const data = {
   status: "verified",
-  device: { version: "0.4.6", count: 1 },
+  device: { version: "0.5.0", count: 1 },
   projects: [{ project_id: "demo", repo: "repo" }],
 };
 const reply = (f, req, result) =>

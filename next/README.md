@@ -1,8 +1,8 @@
-# 舰桥和舰艇 · 桌面开发版
+# 舰桥和舰艇 · 0.5.0
 
-打开舰桥就可以从对话开始。选择本机模型，或者点击 Gemini、ChatGPT、Claude 网页按钮在同一个窗口打开侧栏。网页和本机 CLI 各自使用自己的账号与服务，额度由服务方决定。网页内容可复制到「对话库」，确认后保存在本机。
+打开舰桥就可以从对话开始。选择本机模型，或者点击 Gemini、ChatGPT、Claude 网页按钮在同一个窗口打开侧栏。网页和本机 CLI 各自使用自己的账号与服务，额度由服务方决定。选中网页正文，点地址栏右侧的书签加号，预览后确认保存到本机对话库。
 
-桌面基于 Cindy v0.1.174 的公共源码。使用本机工作区，无需 Cindy 账号。舰艇沿用已有的授权服务。此阶段只做读取，首页没有派卡操作。
+舰桥桌面和舰艇面板都基于 Cindy v0.1.174 的公共源码，无需 Cindy 账号。「舰艇」直接打开授权工作区。「本机工具」按可用性展示终端入口，Claude Cage、ReClaude 与 Claude Code 各自保留原有登录环境。Orca 可在内置终端查询状态。系统识别到 Codex Desktop 时，可单独打开该原生应用。
 
 ## 安装独立插件
 
@@ -16,8 +16,8 @@ python3 -B next/pack.py
 
 | 插件 | 现在可以做什么 |
 |---|---|
-| [舰艇项目](plugins/vessel/README.md) | 在已连接舰艇的 0.4.6 客户端上读取授权项目并核对本机连接。Mac 仅返回摘要 |
-| [对话库](plugins/history/README.md) | 手动保存、检索、去重。支持当前任务选文和粘贴网页内容 |
+| [舰艇](plugins/vessel/README.md) | 使用已有设备绑定直接查询项目、权限与在线设备，Mac 仅返回摘要 |
+| [对话库](plugins/history/README.md) | 选择网页正文或任务选文，确认保存、检索、去重 |
 | [Gemini CLI](plugins/agents/README.md) | 按需检测并转接本机 `gemini --acp` |
 | [Antigravity CLI](plugins/agents/README.md) | 独立转接 `agy acp` |
 | [DeepSeek Harness](plugins/agents/README.md) | 按本机版本使用 `dsh --profile acp` 或已声明的 `dsh acp` 子命令 |
@@ -51,7 +51,7 @@ node --test next/plugins/agents/tests/adapters.test.cjs next/plugins/history/tes
 node next/tests/host.cjs
 ```
 
-最后一项需要已安装依赖的 Cindy 源码。浏览器夹具需要 Playwright，可用 `CHROMIUM_PATH` 指定现有 Chromium。详情见[本轮验证记录](reports/2026-12-14.md)。
+最后一项需要已安装依赖的 Cindy 源码。浏览器夹具需要 Playwright，可用 `CHROMIUM_PATH` 指定现有 Chromium。详情见[本轮验证记录](reports/2026-12-15.md)和[打包说明](cindy/BUILD.md)。
 
 ## 来源与边界
 

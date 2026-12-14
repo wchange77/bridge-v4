@@ -1,0 +1,152 @@
+// Assemble a local derivative from Electron, our compiled source and platform dependencies.
+const fs = require("node:fs"),
+  p = require("node:path");
+const { createRequire } = require("node:module");
+process.chdir(p.resolve(__dirname, "../.work"));
+const source = fs.realpathSync("cindy");
+const use = createRequire(p.join(source, "package.json"));
+const asar = use("@electron/asar"),
+  sharp = use("sharp");
+const plat = process.argv[2];
+if (!["win", "mac", "linux"].includes(plat)) throw Error("platform");
+const out = p.resolve(
+  "build/" +
+    plat +
+    "-shell" +
+    (plat === "mac" ? "/舰桥.app/Contents" : "") +
+    (plat === "mac" ? "/Resources" : "/resources"),
+);
+const platform = p.resolve("build/" + plat + "-deps");
+const dep = p.resolve("build/" + plat + "-app");
+const base = p.resolve("build/linux-deps");
+const compiled = p.resolve(source, "apps/desktop/.vite");
+if (
+  !fs.existsSync(p.join(out, "default_app.asar")) &&
+  !fs.existsSync(p.join(out, "bridge-plugins"))
+)
+  throw Error("Prepare an Electron shell in a dedicated build directory first");
+const copy = (a, b) =>
+  fs.cpSync(a, b, { recursive: true, verbatimSymlinks: true });
+const del = (x) => fs.rmSync(x, { recursive: true, force: true });
+const icon =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024"><rect x="34" y="34" width="444" height="444" rx="126" fill="#08756f"/><path d="M251 111v177H128z M291 161l98 127h-98z M106 328h300l-46 60H151Z" stroke="#fff" fill="none" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+async function prepare() {
+  if (!fs.existsSync(dep)) {
+    const file = p.join(platform, "app.asar");
+    const orig = JSON.parse(asar.extractFile(file, "package.json"));
+    if (orig.version !== "0.1.174") throw Error("unexpected runtime");
+    asar.extractAll(file, dep);
+    del(p.join(dep, ".vite"));
+  }
+  for (const f of fs.readdirSync(base)) {
+    if (
+      [
+        "app.asar",
+        "app.asar.unpacked",
+        "cindy-source.json",
+        "cindy-version-protocol.json",
+        "linux-build-info",
+        "icon.png",
+        "tools",
+        "linux",
+      ].includes(f)
+    )
+      continue;
+    if (!fs.existsSync(p.join(out, f))) copy(p.join(base, f), p.join(out, f));
+  }
+  if (!fs.existsSync(p.join(out, "tools")))
+    copy(p.join(platform, "tools"), p.join(out, "tools"));
+  if (plat === "linux") copy(p.join(base, "linux"), p.join(out, "linux"));
+  for (const n of ["LICENSE", "NOTICE"])
+    copy(p.join(source, n), p.join(out, "Cindy-" + n));
+  copy(
+    p.join(source, "config/endpoint.json"),
+    p.join(out, "bridge-endpoint.json"),
+  );
+  copy(
+    "../plugins/vessel/bridge-vessel/node/vessel.cjs",
+    p.join(out, "bridge-connector.cjs"),
+  );
+  const logo = await sharp(Buffer.from(icon)).resize(512, 512).png().toBuffer();
+  fs.writeFileSync(p.join(out, "icon.png"), logo);
+  const icons = [16, 32, 48, 64, 128, 256];
+  const pngs = await Promise.all(
+    icons.map((size) =>
+      sharp(Buffer.from(icon)).resize(size, size).png().toBuffer(),
+    ),
+  );
+  const hdr = Buffer.alloc(6 + 16 * icons.length);
+  hdr.writeUInt16LE(1, 2);
+  hdr.writeUInt16LE(icons.length, 4);
+  let pos = hdr.length;
+  for (const [i, img] of pngs.entries()) {
+    const start = 6 + i * 16;
+    hdr[start] = hdr[start + 1] = icons[i] % 256;
+    hdr.writeUInt16LE(1, start + 4);
+    hdr.writeUInt16LE(32, start + 6);
+    hdr.writeUInt32LE(img.length, start + 8);
+    hdr.writeUInt32LE(pos, start + 12);
+    pos += img.length;
+  }
+  fs.writeFileSync(p.join(out, "icon.ico"), Buffer.concat([hdr, ...pngs]));
+  const plug = p.join(out, "bridge-plugins");
+  del(plug);
+  fs.mkdirSync(plug, { recursive: true });
+  for (const line of fs
+    .readFileSync("../out/SHA256SUMS", "utf8")
+    .trim()
+    .split("\n")) {
+    const [h, name] = line.split(/\s+/);
+    if (!/^bridge-[a-z]+-[0-9.]+\.cindy$/.test(name)) throw Error("bad file");
+    const buf = fs.readFileSync("../out/" + name);
+    if (require("crypto").createHash("sha256").update(buf).digest("hex") !== h)
+      throw Error("bad package");
+    fs.writeFileSync(p.join(plug, name), buf);
+  }
+  const vite = p.join(dep, ".vite");
+  del(vite);
+  const build = p.join(vite, "build");
+  fs.mkdirSync(build, { recursive: true });
+  const files = fs.readdirSync(p.join(compiled, "build"));
+  const toCopy = new Set(files.filter((n) => !/-[\w-]{8}\.js$/.test(n)));
+  for (const n of toCopy) {
+    const f = p.join(compiled, "build", n);
+    copy(f, p.join(build, n));
+    if (n.endsWith(".js"))
+      for (const hit of fs
+        .readFileSync(f, "utf8")
+        .matchAll(/['"]\.\/([\w.-]+\.js)['"]/g))
+        if (files.includes(hit[1])) toCopy.add(hit[1]);
+  }
+  if (![...toCopy].some((n) => n.startsWith("bootstrap-electron-")))
+    throw Error("missing desktop entry");
+  copy(p.join(compiled, "renderer"), p.join(vite, "renderer"));
+  const metadata = {
+    name: "bridge-vessel",
+    productName: "舰桥",
+    description: "舰桥和舰艇",
+    version: "0.5.0",
+    main: ".vite/build/index.js",
+    private: true,
+  };
+  fs.writeFileSync(p.join(dep, "package.json"), JSON.stringify(metadata));
+  del(p.join(out, "default_app.asar"));
+  del(p.join(out, "app.asar.unpacked"));
+  del(p.join(out, "app.asar"));
+  await asar.createPackageWithOptions(dep, p.join(out, "app.asar"), {
+    unpackDir: "{node_modules,native}",
+    dot: true,
+  });
+  const content = asar.listPackage(p.join(out, "app.asar"));
+  for (const name of [
+    "/.vite/build/index.js",
+    "/.vite/renderer/main_window/index.html",
+    "/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+  ])
+    if (!content.includes(name)) throw Error("missing " + name);
+  console.log("built", plat, toCopy.size, content.length, "entries");
+}
+prepare().catch((e) => {
+  console.error(e.message, e.stack?.slice(0, 300));
+  process.exitCode = 1;
+});

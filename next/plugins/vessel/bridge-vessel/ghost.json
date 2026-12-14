@@ -1,14 +1,14 @@
 {
   "schemaVersion": 3,
   "id": "bridge-vessel",
-  "name": "舰艇项目",
-  "description": "按需查看已授权的项目，核对当前设备连接和版本。只读，不向模型注册工具。",
-  "version": "0.2.0",
+  "name": "舰艇",
+  "description": "连接舰艇，查看授权项目、协作成员和设备。启用时更新本机在线状态，不向模型注册工具。",
+  "version": "0.5.0",
   "minCindyVersion": "0.1.174",
   "entry": "main.js",
   "launch": "on-demand",
   "panel": {
-    "title": "舰艇项目",
+    "title": "舰艇",
     "position": "tab",
     "html": "panel.html"
   },
@@ -16,5 +16,5 @@
     "entry": "node/worker.cjs",
     "protocol": "json-rpc-stdio"
   },
-  "releaseNotes": "增加本机与授权清单一致性核对。隐藏面板、请求失败或结果过期后清空列表。"
+  "releaseNotes": "使用舰艇工作区接口独立连接，按项目查看权限。"
 }

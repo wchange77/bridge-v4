@@ -1,12 +1,18 @@
 diff --git a/BRIDGE_PERSONAL.md b/BRIDGE_PERSONAL.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..b72ee41e6cb6fa3812f94c31fe20317db51eb327
+index 0000000000000000000000000000000000000000..8a8f89f828f66f6aee2d8b7953d5cc365ae0a59b
 --- /dev/null
 +++ b/BRIDGE_PERSONAL.md
-@@ -0,0 +1,22 @@
-+# 舰桥个人版 · Ubuntu 验证分支
+@@ -0,0 +1,28 @@
++# 舰桥个人版 · 0.5.0
 +
 +派生自 [Cindy v0.1.174](https://github.com/makecindy/cindy/releases/tag/v0.1.174)，提交 `3e89db93f0de7f7400e54e945eeb07fbd4836e9a`。原项目版权与适用授权见 [NOTICE](NOTICE)、[LICENSE](LICENSE) 及 [第三方声明](docs/legal/)。该分支用于个人开发验证，尚未作为独立产品发行。
++
++## 修改记录 · 2026-12-15
++
++舰桥在 Linux、Windows、macOS 上使用独立的 BridgeVessel 用户目录。主进程入口、更新服务、端点配置、平台工具发现和内置插件初始化均针对个人版调整。打包时通过构建参数固定随附插件和舰艇连接模块的摘要。首启仅安装匹配的组件，卸载后不会在重启时恢复。停用默认全局技能写入。
++
++内置浏览器工具栏可将用户选择的网页正文送往对话库确认。新建页支持舰艇面板和本机工具，在本机终端启动可用的原生命令。Codex Desktop 入口仅打开已安装的原生程序。每个变更文件及测试可在发行源码补丁中按相对路径核对。
 +
 +## 修改记录 · 2026-12-14
 +
@@ -23,7 +29,7 @@ index 0000000000000000000000000000000000000000..b72ee41e6cb6fa3812f94c31fe20317d
 +
 +## 使用边界
 +
-+不迁移现有账号，不写入用户同意记录。测试使用独立数据目录，主机错误、身份切换和凭据错误时不自动接管。没有改动官方服务端、付费资格、系统签名、第三方登录和插件授权。上游云服务和账号相关代码仍保留。预览运行在隔离网络中，不代表所有上游网络调用都已移除。
++不迁移现有账号，不写入第三方同意记录。主机错误、身份切换和凭据错误时不自动接管。不更改官方服务端、付费资格或第三方登录。上游云服务和账号相关代码仍保留。个人版的部分功能依赖网络，内置组件按各自的权限运行。
 +
 +舰艇项目、对话库和本机执行引擎由独立插件接入。保留本地进入能力和单写入者约束。涉及官方账号、市场、设备目录与远程通信的功能单独评估。
 diff --git a/apps/desktop/src/main/__tests__/serverApiClient.test.ts b/apps/desktop/src/main/__tests__/serverApiClient.test.ts
@@ -47,16 +53,282 @@ index 64a8e15070b66bfb490183a4076e998ff425830f..7ab9d9a0e2511d29e9db615d28485dfb
 +    }
 +  });
 +
+diff --git a/apps/desktop/src/main/agent-binaries/background-update.ts b/apps/desktop/src/main/agent-binaries/background-update.ts
+index 863b21acdcfcf0a88e5e785d57b9e7295e211dc6..e27cc8448ac6c4b22b55cdef439908f6c5ffa0b0 100644
+--- a/apps/desktop/src/main/agent-binaries/background-update.ts
++++ b/apps/desktop/src/main/agent-binaries/background-update.ts
+@@ -15 +15 @@ export function startBinaryBackgroundUpdates(): void {
+-  if (unsubscribe || !app.isPackaged || isCindyPersonalRuntime()) return;
++  if (process.env.BRIDGE_PERSONAL_BUILD === '1' || unsubscribe || !app.isPackaged || isCindyPersonalRuntime()) return;
 diff --git a/apps/desktop/src/main/bootstrap-electron.ts b/apps/desktop/src/main/bootstrap-electron.ts
-index 9f085f689a79311236d7e717a345557a98bab26f..418da17e17d6b6ec855db3dd13b1e8cdc370250f 100644
+index 9f085f689a79311236d7e717a345557a98bab26f..917cd324acda4b74cad182599b837e40efa47453 100644
 --- a/apps/desktop/src/main/bootstrap-electron.ts
 +++ b/apps/desktop/src/main/bootstrap-electron.ts
-@@ -5244 +5244 @@ const createWindow = () => {
+@@ -1465,0 +1466,2 @@ import { installNewMakerWindowShortcut } from './app-shortcuts/new-maker-window-
++import { initializeBridge, monitorBridgeWindow } from './bridgeDesktop';
++import { registerBridgeTools } from './bridgeTools';
+@@ -5009 +5011 @@ watchCindyVersionStartupResult();
+-if (!isCindyPersonalRuntime()) registerDeepLinkProtocol();
++if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !isCindyPersonalRuntime()) registerDeepLinkProtocol();
+@@ -5244 +5246 @@ const createWindow = () => {
 -    title: BRAND_NAME,
 +    title: process.env.BRIDGE_PERSONAL_BUILD === '1' ? '舰桥' : BRAND_NAME,
-@@ -7788 +7788 @@ const registerIpcHandlers = () => {
+@@ -5377,0 +5380 @@ const createWindow = () => {
++  monitorBridgeWindow(mainWindow, getGhostManager);
+@@ -5937 +5940 @@ const registerIpcHandlers = () => {
+-  if (!authManager.isPassiveSharedUserDataInstance()) {
++  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !authManager.isPassiveSharedUserDataInstance()) {
+@@ -7788 +7791 @@ const registerIpcHandlers = () => {
 -    startMultiboxAutoUpdate({
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') startMultiboxAutoUpdate({
+@@ -10222,0 +10226 @@ app.on('ready', async () => {
++  registerBridgeTools();
+@@ -10286 +10290 @@ app.on('ready', async () => {
+-  if (app.isPackaged && process.platform === 'darwin' && !app.isInApplicationsFolder()) {
++  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && app.isPackaged && process.platform === 'darwin' && !app.isInApplicationsFolder()) {
+@@ -10306 +10310 @@ app.on('ready', async () => {
+-    void cleanupLegacyDevShortcut().catch((err: unknown) => {
++    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') void cleanupLegacyDevShortcut().catch((err: unknown) => {
+@@ -10309 +10313 @@ app.on('ready', async () => {
+-    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
++    app.setAppUserModelId(process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'work.bridge.vessel' : WINDOWS_APP_USER_MODEL_ID);
+@@ -10493,0 +10498 @@ app.on('ready', async () => {
++      await initializeBridge(getGhostManager);
+@@ -10870 +10875 @@ app.on('ready', async () => {
+-  if (!hostClientMode) initHeartbeatService();
++  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !hostClientMode) initHeartbeatService();
+diff --git a/apps/desktop/src/main/bridgeDesktop.ts b/apps/desktop/src/main/bridgeDesktop.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fb84e21cf8ff04cb4c2c1373a1bc49e2ccd6abbc
+--- /dev/null
++++ b/apps/desktop/src/main/bridgeDesktop.ts
+@@ -0,0 +1,111 @@
++import { app, BrowserWindow } from 'electron';
++import { createHash } from 'node:crypto';
++import fs from 'node:fs/promises';
++import path from 'node:path';
++import { createRequire } from 'node:module';
++import type { GhostManager } from './cindy-brain/GhostManager';
++import { getActiveAppSession, isAppSessionBoundaryPending } from './appSessionState';
++
++const personal = process.env.BRIDGE_PERSONAL_BUILD === '1';
++const packages = JSON.parse(process.env.BRIDGE_BUILTINS || '{}') as Record<string, string>;
++const engines = new Map([['bridge-agy', 'agy'], ['bridge-gemini', 'gemini'], ['bridge-deepseek', 'dsh']]);
++let pending = false;
++let installed = false;
++let presenceReady = false;
++function startPresence(getManager: () => GhostManager) {
++  if (presenceReady) return;
++  presenceReady = true;
++  let busy = false;
++  const beat = async () => {
++    if (busy || isAppSessionBoundaryPending() || getActiveAppSession().mode !== 'local') return;
++    busy = true;
++    try {
++      const active = getManager().list().some(g => g.manifest.id === 'bridge-vessel' &&
++        g.enabled && g.approval.state === 'approved');
++      const file = path.join(process.resourcesPath, 'bridge-connector.cjs');
++      if (!active) return;
++      if (createHash('sha256').update(await fs.readFile(file)).digest('hex') !== process.env.BRIDGE_CONNECTOR_SHA) return;
++      const adapter = createRequire(file)(file) as {
++        read(kind: string): Promise<{status: string; peers?: number; version?: string; device?: {count: number}}>;
++      };
++      const state = await adapter.read('vessel/pulse');
++      const sample = await adapter.read('vessel/check');
++      await fs.writeFile(path.join(app.getPath('userData'), 'vessel-health.json'),
++        JSON.stringify({ at: Date.now(), pid: process.pid, status: state.status, peers: state.peers, version: state.version,
++          count: sample.device?.count, verified: ['summary','verified'].includes(sample.status) }), { mode: 0o600 });
++    } catch { /* An unavailable component must not stop the desktop. */ }
++    finally { busy = false; }
++  };
++  void beat();
++  const timer = setInterval(beat, 30000);
++  timer.unref();
++  app.once('will-quit', () => clearInterval(timer));
++}
++
++// First use only. A later uninstall or disable is an explicit user preference.
++export async function initializeBridge(getManager: () => GhostManager) {
++  if (!personal || !app.isPackaged || pending || installed) return;
++  if (getActiveAppSession().mode !== 'local' || isAppSessionBoundaryPending()) return;
++  pending = true;
++  const dir = app.getPath('userData');
++  const seen = path.join(dir, 'bridge-components-v1.json');
++  try {
++    const done = new Set<string>(await fs.readFile(seen, 'utf8').then(JSON.parse, err => {
++      if (err.code === 'ENOENT') return [];
++      throw err;
++    }));
++    const manager = getManager();
++    for (const [name, hash] of Object.entries(packages)) {
++      const id = /^(bridge-[a-z]+)-\d+\.\d+\.\d+\.cindy$/.exec(name)?.[1];
++      if (!id || done.has(id)) continue;
++      if (getActiveAppSession().mode !== 'local' || isAppSessionBoundaryPending()) return;
++      if (!manager.list().some(g => g.manifest.id === id)) {
++        const file = path.join(process.resourcesPath, 'bridge-plugins', name);
++        const digest = createHash('sha256').update(await fs.readFile(file)).digest('hex');
++        if (hash !== digest) throw Error('Bridge package integrity error: ' + id);
++        const checked = await manager.inspect(file);
++        if ('rejection' in checked || checked.manifest.id !== id || checked.packageSha256 !== digest)
++          throw Error('Bridge package not accepted: ' + id);
++        const harness = engines.get(id);
++        const result = await manager.install(file, {
++          namespace: null, installOrigin: 'manual', expectedPackageSha256: digest,
++          approvedHarnesses: harness ? [harness] : undefined,
++          uiCapabilityApproved: id === 'bridge-history',
++          notify: true,
++        });
++        if ('rejection' in result) throw Error('Bridge package install failed: ' + id);
++      }
++      done.add(id);
++      await fs.writeFile(seen + '.new', JSON.stringify([...done]), { mode: 0o600 });
++      await fs.rename(seen + '.new', seen);
++    }
++    installed = true;
++    startPresence(getManager);
++  } catch (error) {
++    console.warn('[bridge] components not ready', error instanceof Error ? error.message : 'initialization failed');
++  } finally { pending = false; }
++}
++
++// Local health check for in-place upgrades. Never record user text, URLs or project names.
++export function monitorBridgeWindow(win: BrowserWindow, getManager: () => GhostManager) {
++  if (!personal || !app.isPackaged) return;
++  let attempts = 0;
++  const timer = setInterval(async () => {
++    if (win.isDestroyed() || ++attempts > 60) { clearInterval(timer); return; }
++    try {
++      if (getActiveAppSession().mode !== 'local' || isAppSessionBoundaryPending()) return;
++      const mounted = await win.webContents.executeJavaScript(
++        'Boolean(document.querySelector("[data-testid=create-agent-brand-lockup], [data-bridge-ready]"))');
++      if (!mounted) return;
++      if (!installed && attempts % 4 === 0) await initializeBridge(getManager);
++      if (!installed) return;
++      const components = getManager().list().filter(g => g.manifest.id.startsWith('bridge-'))
++        .map(g => ({ id: g.manifest.id, version: g.manifest.version, enabled: g.enabled }));
++      await fs.writeFile(path.join(app.getPath('userData'), 'bridge-health.json'),
++        JSON.stringify({ version: app.getVersion(), pid: process.pid, at: Date.now(), local: true, mounted, components }),
++        { mode: 0o600 });
++      clearInterval(timer);
++    } catch { /* The renderer may still be crossing the initial owner boundary. */ }
++  }, 1500);
++  timer.unref();
++}
+diff --git a/apps/desktop/src/main/bridgeTools.ts b/apps/desktop/src/main/bridgeTools.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa89a6829431075ca01db4e2133ea2f800517fc5
+--- /dev/null
++++ b/apps/desktop/src/main/bridgeTools.ts
+@@ -0,0 +1,73 @@
++import { app, ipcMain, shell } from 'electron';
++import { execFile } from 'node:child_process';
++import { promisify } from 'node:util';
++import { access } from 'node:fs/promises';
++import { constants } from 'node:fs';
++import path from 'node:path';
++import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
++
++const run = promisify(execFile);
++const windows = process.platform === 'win32';
++const mac = process.platform === 'darwin';
++
++async function exists(file: string) {
++  try { await access(file, constants.X_OK); return true; } catch { return false; }
++}
++
++async function nativeTools() {
++  const home = app.getPath('home');
++  const dirs = [
++    path.join(home, '.local', 'bin'),
++    path.join(home, '.npm-global', 'bin'),
++    ...(windows ? [
++      path.join(app.getPath('appData'), 'npm'),
++      path.join(home, 'AppData', 'Local', 'Programs', 'reclaude', 'bin'),
++      path.join(home, 'AppData', 'Local', 'Programs', 'orca', 'resources', 'bin'),
++      path.join(home, 'AppData', 'Local', 'Programs', 'Cage', 'resources'),
++      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'FFSB')
++    ] : ['/usr/local/bin', '/usr/bin', '/opt/homebrew/bin', '/Applications/Cage.app/Contents/Resources']),
++    ...(process.env.PATH || '').split(path.delimiter)
++  ].filter(dir => path.isAbsolute(dir) && dir !== process.cwd() && !dir.startsWith('\\\\'));
++  const tools: Record<string, string> = {};
++  for (const bin of ['codex', 'claude', 'reclaude', 'claude-cage', 'orca', 'ffsb', 'gemini', 'agy', ...(mac ? [] : ['dsh'])]) {
++    outer: for (const dir of new Set(dirs)) {
++      const key = bin === 'claude-cage' && path.basename(dir).toLowerCase() === 'resources' ? 'cage' : bin;
++      for (const ext of windows ? ['.exe', '.cmd'] : ['']) {
++        const candidate = path.join(dir, key + ext);
++        // On GNOME /usr/bin/orca is the accessibility screen reader.
++        if (bin === 'orca' && process.platform === 'linux' && (dir === '/usr/bin' || dir === '/bin')) continue;
++        if (/["'\x00-\x1f$%&;|<>!^\x60]/.test(candidate)) continue;
++        if (await exists(candidate)) { tools[bin] = candidate; break outer; }
++      }
++    }
++  }
++  return tools;
++}
++
++async function desktopId() {
++  if (mac) return await exists('/Applications/Codex.app') ? '/Applications/Codex.app' : '';
++  if (!windows) return '';
++  try {
++    const { stdout } = await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
++      ['-NoProfile','-NonInteractive','-Command',"(Get-StartApps | Where-Object { $_.AppID -like 'OpenAI.Codex_*!*' } | Select-Object -First 1).AppID"],
++      { windowsHide: true, timeout: 6500, maxBuffer: 2048 });
++    return /^OpenAI\.Codex_[\w.]+![\w.]+$/i.test(stdout.trim()) ? stdout.trim() : '';
++  } catch { return ''; }
++}
++
++export function registerBridgeTools() {
++  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') return;
++  ipcMain.handle('bridge:tools', async event => {
++    assertTrustedAppRendererEvent(event);
++    return { tools: await nativeTools(), home: app.getPath('home'), windows, desktop: !!await desktopId() };
++  });
++  ipcMain.handle('bridge:open-codex', async event => {
++    assertTrustedAppRendererEvent(event);
++    const id = await desktopId();
++    if (!id) return false;
++    if (mac) return !(await shell.openPath(id));
++    await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), ['shell:AppsFolder\\' + id],
++      { windowsHide: true, timeout: 6000 }).catch((error: { code: number }) => { if (error.code !== 1) throw error; });
++    return true;
++  });
++}
+diff --git a/apps/desktop/src/main/clientEndpointsService.ts b/apps/desktop/src/main/clientEndpointsService.ts
+index aa5b492d6a5311bb8f700eb82029f8e892bad66a..177e0c9f0d549f7790b1e2e9002fdf4d6e04c50d 100644
+--- a/apps/desktop/src/main/clientEndpointsService.ts
++++ b/apps/desktop/src/main/clientEndpointsService.ts
+@@ -81,0 +82,3 @@ export function resolveEndpointSource(input: ResolveEndpointSourceInput): Endpoi
++  if (input.isPackaged && process.env.BRIDGE_PERSONAL_BUILD === '1') {
++    return { kind: 'file', filePath: path.join(process.resourcesPath, 'bridge-endpoint.json') };
++  }
+diff --git a/apps/desktop/src/main/index.ts b/apps/desktop/src/main/index.ts
+index 5a7673e4bbeb7e928ee60d3323eefcdc7626e299..4514b6162e8e4fa911f4904a26e246e168e74637 100644
+--- a/apps/desktop/src/main/index.ts
++++ b/apps/desktop/src/main/index.ts
+@@ -51 +51,10 @@ if (isPackagedNativeAbiSmoke()) {
+-  const instanceConfig = initializeInstanceConfig();
++  const bridgeDesktop = app.isPackaged && process.env.BRIDGE_PERSONAL_BUILD === '1';
++  const instanceConfig = bridgeDesktop ? null : initializeInstanceConfig();
++  if (bridgeDesktop) {
++    app.setName('舰桥');
++    const root = path.join(app.getPath('appData'), 'BridgeVessel');
++    app.setPath('userData', root);
++    app.setPath('sessionData', root);
++    process.env.XDT_USER_DATA_DIR = root;
++    if (process.platform === 'linux') app.setDesktopName('Bridge.desktop');
++  }
+@@ -80 +89 @@ if (isPackagedNativeAbiSmoke()) {
+-  if (regionUserDataDirName && !instanceConfig) {
++  if (regionUserDataDirName && !instanceConfig && !bridgeDesktop) {
+@@ -87 +96 @@ if (isPackagedNativeAbiSmoke()) {
+-  prepareCindyVersionStartup();
++  if (!bridgeDesktop) prepareCindyVersionStartup();
+@@ -268 +277 @@ if (isPackagedNativeAbiSmoke()) {
+-  if (unusedProfileDirAtLaunch === app.getPath('userData')) {
++  if (!bridgeDesktop && unusedProfileDirAtLaunch === app.getPath('userData')) {
+@@ -315 +324 @@ if (isPackagedNativeAbiSmoke()) {
+-    if (await dispatchCindyVersionStartup()) return;
++    if (!bridgeDesktop && await dispatchCindyVersionStartup()) return;
 diff --git a/apps/desktop/src/main/maker-host/createDesktopProviderService.ts b/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
 index 90809158d8ae30af69339e156cf32baa423df109..e0e79216326feb75c2c33c07924ff4d510b23289 100644
 --- a/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
@@ -68,6 +340,12 @@ index 90809158d8ae30af69339e156cf32baa423df109..e0e79216326feb75c2c33c07924ff4d5
 -    disableFetch: process.env.XDT_DISABLE_MODELS_FETCH === '1',
 +    disableFetch: process.env.XDT_DISABLE_MODELS_FETCH === '1'
 +      || (process.env.BRIDGE_PERSONAL_BUILD === '1' && usesBuildRealm && !explicitUrl?.trim()),
+diff --git a/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts b/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
+index a2911ddb62ba490ba4b2dd8a69ab36dd9a685184..b8892d5016bccd75d8dd1f398310c7d97d3cf3be 100644
+--- a/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
++++ b/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
+@@ -82,0 +83 @@ export function createSharedGlobalSkillsPreparation(ports: SharedGlobalSkillsPre
++    if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
 diff --git a/apps/desktop/src/main/plugin-market/service.ts b/apps/desktop/src/main/plugin-market/service.ts
 index c66252f032d60a7ed9c521cce11f0b699e76ed24..3d4c3c15f1ecba130e76bc308e85ccf186864553 100644
 --- a/apps/desktop/src/main/plugin-market/service.ts
@@ -94,6 +372,14 @@ index 581e9a8605cbbe4a08e51fcd4459b84acda60ac4..961106d80dda9fd8abe498c7c48f4fc8
 +      throw new RequestNotSentError(new Error('Cindy cloud API is disabled in Bridge personal builds'));
 +    }
 +  }
+diff --git a/apps/desktop/src/main/updateService.ts b/apps/desktop/src/main/updateService.ts
+index b3d264ef5addd9b7354b0f033610fee0c6752676..a09d3c026ef2b1bc0fea9c8154a5600fe5257ebe 100644
+--- a/apps/desktop/src/main/updateService.ts
++++ b/apps/desktop/src/main/updateService.ts
+@@ -6 +6,2 @@ import { spawn } from 'node:child_process';
+-import { isCindyPersonalRuntime } from './cindy-make/versionRuntimeIdentity.js';
++import { isCindyPersonalRuntime as upstreamPersonalRuntime } from './cindy-make/versionRuntimeIdentity.js';
++const isCindyPersonalRuntime = () => process.env.BRIDGE_PERSONAL_BUILD === '1' || upstreamPersonalRuntime();
 diff --git a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts b/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
 index 268b611ca3fb8b7440eb0d5d2f3513c6dec08300..ee4350ae763a7a0a6861132737096ff5a58bf359 100644
 --- a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
@@ -102,6 +388,13 @@ index 268b611ca3fb8b7440eb0d5d2f3513c6dec08300..ee4350ae763a7a0a6861132737096ff5
 -const DISABLE_PREWARM = process.env.XDT_VOICE_INPUT_DISABLE_REFINER_PREWARM === '1';
 +const DISABLE_PREWARM = process.env.BRIDGE_PERSONAL_BUILD === '1'
 +  || process.env.XDT_VOICE_INPUT_DISABLE_REFINER_PREWARM === '1';
+diff --git a/apps/desktop/src/preload/preload.ts b/apps/desktop/src/preload/preload.ts
+index b1279ffd04984733d8e85b3956c5812e9e5df793..026f594a898c0034a026de2e16bfe6e3e029fa0d 100644
+--- a/apps/desktop/src/preload/preload.ts
++++ b/apps/desktop/src/preload/preload.ts
+@@ -1217,0 +1218,2 @@ contextBridge.exposeInMainWorld('electronAPI', {
++  bridgeTools: () => ipcRenderer.invoke('bridge:tools'),
++  bridgeOpenCodex: () => ipcRenderer.invoke('bridge:open-codex'),
 diff --git a/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..d645e0ca8019d0a55c03d916f3e3c35b65937a97
@@ -343,12 +636,17 @@ index 26c7aaac1f0df0c51b0f5d02aed1e6f471fffa31..2001a18e10c5610908bde754ced05156
 +        {!bridgePersonal && mode === 'local' ? (
 diff --git a/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..45d4a7ff6bd50e2929a91a59e65053309b5ad6ac
+index 0000000000000000000000000000000000000000..c7e53dd9a06dcf63655c4426f2a872e3a1979055
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
-@@ -0,0 +1,41 @@
-+import { useState } from 'react';
-+import { Globe, Blocks } from 'lucide-react';
+@@ -0,0 +1,90 @@
++import { useEffect, useState } from 'react';
++import { Globe, Blocks, Laptop, Ship, ChevronDown } from 'lucide-react';
++import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
++import { useNavigate } from 'react-router-dom';
++import { pluginViewNavigationState } from '@/cindy-brain/pluginViewUsage';
++import { installedGhostStoragePart } from '../../../shared/pluginIdentity';
++import { startBridgeTerminal, type Machine, type Program } from '@/features/right-sidebar/lib/bridgeTerminal';
 +import { openUrlInSidebarBrowser } from '@/features/right-sidebar/lib/openInSidebarBrowser';
 +
 +const websites = [
@@ -364,6 +662,27 @@ index 0000000000000000000000000000000000000000..45d4a7ff6bd50e2929a91a59e6505330
 +  showPlugins: () => void;
 +}) {
 +  const [failed, setFailed] = useState(false);
++  const [show, setShow] = useState(false);
++  const [machine, setMachine] = useState<Machine>();
++  const ghosts = useInstalledGhosts().filter(g => g.enabled && g.approval.state === 'approved');
++  const vessel = ghosts.find(g => g.manifest.id === 'bridge-vessel');
++  const claude = ghosts.find(g => g.manifest.id === 'bridge-claude');
++  const navigate = useNavigate();
++  const openPanel = (g: typeof ghosts[number]) => {
++    const instanceId = installedGhostStoragePart(g);
++    navigate('/plugins?panel=' + encodeURIComponent(instanceId), { state: pluginViewNavigationState(instanceId, 'panel') });
++  };
++  const native: [Program, string][] = [
++    ['codex','Codex CLI'], ['claude','Claude Code'], ['reclaude','ReClaude'], ['claude-cage','Cage'],
++    ['gemini','Gemini CLI'], ['agy','Antigravity'], ['dsh','DeepSeek'], ['orca','Orca · 状态'],
++  ];
++  useEffect(() => {
++    if (!show) return;
++    let live = true;
++    void window.electronAPI.bridgeTools?.().then(m => { if (live) setMachine(m); })
++      .catch(() => { if (live) setFailed(true); });
++    return () => { live = false; };
++  }, [show]);
 +  const open = async (url: string) => {
 +    setFailed(false);
 +    try {
@@ -373,17 +692,40 @@ index 0000000000000000000000000000000000000000..45d4a7ff6bd50e2929a91a59e6505330
 +    }
 +  };
 +  return (
-+    <nav aria-label={zh ? '网页与插件' : 'Web and plugins'} className="mb-4 flex flex-wrap justify-center gap-2">
++    <nav data-bridge-ready aria-label={zh ? '网页与插件' : 'Web and plugins'} className="mb-4 flex flex-wrap justify-start gap-2">
++      {vessel && <button type="button" className={chip + ' text-teal-700 dark:text-teal-300'}
++        onClick={() => openPanel(vessel)}>
++        <Ship size={14} aria-hidden />{zh ? '舰艇' : 'Vessel'}
++      </button>}
++      <button type="button" className={chip} aria-expanded={show} onClick={() => { setShow(!show); setFailed(false); }}>
++        <Laptop size={14} aria-hidden />{zh ? '本机工具' : 'Local tools'}<ChevronDown size={12} />
++      </button>
 +      {websites.map(([name, url]) => (
 +        <button key={url} type="button" className={chip} onClick={() => void open(url)}>
 +          <Globe size={13} aria-hidden />{name} {zh ? '网页' : 'Web'}
 +        </button>
 +      ))}
 +      <button type="button" className={chip} onClick={showPlugins}>
-+        <Blocks size={13} aria-hidden />{zh ? '舰艇与插件' : 'Vessel & plugins'}
++        <Blocks size={13} aria-hidden />{zh ? '插件' : 'Plugins'}
 +      </button>
++      {show && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-current/10 p-3">
++        {!machine && !failed && <span className="text-[12px] opacity-65">正在检查本机入口…</span>}
++        {machine && native.map(([name, label]) => {
++          if (!machine.tools[name]) return null;
++          if (['claude','reclaude','claude-cage'].includes(name) && !claude) return null;
++          if (['gemini','agy','dsh'].includes(name) && !ghosts.some(g => g.manifest.id === 'bridge-' + (name==='dsh'?'deepseek':name))) return null;
++          return <button key={name} type="button" className={chip} onClick={() => {
++            void startBridgeTerminal(sessionId, name, machine).then(() => setShow(false)).catch(() => setFailed(true));
++          }}>{label}</button>;
++        })}
++        {machine?.desktop && <button className={chip} type="button" title="打开本机原生应用"
++          onClick={() => void window.electronAPI.bridgeOpenCodex?.().catch(() => setFailed(true))}>Codex Desktop ↗</button>}
++        {claude && <button type="button" className={chip} onClick={() => openPanel(claude)}>
++          Claude / FFSB · 检测</button>}
++        <span className="w-full text-[11px] opacity-65">命令在当前项目的内置终端运行。登录、网络和工具权限沿用本机设置。</span>
++      </div>}
 +      {failed && <span role="alert" className="w-full text-center text-[12px]">
-+        {zh ? '无法打开内置浏览器，请重试。' : 'Unable to open the in-app browser. Try again.'}
++        {zh ? '入口暂不可用，请检查插件与本机工具。' : 'Unable to open this tool.'}
 +      </span>}
 +    </nav>
 +  );
@@ -406,18 +748,29 @@ index 60180a52735cc8e9879e7d0dce398dd0a8ae061a..cee7e054f1432a4f803e6689679a35c7
 +    );
 +  }
 diff --git a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
-index ca7e9a1302b2735130ee0c7d435ac96d76b9ff9b..f61cd47232771ee1b3282388dd61d7ba941be27f 100644
+index ca7e9a1302b2735130ee0c7d435ac96d76b9ff9b..33a8eaeb1bc872b940062884c9eb13ede1ebbc20 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 @@ -74,0 +75,2 @@ import { ThemeBrandLockup } from '@/components/branding/ThemeBrandLockup';
 +import { bridgePersonal } from '@/lib/bridgePersonal';
 +import { BridgeQuickLinks } from './BridgeQuickLinks';
-@@ -9419,0 +9422,4 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2000 +2002 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-    if (draftRightSidebar.workdir) {
++    if (draftRightSidebar.workdir || (bridgePersonal && draftRightSidebar.available)) {
+@@ -2002 +2004 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-        draftRightSidebar.workdir,
++        draftRightSidebar.workdir || '',
+@@ -2004 +2006 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-        draftRightSidebar.deviceLinkDeviceId,
++        draftRightSidebar.deviceLinkDeviceId ?? null,
+@@ -2010,0 +2013 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++    draftRightSidebar.available,
+@@ -9419,0 +9423,4 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +                  {bridgePersonal && draftRightSidebar.sessionId && (
 +                    <BridgeQuickLinks sessionId={draftRightSidebar.sessionId}
 +                      zh={i18n.language.startsWith('zh')} showPlugins={() => navigate('/plugins')} />
 +                  )}
-@@ -9448 +9454,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -9448 +9455,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -                    placeholder={t('newChat.chatInput.createAgentPlaceholder')}
 +                    placeholder={bridgePersonal
 +                      ? (i18n.language.startsWith('zh') ? '想先聊什么？' : 'What would you like to work on?')
@@ -441,6 +794,114 @@ index 827019e391e8209bd2a7e4d5c7adf2a687300e66..5d6f96b45fff77db9b504f60cd623169
 @@ -2282 +2283 @@ function LocalPluginCatalogSource({
 -        publication: { onClick: () => openMyPlugins(), unreadTone: unreadReviewTone },
 +        publication: bridgePersonal ? undefined : { onClick: () => openMyPlugins(), unreadTone: unreadReviewTone },
+diff --git a/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts b/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d52915db78df0fab85ec1a5f4387ed67fb0b5f4c
+--- /dev/null
++++ b/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts
+@@ -0,0 +1,33 @@
++import { addTab, ensureHydrated } from '../store';
++import { requestRightSidebarVisibility } from './sidebarCommands';
++
++export type Machine = Awaited<ReturnType<NonNullable<typeof window.electronAPI.bridgeTools>>>;
++const args = {
++  codex: '', claude: '', reclaude: ' cli', 'claude-cage': ' claude',
++  orca: ' status', gemini: '', agy: '', dsh: ' --profile tui',
++} as const;
++export type Program = keyof typeof args;
++const starts = new Map<string, { name: Program; machine: Machine }>();
++
++// Commands are never serialized into a tab, message, URL or saved project.
++export async function startBridgeTerminal(sessionId: string, name: Program, machine: Machine) {
++  if (!Object.hasOwn(args, name) || !machine.tools[name]) return;
++  await ensureHydrated(sessionId);
++  requestRightSidebarVisibility('open', {sessionId, userInitiated: true});
++  await addTab(sessionId, 'terminal', {created: false}, {onOptimisticAdd: id => {
++    starts.set(id, {name, machine});
++    setTimeout(() => starts.delete(id), 20000);
++  }});
++}
++
++export const bridgeTerminalHome = (id: string) => starts.get(id)?.machine.home;
++export function takeBridgeCommand(id: string, shellId?: string) {
++  const entry=starts.get(id);
++  if (!entry) return '';
++  starts.delete(id);
++  const { machine, name } = entry;
++  const file=machine.tools[name];
++  if (!file || /["'\x00-\x1f$%&;|<>!^\x60]/.test(file)) return '';
++  const prefix=machine.windows && !/cmd(?:\.exe)?$/i.test(shellId || '') ? '& ' : '';
++  return prefix + '"' + file + '"' + args[name] + '\r';
++}
+diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx
+index 481a13947048e74e879146dcc42627dc90be2483..3ab5a99fda80abaccdfd9f8ca953fe519632ef55 100644
+--- a/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx
++++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx
+@@ -1,0 +2 @@ import { Button } from '@/components/ui/button';
++import { bridgeTerminalHome, takeBridgeCommand } from '../../lib/bridgeTerminal';
+@@ -194 +195 @@ function LocalTerminalTabBody({ state, ctx, active, shellVisible = true }: Props
+-    const fallbackCwd = workdir || (typeof process !== 'undefined' && process.env?.HOME) || '/';
++    const fallbackCwd = workdir || bridgeTerminalHome(tabId) || (typeof process !== 'undefined' && process.env?.HOME) || '/';
+@@ -203,0 +205,6 @@ function LocalTerminalTabBody({ state, ctx, active, shellVisible = true }: Props
++        if (!isReattach && !restoring) {
++          const command = takeBridgeCommand(tabId, result.shellId);
++          if (command) void window.electronAPI.terminal.write(tabId, command).catch(() => {
++            console.warn('[bridge] terminal command could not be delivered');
++          });
++        }
+diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx
+index 19297244601f0135d3675fe14a742cf3220682a3..7c6e9234e973ae0d8fdc9d43167439137d2867d8 100644
+--- a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx
++++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx
+@@ -20,0 +21 @@ import {
++  BookmarkPlus,
+@@ -47,0 +49 @@ export interface BrowserChromeProps {
++  onSaveSelection?: () => void;
+@@ -75,0 +78 @@ export const BrowserChrome = forwardRef<BrowserChromeHandle, BrowserChromeProps>
++      onSaveSelection,
+@@ -273,0 +277,2 @@ export const BrowserChrome = forwardRef<BrowserChromeHandle, BrowserChromeProps>
++        {onSaveSelection && <ChromeIconButton visible={visible} icon={BookmarkPlus}
++          onClick={onSaveSelection} tooltip="保存选文到对话库" />}
+diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
+index 05649533518a72e51a086c32b4fd760f7bed010b..d33abdf6b577377225d20333f17aa1b31a79a015 100644
+--- a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
++++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
+@@ -14,0 +15,3 @@ import { toast } from '@/lib/toast';
++import { bridgePersonal } from '@/lib/bridgePersonal';
++import { PluginUiView } from '@/cindy-brain/PluginUiView';
++import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
+@@ -368,0 +372,22 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
++  const historyPlugin = useInstalledGhosts(bridgePersonal).find(g => g.manifest.id === 'bridge-history' &&
++    g.approval.state === 'approved' && g.enabled);
++  const [clip, setClip] = useState<{webSelection: string; webSource: string} | null>(null);
++  useEffect(() => { setClip(null); }, [state.url, historyPlugin?.approval.state]);
++  const captureSelection = async () => {
++    const view = browser.webview;
++    if (!view || !historyPlugin || !tabVisible) return;
++    try {
++      const original = view.getURL();
++      const url = new URL(original);
++      if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
++      const selected: unknown = await view.executeJavaScript(
++        "(() => { const node=document.activeElement; if(node && (node.matches('input,textarea') || node.isContentEditable)) return ''; return String(window.getSelection() || '').slice(0,60001) })()");
++      if (view.getURL() !== original) return;
++      if (typeof selected !== 'string' || !selected.trim()) { toast.error('先在网页正文中选择需要保存的文字。'); return; }
++      if (selected.length > 60000) { toast.error('选文超过 60,000 字符，请分段保存。'); return; }
++      const sources = new Map([['gemini.google.com','Gemini 网页'],['chatgpt.com','ChatGPT 网页'],
++        ['claude.ai','Claude 网页'],['chat.deepseek.com','DeepSeek 网页']]);
++      setClip({webSelection: selected, webSource: sources.get(url.hostname) || '其他'});
++    } catch { toast.error('此网页暂时无法读取选文，可以复制后粘贴到对话库。'); }
++  };
++
+@@ -383,0 +409 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
++        onSaveSelection={bridgePersonal && historyPlugin && browser.webview && !clip ? captureSelection : undefined}
+@@ -392,0 +419,4 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
++      {clip && historyPlugin && <section className="flex min-h-0 flex-1 flex-col overflow-auto">
++        <button className="self-start p-2 text-[12px]" type="button" onClick={() => setClip(null)}>← 返回网页</button>
++        <PluginUiView ghost={historyPlugin} viewId="history" sessionId={null} input={clip} chrome="panel" sizing="fill" />
++      </section>}
+@@ -394,0 +425 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
++        style={clip && historyPlugin ? {display:'none'} : undefined}
 diff --git a/apps/desktop/src/renderer/hooks/useSignInToCindy.ts b/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
 index 48577f4e890d89c3acb349802f2c8884e5226240..61b22c072a60bdf76c86de9b306c2226317a300e 100644
 --- a/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
@@ -492,12 +953,21 @@ index 01ff4c7797e96197b32fb51ab2f71bd48e7b3baa..dbbd0bb1af703b034c4e8d1e2b19be39
 @@ -274 +280 @@ export const router = createHashRouter([
 -                    element: <Navigate to="/settings?tab=billing" replace />,
 +                    element: <Navigate to={bridgePersonal ? '/settings?tab=providers' : '/settings?tab=billing'} replace />,
+diff --git a/apps/desktop/src/renderer/vite-env.d.ts b/apps/desktop/src/renderer/vite-env.d.ts
+index 647a0f6456a59f0776f5b3eed4c35c6f64d7d835..474edbd41c9c36e606822372f3a2cb75e9c2d985 100644
+--- a/apps/desktop/src/renderer/vite-env.d.ts
++++ b/apps/desktop/src/renderer/vite-env.d.ts
+@@ -2531,0 +2532,2 @@ interface ElectronAPI {
++  bridgeTools?: () => Promise<{tools: Record<string, string>; home: string; windows: boolean; desktop: boolean}>;
++  bridgeOpenCodex?: () => Promise<boolean>;
 diff --git a/apps/desktop/vite.main.config.ts b/apps/desktop/vite.main.config.ts
-index 15dcc6b229c5348ace02ff94a1b4d84e8645f2a3..c39e0d3a6e01b0cd175c42ef29aa69221e7dc819 100644
+index 15dcc6b229c5348ace02ff94a1b4d84e8645f2a3..189598c03c02f5b006ab8e6652f10130067d537e 100644
 --- a/apps/desktop/vite.main.config.ts
 +++ b/apps/desktop/vite.main.config.ts
-@@ -113,0 +114 @@ export default defineConfig(({ mode }) => {
+@@ -113,0 +114,3 @@ export default defineConfig(({ mode }) => {
 +      'process.env.BRIDGE_PERSONAL_BUILD': JSON.stringify(env.VITE_BRIDGE_PERSONAL || ''),
++      'process.env.BRIDGE_BUILTINS': JSON.stringify(process.env.BRIDGE_BUILTINS || '{}'),
++      'process.env.BRIDGE_CONNECTOR_SHA': JSON.stringify(process.env.BRIDGE_CONNECTOR_SHA || ''),
 diff --git a/apps/desktop/vite.renderer.config.ts b/apps/desktop/vite.renderer.config.ts
 index 295aa4f8d13a25049393d1f9e01919176fe75c0c..31f8c866c0585c1969b7c70e2b8e483bc73fc822 100644
 --- a/apps/desktop/vite.renderer.config.ts

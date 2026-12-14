@@ -15,7 +15,9 @@ const messages = {
   unsupported: "此设备不开放项目清单。可核对本机以查看已授权项目总数。",
   unavailable: "未能核实授权。请确认本机舰桥已连接舰艇，再重试。",
   changed: "设备返回的清单与本次读取不一致。请确认连接后重新核对。",
-  missing: "未找到受支持的本机舰桥。请检查安装位置和版本。",
+  missing: "此设备尚未配置舰艇连接。",
+  denied: "设备授权已变化，请重新连接或请管理员核对权限。",
+  connection: "舰艇暂不可达，请检查网络。",
   timeout: "读取超时，已清空本次结果。请检查本机连接后重试。",
 };
 let rows = [],
@@ -36,6 +38,7 @@ function clear() {
   refresh.disabled = verify.disabled = false;
 }
 
+const accessName = {ro:"只读", handback:"可提交",merge:"可合并",owner:"项目所有者"};
 function display() {
   const word = query.value.trim().toLowerCase();
   const visible = rows.filter((row) => (row.project_id + " " + row.repo).toLowerCase().includes(word));
@@ -47,6 +50,14 @@ function display() {
     title.textContent = item.project_id;
     repo.textContent = "仓库 · " + item.repo;
     row.append(title, repo);
+    if (item.access) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.style.cssText = "margin-top:6px;font-size:12px;padding:4px 9px";
+      link.textContent = accessName[item.access] + " · 查看协作";
+      link.onclick = () => load("team", item.project_id);
+      row.append(link);
+    }
     list.append(row);
   }
   statusLine.textContent = word
@@ -58,6 +69,18 @@ function finish(result) {
   clear();
   refresh.textContent = "刷新项目";
   const status = result?.status;
+  if(status === "team") {
+    statusLine.textContent = result.project + " · " + accessName[result.access];
+    refresh.textContent = "返回项目";
+    for (const item of result.recipients) {
+      const row = document.createElement("li");
+      row.textContent = item.member + " · " + accessName[item.access];
+      list.append(row);
+    }
+    if (!result.recipients.length) statusLine.textContent += " · 无可见协作成员";
+    expiry = setTimeout(hide, 120000);
+    return;
+  }
   if (!["ok", "verified", "summary"].includes(status) || !Array.isArray(result.projects)) {
     statusLine.textContent = messages[status] || messages.unavailable;
     return;
@@ -81,9 +104,14 @@ function finish(result) {
   const stamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
   if (status === "verified" || status === "summary") {
     report.hidden = false;
-    device.textContent = "本机已连接 · 舰桥 " + result.device.version;
+    device.textContent = "本机已连接 · 舰艇 " + result.device.version;
     scope.textContent =
-      "授权项目 " + result.device.count + " 项" + (status === "verified" ? " · 清单一致" : "");
+      "授权项目 " + result.device.count + " 项" + (Number.isSafeInteger(result.device.online) ? " · " + result.device.online + " 台在线" : "");
+    for (const peer of result.device.peers || []) {
+      const line = document.createElement("div");
+      line.textContent = (peer.current ? "本机 · " : "在线 · ") + peer.name + "  " + peer.age + " 秒前";
+      scope.append(line);
+    }
     time.textContent = "核对于 " + stamp + " · 仅代表本次结果";
   }
   expiry = setTimeout(() => {
@@ -98,7 +126,7 @@ channel.onmessage = ({ data }) => {
   if (data.kind === "list") finish(data.result);
 };
 
-async function load(kind) {
+async function load(kind, project) {
   if (pending || document.hidden) return;
   clear();
   const request = crypto.randomUUID();
@@ -113,7 +141,7 @@ async function load(kind) {
       finish(null);
       return;
     }
-    const send = () => channel.postMessage({ kind, request });
+    const send = () => channel.postMessage({ kind, request, ...(project ? { project } : {}) });
     retry = setInterval(send, 700);
     send();
   } catch {
