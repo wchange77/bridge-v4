@@ -152,9 +152,10 @@ async function prepare() {
     productName: "crush",
     description: "crush · 舰桥和舰艇",
     version: "0.5.4",
-    main: ".vite/build/index.js",
+    main: plat === "mac" ? ".vite/build/index.js" : "local-dictionaries.cjs",
     private: true,
   };
+  if (plat !== "mac") copy(p.join(__dirname, "local-dictionaries.cjs"), p.join(dep, metadata.main));
   fs.writeFileSync(p.join(dep, "package.json"), JSON.stringify(metadata));
   del(p.join(out, "default_app.asar"));
   del(p.join(out, "app.asar.unpacked"));

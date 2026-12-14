@@ -28,7 +28,7 @@ NODE_OPTIONS=--max-old-space-size=14336 node next/cindy/compile.cjs
 
 Pi 的来源和摘要取自固定源码中的 `tools/pi/latest.json`。本轮使用 [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0) 的 `pi-linux-x64.tar.gz`、`pi-windows-x64.zip` 或 `pi-darwin-arm64.tar.gz`。把对应的[许可文件](https://github.com/earendil-works/pi/blob/v1.9.0/LICENSE)原样保存为 `Pi-LICENSE`。组装时会验证大小与摘要。首启时若没有可用引擎，桌面将再次校验、解包并核对可执行文件版本，已有的可用版本保留。本机模型的权重不随应用分发。
 
-使用全新的构建目录。脚本提取依赖后丢弃原应用的编译代码，使用个人版编译结果生成 app.asar。固定配置随 app.asar 分发。更换平台依赖版本时请在新的构建目录重新组装。
+使用全新的构建目录。脚本提取依赖后丢弃原应用的编译代码，使用个人版编译结果生成 app.asar。固定配置随 app.asar 分发。Linux 和 Windows 在创建浏览器会话时将拼写词典来源限定为本机目录，缺少词典时不自动下载。macOS 继续使用系统词典。更换平台依赖版本时请在新的构建目录重新组装。
 
 ```sh
 node next/cindy/bundle.cjs linux

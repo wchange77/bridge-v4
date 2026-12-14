@@ -18,6 +18,11 @@ const file = name => asar.extractFile(packagePath,name);
 const app = JSON.parse(file("package.json"));
 assert.equal(app.productName,"crush");
 assert.equal(app.version,"0.5.4");
+if (platform === "mac") assert.equal(app.main, ".vite/build/index.js");
+else {
+  assert.equal(app.main, "local-dictionaries.cjs");
+  assert.equal(digest(file(app.main)),digest(read(path.join(__dirname,app.main))));
+}
 const local = JSON.parse(file("bridge-endpoint.json"));
 const origins = Object.values(local).filter(x=>typeof x==="string" && /^(?:https?|wss?):/.test(x));
 assert(origins.length>0);
