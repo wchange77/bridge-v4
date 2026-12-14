@@ -8,7 +8,7 @@ use std::{fs, io::Read};
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
@@ -64,6 +64,8 @@ impl CardStatus {
 #[derive(Serialize)]
 pub(crate) struct Card {
     pub(crate) card_type: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) task: Option<bool>,
     pub(crate) thread_id: i64,
     pub(crate) from_member: String,
     #[serde(flatten)]
@@ -86,6 +88,10 @@ pub struct Proof {
     pub base_sha: String,
     pub head_sha: String,
     pub test_exit_code: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_sha256: Option<String>,
     pub diff_stat: Vec<ProofDiff>,
     pub review: String,
     pub summary: String,
@@ -99,6 +105,11 @@ impl Proof {
                     .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         };
+        match (&self.command_sha256, &self.output_sha256) {
+            (None, None) => {}
+            (Some(command), Some(output)) if [command, output].iter().all(|s| s.len() == 64 && git_hash(s)) => {}
+            _ => return Err(Error::Invalid),
+        }
         if !git_hash(&self.base_sha)
             || !git_hash(&self.head_sha)
             || self.base_sha == self.head_sha
@@ -243,6 +254,7 @@ pub(crate) fn card_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         .transpose()?;
     Ok(Card {
         card_type: "vessel-help",
+        task: None,
         thread_id: row.get(0)?,
         from_member: row.get(1)?,
         details: parse(2, &row.get::<_, String>(2)?)?,
@@ -251,12 +263,12 @@ pub(crate) fn card_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     })
 }
 
-pub(crate) fn lookup(conn: &Connection, project: &str, work_id: &str) -> Result<Option<Card>> {
+pub(crate) fn lookup(app: &App, conn: &Connection, project: &str, work_id: &str) -> Result<Option<Card>> {
     if !WORK_ID.is_match(work_id) {
         return Err(Error::Invalid);
     }
     conn.query_row("SELECT thread_id,from_member,details,status,proof FROM help_cards WHERE project_id=? AND work_id=?",
-        params![project,work_id], card_row).optional().map_err(Into::into)
+        params![project,work_id], |row| Ok(card_row(row)?.with_task(app, conn, project))).optional().map_err(Into::into)
 }
 
 pub(crate) fn checked(app: &App, project: &str, card: &Details) -> Result<()> {
@@ -433,7 +445,7 @@ async fn offer(
         let mut db = app.0.database.lock()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         thread_exists(&tx, &project, thread)?;
-        if let Some(prior) = lookup(&tx, &project, &details.work_id)? {
+        if let Some(prior) = lookup(&app, &tx, &project, &details.work_id)? {
             if prior.from_member == issuer
                 && prior.thread_id == thread
                 && prior.details == details
@@ -465,42 +477,78 @@ async fn offer(
                 from_member: issuer.into(),
                 details,
                 status: CardStatus::Offered,
+                task: None,
                 proof: None,
-            }
+            }.with_task(&app, &db, &project)
         }
     };
     audit_help_allowed(&app, &project, issuer, &card.details.work_id, "offer", decision, confirmed);
     Ok((StatusCode::CREATED, Json(card)))
 }
 
+impl Details {
+    pub(crate) fn scope<'a>(&'a self, project: &'a str) -> ProofScope<'a> {
+        ProofScope {
+            project_id: project, work_id: &self.work_id, repo: &self.repo, branch: &self.branch,
+            to_member: &self.to_member, criteria: &self.criteria,
+        }
+    }
+}
+
+impl Card {
+    pub(crate) fn with_task(mut self, app: &App, db: &Connection, project: &str) -> Self {
+        self.task = app.0.tasks.as_ref().and_then(|tasks| tasks.card_task(db, &self.details.scope(project)));
+        self
+    }
+
+    pub(crate) fn visible(&self, app: &App, project: &str) -> bool {
+        checked(app, project, &self.details).is_ok()
+            && self.proof.as_ref().is_none_or(|proof| check_proof(app, project, proof).is_ok())
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PageQuery {
+    pub(crate) offset: Option<u32>,
+}
+
+impl PageQuery {
+    /// 未指定 offset 的旧端仍收数组。过滤掉的行也占原窗口，不能按已展示条数续页。
+    pub(crate) fn finish<T: Serialize>(&self, items: Vec<T>, limit: usize, scanned: usize) -> Json<Value> {
+        let Some(offset) = self.offset else { return Json(serde_json::json!(items)) };
+        let next = (scanned > limit).then(|| u64::from(offset) + limit as u64);
+        Json(serde_json::json!({"items":items, "offset":offset, "limit":limit,
+            "complete":items.len() == scanned, "next_offset":next}))
+    }
+}
+
 async fn inbox(
     State(app): State<App>,
     Path(project): Path<String>,
+    Query(page): Query<PageQuery>,
     headers: HeaderMap,
-) -> std::result::Result<Json<Vec<Card>>, ApiError> {
+) -> std::result::Result<Json<Value>, ApiError> {
     let who = authorize_help(&app, &headers, &project, Permission::Read, "inbox", None)?;
     let member = who.member().ok_or(Error::Forbidden)?;
-    let db = app.0.database.lock()?;
-    let mut statement = db.prepare("SELECT thread_id,from_member,details,status,proof FROM help_cards WHERE project_id=?1
-        AND (from_member=?2 OR to_member=?2) ORDER BY (status='returned'), created_at DESC,work_id DESC LIMIT 100")?;
-    let rows = statement
-        .query_map(params![project, member], card_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(Json(
-        rows.into_iter()
-            .filter(|card| {
-                checked(&app, &project, &card.details).is_ok()
-                    && card
-                        .proof
-                        .as_ref()
-                        .is_none_or(|p| p.check(&app, &project).is_ok())
-            })
-            .collect(),
-    ))
+    const LIMIT: usize = 100;
+    let rows = {
+        let db = app.0.database.lock()?;
+        let mut statement = db.prepare("SELECT thread_id,from_member,details,status,proof FROM help_cards WHERE project_id=?1
+            AND (from_member=?2 OR to_member=?2) ORDER BY (status='returned'), created_at DESC,work_id DESC LIMIT ?3 OFFSET ?4")?;
+        statement.query_map(params![project, member, LIMIT as i64 + 1, page.offset.unwrap_or(0)],
+            |row| Ok(card_row(row)?.with_task(&app, &db, &project)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let scanned = rows.len();
+    let items = rows.into_iter().take(LIMIT).filter(|card| card.visible(&app, &project)).collect();
+    if app.project(&headers, &project, Permission::Read)?.member() != Some(member) {
+        return Err(Error::Forbidden.into());
+    }
+    Ok(page.finish(items, LIMIT, scanned))
 }
 
-fn assigned(conn: &Connection, app: &App, project: &str, id: &str, member: &str) -> Result<Card> {
-    let card = lookup(conn, project, id)?
+pub(crate) fn assigned(conn: &Connection, app: &App, project: &str, id: &str, member: &str) -> Result<Card> {
+    let card = lookup(app, conn, project, id)?
         .filter(|card| card.details.to_member == member)
         .ok_or(Error::Forbidden)?;
     checked(app, project, &card.details)?;
@@ -576,6 +624,7 @@ pub(crate) fn migrate_launch_key(db: &mut Connection) -> Result<()> {
 #[serde(deny_unknown_fields)]
 struct Launch {
     launch_key: String,
+    agent: Option<String>,
 }
 
 async fn launch(
@@ -605,24 +654,18 @@ async fn launch(
         if card.status != CardStatus::Accepted {
             return Err(Error::Conflict.into());
         }
-        let Launch { launch_key } = decode(payload)?;
+        let Launch { launch_key, agent } = decode(payload)?;
         if !(1..=128).contains(&launch_key.len())
             || !launch_key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         {
             return Err(Error::Invalid.into());
         }
-        tx.execute(
-            "INSERT INTO help_launches(project_id,work_id,launch_key) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-            params![project, id, launch_key],
-        )?;
-        let stored: Option<String> = tx.query_row(
-            "SELECT launch_key FROM help_launches WHERE project_id=? AND work_id=?",
-            params![project, id], |row| row.get(0),
-        )?;
-        // Legacy grants may already have started locally and have no key to replay.
-        if stored.as_deref() != Some(&launch_key) {
-            return Err(Error::Conflict.into());
-        }
+        let who = app.project(&headers, &project, Permission::Write)?;
+        if !matches!(who, Identity::Link(ref id) if id == member)
+            || (decision.verdict == Verdict::Confirm && !guard::confirmed_by_human(&app, &who, &headers)?)
+        { return Err(Error::Forbidden.into()); }
+        crate::children::launch(&tx,&project,&id,agent.as_deref())?;
+        crate::execution::bind_launch(&tx, &app, &headers, &project, &id, member, &launch_key)?;
         tx.commit()?;
         card
     };
@@ -671,7 +714,9 @@ async fn hand_back(
         check_help_guard(&app, &who, &headers, &project, member, &id, "return")?;
     let card = {
         let db = app.0.database.lock()?;
-        assigned(&db, &app, &project, &id, member)?
+        let card = assigned(&db, &app, &project, &id, member)?;
+        crate::execution::check_writer(&db, &app, &headers, &project, &id, member)?;
+        card
     };
     if retry_return(&card, &proof)? {
         audit_help_allowed(&app, &project, member, &id, "return", decision, confirmed);
@@ -700,10 +745,7 @@ fn commit_return(
     let draft = &offered.details;
     let id = draft.work_id.as_str();
     let verifier = app.0.proof.as_ref().ok_or(Error::Unavailable)?;
-    let recheck = verifier.verify_for_receipt(&ProofScope {
-        project_id: project, work_id: id, repo: &draft.repo, branch: &draft.branch,
-        to_member: &draft.to_member, criteria: &draft.criteria,
-    }, &proof)?;
+    let recheck = verifier.verify_for_receipt(&draft.scope(project), &proof)?;
     let mut db = app.0.database.lock()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let who = app.project(headers, project, Permission::Write)?;
@@ -711,6 +753,7 @@ fn commit_return(
         return Err(Error::Forbidden);
     }
     let mut card = assigned(&tx, app, project, id, who.member().ok_or(Error::Forbidden)?)?;
+    crate::execution::check_writer(&tx, app, headers, project, id, &card.details.to_member)?;
     if retry_return(&card, &proof)? {
         return Ok(card);
     }
@@ -718,11 +761,17 @@ fn commit_return(
         return Err(Error::Conflict);
     }
     recheck(&tx)?;
+    crate::children::complete(&tx, project, id)?;
     let text = public_receipt(id);
     let stored = serde_json::to_string(&proof).map_err(|_| Error::Storage)?;
     tx.execute(
         "UPDATE help_cards SET status='returned',proof=? WHERE project_id=? AND work_id=?",
         params![stored, project, id],
+    )?;
+    tx.execute(
+        "INSERT INTO card_receipt_times(project_id,work_id,proof_sha256,at) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(project_id,work_id) DO UPDATE SET proof_sha256=excluded.proof_sha256,at=excluded.at",
+        params![project, id, crate::digest(&stored), now_sql()],
     )?;
     let has_receipt: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND kind='receipt')",
@@ -820,7 +869,7 @@ pub(crate) fn get_card_for_mcp(
 ) -> Result<Card> {
     let card = {
         let db = app.0.database.lock()?;
-        lookup(&db, project, work_id)?
+        lookup(app, &db, project, work_id)?
             .filter(|card| card.from_member == member || card.details.to_member == member)
             .ok_or(Error::NotFound)?
     };
@@ -852,12 +901,14 @@ pub(crate) async fn submit_evidence_for_mcp(
 ) -> std::result::Result<Card, EvidenceSubmitError> {
     let card = {
         let db = app.0.database.lock().map_err(EvidenceSubmitError::Core)?;
-        let Some(card) = lookup(&db, project, work_id)
+        let Some(card) = lookup(app, &db, project, work_id)
             .map_err(EvidenceSubmitError::Core)?
             .filter(|card| card.details.to_member == member)
         else {
             return Err(EvidenceSubmitError::NotAssigned);
         };
+        crate::execution::check_writer(&db, app, &headers, project, work_id, member)
+            .map_err(EvidenceSubmitError::Core)?;
         card
     };
     if let Err(err) = checked(app, project, &card.details)
@@ -910,6 +961,8 @@ pub(crate) fn routes() -> Router<App> {
         .route("/v1/projects/{project}/help", get(inbox))
         .route("/v1/projects/{project}/help/{work_id}/accept", post(accept))
         .route("/v1/projects/{project}/help/{work_id}/launch", post(launch))
+        .route("/v1/projects/{project}/help/{work_id}/execution",
+            get(crate::execution::read).post(crate::execution::change))
         .route(
             "/v1/projects/{project}/help/{work_id}/return",
             post(hand_back),

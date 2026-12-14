@@ -111,6 +111,13 @@ pub fn announce_task_change(db: &std::path::Path, project: &str, members: &[&str
 }
 
 impl App {
+    /// Stop the embedded server's link reads while Axum drains other requests.
+    /// Repeated calls from separate listeners are safe.
+    pub fn close_link_subscriptions(&self) {
+        self.0.link_slots.close();
+        self.0.link_changed.send_replace(());
+    }
+
     pub fn announce_knowledge(&self, project: &str) -> Result<()> {
         if !self
             .0
@@ -140,6 +147,10 @@ impl App {
         let mut changed = self.0.link_changed.subscribe();
         let end = Instant::now() + Duration::from_secs(wait.min(MAX_WAIT));
         loop {
+            // Subscribe before checking the persistent flag so a shutdown cannot be missed.
+            if self.0.link_slots.is_closed() {
+                return Err(Error::Unavailable);
+            }
             let caller = self.project(headers, project, Permission::Read)?;
             let member = caller.member().ok_or(Error::Forbidden)?;
             let events = self.link_events(project, member, after)?;
