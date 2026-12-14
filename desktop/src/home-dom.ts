@@ -1,5 +1,6 @@
 // 首页和设置抽屉共用的几样 DOM 小工具。只用安全的 DOM 接口。
 import type { HeatmapCell, HeatmapGrid } from './heatmap.ts';
+import type { CardView, Sheet } from './home-logic.ts';
 
 const SVG_NS_FALLBACK = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
 
@@ -128,4 +129,18 @@ export function message(error: unknown): string {
   if (typeof error === 'string') return error;
   if (error instanceof Error) return error.message;
   return '没做成，稍后再试';
+}
+
+export function renderReviewVisibility(
+  $: (id: string) => Pick<HTMLElement, 'hidden'>,
+  card: CardView,
+  view: Pick<Sheet, 'review'>,
+): boolean {
+  const review = card.review;
+  const showManual = Boolean(card.kind === 'review' && review && !review.sent && ['ready', 'waiting'].includes(card.phase));
+  $('home-review-box').hidden = !view.review && !showManual;
+  $('home-review-text').hidden = !view.review;
+  const manual = $('home-review-manual');
+  manual.hidden = !showManual;
+  return showManual;
 }

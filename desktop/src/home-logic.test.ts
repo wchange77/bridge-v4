@@ -6,7 +6,7 @@ import {
   stats, sweepView, vesselLine,
   type CardView, type CleanPreview, type DeviceAlert, type GivenCard, type Offer, type RadarItem, type ReviewPresetOption, type SetupItem, type Spent, type TeamAsk,
 } from './home-logic.ts';
-import { renderReviewVisibility } from './home.ts';
+import { renderReviewVisibility } from './home-dom.ts';
 import { sourceNotice, taskDescription, taskQueue } from './home-queue.ts';
 import type { HealthView } from './panel-logic.ts';
 
@@ -445,11 +445,15 @@ test('handing back shows where it is, and what was last said to the agent', () =
   const returned = sheet(card({ phase: 'returned', receipt: true, checked: passed() }), NOW);
   assert.deepEqual(returned.steps.map((step) => step.state), ['done', 'done', 'done', 'done', 'todo']);
   assert.equal(returned.checks[3].note, '等有合并权限的人');
-  assert.deepEqual(returned.acts, [{ act: 'web', label: '在舰艇里看', primary: false }]);
+  const web = { act: 'web', label: '在舰艇里看', primary: false };
+  assert.deepEqual(returned.acts, [{ act: 'verify', label: '跟进主线并重验', primary: false }, web]);
+  assert.deepEqual(reviewPending.acts,[web]);
+  assert.deepEqual(sheet(card({ phase:'returned', worktree:null, receipt:true }), NOW).acts,[web]);
 
   const merged = sheet(card({ phase: 'merged', receipt: true, checked: passed() }), NOW);
   assert.ok(merged.steps.every((step) => step.state === 'done'));
   assert.equal(merged.passed, '4 / 4');
+  assert.deepEqual(merged.acts,[web]);
 
   const long = 'x'.repeat(320);
   const sent = sheet(card({ said: { text: long, at: NOW - 120, delivery: { outcome: 'sent', request: 'r1' } } }), NOW);

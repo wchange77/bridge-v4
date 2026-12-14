@@ -28,7 +28,11 @@ export async function auditRecovery(page) {
         return {work_id:'wk-20261214-0830-1234',project_id:'alpha',to_member:'desk',status:test.returned?'returned':'accepted'};
       }
       if (command === 'vessel_snapshot' && test.switched) {
-        return {scope:'new-scope',configured:true,connected:true,member:'other',help:[],sources:[],projects:[],given:[],cleanup:[],alerts:[],asks:[]};
+        const sources = ['previous-owner','still-authorized'].map(project =>
+          ({project,available:false,complete:false,checked_at:null,reason:'暂不可用'}));
+        return {scope:'new-scope',configured:true,connected:!test.expired,auth_expired:!!test.expired,
+          member:'other',help:[],sources,projects:['still-authorized'],revoked_projects:['previous-owner'],
+          given:[],cleanup:[],alerts:[],asks:[]};
       }
       if (command === 'card_tidy_view' && test.switched) {
         return {ready: ++test.tidy===1 ? [{work_id:'old',goal:'previous-owner',worktree:'previous'}] : [],kept:[],checked_at:1};
@@ -52,6 +56,10 @@ export async function auditRecovery(page) {
   await page.waitForFunction(()=>!Object.keys(localStorage).some(k=>k.startsWith('bridge:card:')));
   await page.evaluate(()=>{window.recoveryCase.switched=true;window.__bridgeEmit('desktop-dirty',2);});
   await page.waitForFunction(()=>window.recoveryCase.tidy>=2);
+  await page.waitForFunction(()=>document.body.innerText.includes('still-authorized'));
+  assert.equal(await page.evaluate(()=>document.body.innerText.includes('previous-owner')),false);
+  await page.evaluate(()=>{window.recoveryCase.expired=true;window.__bridgeEmit('desktop-dirty',3);});
+  await page.waitForFunction(()=>window.recoveryCase.tidy>=3 && !document.body.innerText.includes('still-authorized'));
   assert.equal(await page.evaluate(()=>window.recoveryCase.leaked),false);
 }
 

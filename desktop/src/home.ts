@@ -10,7 +10,7 @@ import {
   type TeamAsk, type Tidied, type TidyView, type Tone, type VesselView,
 } from './home-logic.ts';
 import type { HealthView } from './panel-logic.ts';
-import { icon, knob, message, node, renderHeatmapElement } from './home-dom.ts';
+import { icon, knob, message, node, renderHeatmapElement, renderReviewVisibility } from './home-dom.ts';
 import { setupDiscussion } from './home-discussion.ts';
 import { setupChildren } from './home-children.ts';
 import { setupArtifacts } from './home-inspection-artifacts.ts';
@@ -91,20 +91,6 @@ function soon(kind: Act | DrawerAct | null): string {
 
 function short(text: string, limit = 24): string {
   return text.length > limit ? text.slice(0, limit) + '…' : text;
-}
-
-export function renderReviewVisibility(
-  $: (id: string) => Pick<HTMLElement, 'hidden'>,
-  card: CardView,
-  view: Pick<ReturnType<typeof sheet>, 'review'>,
-): boolean {
-  const review = card.review;
-  const showManual = Boolean(card.kind === 'review' && review && !review.sent && ['ready', 'waiting'].includes(card.phase));
-  $('home-review-box').hidden = !view.review && !showManual;
-  $('home-review-text').hidden = !view.review;
-  const manual = $('home-review-manual');
-  manual.hidden = !showManual;
-  return showManual;
 }
 
 export function setupHome(api: HomeApi) {
@@ -304,10 +290,13 @@ export function setupHome(api: HomeApi) {
     }
     vessel = next;
     if (vessel && (!vessel.configured || vessel.auth_expired || !vessel.scope)) {
-      vessel = { ...vessel, help: [], given: [], asks: [], cleanup: [], alerts: [], radar: [], projects: [] };
+      vessel = { ...vessel, help: [], given: [], asks: [], accepted: [], cleanup: [], alerts: [], radar: [],
+        projects: [], sources: [], team_note: null, alerts_note: null };
     } else if (vessel?.revoked_projects?.length) {
       const revoked = new Set(vessel.revoked_projects);
       vessel = { ...vessel, help: vessel.help.filter(item => !revoked.has(item.project_id)),
+        accepted: vessel.accepted?.filter(([project]) => !revoked.has(project)),
+        sources: vessel.sources?.filter(item => !revoked.has(item.project)),
         given: vessel.given?.filter(item => !revoked.has(item.project)),
         asks: vessel.asks?.filter(item => !revoked.has(item.project)),
         projects: vessel.projects.filter(id => !revoked.has(id)) };
