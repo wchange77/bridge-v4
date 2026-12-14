@@ -1,0 +1,5 @@
+# 计划 4.3「协作」套件：Jamie 线（共享仓交回、收发信件与待定卡），v4 退掉 rooms 后独立登记页面。
+id = "jamie"
+name = "Jamie 线"
+suite = "协作"
+pages = ["jamie"]

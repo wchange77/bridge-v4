@@ -167,6 +167,28 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn shell_pages_match_plugin_registry() {
+        let registry = Registry::load().unwrap();
+        let jamie = registry.plugins.iter().find(|plugin| plugin.id == "jamie")
+            .expect("Jamie 线未登记");
+        assert_eq!(jamie.suite, "协作");
+        assert_eq!(jamie.pages, ["jamie"]);
+
+        let shell = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../static/core/shell.js"),
+        ).expect("读取 shell.js");
+        let (_, pages) = shell.split_once("export const PAGES =").expect("shell.js 未导出 PAGES");
+        let (pages, _) = pages.split_once(';').expect("PAGES 声明缺少分号");
+        let mut frontend: Vec<String> = serde_json::from_str(pages).expect("PAGES 不是字符串数组");
+        let mut registered: Vec<_> = registry.plugins.iter()
+            .flat_map(|plugin| &plugin.pages).cloned().collect();
+        frontend.sort_unstable();
+        registered.sort_unstable();
+        assert_eq!(frontend, registered, "shell.js 与插件清单的页面登记不一致");
+    }
 
     #[test]
     fn records_prefix_and_rollback() {

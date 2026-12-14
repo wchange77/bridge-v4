@@ -97,7 +97,11 @@ impl Kernel {
             let len: usize = r.header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
             if len > 4096 { return response_problem(413, "请求体不对"); }
             if len == 0 { return response_problem(400, "请求体不对"); }
-            let body = axum::body::to_bytes(request.into_body(), len).await.ok();
+            // 访客也能到这里：慢慢吐字节的请求不能一直占着连接，和成员接口的 read_body 一样限 10 秒。
+            let body = tokio::time::timeout(std::time::Duration::from_secs(10), axum::body::to_bytes(request.into_body(), len))
+                .await
+                .ok()
+                .and_then(Result::ok);
             let v = body.filter(|raw| raw.len() == len).and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
             let Some(v) = v.filter(Value::is_object) else { return response_problem(400, "请求体要是 JSON 对象"); };
             return match tokio::task::block_in_place(|| n.pair(&v, &r.ip, &base(r.header("host").unwrap_or("")))) {
