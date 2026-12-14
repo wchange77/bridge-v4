@@ -896,6 +896,7 @@ function overview(data, totals, unassigned, ctx, openTab, canWrite) {
     project.default_ref ? `默认分支 ${shortRef(project.default_ref)}` : null, files].filter(Boolean);
   const links = el('div', null, 'vs-brief-links');
   links.append(button('查看分支', () => openTab(1)), button('进入项目群聊', () => openTab(3)));
+  if (!ORIGIN_CREDENTIAL.test(ctx.project)) links.append(phoneLink('手机看任务', phoneHash(ctx.project)));
   const feedback = status('正在读取项目活动。', true);
   const retry = button('重试活动', () => { void refreshActivity(); });
   const activity = el('div', null, 'vs-brief-activity');
@@ -990,6 +991,7 @@ function branches(data, ctx, canWrite) {
   result.append(block('任务与 Proof of Work', list(items(data.tasks), '暂无附带正式 PoW 的任务。', (task) => {
     const row = el('div', null, 'vs-task');
     row.append(el('h3', task.title), el('code', task.work_id));
+    if (exactWork(task.work_id) && !ORIGIN_CREDENTIAL.test(ctx.project)) row.append(phoneLink('手机查看', phoneHash(ctx.project, task.work_id)));
     const pow = describeTaskPow(task);
     if (pow.expired) row.append(el('p', pow.summary, 'vs-missing'));
     const checks = el('div', null, 'vs-checks');
@@ -1255,6 +1257,302 @@ function intelligence(ctx, archive) {
 }
 
 /** The host transport honors no-store and supplies the link identity for desktop help actions. */
+// 只有显式的任务链接进入简页。缩放窗口不会卸载电脑端正在编辑的面板。
+const phoneTabs = { summary: '进度', result: '结果', discussion: '讨论' };
+const cardStages = { open: '待接单', doing: '已接单', verify: '已交回，待验收', merged: '已合并' };
+// 和桌面及舰艇任务查询使用同一个公历范围，避免把无效日期误报成连接失败。
+function exactWork(value) {
+  if (typeof value !== 'string') return false;
+  const match = /^wk-(\d{4})(\d{2})(\d{2})-(?:[01]\d|2[0-3])[0-5]\d-[0-9a-f]{4}$/.exec(value);
+  if (!match || match[1] === '0000') return false;
+  const [, year, month, day] = match;
+  return new Date(`${year}-${month}-${day}T00:00:00Z`).getUTCDate() === Number(day);
+}
+const projectHash = project => prefix + new URLSearchParams({ project });
+const phoneHash = (project, work_id, tab = 'summary') =>
+  prefix + new URLSearchParams(work_id ? { project, work_id, tab } : { project, tab: 'tasks' });
+
+function phoneRoute(hash) {
+  if (!hash.startsWith(prefix)) return null;
+  const params = new URLSearchParams(hash.slice(prefix.length));
+  if (!params.has('tab') && !params.has('work_id')) return null;
+  const project = projectFromHash(hash), work = params.get('work_id'), tab = params.get('tab');
+  const valid = validId(project) && !ORIGIN_CREDENTIAL.test(project) && params.getAll('tab').length === 1 &&
+    (tab === 'tasks' ? params.size === 2 : params.size === 3 && Object.hasOwn(phoneTabs, tab) && exactWork(work));
+  return { project, work, tab, valid };
+}
+
+function phoneLink(label, href) {
+  const node = el('a', label);
+  node.href = href;
+  return node;
+}
+
+function isCard(row, project, work) {
+  return row?.card_type === 'vessel-help' && exactWork(work) && row.work_id === work &&
+    (row.project_id === undefined || row.project_id === project) &&
+    validId(row.from_member) && validId(row.to_member) && typeof row.goal === 'string' &&
+    Number.isSafeInteger(row.thread_id) && row.thread_id > 0 && Object.hasOwn(cardStages, row.stage) &&
+    row.status === ({ open:'offered', doing:'accepted', verify:'returned', merged:'returned' })[row.stage];
+}
+
+function taskList(page, project, saved) {
+  const field = el('input');
+  field.type = 'search';
+  field.autocomplete = 'off';
+  field.placeholder = '输入标题、成员或完整工作号';
+  field.value = saved.filter || '';
+  const label = el('label', '筛选任务或按工作号直达');
+  label.append(field);
+  const form = el('form', null, 'vs-toolbar');
+  const open = el('button', '按号打开');
+  open.type = 'submit';
+  const rows = el('div');
+  const count = status('');
+  const render = () => {
+    saved.filter = field.value;
+    const value = field.value.trim();
+    open.disabled = !exactWork(value);
+    const matched = page.items.filter(card =>
+      [card.goal, card.work_id, card.from_member, card.to_member].some(v => v.toLowerCase().includes(value.toLowerCase())));
+    count.textContent = (page.complete ? '全部可见卡片' : '仅当前页，旧卡可按号打开') + ' · 匹配 ' + matched.length + ' 张';
+    rows.replaceChildren(list(matched, '当前页没有匹配的任务。', card => [
+      phoneLink(card.goal, phoneHash(project, card.work_id)), el('code', card.work_id),
+      el('span', card.to_member + ' · ' + cardStages[card.stage], 'vs-muted'),
+    ]));
+  };
+  field.addEventListener('input', render);
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (!open.disabled) location.hash = phoneHash(project, field.value.trim());
+  });
+  form.append(label, open);
+  render();
+  return block('项目任务', form, count, rows);
+}
+
+function cardSummary(card, task, tab) {
+  if (tab === 'summary') {
+    const summary = block('当前进度', el('p', card.from_member + ' → ' + card.to_member),
+      el('p', cardStages[card.stage] + (task ? '' : ' · 讨论帮忙卡')));
+    if (typeof card.progress?.text === 'string') {
+      summary.append(el('h3', '接卡人的最近回复 · ' + formatTs(card.progress.at)), el('p', card.progress.text, 'vs-copy'));
+    }
+    return summary;
+  }
+  const result = block('交回结果');
+  if (!task) {
+    result.append(el('p', '讨论帮忙卡没有工程验收记录。请查看原讨论。'));
+  } else if (!task.head_sha) {
+    result.append(el('p', '还未查到交回提交。'));
+  } else {
+    result.append(el('code', '提交 ' + task.head_sha.slice(0, 12)), el('p', task.merged ? '已合并' : '尚未合并'));
+    if (card.proof?.head_sha === task.head_sha && typeof card.proof.summary === 'string') {
+      result.append(el('p', card.proof.summary, 'vs-copy'));
+    }
+    if (task.pow?.checks && typeof task.pow.ready === 'boolean') {
+      const checked = describeTaskPow(task);
+      result.append(el('p', checked.summary), list(checked.lamps, '', row => [el('span', row.text, row.className)]));
+    }
+  }
+  return result;
+}
+
+function messageNode(line) {
+  const node = el('article');
+  node.append(el('h3', line.author + ' · ' + formatTs(line.created_at)),
+    el('p', line.kind === 'receipt' ? '收到交回回执。' : line.text, 'vs-copy'));
+  return node;
+}
+
+// 只留未确认的随机请求号。账号、项目、卡、讨论和正文一起参与摘要，不把草稿写进浏览器存储。
+async function replyAttempt(key, text, member) {
+  const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  const body = { text, expected_member: member, request_id: 'reply-' + hex(crypto.getRandomValues(new Uint8Array(16))) };
+  // 普通局域网 HTTP 可能没有 Web Crypto 摘要，只在当前页面内复用请求号。
+  if (crypto.subtle) {
+    try {
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([key, text])));
+      const slot = 'vessel-pending-reply-' + hex(new Uint8Array(hash));
+      const prior = sessionStorage.getItem(slot);
+      if (/^reply-[a-f0-9]{32}$/.test(prior)) body.request_id = prior;
+      else sessionStorage.setItem(slot, body.request_id);
+      return { body, slot };
+    } catch {}
+  }
+  return { body };
+}
+
+function replyForm(ctx, path, thread, messages, lines) {
+  const { project, route, drafts, signal, member, confirmAccess, request, denied } = ctx;
+  const key = JSON.stringify([member, project, route.work, thread]);
+  const draft = drafts.get(key) || { value: '' };
+  drafts.set(key, draft);
+  const form = el('form', null, 'pod-form-stack');
+  const label = el('label', '回复原讨论');
+  const input = el('textarea');
+  input.rows = 3;
+  input.autocomplete = 'off';
+  input.value = draft.value;
+  label.append(input);
+  const submit = el('button', '发送回复', 'vs-gold');
+  const info = status('只发送文字，不会批准或执行任务。');
+  const bytes = new TextEncoder();
+  let sending = false, composing = false;
+  function refresh() {
+    draft.value = input.value;
+    const text = draft.value.trim();
+    const tooLong = bytes.encode(text).length > 8192;
+    submit.disabled = !text || sending || tooLong || composing;
+    if (tooLong) info.textContent = '回复超出 8192 字节，请缩短后再发。';
+    else if (!sending) info.textContent = draft.attempt?.body.text === text ? '上次发送未确认，可用原请求重试。' : '只发送文字，不会批准或执行任务。';
+  }
+  input.addEventListener('compositionstart', () => { composing = true; refresh(); });
+  input.addEventListener('compositionend', () => {
+    setTimeout(() => { if (!signal.aborted) { composing = false; refresh(); } }, 0);
+  });
+  input.addEventListener('input', refresh);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && event.keyCode !== 229 && !composing) {
+      event.preventDefault();
+      if (!submit.disabled) form.requestSubmit();
+    }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (signal.aborted || sending || composing || submit.disabled) return;
+    const text = input.value.trim();
+    if (!text || bytes.encode(text).length > 8192) return;
+    sending = input.readOnly = submit.disabled = true;
+    info.textContent = '正在发送…';
+    let outcome = '未确认发送结果。请用原文重试，同一请求只记一次。';
+    try {
+      if (!await confirmAccess()) return;
+      const fresh = await request(ctx.cardPath);
+      if (signal.aborted) return;
+      if (!isCard(fresh, project, route.work) || fresh.thread_id !== thread || fresh.task !== ctx.task) return denied();
+      if (draft.attempt?.body.text !== text) draft.attempt = await replyAttempt(key, text, member);
+      if (signal.aborted) return;
+      const attempt = draft.attempt;
+      const reply = await request(path, { method: 'POST', body: attempt.body });
+      if (!await confirmAccess()) return;
+      if (reply?.author !== member || reply.kind !== 'member' || reply.text !== text ||
+          !Number.isSafeInteger(reply.id) || reply.id <= 0) return;
+      if (!lines.some(line => line.id === reply.id)) {
+        lines.push(reply);
+        messages.append(messageNode(reply));
+      }
+      input.value = '';
+      if (attempt.slot) {
+        try { sessionStorage.removeItem(attempt.slot); } catch {}
+      }
+      draft.attempt = undefined;
+      outcome = '已回复原讨论。';
+    } catch (cause) {
+      if (signal.aborted) return;
+      if ([401, 403, 404].includes(cause?.status)) return denied();
+      if (cause?.status === 409) outcome = '回复需要另行确认。请回项目页查看原讨论。';
+    } finally {
+      if (!signal.aborted) {
+        sending = input.readOnly = false;
+        refresh();
+        info.textContent = outcome;
+      }
+    }
+  });
+  form.append(label, info, submit);
+  refresh();
+  return form;
+}
+
+async function mountPhone(main, ctx) {
+  const { signal, project, route, member, request, saved, denied, confirmAccess, retry } = ctx;
+  const { work, tab } = route;
+  const back = phoneLink('返回项目页', projectHash(project));
+  const fallback = message => {
+    if (!signal.aborted) main.replaceChildren(podState(message, { retry }), back);
+  };
+  if (!route.valid) return fallback('任务链接无效，请从项目页重新打开。');
+  if (!validId(member)) return fallback('当前版本无法核实账号，请回到已授权的项目页。');
+  const endpoint = '/v1/projects/' + encodeURIComponent(project);
+  const shell = el('div', null, 'vs-phone');
+  const heading = el('div', null, 'vs-brief-head');
+  const identity = el('div', null, 'vs-phone-id');
+  identity.append(el('h1', project));
+  if (work) identity.append(el('code', work));
+  heading.append(identity, work ? phoneLink('返回任务列表', phoneHash(project)) : back);
+  shell.append(heading);
+  const unsupported = '当前版本无法核实这张卡。请回到已授权的项目页。';
+  try {
+    if (!work) {
+      const page = await request(endpoint + '/cards?offset=0');
+      if (!await confirmAccess()) return;
+      if (!Array.isArray(page?.items) || page.offset !== 0 || !Number.isSafeInteger(page.limit) || page.limit < 1 ||
+          page.items.length > page.limit || typeof page.complete !== 'boolean' ||
+          (page.complete && page.next_offset !== null) ||
+          !page.items.every(row => isCard(row, project, row?.work_id))) return fallback('无法核实任务列表，请回到项目页。');
+      shell.append(taskList(page, project, saved));
+    } else {
+      const cardPath = endpoint + '/cards/' + encodeURIComponent(work);
+      const [card, data] = await Promise.all([
+        request(cardPath),
+        request(query(api, { project, work_id: work })),
+      ]);
+      if (signal.aborted) return;
+      if (data?.member_id && data.member_id !== member ||
+          data?.project?.project_id === project && data.project.access !== ctx.access) return denied();
+      if (data?.ok !== true || data.member_id !== member || data.project?.project_id !== project ||
+          data.project.access !== ctx.access || !isCard(card, project, work) ||
+          data.task_page?.work_id !== work || data.task_page.offset !== 0 || data.task_page.limit !== 1 ||
+          data.task_page.complete !== true || data.task_page.next_offset !== null ||
+          !Array.isArray(data.tasks) || typeof card.task !== 'boolean' || data.tasks.length !== Number(card.task)) return fallback(unsupported);
+      const task = data.tasks[0];
+      if (card.task && (task?.work_id !== work || task.worker !== card.to_member || typeof task.merged !== 'boolean' ||
+          typeof task.head_sha !== 'string' || (task.head_sha && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(task.head_sha)) ||
+          task.merged && !task.head_sha) || card.stage === 'merged' && !task?.merged) return fallback(unsupported);
+      const nav = el('nav', null, 'vs-brief-links');
+      nav.setAttribute('aria-label', '任务详情');
+      for (const [next, label] of Object.entries(phoneTabs)) {
+        const link = phoneLink(label, phoneHash(project, work, next));
+        if (tab === next) link.setAttribute('aria-current', 'page');
+        nav.append(link);
+      }
+      shell.append(block(card.goal, nav));
+      if (tab === 'discussion') {
+        const path = endpoint + '/threads/' + card.thread_id + '/messages';
+        const lines = await request(path);
+        if (!await confirmAccess()) return;
+        if (!Array.isArray(lines) || lines.length > 75 || !lines.every(line =>
+          Number.isSafeInteger(line?.id) && line.id > 0 && typeof line.text === 'string' &&
+          typeof line.author === 'string' && ['member','bot','receipt'].includes(line.kind))) return fallback(unsupported);
+        const messages = el('div', null, 'vs-messages');
+        for (const line of lines) messages.append(messageNode(line));
+        const discussion = block('原讨论', el('p', '最近 75 条以内的消息', 'vs-muted'), messages);
+        if (ctx.canReply) discussion.append(replyForm({ ...ctx, cardPath, task: card.task }, path, card.thread_id, messages, lines));
+        else discussion.append(el('p', '当前权限或版本仅支持阅读讨论。', 'vs-muted'));
+        shell.append(discussion);
+      } else {
+        if (!await confirmAccess()) return;
+        shell.append(cardSummary(card, task, tab));
+      }
+    }
+    if (signal.aborted) return;
+    main.replaceChildren(shell);
+    if (ctx.focusTab && document.activeElement === document.body) {
+      shell.querySelector('nav [aria-current]')?.focus({ preventScroll: true });
+    }
+    requestAnimationFrame(() => {
+      if (signal.aborted) return;
+      window.scrollTo(0, saved.scroll || 0);
+      window.addEventListener('scroll', () => { saved.scroll = window.scrollY; }, { passive: true, signal });
+    });
+  } catch (cause) {
+    if (signal.aborted) return;
+    if ([401,403].includes(cause?.status)) return denied();
+    fallback(cause?.status === 404 ? '无权查看或任务不可用。' : readFailure(cause, '任务'));
+  }
+}
+
 export function mount(root, options = {}) {
   const request = options.request || requestJSON;
   const lifecycle = new AbortController();
@@ -1287,10 +1585,82 @@ export function mount(root, options = {}) {
   let controller, disposeChat, disposeWeekly, disposePlugins, catalog = [], totals, unassigned = [], memberId, tabIndex = 0, catalogReady = false;
   const entries = new Map();
   const draftsByProject = new Map();
+  const phonePages = new Map(), phoneDrafts = new Map();
+  let phoneMember, replySupported;
+  function clearMobile() {
+    phonePages.clear();
+    phoneDrafts.clear();
+  }
+  function openPhone(ctx, route) {
+    const { signal, project, request } = ctx;
+    const access = catalog.find(row => row.project_id === project)?.access;
+    const member = phoneMember;
+    const canReply = !ctx.readOnly && replySupported && ['handback','merge','owner'].includes(access);
+    const pageKey = JSON.stringify([member, project, route.work, route.tab]);
+    const saved = phonePages.get(pageKey) || {};
+    phonePages.set(pageKey, saved);
+    function denied(offline = false) {
+      if (signal.aborted) return;
+      controller.abort();
+      catalogReady = false;
+      if (!offline) {
+        catalog = [];
+        memberId = phoneMember = undefined;
+        draftsByProject.clear();
+        clearMobile();
+      }
+      entries.clear();
+      picker.replaceChildren();
+      picker.disabled = true;
+      projects.replaceChildren();
+      options.onCatalog?.({ owner: false, projects: [] });
+      connection.textContent = '待核实授权';
+      delete connection.dataset.online;
+      main.replaceChildren(podState(offline ? '暂时无法核实授权，恢复连接后可继续。' : '账号或项目授权需要重新核实。', { retry: initialize }));
+    }
+    async function confirmAccess() {
+      if (signal.aborted) return false;
+      try {
+        const current = await request(api);
+        if (signal.aborted) return false;
+        const grants = new Map(items(current?.projects).map(row => [row.project_id, row.access]));
+        if (current?.ok === true && current.member_id === member && grants.size === catalog.length &&
+            catalog.every(row => grants.get(row.project_id) === row.access) && Object.hasOwn(levels, access) &&
+            (current.can_reply_as_member === true) === replySupported) return true;
+      } catch (cause) {
+        denied(![401,403].includes(cause?.status));
+        return false;
+      }
+      denied();
+      return false;
+    }
+    if (validId(member)) {
+      const resume = async () => {
+        if (await confirmAccess() && !signal.aborted && !document.hidden) layout.style.visibility = '';
+      };
+      const hide = () => { layout.style.visibility = 'hidden'; };
+      document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); else void resume(); }, { signal });
+      window.addEventListener('pagehide', hide, { signal });
+      window.addEventListener('pageshow', event => { if (event.persisted) void resume(); }, { signal });
+      window.addEventListener('focus', resume, { signal });
+      let checking = false;
+      const timer = setInterval(async () => {
+        if (document.hidden || checking) return;
+        checking = true;
+        await confirmAccess();
+        checking = false;
+      }, 15000);
+      signal.addEventListener('abort', () => { clearInterval(timer); layout.style.visibility = ''; }, { once: true });
+    }
+    void mountPhone(main, { ...ctx, route, member, saved, access, canReply, drafts: phoneDrafts, confirmAccess, denied, retry: navigate });
+  }
+
 
   function navigate() {
     if (!catalogReady) return;
-    const project = projectFromHash(location.hash) || catalog[0]?.project_id;
+    const route = phoneRoute(location.hash);
+    const project = route ? route.project : (projectFromHash(location.hash) || catalog[0]?.project_id);
+    main.toggleAttribute('data-phone', !!route);
     disposeChat?.();
     disposeChat = undefined;
     disposeWeekly?.();
@@ -1302,8 +1672,13 @@ export function mount(root, options = {}) {
     const signal = controller.signal;
     picker.value = project || '';
     for (const [name, link] of entries) {
+      link.href = route ? phoneHash(name) : projectHash(name);
       if (name === project) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
+    }
+    if (route && !route.valid && !entries.has(project)) {
+      main.replaceChildren(podState('任务链接无效，请切换到已授权项目。'));
+      return;
     }
     if (!entries.has(project)) {
       main.replaceChildren(podState(project ? '没有这个项目的授权。请切换到已授权项目。'
@@ -1311,8 +1686,10 @@ export function mount(root, options = {}) {
       return;
     }
     const ctx = { project, signal, readOnly: options.readOnly === true,
+      focusTab: !!route?.work && !!main.querySelector('.vs-phone nav a:focus-visible'),
       request: (path, args = {}) => request(path, { ...args, signal: args.signal || signal }) };
     main.replaceChildren(podState('正在加载当前项目。', { loading: true }));
+    if (route) return openPhone(ctx, route);
     void load(project, { request, signal }).then((data) => {
       if (signal.aborted) return;
       if (data.project?.project_id !== project) throw new Error('Unexpected project');
@@ -1415,11 +1792,19 @@ export function mount(root, options = {}) {
       if (lifecycle.signal.aborted) return;
       if (!Array.isArray(response?.projects)) throw new Error('Invalid project catalog');
       options.onCatalog?.(response);
-      catalog = items(response.projects).filter((item) => validId(item.project_id));
+      const current = items(response.projects).filter((item) => validId(item?.project_id));
+      if (phoneMember !== response.member_id || catalog.length !== current.length ||
+          catalog.some(row => !current.some(item => row.project_id === item.project_id && row.access === item.access))) {
+        clearMobile();
+        draftsByProject.clear();
+      }
+      catalog = current;
       totals = response.migration_totals;
       unassigned = items(response.unassigned_attachments);
       const member = response.member_id || options.memberId;
       if (memberId !== member) draftsByProject.clear();
+      phoneMember = response.member_id;
+      replySupported = response.can_reply_as_member === true;
       memberId = member;
       picker.replaceChildren();
       projects.replaceChildren();
@@ -1445,10 +1830,12 @@ export function mount(root, options = {}) {
       main.replaceChildren(podState(readFailure(cause, '项目目录'), { retry: initialize }));
     }
   }
-  picker.onchange = () => { location.hash = prefix + new URLSearchParams({ project: picker.value }); };
+  picker.onchange = () => {
+    location.hash = phoneRoute(location.hash) ? phoneHash(picker.value) : projectHash(picker.value);
+  };
   window.addEventListener('hashchange', navigate, { signal: lifecycle.signal });
   void initialize();
-  return () => { controller?.abort(); lifecycle.abort(); disposeChat?.(); disposeWeekly?.(); disposePlugins?.(); draftsByProject.clear(); statusHost?.replaceChildren(); root.replaceChildren(); root.classList.remove('vessel-pod'); };
+  return () => { controller?.abort(); lifecycle.abort(); disposeChat?.(); disposeWeekly?.(); disposePlugins?.(); draftsByProject.clear(); clearMobile(); statusHost?.replaceChildren(); root.replaceChildren(); root.classList.remove('vessel-pod'); };
 }
 
 export const mountPodShell = mount;

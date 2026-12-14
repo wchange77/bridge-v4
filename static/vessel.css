@@ -388,3 +388,63 @@ html, body { overflow-x: clip; }
   color: var(--vs-gold);
   overflow-wrap: anywhere;
 }
+
+/* 简页由任务链接选择，桌面窗口缩窄时仍使用原有项目舱。 */
+.vessel-pod:has(.vs-main[data-phone]) { --vs-ground: #111b24; }
+.vessel-pod .vs-main[data-phone] {
+  --vs-well: #101922;
+  --vs-panel: #1c2934;
+  --vs-text: #f6f5ef;
+  --vs-light: #c7d0d8;
+  --vs-muted: #aab9c4;
+  --vs-line: #32424f;
+  --vs-line-strong: #495967;
+  --vs-gold: #ff9b7e;
+  --vs-gold-disabled-bg: #273642;
+  --vs-gold-disabled-text: #b1bfc9;
+  --vs-gold-disabled-edge: var(--vs-line-strong);
+  background: var(--vs-ground);
+  color: var(--vs-text);
+  padding-bottom: max(2rem, env(safe-area-inset-bottom));
+}
+.vessel-pod .vs-phone { display: grid; gap: 1.25rem; max-width: 46rem; margin: 0 auto; }
+.vessel-pod .vs-phone > * { min-width: 0; }
+.vessel-pod .vs-phone :is(input, textarea, .vs-toolbar label input, .pod-form-stack textarea) { font-size: 1rem; }
+.vessel-pod .vs-phone :is(button, a) { min-height: 2.75rem; }
+.vessel-pod .vs-phone a { display: inline-flex; align-items: center; color: var(--vs-light); text-decoration: none; }
+.vessel-pod .vs-phone a:hover { color: var(--vs-gold); text-decoration: underline; }
+.vessel-pod .vs-phone .vs-brief-head { flex-wrap: nowrap; margin-bottom: -.85rem; }
+.vessel-pod .vs-phone .vs-brief-head a { flex: none; font-size: .84rem; color: var(--vs-gold); }
+.vessel-pod .vs-phone-id { min-width: 0; }
+.vessel-pod .vs-phone-id h1 { color: var(--vs-light); font-size: .9rem; letter-spacing: normal; line-height: 1.5; }
+.vessel-pod .vs-phone-id code { color: var(--vs-muted); }
+.vessel-pod .vs-phone .vs-card { padding: 0; border: none; background: var(--vs-ground); box-shadow: none; }
+.vessel-pod .vs-phone .vs-card:first-of-type h2 { font-size: clamp(1.125rem, 2vw, 1.45rem); line-height: 1.48; }
+.vessel-pod .vs-phone nav { border-bottom: 1px solid var(--vs-line-strong); }
+.vessel-pod .vs-phone nav a { justify-content: center; flex: 1; padding: 0 .4rem; margin-bottom: -1px; border-bottom: 2px solid transparent; }
+.vessel-pod .vs-phone nav a[aria-current] { color: var(--vs-text); font-weight: 650; border-color: var(--vs-gold); }
+.vessel-pod .vs-phone .vs-copy { line-height: 1.8; font-size: .95rem; }
+.vessel-pod .vs-phone .vs-list a { flex-basis: 100%; color: var(--vs-text); font-size: .96rem; font-weight: 580; }
+.vessel-pod .vs-phone .vs-list a:hover { color: var(--vs-gold); }
+.vessel-pod .vs-phone .vs-pass { color: var(--vs-green); }
+.vessel-pod .vs-phone .vs-messages article { padding-block: 1rem; border-top: 1px solid var(--vs-line); }
+.vessel-pod .vs-phone .vs-messages h3 { margin-bottom: .35rem; font-size: .84rem; color: var(--vs-muted); }
+.vessel-pod .vs-phone .pod-form-stack {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: 1rem;
+  border-color: var(--vs-line-strong);
+  background: var(--vs-panel);
+}
+.vessel-pod .vs-phone .pod-form-stack label { grid-column: 1 / -1; color: var(--vs-light); }
+.vessel-pod .vs-phone .pod-form-stack textarea { padding: .5rem; line-height: 1.55; }
+.vessel-pod .vs-phone .pod-form-stack button { border-radius: 2rem; padding-inline: 1rem; }
+body.pod-shell:has(.vs-main[data-phone]) .pod-bar nav { display: none; }
+@media (max-width: 720px) {
+  body.pod-shell:has(.vs-main[data-phone]) .pod-bar .pod-bar-status {
+    grid-column: 2; justify-self: end; padding-top: 0; border: 0;
+  }
+  .vessel-pod .vs-main[data-phone] { padding-top: .7rem; }
+  .vessel-pod .vs-phone .vs-brief-head { flex-wrap: wrap; gap: 0 .5rem; }
+  .vessel-pod .vs-phone .vs-brief-head a { margin-inline-start: auto; }
+}
