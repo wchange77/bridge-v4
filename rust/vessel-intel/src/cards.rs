@@ -56,7 +56,7 @@ pub trait TaskFactory: Send + Sync {
     }
 
     /// 只允许原生任务板在子卡创建事务前绑定不可扩大的验收范围。
-    fn scope_child(&self, _task: &mut PendingPodTask, _paths: &[String]) -> Result<()> {
+    fn scope_child(&self, _task: &mut PendingPodTask, _paths: &[String], _base: &str) -> Result<()> {
         Err(Error::Unavailable)
     }
 
@@ -374,7 +374,7 @@ async fn create(
     if let Some(parent) = &input.parent {
         if !matches!(who, Identity::Link(_)) { return Err(Error::Forbidden.into()); }
         if input.request_id.is_none() { return Err(Error::Invalid.into()); }
-        parent.validate(&app, &project)?;
+        check_privacy(&app, &project, &issuer, None, "card", parent.validate(&app, &project))?;
     }
     let Some(request) = request_id(input.request_id.as_deref())? else {
         return make(&app, &who, &headers, &project, issuer, input, None).await;
@@ -940,8 +940,9 @@ async fn make(
         let (id, lease) = request.ok_or(Error::Invalid)?;
         let request = (id.to_owned(),lease.to_owned());
         let pending = pending_pod.ok_or(Error::Unavailable)?;
+        let needs_confirmation = decision.verdict == Verdict::Confirm;
         let thread = tokio::task::spawn_blocking(move || {
-            parent.dispatch(&app,&project,&issuer,&headers,&card,(&request.0,&request.1),pending)
+            parent.dispatch(&app,&project,&issuer,&headers,&card,(&request.0,&request.1),pending,needs_confirmation)
         }).await.map_err(|_| Error::Unavailable)??;
         task_guard.disarm();
         thread

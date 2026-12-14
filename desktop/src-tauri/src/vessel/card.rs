@@ -1641,7 +1641,7 @@ impl CardBoard {
                     if approved.is_some() && task.merged {
                         // 同版已合并是历史事实，不依赖现在还能否合并。
                         run.phase = Phase::Merged;
-                    } else if let Some(merge) = approved.filter(|_| can_merge) {
+                    } else if let Some(merge) = approved.filter(|_| can_merge && !task.merge_blocked) {
                         if !task.ready { return Err("当前版本暂时不能合并，请重试并核对主线".into()); }
                         // 回执不明时留在本步，重读标记后再决定是否追上主线。
                         session.client.merge_pinned(&card.project_id, merge).await?;

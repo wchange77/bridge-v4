@@ -372,7 +372,8 @@ fn stays_in_project(current: &ActionContext<'_>) -> bool {
         (current.surface, current.action),
         (Surface::GitGate, "git_push") | (Surface::Pod, "merge")
             | (Surface::Help, "card" | "offer" | "accept" | "launch" | "return" | "review" | "note"
-                | "execution_prepare" | "execution_release" | "execution_claim" | "execution_cancel")
+                | "execution_prepare" | "execution_release" | "execution_claim" | "execution_cancel"
+                | "child_fail" | "child_retry")
     );
     handback_or_card && !current.project_id.is_empty() && !current.project_id.starts_with('_')
 }
@@ -1711,7 +1712,7 @@ mod tests {
         // Reviewing a card or reporting progress on it after reading its own project's knowledge
         // stays in that project (owner decision 2026-12-04).
         // Changing the writer on this card transfers no file or message to another project.
-        for action in ["review", "note", "execution_prepare", "execution_release", "execution_claim", "execution_cancel"] {
+        for action in ["review", "note", "execution_prepare", "execution_release", "execution_claim", "execution_cancel", "child_fail", "child_retry"] {
             assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(action)).verdict, Verdict::Allow, "{action}");
             // Reading another project first still needs a human.
             let other = evaluate_trajectory(&reads("beta", 5), &act(action));

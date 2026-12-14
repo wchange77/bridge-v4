@@ -988,6 +988,7 @@ impl Vessel {
             .find(|task| pin.matches(task))
             .ok_or("提交、基线或验收已变化，请重新核对后再合并")?;
         if !task.merged {
+            if task.merge_blocked { return Err("请在主卡汇总并核对所有必要回执后合并".into()); }
             if !task.ready || !task.commit || !task.test {
                 return Err("当前版本没有通过验收，请先核对证据".into());
             }

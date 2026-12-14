@@ -564,8 +564,8 @@ impl TaskFactory for NativeTasks {
         }) })
     }
 
-    fn scope_child(&self, task: &mut vessel_intel::PendingPodTask, paths: &[String]) -> Result<()> {
-        super::pod::scope_child(task, paths).map_err(pod_error)
+    fn scope_child(&self, task: &mut vessel_intel::PendingPodTask, paths: &[String], base: &str) -> Result<()> {
+        super::pod::scope_child(task, paths, base).map_err(pod_error)
     }
 
     fn card_task(&self, db: &Connection, scope: &ProofScope<'_>) -> Option<bool> {
@@ -1396,6 +1396,11 @@ mod tests {
             assert_eq!(code,expected,"{field} {body}");
         }
 
+        // 临时仓库中，主线先行，父卡还在原基线。不能派出永远交不回的子卡。
+        git(&["update-ref","refs/heads/main",readme,base], b"");
+        let moved_base = make(owner,draft("moved-base","README.md")).await.0;
+        git(&["update-ref","refs/heads/main",base,readme], b"");
+        assert_eq!(moved_base,409);
         let (a1,a2) = tokio::join!(make(owner,first.clone()),make(owner,first.clone()));
         assert!(matches!((a1.0,a2.0),(201,200|409)|(200|409,201)),"{a1:?} {a2:?}");
         let (code,replay) = make(owner,first.clone()).await;
@@ -1465,6 +1470,9 @@ mod tests {
         let retry = json!({"action":"retry","round":1,"head_sha":readme,"launch_key":fresh});
         // 与主卡本身的证据是否齐全无关。子项未过也不能汇总，直接调用合并同样会被拒绝。
         publish("alice",root,cargo,&empty);
+        let mut moved_head = draft("moved-head","README.md");
+        moved_head["parent"]["head_sha"] = json!(cargo);
+        assert_eq!(make(owner,moved_head).await.0,409);
         let merge = || pod.merge(data,"alice","alpha",json!({"work_id":root,"head_sha":cargo}));
         assert!(matches!(merge(),Err(PodError::Conflict)));
         assert_eq!(post(owner,root,"return",proof(cargo),None).await.0,409);
@@ -1500,6 +1508,10 @@ mod tests {
         publish("alice",a,cargo,&headers);
         let (code,receipt) = post(owner,a,"return",proof(cargo),Some(2)).await;
         assert_eq!(code,200,"{receipt}");
+        // 子项只交回给父卡，即使已收回执也不能代替父卡直接合入主线。
+        assert!(matches!(pod.merge(data,"alice","alpha",json!({"work_id":a,"head_sha":cargo})),Err(PodError::Conflict)));
+        assert_eq!(git(&["rev-parse","refs/heads/main"],b""),base);
+        assert_eq!(pod.view(data,"alice","alpha",Some(a),0).unwrap()["tasks"][0]["merge_blocked"],true);
         assert_eq!(launch(owner,c,"child-c").await.0,200);
         publish("alice",c,cargo,&empty);
         assert_eq!(post(owner,c,"return",proof(cargo),None).await.0,200);

@@ -21,6 +21,7 @@ pub struct BoardTask {
     pub head_sha: String,
     /// 验收各项都过了、分支头也对得上：能合并。
     pub ready: bool,
+    pub merge_blocked: bool,
     /// 交回的提交从基线长出来。
     pub commit: bool,
     /// 接卡人交了这个提交上的测试证据。
@@ -83,6 +84,7 @@ pub fn board_tasks(pod: &Value) -> Vec<BoardTask> {
                 acceptance_sha256: sha(row, "acceptance_sha256"),
                 head_sha: sha(row, "head_sha"),
                 ready: flag(row, "/pow/ready"),
+                merge_blocked: flag(row, "/merge_blocked"),
                 commit: flag(row, "/pow/checks/commit"),
                 test: flag(row, "/pow/checks/test"),
                 worker: row["worker"].as_str().filter(|id| git::safe_id(id, 80)).unwrap_or_default().to_owned(),

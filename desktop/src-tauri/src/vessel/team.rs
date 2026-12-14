@@ -139,7 +139,7 @@ pub fn asks(teams: &[Team], me: &str) -> Vec<TeamAsk> {
             let kind = if task.worker != me && task.reviewers.iter().any(|member| member == me) && !reviewed_by(task, me) {
                 AskKind::Review
             // 合并要等帮忙卡交回（看板上到了「待验收」）：接卡人的舰桥审查过了才交回。
-            } else if task.ready && card.stage == "verify" && merge_is_mine(team, task, me) {
+            } else if task.ready && !task.merge_blocked && card.stage == "verify" && merge_is_mine(team, task, me) {
                 AskKind::Merge
             } else {
                 continue;
@@ -179,7 +179,7 @@ pub fn given(teams: &[Team], me: &str) -> Vec<GivenCard> {
                     if task.reviews.values().any(|review| review.head_sha == task.head_sha && review.verdict == "fail") {
                         GivenState::Rework
                     } else if task.ready {
-                        if stage == "verify" { GivenState::Merge } else { GivenState::Checking }
+                        if stage == "verify" && !task.merge_blocked { GivenState::Merge } else { GivenState::Checking }
                     } else if task.reviewers.iter().any(|member| member == me) && !reviewed_by(task, me) {
                         GivenState::Review
                     } else if task.reviewers.is_empty() {
@@ -292,6 +292,10 @@ mod tests {
         let list = asks(std::slice::from_ref(&team), "alice");
         assert_eq!((list[0].kind, list[0].reviewer.as_deref()), (AskKind::Merge, Some("alice")));
         assert_eq!(given(std::slice::from_ref(&team), "alice")[0].state, GivenState::Merge);
+        team.tasks[0].merge_blocked = true;
+        assert!(asks(std::slice::from_ref(&team), "alice").is_empty());
+        assert_eq!(given(std::slice::from_ref(&team), "alice")[0].state, GivenState::Checking);
+        team.tasks[0].merge_blocked = false;
         // 项目里别的能合并的人不出卡：出卡人能合。
         let mut other = team.clone();
         other.access = "owner".into();

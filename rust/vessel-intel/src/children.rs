@@ -60,6 +60,7 @@ impl Parent {
         card: &Details,
         request: (&str, &str),
         mut task: PendingPodTask,
+        needs_confirmation: bool,
     ) -> Result<i64> {
         let root = {
             let db = app.0.database.lock()?;
@@ -72,9 +73,10 @@ impl Parent {
             return Err(Error::Conflict);
         }
         let tasks = app.0.tasks.as_ref().ok_or(Error::Unavailable)?;
-        tasks.scope_child(&mut task, &self.paths)?;
         let source = tasks.execution_source(&root.details.scope(project))?;
-        if source.head_sha != self.head_sha {
+        // 源分支锁和成员锁由 source 持有到事务结束。父卡、子卡必须从同一提交起步。
+        tasks.scope_child(&mut task, &self.paths, &self.head_sha)?;
+        if source.base_sha != self.head_sha || source.head_sha != self.head_sha {
             return Err(Error::Conflict);
         }
         if !source.paths.is_empty()
@@ -89,6 +91,7 @@ impl Parent {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let who = app.project(headers, project, Permission::Write)?;
         if !matches!(&who, Identity::Link(member) if member == issuer)
+            || (needs_confirmation && !crate::guard::confirmed_by_human(app, &who, headers)?)
             || !app
                 .0
                 .access
@@ -402,7 +405,10 @@ pub fn check_children_for_merge(
     if !installed(db)? {
         return Ok(());
     }
-    if complete(db, project, work)? || parent(db, project, work)?.is_some() {
+    if parent(db, project, work)?.is_some() {
+        return Err(Error::Conflict);
+    }
+    if complete(db, project, work)? {
         let confirmed: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM help_cards WHERE project_id=?1 AND work_id=?2 AND status='returned'
              AND json_extract(proof,'$.head_sha')=?3)", params![project,work,head], |row| row.get(0),

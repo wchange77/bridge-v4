@@ -216,11 +216,12 @@ fn encode(task: &Task) -> Result<String, Error> {
     serde_json::to_string(task).map_err(|_| Error::Unavailable)
 }
 
-pub(crate) fn scope_child(pending: &mut vessel_intel::PendingPodTask, paths: &[String]) -> Result<(), Error> {
+pub(crate) fn scope_child(pending: &mut vessel_intel::PendingPodTask, paths: &[String], base: &str) -> Result<(), Error> {
     if !pow::safe_prefixes(paths) || paths.iter().any(|path| path.split('/').any(super::paths::sensitive_component)) {
         return Err(Error::Invalid);
     }
     let mut task: Task = decode(&pending.document)?;
+    if task.policy.base_sha != base { return Err(Error::Conflict); }
     task.policy.paths = paths.to_vec();
     pending.document = encode(&task)?;
     Ok(())
@@ -386,7 +387,12 @@ impl Pod<'_> {
             let ready = task.verification.pass() && task.valid_command() && task.has_members(data, project)
                 && target_head.is_some_and(|now| now == task.policy.base_sha || now == head)
                 && head_of(&task.policy.source_ref) == Some(head);
-            tasks.push(task.view(data, project, id, ready, merged));
+            let mut row = task.view(data, project, id, ready, merged);
+            // 验收通过仍可交回；子卡不得单独合并，父卡必须先取得全部必要回执。
+            if ready && !merged && vessel_intel::check_children_for_merge(&db, project, &task.work_id, head).is_err() {
+                row["merge_blocked"] = json!(true);
+            }
+            tasks.push(row);
         }
         Ok(json!({"ok":true,"member_id":id,"project":{"project_id":project,"access":access.name(),"default_ref":target,"git_missing":repo.is_none()},
             "branches":branches,"branches_truncated":truncated,"handbacks":handbacks,"files":files,"tasks":tasks,
