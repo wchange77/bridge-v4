@@ -3226,4 +3226,1472 @@ mod tests {
         assert!(summary.manual_reports.iter().any(|(t, a)| t == "早期 ISO 周报" && a == "alice"));
         assert!(summary.manual_reports.iter().any(|(t, a)| t == "早期日期周报" && a == "bob"));
     }
+
+    #[tokio::test]
+    async fn third_party_tokens_are_rejected_pre_write_and_redacted_on_legacy_read() {
+        let (app, _) = fixture();
+        let jwt = ["IHsiYWxnIjoiSFMyNTYifQ", ".IFsxLDIsM10.", "signatureBytes12345"].concat();
+        let router = router(app.clone());
+
+        // Write-time shared `acl::Privacy` check rejects third-party credentials (403) before DB insert.
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly")
+            .header("authorization", format!("Bearer {ALICE}"))
+            .header("x-bridge-intent", "write")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({ "period": "2026-W49", "title": "周报", "body": format!("leaked {jwt}") })
+                    .to_string(),
+            ))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Read-time shared `acl::Privacy` redacts credentials in legacy rows without blocking clean rows.
+        {
+            let db = app.0.database.lock().unwrap();
+            db.execute_batch(&format!(
+                "CREATE VIEW vessel_weekly AS
+                 SELECT '1' AS project_id, 'report' AS source, 1 AS source_id,
+                        '含密历史' AS title, '2026-W49' AS period, 'alice' AS author,
+                        'dirty {jwt}' AS body
+                 UNION ALL
+                 SELECT '1', 'report', 2, '干净历史', '2026-W49', 'alice', 'clean body';"
+            ))
+            .unwrap();
+        }
+        let get_req = axum::http::Request::builder()
+            .method("GET")
+            .uri("/v1/projects/8092-1/weekly")
+            .header("authorization", format!("Bearer {ALICE}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let get_resp = router.oneshot(get_req).await.unwrap();
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        let bytes = get_resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(!crate::contains_static_outbound_secret(&bytes));
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        let items = json["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|it| it["body"] == REDACTED));
+        assert!(items.iter().any(|it| it["body"] == "clean body"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn r22_regression_trigger_rollup_holds_quota_in_blocking_task_after_client_disconnect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::sync::{Notify, Semaphore};
+
+        let (app, _) = fixture();
+        // Seed 1 manual report in 2026-W49 whose quote-heavy author expands >64 KiB once JSON-escaped
+        // (32,700+ `"` bytes inside 32,768B body -> 65,400+ escaped bytes + JSON wrapper >= 65,536B).
+        {
+            let db = app.0.database.lock().unwrap();
+            let quoted_author = "\"".repeat(33_000);
+            db.execute(
+                "INSERT INTO vessel_weekly_reports(
+                     project_id, id, kind, period, title, body, author, attachments, request_id, created_at, updated_at, updated_by
+                 ) VALUES ('alpha', 'wkrep-20261202-000000000001', 'manual', '2026-W49', 'a', 'b', ?1, '[]', NULL, 1796200000, 1796200000, 'alice')",
+                params![&quoted_author],
+            )
+            .unwrap();
+        }
+
+        let slots = Arc::new(Semaphore::new(1));
+        let reserve_calls = Arc::new(AtomicUsize::new(0));
+        let reserved_hit = Arc::new(Notify::new());
+        let allow_return = Arc::new(Notify::new());
+
+        let mk_reserver = {
+            let slots = slots.clone();
+            let reserve_calls = reserve_calls.clone();
+            let reserved_hit = reserved_hit.clone();
+            let allow_return = allow_return.clone();
+            move |pause_on_reserve: bool| {
+                let slots = slots.clone();
+                let reserve_calls = reserve_calls.clone();
+                let reserved_hit = reserved_hit.clone();
+                let allow_return = allow_return.clone();
+                crate::LargeResponseReserver(Arc::new(move |needed: usize| {
+                    let slots = slots.clone();
+                    let reserve_calls = reserve_calls.clone();
+                    let reserved_hit = reserved_hit.clone();
+                    let allow_return = allow_return.clone();
+                    Box::pin(async move {
+                        reserve_calls.fetch_add(1, Ordering::SeqCst);
+                        let permit = slots.try_acquire_owned().map_err(|_| Error::Unavailable.into_response())?;
+                        if pause_on_reserve {
+                            reserved_hit.notify_one();
+                            allow_return.notified().await;
+                        }
+                        Ok(crate::LargeResponseHold::new(Arc::new(permit), needed))
+                    })
+                }))
+            }
+        };
+
+        // 1) Empty rollup while single slot is ALREADY saturated -> 200 OK with ZERO reserve calls!
+        let held_permit = slots.clone().try_acquire_owned().unwrap();
+        let mut empty_req = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly/rollup")
+            .header("authorization", format!("Bearer {ALICE}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "period": "2024-W01", "post_chat": false }).to_string()))
+            .unwrap();
+        empty_req.extensions_mut().insert(mk_reserver(false));
+        let empty_resp = router(app.clone()).oneshot(empty_req).await.unwrap();
+        assert_eq!(empty_resp.status(), StatusCode::OK);
+        let empty_json: Value =
+            serde_json::from_slice(&empty_resp.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(empty_json["empty"], true);
+        assert_eq!(
+            reserve_calls.load(Ordering::SeqCst),
+            0,
+            "empty rollup must never touch large-scan quota"
+        );
+        drop(held_permit);
+
+        // 2) Large rollup (>=64 KiB): once quota is acquired and the blocking rollup starts,
+        //    aborting the HTTP request MUST keep the slot pinned until `spawn_blocking` exits!
+        let mut large_req = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly/rollup")
+            .header("authorization", format!("Bearer {ALICE}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "period": "2026-W49", "post_chat": false }).to_string()))
+            .unwrap();
+        large_req.extensions_mut().insert(mk_reserver(true));
+        let app_for_req = app.clone();
+        let req_handle = tokio::spawn(async move {
+            let _ = router(app_for_req).oneshot(large_req).await;
+        });
+
+        // Wait until pass 1 saw >=64 KiB, rolled back uncommitted tx, and acquired the single slot.
+        tokio::time::timeout(Duration::from_secs(5), reserved_hit.notified())
+            .await
+            .expect("large rollup (>64 KiB) must trigger quota reservation");
+        assert_eq!(reserve_calls.load(Ordering::SeqCst), 1);
+
+        // Hold DB lock in a dedicated thread so pass 2's `spawn_blocking` blocks mid-flight.
+        let (lock_ready_tx, lock_ready_rx) = tokio::sync::oneshot::channel();
+        let (unlock_tx, unlock_rx) = std::sync::mpsc::channel::<()>();
+        let app_blocker = app.clone();
+        let blocker_thread = std::thread::spawn(move || {
+            let _guard = app_blocker.0.database.lock().unwrap();
+            let _ = lock_ready_tx.send(());
+            let _ = unlock_rx.recv();
+        });
+        lock_ready_rx.await.unwrap();
+
+        // Register deterministic wakeup emitted right AFTER pass 2's `spawn_blocking` moves
+        // `task_hold` into its closure (zero fixed sleep assumptions on slow CI!).
+        let blocking_entered = Arc::new(tokio::sync::Notify::new());
+        *app.0.blocking_rollup_entered.lock().unwrap() = Some(blocking_entered.clone());
+
+        // Let `reserve` return so `trigger_rollup` enters `spawn_blocking` (carrying `task_hold`).
+        allow_return.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), blocking_entered.notified())
+            .await
+            .expect("pass 2 blocking rollup must hold task_hold before client disconnect");
+
+        // Simulate HTTP client disconnect by aborting the outer request future!
+        req_handle.abort();
+        let _ = req_handle.await;
+        tokio::task::yield_now().await;
+
+        // Slot MUST STILL be held by `task_hold` inside the running `spawn_blocking` task!
+        assert!(
+            slots.try_acquire().is_err(),
+            "slot must remain pinned by blocking rollup task after HTTP client disconnect"
+        );
+        // Any concurrent retry attempting to reserve quota before the detached blocking task exits
+        // MUST fail immediately instead of exceeding concurrency/memory bounds!
+        assert!(
+            mk_reserver(false).reserve(70 * 1024).await.is_err(),
+            "concurrent retry must not acquire quota before detached blocking task finishes"
+        );
+
+        // Release DB lock so pass 2's blocking task completes and releases `task_hold`!
+        let _ = unlock_tx.send(());
+        blocker_thread.join().unwrap();
+
+        // Wait up to 2s for the detached blocking task to finish and release the permit.
+        let mut released = false;
+        for _ in 0..40 {
+            if let Ok(p) = slots.try_acquire() {
+                drop(p);
+                released = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(released, "slot must be released once blocking rollup exits");
+
+        // After the old blocking task exits, a retry succeeds cleanly with 200 OK and >64 KiB JSON!
+        let mut retry_req = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly/rollup")
+            .header("authorization", format!("Bearer {ALICE}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "period": "2026-W49", "post_chat": false }).to_string()))
+            .unwrap();
+        retry_req.extensions_mut().insert(mk_reserver(false));
+        let retry_resp = router(app.clone()).oneshot(retry_req).await.unwrap();
+        assert_eq!(retry_resp.status(), StatusCode::OK);
+        let retry_bytes = retry_resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(retry_bytes.len() >= LARGE_WRITE_RESPONSE_THRESHOLD);
+    }
+
+    #[tokio::test]
+    async fn r23_regressions_reauth_after_quota_wait_and_dynamic_egress_rejection() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct LiveAccess {
+            token: String,
+            can_write: Arc<AtomicBool>,
+        }
+        impl crate::EmbeddedAccess for LiveAccess {
+            fn authenticate(&self, headers: &HeaderMap) -> Result<Identity> {
+                let raw = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+                    .ok_or(Error::Auth)?;
+                if raw == self.token {
+                    Ok(Identity::Member("alice".into()))
+                } else {
+                    Err(Error::Auth)
+                }
+            }
+            fn project(&self, project: &str) -> Option<crate::Project> {
+                (project == "alpha").then(|| crate::Project {
+                    public_engineering: true,
+                    repos: vec!["demo/alpha".into()],
+                    aliases: vec![],
+                    allow_deepseek: false,
+                })
+            }
+            fn permits(&self, member: &str, project: &str, permission: Permission) -> bool {
+                if member != "alice" || project != "alpha" {
+                    return false;
+                }
+                match permission {
+                    Permission::Read => true,
+                    Permission::Write => self.can_write.load(Ordering::SeqCst),
+                }
+            }
+            fn projects(&self) -> Vec<String> {
+                vec!["alpha".into()]
+            }
+            fn members(&self, project: &str) -> Vec<String> {
+                if project == "alpha" {
+                    vec!["alice".into()]
+                } else {
+                    vec![]
+                }
+            }
+            fn other_project_labels(&self, _project: Option<&str>) -> Result<Vec<String>> {
+                Ok(vec![])
+            }
+        }
+
+        let alice_tok = concat!("bm_", "weekly_r23_alice_member_0123456789a");
+        let can_write = Arc::new(AtomicBool::new(true));
+        let app = App::with_embedded_policy(
+            Database::memory().unwrap(),
+            Arc::new(LiveAccess {
+                token: alice_tok.into(),
+                can_write: can_write.clone(),
+            }),
+            crate::Privacy::new(vec![]),
+            vec![],
+            None,
+        )
+        .unwrap();
+
+        // 1) Regression (r23 #1 on create_weekly): revoke write permission during quota wait -> 403, 0 rows!
+        let hit1 = Arc::new(tokio::sync::Notify::new());
+        let go1 = Arc::new(tokio::sync::Notify::new());
+        let h1 = hit1.clone();
+        let g1 = go1.clone();
+        let pausing1 = crate::LargeResponseReserver(Arc::new(move |needed: usize| {
+            let h1 = h1.clone();
+            let g1 = g1.clone();
+            Box::pin(async move {
+                h1.notify_one();
+                g1.notified().await;
+                Ok(crate::LargeResponseHold::new(Arc::new(()), needed))
+            })
+        }));
+        let big_body = "\"".repeat(32_768);
+        let mut req1 = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "period": "2026-W49", "title": "revoked", "body": big_body }).to_string(),
+            ))
+            .unwrap();
+        req1.extensions_mut().insert(pausing1);
+        let r1 = router(app.clone());
+        let handle1 = tokio::spawn(async move { r1.oneshot(req1).await.unwrap() });
+        tokio::time::timeout(Duration::from_secs(5), hit1.notified())
+            .await
+            .expect("create_weekly must enter quota reserve");
+        can_write.store(false, Ordering::SeqCst);
+        go1.notify_one();
+        let resp1 = handle1.await.unwrap();
+        assert_eq!(resp1.status(), StatusCode::FORBIDDEN);
+        {
+            let db = app.0.database.lock().unwrap();
+            let cnt: i64 = db
+                .query_row("SELECT count(*) FROM vessel_weekly_reports", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(cnt, 0, "revoked weekly create must leave DB empty");
+        }
+
+        // 2) Regression (r23 #3 on create_weekly): dynamic-only egress hit rejects with 403, 0 rows!
+        can_write.store(true, Ordering::SeqCst);
+        let dyn_marker = ["r23", "dyn", "weekly", "987654"].join("-");
+        let dyn_needle = dyn_marker.as_bytes().to_vec();
+        let dyn_checker =
+            crate::EgressSafetyChecker(Arc::new(move |_headers: &HeaderMap, bytes: &[u8]| {
+                !bytes.windows(dyn_needle.len()).any(|w| w == dyn_needle.as_slice())
+            }));
+        let mut req2 = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "period": "2026-W49",
+                    "title": "dyn check",
+                    "body": format!("contains {dyn_marker} inside")
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        req2.extensions_mut().insert(dyn_checker);
+        let resp2 = router(app.clone()).oneshot(req2).await.unwrap();
+        assert_eq!(resp2.status(), StatusCode::FORBIDDEN);
+        {
+            let db = app.0.database.lock().unwrap();
+            let cnt: i64 = db
+                .query_row("SELECT count(*) FROM vessel_weekly_reports", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(cnt, 0, "dynamic egress hit on weekly create must leave DB empty");
+        }
+
+        // 3) Regression (r23 #1 on trigger_rollup): revoke write permission during quota wait -> 403, 0 auto rows!
+        {
+            let db = app.0.database.lock().unwrap();
+            let escaped_author = "\"".repeat(33_000);
+            db.execute(
+                "INSERT INTO vessel_weekly_reports(project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by)
+                 VALUES ('alpha','wkrep-r23-src','manual','2026-W49','a','ok',?1,'[]',1700000000,1700000000,'alice')",
+                params![escaped_author],
+            )
+            .unwrap();
+        }
+        let hit3 = Arc::new(tokio::sync::Notify::new());
+        let go3 = Arc::new(tokio::sync::Notify::new());
+        let h3 = hit3.clone();
+        let g3 = go3.clone();
+        let pausing3 = crate::LargeResponseReserver(Arc::new(move |needed: usize| {
+            let h3 = h3.clone();
+            let g3 = g3.clone();
+            Box::pin(async move {
+                h3.notify_one();
+                g3.notified().await;
+                Ok(crate::LargeResponseHold::new(Arc::new(()), needed))
+            })
+        }));
+        let mut req3 = Request::builder()
+            .method("POST")
+            .uri("/v1/projects/alpha/weekly/rollup")
+            .header("authorization", format!("Bearer {alice_tok}"))
+            .header("x-bridge", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "period": "2026-W49", "post_chat": false }).to_string(),
+            ))
+            .unwrap();
+        req3.extensions_mut().insert(pausing3);
+        let r3 = router(app.clone());
+        let handle3 = tokio::spawn(async move { r3.oneshot(req3).await.unwrap() });
+        tokio::time::timeout(Duration::from_secs(5), hit3.notified())
+            .await
+            .expect("trigger_rollup must enter quota reserve");
+        can_write.store(false, Ordering::SeqCst);
+        go3.notify_one();
+        let resp3 = handle3.await.unwrap();
+        assert_eq!(resp3.status(), StatusCode::FORBIDDEN);
+        {
+            let db = app.0.database.lock().unwrap();
+            let auto_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports WHERE kind='auto'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(auto_cnt, 0, "revoked rollup must leave auto reports untouched");
+        }
+    }
+
+    #[tokio::test]
+    async fn r24_regression_rollup_rechecks_auth_and_guard_inside_commit_tx() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use tower::ServiceExt;
+
+        struct ToggleAccess {
+            can_write: Arc<AtomicBool>,
+        }
+        impl crate::EmbeddedAccess for ToggleAccess {
+            fn authenticate(&self, headers: &HeaderMap) -> Result<Identity> {
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                if auth == "Bearer bm_r24_alice" {
+                    Ok(Identity::Member("alice".into()))
+                } else {
+                    Err(Error::Auth)
+                }
+            }
+            fn project(&self, project: &str) -> Option<crate::Project> {
+                (project == "alpha").then(|| crate::Project {
+                    public_engineering: true,
+                    repos: vec!["alpha-repo".into()],
+                    aliases: vec![],
+                    allow_deepseek: false,
+                })
+            }
+            fn permits(&self, member: &str, project: &str, permission: Permission) -> bool {
+                if member != "alice" || project != "alpha" {
+                    return false;
+                }
+                match permission {
+                    Permission::Read => true,
+                    Permission::Write => self.can_write.load(Ordering::SeqCst),
+                }
+            }
+            fn projects(&self) -> Vec<String> {
+                vec!["alpha".into()]
+            }
+            fn members(&self, project: &str) -> Vec<String> {
+                if project == "alpha" {
+                    vec!["alice".into()]
+                } else {
+                    vec![]
+                }
+            }
+            fn other_project_labels(&self, _project: Option<&str>) -> Result<Vec<String>> {
+                Ok(vec![])
+            }
+        }
+
+        let make_app_with_manual = |can_write: Arc<AtomicBool>| {
+            let app = App::with_embedded_policy(
+                Database::memory().unwrap(),
+                Arc::new(ToggleAccess { can_write }),
+                crate::Privacy::new(vec![]),
+                vec![],
+                None,
+            )
+            .unwrap();
+            {
+                let db = app.0.database.lock().unwrap();
+                db.execute(
+                    "INSERT INTO vessel_weekly_reports(project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by)
+                     VALUES ('alpha','wkrep-r24-src','manual','2026-W49','周进度','已完成模块交付','alice','[]',1700000000,1700000000,'alice')",
+                    [],
+                )
+                .unwrap();
+            }
+            app
+        };
+
+        let alice_hdr = ["Bearer ", "bm_", "r24_alice"].concat();
+
+        // Subtest A: Write permission revoked DURING `gather_week` on pass 0 ->
+        // commit-boundary tx check rejects with 403, leaving ZERO auto weekly rows AND ZERO chat messages!
+        {
+            let can_write = Arc::new(AtomicBool::new(true));
+            let app = make_app_with_manual(can_write.clone());
+            let cw_hook = can_write.clone();
+            *app.0.rollup_after_gather_hook.lock().unwrap() = Some(Arc::new(move || {
+                cw_hook.store(false, Ordering::SeqCst);
+            }));
+            let req = Request::builder()
+                .method("POST")
+                .uri("/v1/projects/alpha/weekly/rollup")
+                .header("authorization", &alice_hdr)
+                .header("x-bridge", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "period": "2026-W49", "post_chat": true }).to_string(),
+                ))
+                .unwrap();
+            let resp = router(app.clone()).oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            let db = app.0.database.lock().unwrap();
+            let auto_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports WHERE project_id='alpha' AND kind='auto'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let chat_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM chat_messages WHERE project_id='alpha'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(auto_cnt, 0, "revocation during gather must leave 0 auto weekly rows");
+            assert_eq!(chat_cnt, 0, "revocation during gather must leave 0 chat messages");
+        }
+
+        // Subtest B: Guard block arrives DURING `gather_week` on pass 0 ->
+        // in-tx `evaluate_guard_in_tx` rejects with 403, rolling back BOTH weekly AND chat writes!
+        {
+            let can_write = Arc::new(AtomicBool::new(true));
+            let app = make_app_with_manual(can_write);
+            let app_hook = app.clone();
+            *app.0.rollup_after_gather_hook.lock().unwrap() = Some(Arc::new(move || {
+                for i in 0..2 {
+                    guard::record_denied_probe(
+                        &app_hook,
+                        "alpha",
+                        "alice",
+                        None,
+                        Surface::Pod,
+                        "weekly_write",
+                        &format!("probe-{i}"),
+                        &["sensitive_probe"],
+                        "mid_gather_probe",
+                    );
+                }
+            }));
+            let req = Request::builder()
+                .method("POST")
+                .uri("/v1/projects/alpha/weekly/rollup")
+                .header("authorization", &alice_hdr)
+                .header("x-bridge", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "period": "2026-W49", "post_chat": true }).to_string(),
+                ))
+                .unwrap();
+            let resp = router(app.clone()).oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            let db = app.0.database.lock().unwrap();
+            let auto_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports WHERE project_id='alpha' AND kind='auto'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let chat_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM chat_messages WHERE project_id='alpha'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(auto_cnt, 0, "guard block during gather must leave 0 auto weekly rows");
+            assert_eq!(chat_cnt, 0, "guard block during gather must leave 0 chat messages");
+        }
+
+        // Subtest C: Weekly component disabled DURING `gather_week` -> 404, 0 weekly & 0 chat rows!
+        {
+            let can_write = Arc::new(AtomicBool::new(true));
+            let app = make_app_with_manual(can_write);
+            let app_hook = app.clone();
+            *app.0.rollup_after_gather_hook.lock().unwrap() = Some(Arc::new(move || {
+                let _ = app_hook.set_component_enabled(ComponentId::Weekly, false, "owner");
+            }));
+            let req = Request::builder()
+                .method("POST")
+                .uri("/v1/projects/alpha/weekly/rollup")
+                .header("authorization", &alice_hdr)
+                .header("x-bridge", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "period": "2026-W49", "post_chat": true }).to_string(),
+                ))
+                .unwrap();
+            let resp = router(app.clone()).oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+            let db = app.0.database.lock().unwrap();
+            let auto_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports WHERE project_id='alpha' AND kind='auto'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let chat_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM chat_messages WHERE project_id='alpha'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(auto_cnt, 0, "disabling weekly during gather must leave 0 auto weekly rows");
+            assert_eq!(chat_cnt, 0, "disabling weekly during gather must leave 0 chat messages");
+        }
+    }
+
+    #[tokio::test]
+    async fn r31_regression_single_item_70kib_cap_post_patch_self_heal_and_atomic_audit() {
+        let (app, _) = fixture();
+        let dir_pad = "d".repeat(200);
+        let heavy_atts: Vec<Value> = (0..20)
+            .map(|i| {
+                let name = format!("att-{i:02}-{}.txt", "a".repeat(95));
+                json!({
+                    "path": format!("weekly/2026-W10/{dir_pad}/{name}"),
+                    "name": name,
+                    "size": 1024,
+                })
+            })
+            .collect();
+        let heavy_atts_json = serde_json::to_string(&heavy_atts).unwrap();
+        let quotes_32k = "\"".repeat(32_768);
+        // `\t` passes `privacy.check` and expands 2x (`\t`) in JSON; paired with 20 valid
+        // attachments it reaches ~75+ KiB > 70 KiB while staying below Axum's 128 KiB body limit.
+        let tabs_32k = format!("x{}", "\t".repeat(32_767));
+        // Also verify 32 KiB `\x01` (~192 KiB JSON) directly on upper_bound_native_item_json_bytes
+        // (HTTP rejects `\x01` earlier via `privacy.check` with 403, while direct/legacy rows still
+        // get conservatively metered by `upper_bound_native_item_json_bytes`).
+        let ctrl_32k = "\x01".repeat(32_768);
+        assert!(
+            upper_bound_native_item_json_bytes_parts(
+                "wkrep-probe",
+                "manual",
+                "2026-W10",
+                "t",
+                &ctrl_32k,
+                "alice",
+                "[]",
+                1_700_000_000,
+                1_700_000_000,
+                "alice",
+            )
+            .unwrap()
+                > MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES
+        );
+
+        let count_rows_and_audits = |app: &App| -> (i64, i64) {
+            let db = app.0.database.lock().unwrap();
+            let rows: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports WHERE project_id='alpha'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let audits: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM call_audit WHERE project_id='alpha' AND action='weekly_write' AND verdict='allow'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (rows, audits)
+        };
+
+        // 1) POST single item > 70 KiB (32 KiB `"` + 20 attachments AND 32 KiB `\t` + 20 attachments)
+        //    -> BOTH must return HTTP 400 + rollback (0 DB rows, 0 allow audit rows).
+        for (label, body, atts) in [
+            ("quotes+20atts", &quotes_32k, heavy_atts.clone()),
+            ("tabs+20atts", &tabs_32k, heavy_atts.clone()),
+        ] {
+            let (code, payload) = send(
+                &app,
+                "POST",
+                "/v1/projects/alpha/weekly",
+                ALICE,
+                true,
+                Some(json!({
+                    "period": "2026-W10",
+                    "title": format!("超限-{label}"),
+                    "body": body,
+                    "attachments": atts,
+                })),
+            )
+            .await;
+            assert_eq!(code, 400, "{label} POST > 70 KiB must return 400");
+            assert!(
+                payload["error"].as_str().unwrap_or("").contains("70 KiB"),
+                "{label} error must mention 70 KiB, got {payload}"
+            );
+            assert_eq!(
+                count_rows_and_audits(&app),
+                (0, 0),
+                "{label} rejected POST must roll back row and write 0 allow audits"
+            );
+        }
+
+        // 2) POST legal ~65.8 KiB item (32 KiB `"` without attachments, preserves >=64 KiB quota path)
+        //    with request_id -> 201 + 1 row + 1 atomic allow audit; idempotent replay -> 200 without duplicate audit.
+        let (code, created) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/weekly",
+            ALICE,
+            true,
+            Some(json!({
+                "period": "2026-W10",
+                "title": "合法大周报",
+                "body": quotes_32k,
+                "request_id": "r31-idemp-65k",
+            })),
+        )
+        .await;
+        assert_eq!(code, 201, "32 KiB quotes without attachments (~65.8 KiB <= 70 KiB) must succeed");
+        let item_id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(count_rows_and_audits(&app), (1, 1));
+
+        let (replay_code, _) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/weekly",
+            ALICE,
+            true,
+            Some(json!({
+                "period": "2026-W10",
+                "title": "合法大周报",
+                "body": quotes_32k,
+                "request_id": "r31-idemp-65k",
+            })),
+        )
+        .await;
+        assert_eq!(replay_code, 200);
+        assert_eq!(count_rows_and_audits(&app), (1, 1), "idempotent replay must not duplicate audit");
+
+        // 3) PATCH that legal item to > 70 KiB (adding 20 attachments OR switching body to `\t` + 20 atts)
+        //    -> BOTH must return 400 + rollback (row unchanged, allow audit count stays 1).
+        for (label, patch_body) in [
+            ("add-20-atts", json!({ "attachments": heavy_atts })),
+            ("tabs+20-atts", json!({ "body": tabs_32k, "attachments": heavy_atts })),
+        ] {
+            let (code, payload) = send(
+                &app,
+                "PATCH",
+                &format!("/v1/projects/alpha/weekly/{item_id}"),
+                ALICE,
+                true,
+                Some(patch_body),
+            )
+            .await;
+            assert_eq!(code, 400, "{label} PATCH > 70 KiB must return 400");
+            assert!(payload["error"].as_str().unwrap_or("").contains("70 KiB"));
+            assert_eq!(count_rows_and_audits(&app), (1, 1));
+            let db = app.0.database.lock().unwrap();
+            let (stored_body, stored_atts): (String, String) = db
+                .query_row(
+                    "SELECT body, attachments FROM vessel_weekly_reports WHERE project_id='alpha' AND id=?1",
+                    params![&item_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(stored_body, quotes_32k, "{label} rejected PATCH must roll back body");
+            assert_eq!(stored_atts, "[]", "{label} rejected PATCH must roll back attachments");
+        }
+
+        // 4) Pre-existing > 70 KiB row directly in SQLite:
+        //    - PATCH keeping/growing size -> 400 + rollback;
+        //    - PATCH shrinking (after < before, even while still > 70 KiB) -> 200 self-heal + atomic audit.
+        {
+            let db = app.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO vessel_weekly_reports(
+                     project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                 ) VALUES ('alpha','wkrep-r31-oversized','manual','2026-W11','存量超限',?1,'alice',?2,1700000000,1700000000,'alice')",
+                params![&quotes_32k, &heavy_atts_json],
+            )
+            .unwrap();
+        }
+        let (grow_code, _) = send(
+            &app,
+            "PATCH",
+            "/v1/projects/alpha/weekly/wkrep-r31-oversized",
+            ALICE,
+            true,
+            Some(json!({ "title": "存量超限继续变长标题增长" })),
+        )
+        .await;
+        assert_eq!(grow_code, 400, "growing pre-existing >70 KiB row must be rejected");
+        assert_eq!(count_rows_and_audits(&app), (2, 1));
+
+        let (same_code, _) = send(
+            &app,
+            "PATCH",
+            "/v1/projects/alpha/weekly/wkrep-r31-oversized",
+            ALICE,
+            true,
+            Some(json!({ "title": "存量超限" })),
+        )
+        .await;
+        assert_eq!(same_code, 400, "equal-size edit on >70 KiB row must be rejected");
+        assert_eq!(count_rows_and_audits(&app), (2, 1));
+
+        // Drop 2 attachments: still > 70 KiB (~74 KiB), strictly smaller than before (~75 KiB) -> 200!
+        let (shrink_still_over_code, _) = send(
+            &app,
+            "PATCH",
+            "/v1/projects/alpha/weekly/wkrep-r31-oversized",
+            ALICE,
+            true,
+            Some(json!({ "attachments": &heavy_atts[..18] })),
+        )
+        .await;
+        assert_eq!(shrink_still_over_code, 200, "shrinking >70 KiB row (after < before) must succeed");
+        assert_eq!(count_rows_and_audits(&app), (2, 2));
+
+        // Shrink fully under 70 KiB -> 200 + atomic audit!
+        let (shrink_ok_code, _) = send(
+            &app,
+            "PATCH",
+            "/v1/projects/alpha/weekly/wkrep-r31-oversized",
+            ALICE,
+            true,
+            Some(json!({ "body": "已精简正文", "attachments": [] })),
+        )
+        .await;
+        assert_eq!(shrink_ok_code, 200);
+        assert_eq!(count_rows_and_audits(&app), (2, 3));
+    }
+
+    #[tokio::test]
+    async fn r31_regression_rollup_auto_narrows_heavy_escaped_body_to_70kib() {
+        // 1) Direct UTF-8 char-boundary narrowing test on 6x-escaped control chars + CJK + emoji (~196 KiB -> <= 70 KiB).
+        let heavy_ctrl_body = format!("周报自动汇总 · 2026-W12\n中文边界🚀{}", "\x01".repeat(32_000));
+        let narrowed_ctrl = narrow_rollup_body_to_budget(
+            "auto-2026-W12",
+            "2026-W12",
+            "自动周报汇总 · 2026-W12",
+            heavy_ctrl_body.clone(),
+            BOT,
+            "[]",
+            i64::MIN,
+            "alice",
+        )
+        .unwrap();
+        assert!(narrowed_ctrl.len() < heavy_ctrl_body.len());
+        assert!(narrowed_ctrl.starts_with("周报自动汇总 · 2026-W12\n中文边界🚀"));
+        assert!(
+            upper_bound_native_item_json_bytes_parts(
+                "auto-2026-W12",
+                "auto",
+                "2026-W12",
+                "自动周报汇总 · 2026-W12",
+                &narrowed_ctrl,
+                BOT,
+                "[]",
+                1_700_000_000,
+                1_700_000_000,
+                "alice",
+            )
+            .unwrap()
+                <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES
+        );
+
+        // 2) End-to-end HTTP trigger_rollup with 20 manual reports whose heavy quote-escaped summary
+        //    reaches ~65.5 KiB JSON, then overwrite when existing auto report also holds 20 attachments
+        //    (~9.5 KiB -> unnarrowed ~75 KiB > 70 KiB): rollup MUST auto-narrow along UTF-8 boundaries
+        //    so both initial creation and attachment-preserving overwrite succeed 200 with <= 70 KiB!
+        let (app, _) = fixture();
+        {
+            let db = app.0.database.lock().unwrap();
+            let heavy_author = format!("中文边界🚀{}", "\"".repeat(2_000));
+            for i in 0..20 {
+                db.execute(
+                    "INSERT INTO vessel_weekly_reports(
+                         project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                     ) VALUES ('alpha',?1,'manual','2026-W12',?2,'短正文',?3,'[]',1700000000,1700000000,'alice')",
+                    params![format!("wkrep-r31-heavy-{i:02}"), format!("重转义周报汇总压力项-{i:02}"), &heavy_author],
+                )
+                .unwrap();
+            }
+        }
+
+        let (code, body) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/weekly/rollup",
+            ALICE,
+            true,
+            Some(json!({ "period": "2026-W12", "post_chat": true })),
+        )
+        .await;
+        assert_eq!(code, 200, "heavy-escaped rollup must auto-narrow and succeed: {body}");
+        assert_eq!(body["created"], true);
+        assert_eq!(body["empty"], false);
+        let item_bytes = serde_json::to_vec(&body["item"]).unwrap();
+        assert!(
+            item_bytes.len() <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES,
+            "serialized auto weekly item must be <= 70 KiB, got {} bytes",
+            item_bytes.len()
+        );
+        {
+            let db = app.0.database.lock().unwrap();
+            let row = db
+                .query_row(
+                    "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                     FROM vessel_weekly_reports WHERE project_id='alpha' AND id='auto-2026-W12'",
+                    [],
+                    native_row,
+                )
+                .unwrap();
+            assert!(!row.body.trim().is_empty());
+            assert!(
+                upper_bound_native_item_json_bytes(&row).unwrap() <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES
+            );
+            let audit_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM call_audit
+                     WHERE project_id='alpha' AND action='weekly_rollup' AND target='2026-W12' AND verdict='allow'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(audit_cnt, 1, "manual trigger_rollup must commit call_audit atomically");
+        }
+
+        // Also test overwriting an existing auto report that already has 20 valid attachments (~9.5 KiB):
+        // ON CONFLICT DO UPDATE preserves attachments, so rollup MUST re-narrow body to keep total <= 70 KiB!
+        let dir_pad = "d".repeat(200);
+        let heavy_atts: Vec<Value> = (0..20)
+            .map(|i| {
+                let name = format!("att-{i:02}-{}.txt", "a".repeat(95));
+                json!({
+                    "path": format!("weekly/2026-W12/{dir_pad}/{name}"),
+                    "name": name,
+                    "size": 1024,
+                })
+            })
+            .collect();
+        let (patch_code, _) = send(
+            &app,
+            "PATCH",
+            "/v1/projects/alpha/weekly/auto-2026-W12",
+            ALICE,
+            true,
+            Some(json!({ "body": "先缩正文再加附件", "attachments": heavy_atts })),
+        )
+        .await;
+        assert_eq!(patch_code, 200);
+
+        let (overwrite_code, overwrite_body) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/weekly/rollup",
+            ALICE,
+            true,
+            Some(json!({ "period": "2026-W12", "post_chat": false })),
+        )
+        .await;
+        assert_eq!(overwrite_code, 200, "overwrite rollup with 20 preserved attachments must succeed");
+        let overwrite_item_bytes = serde_json::to_vec(&overwrite_body["item"]).unwrap();
+        assert!(
+            overwrite_item_bytes.len() <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES,
+            "overwritten auto item with 20 preserved attachments must stay <= 70 KiB, got {} bytes",
+            overwrite_item_bytes.len()
+        );
+        let db = app.0.database.lock().unwrap();
+        let row = db
+            .query_row(
+                "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                 FROM vessel_weekly_reports WHERE project_id='alpha' AND id='auto-2026-W12'",
+                [],
+                native_row,
+            )
+            .unwrap();
+        assert!(
+            upper_bound_native_item_json_bytes(&row).unwrap() <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES
+        );
+        assert_eq!(upper_bound_attachments(&row.attachments_json).len(), 20);
+    }
+
+    #[tokio::test]
+    async fn r31_regression_hidden_workflows_over_15mib_never_block_other_project_writes() {
+        let (app, _) = fixture();
+        seed_legacy_views(&app);
+        {
+            let db = app.0.database.lock().unwrap();
+            let big_wf_body = format!("beta 专属工作流 {}", "w".repeat(160 * 1024));
+            for i in 100..200 {
+                db.execute(
+                    "INSERT INTO legacy_wf_src VALUES (?1, ?2, 'ops', 'beta', ?3)",
+                    params![i, format!("beta-wf-{i}"), &big_wf_body],
+                )
+                .unwrap();
+            }
+        }
+
+        let (post_code, created) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/weekly",
+            ALICE,
+            true,
+            Some(json!({
+                "period": "2026-W13",
+                "title": "不受隐藏工作流影响",
+                "body": "alpha 正常新建",
+            })),
+        )
+        .await;
+        assert_eq!(post_code, 201);
+        let id = created["id"].as_str().unwrap().to_owned();
+
+        let (patch_code, _) = send(
+            &app,
+            "PATCH",
+            &format!("/v1/projects/alpha/weekly/{id}"),
+            ALICE,
+            true,
+            Some(json!({ "body": "alpha 正常编辑" })),
+        )
+        .await;
+        assert_eq!(patch_code, 200);
+
+        let (rollup_code, rollup_body) = send(
+            &app,
+            "POST",
+            "/v1/projects/alpha/weekly/rollup",
+            ALICE,
+            true,
+            Some(json!({ "period": "2026-W13", "post_chat": false })),
+        )
+        .await;
+        assert_eq!(rollup_code, 200);
+        assert_eq!(rollup_body["created"], true);
+        assert_eq!(rollup_body["empty"], false);
+    }
+
+    #[tokio::test]
+    async fn r31_regression_trigger_rollup_client_disconnect_commits_report_and_audit_atomically() {
+        let (app, _) = fixture();
+        {
+            let db = app.0.database.lock().unwrap();
+            db.execute(
+                "INSERT INTO vessel_weekly_reports(
+                     project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                 ) VALUES ('alpha','wkrep-r31-disc-01','manual','2026-W14','断连原子审计回归周报','正文','alice','[]',1700000000,1700000000,'alice')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+
+        *app.0.rollup_after_gather_hook.lock().unwrap() = Some(Arc::new(move || {
+            if let Some(tx) = entered_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let _ = release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+        }));
+
+        let app_req = app.clone();
+        let mut req_task = tokio::spawn(async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/v1/projects/alpha/weekly/rollup")
+                .header("authorization", format!("Bearer {ALICE}"))
+                .header("x-bridge", "1")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "period": "2026-W14", "post_chat": true }).to_string(),
+                ))
+                .unwrap();
+            router(app_req).oneshot(req).await
+        });
+
+        // Wait until spawn_blocking has passed gather_week (with bounded timeout and early-return
+        // detection), then abort the outer HTTP task to simulate client disconnect BEFORE commit.
+        tokio::select! {
+            res = tokio::time::timeout(Duration::from_secs(5), entered_rx) => {
+                res.expect("timed out waiting for rollup_after_gather_hook")
+                    .expect("rollup_after_gather_hook sender dropped before firing");
+            }
+            early = &mut req_task => {
+                let status = early
+                    .expect("rollup task panicked before firing hook")
+                    .expect("router oneshot failed")
+                    .status();
+                panic!("trigger_rollup returned early with {status} before firing rollup_after_gather_hook");
+            }
+        }
+        req_task.abort();
+        let _ = req_task.await;
+
+        // Release the blocking task so it commits inside SQLite after client disconnect.
+        release_tx.send(()).unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut committed = false;
+        while std::time::Instant::now() < deadline {
+            let db = app.0.database.lock().unwrap();
+            let auto_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports
+                     WHERE project_id='alpha' AND id='auto-2026-W14' AND kind='auto'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            if auto_cnt == 1 {
+                // Immediately inside the same lock acquisition, call_audit MUST ALREADY be present!
+                let audit_cnt: i64 = db
+                    .query_row(
+                        "SELECT count(*) FROM call_audit
+                         WHERE project_id='alpha' AND actor='alice' AND action='weekly_rollup'
+                           AND target='2026-W14' AND verdict='allow'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                let chat_cnt: i64 = db
+                    .query_row(
+                        "SELECT count(*) FROM chat_messages WHERE project_id='alpha'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    audit_cnt, 1,
+                    "call_audit row MUST commit atomically with auto weekly row even after client disconnect"
+                );
+                assert_eq!(chat_cnt, 1, "chat message must commit atomically too");
+                committed = true;
+                break;
+            }
+            drop(db);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(committed, "blocking rollup task should finish committing within 5s");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn r32_regression_create_and_patch_recheck_component_acl_and_guard_inside_tx() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let alice_hdr = ["Bearer ", "bm_", "r32_weekly_alice_0123456789"].concat();
+
+        struct ToggleAccess {
+            can_write: Arc<AtomicBool>,
+            expected_hdr: String,
+        }
+        impl crate::EmbeddedAccess for ToggleAccess {
+            fn authenticate(&self, headers: &HeaderMap) -> Result<Identity> {
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                if auth == self.expected_hdr {
+                    Ok(Identity::Member("alice".into()))
+                } else {
+                    Err(Error::Auth)
+                }
+            }
+            fn project(&self, project: &str) -> Option<crate::Project> {
+                (project == "alpha").then(|| crate::Project {
+                    public_engineering: true,
+                    repos: vec!["alpha-repo".into()],
+                    aliases: vec![],
+                    allow_deepseek: false,
+                })
+            }
+            fn permits(&self, member: &str, project: &str, permission: Permission) -> bool {
+                if member != "alice" || project != "alpha" {
+                    return false;
+                }
+                match permission {
+                    Permission::Read => true,
+                    Permission::Write => self.can_write.load(Ordering::SeqCst),
+                }
+            }
+            fn projects(&self) -> Vec<String> {
+                vec!["alpha".into()]
+            }
+            fn members(&self, project: &str) -> Vec<String> {
+                if project == "alpha" {
+                    vec!["alice".into()]
+                } else {
+                    vec![]
+                }
+            }
+            fn other_project_labels(&self, _project: Option<&str>) -> Result<Vec<String>> {
+                Ok(vec![])
+            }
+        }
+
+        let make_app = |can_write: Arc<AtomicBool>| {
+            let app = App::with_embedded_outbound(
+                Database::memory().unwrap(),
+                Arc::new(ToggleAccess {
+                    can_write,
+                    expected_hdr: alice_hdr.clone(),
+                }),
+                crate::Privacy::default(),
+                vec![],
+                None,
+                Outbound::default(),
+            )
+            .unwrap();
+            {
+                let db = app.0.database.lock().unwrap();
+                db.execute(
+                    "INSERT INTO vessel_weekly_reports(
+                         project_id,id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                     ) VALUES ('alpha','wkrep-r32-seed','manual','2026-W15','初始标题','初始正文','alice','[]',1700000000,1700000000,'alice')",
+                    [],
+                )
+                .unwrap();
+            }
+            app
+        };
+
+        let assert_untouched = |app: &App, label: &str| {
+            let db = app.0.database.lock().unwrap();
+            let row_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM vessel_weekly_reports WHERE project_id='alpha'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let seed_body: String = db
+                .query_row(
+                    "SELECT body FROM vessel_weekly_reports WHERE project_id='alpha' AND id='wkrep-r32-seed'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let allow_cnt: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM call_audit
+                     WHERE project_id='alpha' AND action IN ('weekly_write','weekly_rollup') AND verdict='allow'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(row_cnt, 1, "{label}: must leave 0 newly inserted weekly rows");
+            assert_eq!(seed_body, "初始正文", "{label}: must leave seed row untouched");
+            assert_eq!(allow_cnt, 0, "{label}: must leave 0 allow audit rows");
+        };
+
+        // Subtest A: Disable `ComponentId::Weekly` DURING streaming of a small JSON request body
+        // (after outer route middleware has already admitted the request) ->
+        // BOTH POST and PATCH must reject with 404 and leave 0 business writes & 0 allow audits!
+        for (method, uri, part1, part2) in [
+            (
+                "POST",
+                "/v1/projects/alpha/weekly",
+                r#"{"period":"2026-W15","title":"读体关组件","body":""#,
+                r#"小回执"}"#,
+            ),
+            (
+                "PATCH",
+                "/v1/projects/alpha/weekly/wkrep-r32-seed",
+                r#"{"body":""#,
+                r#"读体期间被改"}"#,
+            ),
+        ] {
+            let can_write = Arc::new(AtomicBool::new(true));
+            let app = make_app(can_write);
+            let (chunk_tx, chunk_rx) =
+                tokio::sync::mpsc::channel::<std::result::Result<axum::body::Bytes, std::io::Error>>(2);
+            let (chunk1_tx, chunk1_rx) = tokio::sync::oneshot::channel::<()>();
+            chunk_tx
+                .send(Ok(axum::body::Bytes::from_static(part1.as_bytes())))
+                .await
+                .unwrap();
+            let stream_body = Body::from_stream(futures_util::stream::unfold(
+                (chunk_rx, Some(chunk1_tx), 0u8),
+                |(mut rx, mut sig, step)| async move {
+                    let item = rx.recv().await?;
+                    if step == 0
+                        && let Some(tx) = sig.take()
+                    {
+                        let _ = tx.send(());
+                    }
+                    Some((item, (rx, sig, step.saturating_add(1))))
+                },
+            ));
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("authorization", &alice_hdr)
+                .header("x-bridge", "1")
+                .header("content-type", "application/json")
+                .body(stream_body)
+                .unwrap();
+            let app_req = app.clone();
+            let mut req_task = tokio::spawn(async move { router(app_req).oneshot(req).await });
+            tokio::select! {
+                res = tokio::time::timeout(Duration::from_secs(5), chunk1_rx) => {
+                    res.expect("timed out waiting for Json extractor to read chunk 1")
+                        .expect("chunk1 signal dropped early");
+                }
+                early = &mut req_task => {
+                    let st = early.unwrap().unwrap().status();
+                    panic!("{method} returned early with {st} before body streaming completed");
+                }
+            }
+            app.set_component_enabled(ComponentId::Weekly, false, "owner")
+                .unwrap();
+            chunk_tx
+                .send(Ok(axum::body::Bytes::from_static(part2.as_bytes())))
+                .await
+                .unwrap();
+            drop(chunk_tx);
+            let resp = tokio::time::timeout(Duration::from_secs(5), req_task)
+                .await
+                .expect("timed out awaiting mid-body disabled response")
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "{method} disabled during body read must return 404"
+            );
+            assert_untouched(&app, &format!("midbody-{method}"));
+        }
+
+        // Subtest B: Use exact `#[cfg(test)]` transaction-entry hook (`fire_test_tx_enter_hook`)
+        // to pause deterministically AFTER pre-tx ACL/privacy/guard checks have ALL passed and
+        // right BEFORE entering the `IMMEDIATE` write transaction, then mutate policy:
+        //   (b1) revoke project write permission (`can_write = false`), OR
+        //   (b2) commit 2 Rule-3 `sensitive_probe` audit rows on a second SQLite connection.
+        // Covers POST /weekly, PATCH /weekly/{id}, AND empty-week POST /weekly/rollup (#3):
+        // once resumed, ALL must be rejected with 403 inside the `IMMEDIATE` tx with 0 writes & 0 allow audits!
+        for revoke_mode in ["acl_revoke", "guard_block"] {
+            for (tag, method, uri, body_json) in [
+                (
+                    "create",
+                    "POST",
+                    "/v1/projects/alpha/weekly",
+                    json!({ "period": "2026-W15", "title": "事务入口变权", "body": "不应落库" }),
+                ),
+                (
+                    "patch",
+                    "PATCH",
+                    "/v1/projects/alpha/weekly/wkrep-r32-seed",
+                    json!({ "body": "事务入口不应更新" }),
+                ),
+                (
+                    "empty_rollup",
+                    "POST",
+                    "/v1/projects/alpha/weekly/rollup",
+                    json!({ "period": "2026-W16", "post_chat": false }),
+                ),
+            ] {
+                let can_write = Arc::new(AtomicBool::new(true));
+                let app = make_app(can_write.clone());
+                let hook_key = format!("r33-{revoke_mode}-{tag}-{}", std::process::id());
+                let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+                let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+                TEST_TX_ENTER_HOOKS.lock().unwrap().insert(
+                    hook_key.clone(),
+                    Box::new(move || {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                    }),
+                );
+
+                let req = Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("authorization", &alice_hdr)
+                    .header("x-bridge", "1")
+                    .header("x-test-tx-hook", &hook_key)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body_json.to_string()))
+                    .unwrap();
+                let app_req = app.clone();
+                let mut req_task = tokio::spawn(async move { router(app_req).oneshot(req).await });
+
+                // Deterministically wait until ALL pre-tx auth/privacy/guard checks passed and
+                // execution reached the exact `IMMEDIATE` transaction entry gate.
+                tokio::select! {
+                    res = tokio::time::timeout(Duration::from_secs(5), entered_rx) => {
+                        res.expect("timed out waiting for tx-entry hook")
+                            .expect("tx-entry hook sender dropped before firing");
+                    }
+                    early = &mut req_task => {
+                        let _ = TEST_TX_ENTER_HOOKS.lock().unwrap().remove(&hook_key);
+                        let st = early.unwrap().unwrap().status();
+                        panic!("{revoke_mode}/{tag} returned early with {st} before reaching tx-entry hook");
+                    }
+                }
+
+                if revoke_mode == "acl_revoke" {
+                    can_write.store(false, Ordering::SeqCst);
+                } else {
+                    let db = app.0.database.lock().unwrap();
+                    let ts = now_sql();
+                    for i in 0..2 {
+                        insert_audit_event(
+                            &db,
+                            ts,
+                            None,
+                            "alpha",
+                            "alice",
+                            Surface::Pod,
+                            "weekly_write",
+                            &format!("txenter-probe-{i}"),
+                            &["sensitive_probe".to_owned()],
+                            Verdict::Block,
+                            "mid_tx_enter_probe",
+                        )
+                        .unwrap();
+                    }
+                }
+
+                release_tx.send(()).unwrap();
+
+                let resp = tokio::time::timeout(Duration::from_secs(5), req_task)
+                    .await
+                    .expect("timed out awaiting tx-entry response")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    resp.status(),
+                    StatusCode::FORBIDDEN,
+                    "{revoke_mode}/{tag} must be rejected with 403 inside IMMEDIATE tx"
+                );
+                assert_untouched(&app, &format!("txenter-{revoke_mode}-{tag}"));
+            }
+        }
+    }
 }
