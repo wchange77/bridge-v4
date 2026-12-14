@@ -1,17 +1,24 @@
+mod execution;
+pub use execution::ExecutionInfo;
+mod failover;
 mod link;
+mod pages;
+
+pub use failover::Fallback;
 mod pod;
 
+pub(crate) use link::ParentLink;
 pub use link::{
     BoardProgress, BoardReview, CallAuditReport, CardState, Help, HelpCard, HelpProof, LinkCursor,
     LinkError, LinkEvent, Posted, ProofDiff, REPORT_LIMIT, RadarItem,
 };
 pub use pod::{
     BoardTask, DecisionKind, HandoverAnnotation, HandoverCreate, HandoverDecision, HandoverOp,
-    PodEvidence, PodMerge, PodReviewer, PodTask, TaskReview, board_tasks,
+    MergePin, PodEvidence, PodMerge, PodReviewer, PodTask, TaskReview, board_tasks,
 };
 
 use crate::{
-    brain::{self, JsonError, local_client, read_json_checked, shareable_hint},
+    brain::{self, JsonError, read_json_checked, shareable_hint},
     git,
 };
 use blake2::{Blake2b512, Digest};
@@ -23,14 +30,33 @@ use std::{sync::Arc, time::Duration};
 const MAX_FRAME: usize = 1024 * 1024;
 
 #[derive(Clone)]
+struct RoutedTransport {
+    client: Client,
+    failover: Option<Arc<failover::Failover>>,
+}
+
+impl RoutedTransport {
+    fn route<'a>(&'a self, url: &'a Url) -> Option<(&'a Client, &'a Url)> {
+        self.route_with(&self.client, url)
+    }
+
+    fn route_with<'a>(&'a self, client: &'a Client, url: &'a Url) -> Option<(&'a Client, &'a Url)> {
+        self.failover
+            .as_ref()
+            .map_or(Some((client, url)), |fallback| fallback.route(client, url))
+    }
+}
+
+#[derive(Clone)]
 pub struct VesselClient {
     kernel: Url,
     intel: Url,
-    transport: Client,
+    transport: RoutedTransport,
     link: Arc<link::LinkTransport>,
     token: String,
     member_token: Option<String>,
     binding: String,
+    execution: Option<(u64, reqwest::header::HeaderValue)>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -49,6 +75,22 @@ pub enum Catalog {
     Tree,
     Skills,
     Radar,
+}
+
+#[derive(Deserialize)]
+struct JoinProject {
+    project_id: String,
+    repo: String,
+}
+
+fn valid_projects(entries: Vec<JoinProject>) -> impl Iterator<Item = (String, String)> {
+    let mut seen = std::collections::BTreeSet::new();
+    entries.into_iter().filter_map(move |entry| {
+        let id = entry.project_id.trim();
+        let repo = entry.repo.trim();
+        (project_id(id).is_ok() && repo_id(repo) && seen.insert(id.to_owned()))
+            .then(|| (id.to_owned(), repo.to_owned()))
+    })
 }
 
 pub(crate) struct AdvertisedJoin {
@@ -86,17 +128,42 @@ impl VesselClient {
             return Err("舰艇需要有效格式的 bvl_ 设备令牌；项目舱另用 bm_ 成员令牌".into());
         }
         let binding = fingerprint(&[kernel.as_str(), intel.as_str(), &token]);
-        let transport = local_client(Duration::from_secs(38)).map_err(|_| "舰艇传输不可用")?;
+        let client = failover::client_builder()
+            .timeout(Duration::from_secs(38))
+            .build()
+            .map_err(|_| "舰艇传输不可用")?;
         let link = Arc::new(link::LinkTransport::new().map_err(|_| "舰艇事件传输不可用")?);
         Ok(Self {
             kernel,
             intel,
-            transport,
+            transport: RoutedTransport {
+                client,
+                failover: None,
+            },
             link,
             token,
             member_token,
             binding,
+            execution: None,
         })
+    }
+
+    pub(crate) fn configure_failover(&mut self, fallback: &Fallback) -> Result<(), String> {
+        if !self.embedded_intel() {
+            return Err("备用舰艇要求核心与知识服务使用同一源地址".into());
+        }
+        self.transport.failover = Some(Arc::new(failover::Failover::new(fallback, &self.kernel)?));
+        Ok(())
+    }
+
+    pub(crate) fn has_failover(&self) -> bool {
+        self.transport.failover.is_some()
+    }
+
+    pub(crate) async fn refresh_failover(&self) {
+        if let Some(failover) = &self.transport.failover {
+            failover.refresh(&self.transport.client, &self.kernel).await;
+        }
     }
 
     pub(crate) fn embedded_intel(&self) -> bool {
@@ -121,6 +188,19 @@ impl VesselClient {
     }
 
     fn request(
+        transport: &RoutedTransport,
+        method: Method,
+        url: &Url,
+        route: &str,
+        token: &str,
+    ) -> RequestBuilder {
+        let Some((client, url)) = transport.route(url) else {
+            return transport.client.request(method, "");
+        };
+        Self::request_on_origin(client, method, url, route, token).timeout(Duration::from_secs(38))
+    }
+
+    fn request_on_origin(
         client: &Client,
         method: Method,
         url: &Url,
@@ -169,7 +249,9 @@ impl VesselClient {
     }
 
     fn intel(&self, method: Method, route: &str) -> RequestBuilder {
-        Self::request(&self.transport, method, &self.intel, route, &self.token)
+        let scoped = method == Method::POST && ["/launch","/return","/notes"].iter().any(|end| route.ends_with(end));
+        let req = Self::request(&self.transport, method, &self.intel, route, &self.token);
+        if scoped { self.round_headers(req, false) } else { req }
     }
 
     pub(crate) fn intel_member(
@@ -200,13 +282,9 @@ impl VesselClient {
             .member_token
             .as_deref()
             .ok_or("需要项目成员 bm_ 令牌")?;
-        Ok(Self::request(
-            &self.transport,
-            method,
-            &self.kernel,
-            route,
-            token,
-        ))
+        let scoped = method == Method::POST && matches!(route, "/api/vessel/pod/evidence" | "/api/vessel/pod/rebase");
+        let req = Self::request(&self.transport, method, &self.kernel, route, token);
+        Ok(if scoped { self.round_headers(req, true) } else { req })
     }
 
     pub async fn whoami(&self) -> Result<Identity, String> {
@@ -221,13 +299,42 @@ impl VesselClient {
         Ok(who)
     }
 
-    pub(crate) async fn advertised_join(&self) -> Result<AdvertisedJoin, String> {
-        #[derive(Deserialize)]
-        struct JoinProject {
-            project_id: String,
-            repo: String,
+    pub(crate) async fn join_info<T: DeserializeOwned>(&self, project: Option<&str>) -> Result<T, String> {
+        let route = match project {
+            Some(id) => {
+                project_id(id)?;
+                format!("/api/vessel/join-info?project={id}")
+            }
+            None => "/api/vessel/join-info".to_owned(),
+        };
+        let response = self
+            .device(Method::GET, &route)
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .map_err(|_| "舰艇入舰通告不可用")?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err("设备授权已变更，请重新连接舰艇".into());
+            }
+            StatusCode::NOT_FOUND => return Err("这台舰艇尚不支持查询授权项目".into()),
+            _ => {}
         }
+        read_json_checked(response, 256 * 1024)
+            .await
+            .map_err(|_| "舰艇入舰通告无效".into())
+    }
 
+    pub(crate) async fn granted_projects(&self) -> Result<Vec<(String, String)>, String> {
+        #[derive(Deserialize)]
+        struct Grants {
+            projects: Vec<JoinProject>,
+        }
+        let grants: Grants = self.join_info(None).await?;
+        Ok(valid_projects(grants.projects).collect())
+    }
+
+    pub(crate) async fn advertised_join(&self) -> Result<AdvertisedJoin, String> {
         #[derive(Deserialize)]
         struct JoinInfo {
             #[serde(default)]
@@ -240,23 +347,7 @@ impl VesselClient {
             projects: Vec<JoinProject>,
         }
 
-        let response = self
-            .device(Method::GET, "/api/vessel/join-info")
-            .timeout(Duration::from_secs(3))
-            .send()
-            .await
-            .map_err(|_| "舰艇入舰通告不可用")?;
-        if response.status() == StatusCode::NOT_FOUND {
-            return Ok(AdvertisedJoin {
-                intel_url: None,
-                local_llm_url: None,
-                local_llm_model: None,
-                projects: vec![],
-            });
-        }
-        let info: JoinInfo = read_json_checked(response, 32_768)
-            .await
-            .map_err(|_| "舰艇入舰通告无效")?;
+        let info: JoinInfo = self.join_info(None).await?;
         let intel_url = info
             .intel_url
             .as_deref()
@@ -285,18 +376,8 @@ impl VesselClient {
             .local_llm_model
             .as_deref()
             .and_then(|name| brain::parse_model_name(name).ok());
-        let mut seen = std::collections::BTreeSet::new();
-        let mut projects = Vec::new();
-        for entry in info.projects {
-            if projects.len() >= 16 {
-                break;
-            }
-            let id = entry.project_id.trim();
-            let repo = entry.repo.trim();
-            if project_id(id).is_ok() && repo_id(repo) && seen.insert(id.to_owned()) {
-                projects.push((id.to_owned(), repo.to_owned()));
-            }
-        }
+        // 16 是同时订阅的接卡上限，浏览和拉取不占用订阅。
+        let projects = valid_projects(info.projects).take(16).collect();
         Ok(AdvertisedJoin {
             intel_url,
             local_llm_url,
@@ -629,11 +710,12 @@ fn slug_token(body: &str) -> bool {
 #[cfg(test)]
 #[test]
 fn request_keeps_bearer_on_configured_origin() {
-    let client = Client::new();
     let origin = origin("http://127.0.0.1:49152/").unwrap();
-    let request =
-        |route| VesselClient::request(&client, Method::GET, &origin, route, "fixture").build();
-    assert_eq!(request("/v1/status").unwrap().url().path(), "/v1/status");
+    let client = VesselClient::new(origin.as_str(), format!("bvl_{}", "A".repeat(43))).unwrap();
+    let request = |route| client.device(Method::GET, route).build();
+    let absolute = request("/v1/status").unwrap();
+    assert_eq!(absolute.url().path(), "/v1/status");
+    assert_eq!(absolute.timeout(), Some(&Duration::from_secs(38)));
     assert_eq!(request("v1/status").unwrap().url().path(), "/v1/status");
     assert!(request("//127.0.0.1:49153/status").is_err());
     assert!(request("http://fixture@127.0.0.1:49152/status").is_err());
@@ -867,7 +949,11 @@ pub(crate) fn project_id(project: &str) -> Result<(), String> {
 }
 
 fn public_slug(value: &str) -> bool {
-    (1..=80).contains(&value.len())
+    value.len() <= 80 && public_repo_name(value)
+}
+
+fn public_repo_name(value: &str) -> bool {
+    (1..=100).contains(&value.len())
         && value.as_bytes()[0].is_ascii_alphanumeric()
         && value
             .bytes()
@@ -879,7 +965,7 @@ fn public_slug(value: &str) -> bool {
 pub fn repo_id(value: &str) -> bool {
     match value.split_once('/') {
         Some((owner, repo)) => public_slug(owner) && public_slug(repo),
-        None => public_slug(value),
+        None => public_repo_name(value),
     }
 }
 

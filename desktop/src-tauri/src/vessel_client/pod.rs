@@ -14,6 +14,9 @@ pub struct BoardTask {
     /// light、standard、strict。
     pub tier: String,
     pub base_sha: String,
+    pub command_sha256: String,
+    pub output_sha256: String,
+    pub acceptance_sha256: String,
     /// 交回的提交；还没交回是空的。
     pub head_sha: String,
     /// 验收各项都过了、分支头也对得上：能合并。
@@ -75,6 +78,9 @@ pub fn board_tasks(pod: &Value) -> Vec<BoardTask> {
                 title: text(row, "title"),
                 tier: text(row, "tier"),
                 base_sha: sha(row, "base_sha"),
+                command_sha256: sha(row, "command_sha256"),
+                output_sha256: sha(row, "output_sha256"),
+                acceptance_sha256: sha(row, "acceptance_sha256"),
                 head_sha: sha(row, "head_sha"),
                 ready: flag(row, "/pow/ready"),
                 commit: flag(row, "/pow/checks/commit"),
@@ -128,6 +134,35 @@ pub enum PodEvidence {
         verdict: String,
         report_sha256: String,
     },
+}
+
+/// 用户点下合并时看见的版本。这里和内核写入点都核对，避免检查以后又发生变化。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MergePin {
+    pub work_id: String,
+    pub base_sha: String,
+    pub head_sha: String,
+    pub acceptance_sha256: String,
+}
+
+impl MergePin {
+    pub fn for_task(task: &BoardTask) -> Result<Self, String> {
+        if !git::is_work_id(&task.work_id) || !git::sha(&task.head_sha) || !git::sha(&task.base_sha)
+            || task.base_sha == task.head_sha || task.acceptance_sha256.len() != 64
+            || !task.acceptance_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("缺少本次提交、基线或验收摘要，请核对舰艇版本".into());
+        }
+        Ok(Self {
+            work_id: task.work_id.clone(), base_sha: task.base_sha.clone(),
+            head_sha: task.head_sha.clone(), acceptance_sha256: task.acceptance_sha256.clone(),
+        })
+    }
+
+    pub fn matches(&self, task: &BoardTask) -> bool {
+        Self::for_task(task).as_ref() == Ok(self)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -209,6 +244,22 @@ impl VesselClient {
     pub async fn pod_merge(&self, project: &str, merge: &PodMerge) -> Result<Value, String> {
         self.pod_write(project, "/api/vessel/pod/merge", merge)
             .await
+    }
+
+    pub(crate) async fn merge_pinned(&self, project: &str, pin: &MergePin) -> Result<(), String> {
+        let result = self.pod_write(project, "/api/vessel/pod/merge", pin).await;
+        if result.as_ref().is_ok_and(|receipt| {
+            receipt["ok"] == true && receipt["work_id"] == pin.work_id
+                && receipt["merged_sha"] == pin.head_sha && receipt["base_sha"] == pin.base_sha
+                && receipt["acceptance_sha256"] == pin.acceptance_sha256
+        }) {
+            return Ok(());
+        }
+        // 回执丢失或他人先行完成时，只接受相同工作号、基线、提交、验收证据。
+        let confirmed = self.task_for_work(project, &pin.work_id).await.is_ok_and(|pod|
+            board_tasks(&pod).iter().any(|task| task.merged && pin.matches(task)));
+        if confirmed { return Ok(()); }
+        Err(result.err().unwrap_or_else(|| "本版合并回执尚未核实，未标为已合并".into()))
     }
 
     /// 主线在这张卡之前往前走了：请舰艇把锁定的基线换成现在的主线头（舰艇只认往前走，旧证据作废）。

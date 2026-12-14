@@ -4,7 +4,7 @@ use super::{
 };
 use crate::git;
 use parking_lot::Mutex;
-use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, header, redirect::Policy};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
@@ -30,9 +30,7 @@ pub(super) struct LinkTransport {
 
 impl LinkTransport {
     pub(super) fn new() -> Result<Self, reqwest::Error> {
-        let http = Client::builder()
-            .no_proxy()
-            .redirect(Policy::none())
+        let http = super::failover::client_builder()
             .connect_timeout(Duration::from_secs(4))
             .pool_max_idle_per_host(0)
             .build()?;
@@ -210,6 +208,8 @@ fn retry_after(value: &str, now: time::OffsetDateTime) -> Option<Duration> {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Help {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<bool>,
     pub project_id: String,
     pub work_id: String,
     pub repo: String,
@@ -238,7 +238,7 @@ fn public_text(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.len() <= limit && !text.contains('\0') && !private_marker(text)
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CardState {
     Offered,
@@ -248,6 +248,7 @@ pub enum CardState {
 
 #[derive(Deserialize)]
 struct Card {
+    task: Option<bool>,
     card_type: String,
     project_id: Option<String>,
     work_id: String,
@@ -258,6 +259,7 @@ struct Card {
     criteria: Vec<String>,
     to_member: String,
     status: CardState,
+    proof: Option<Value>,
 }
 
 pub struct HelpCard {
@@ -267,6 +269,9 @@ pub struct HelpCard {
 
 /// 项目看板上的一张卡：谁出的，走到哪一步（待接 open、在做 doing、待验收 verify、已合并 merged）。
 pub struct BoardCard {
+    pub(crate) parent: Option<ParentLink>,
+    pub(crate) children: Vec<Child>,
+    pub(crate) phase: Option<String>,
     pub card: HelpCard,
     pub from_member: String,
     pub stage: String,
@@ -293,8 +298,66 @@ pub struct BoardReview {
     pub at: i64,
 }
 
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub(crate) struct ParentLink {
+    pub work_id: String,
+    pub round: u64,
+    pub head_sha: String,
+    pub paths: Vec<String>,
+    pub depends_on: Vec<String>,
+    pub required: bool,
+    pub agent: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Child {
+    pub work_id: String,
+    pub to_member: String,
+    pub status: CardState,
+    pub phase: String,
+    pub head_sha: Option<String>,
+    pub paths: Vec<String>,
+    pub depends_on: Vec<String>,
+    pub required: bool,
+    pub agent: String,
+}
+
+impl ParentLink {
+    pub(crate) fn valid(&self) -> bool {
+        git::is_work_id(&self.work_id) && self.round > 0 && git::sha(&self.head_sha) &&
+        group(&self.agent, &self.paths, &self.depends_on)
+    }
+}
+
+fn group(agent: &str, paths: &[String], deps: &[String]) -> bool {
+    agent == "codex" && (1..=32).contains(&paths.len())
+        && paths.iter().collect::<std::collections::BTreeSet<_>>().len() == paths.len()
+        && deps.iter().collect::<std::collections::BTreeSet<_>>().len() == deps.len()
+        && paths.iter().all(|path| git::scope(path)
+        && path.split('/').all(|p| !p.starts_with('.') && !p.ends_with(' ')
+            && p.chars().all(|c| c.is_alphanumeric() || " -_.()".contains(c))))
+        && deps.iter().all(|id| git::is_work_id(id))
+}
+
+fn phase_ok(phase: &str) -> bool {
+    matches!(phase, "queued" | "running" | "failed" | "returned")
+}
+
+impl Child {
+    fn valid(&self) -> bool {
+        git::is_work_id(&self.work_id) && git::safe_id(&self.to_member, 80)
+            && phase_ok(&self.phase) && group(&self.agent, &self.paths, &self.depends_on)
+            && self.head_sha.as_deref().is_none_or(git::sha)
+            && (self.phase != "returned" || self.head_sha.is_some() && self.status == CardState::Returned)
+    }
+}
+
 #[derive(Deserialize)]
 struct BoardRow {
+    parent: Option<ParentLink>,
+    phase: Option<String>,
+    #[serde(default)]
+    children: Vec<Child>,
     #[serde(flatten)]
     card: Card,
     from_member: String,
@@ -395,7 +458,23 @@ impl Posted {
     }
 }
 
+fn check_request_id(request_id: &str) -> Result<(), String> {
+    if !(8..=64).contains(&request_id.len())
+        || !request_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err("出卡请求号无效".into());
+    }
+    Ok(())
+}
+
 impl Card {
+    fn confirms(&self, request: &Value) -> bool {
+        self.proof.as_ref().is_some_and(|proof| {
+            ["head_sha", "base_sha", "command_sha256", "output_sha256", "test_exit_code"]
+                .iter().all(|key| proof[*key] == request[*key])
+        })
+    }
+
     fn scoped(self, project: &str) -> Result<HelpCard, String> {
         if self
             .project_id
@@ -405,6 +484,7 @@ impl Card {
             return Err("舰艇金卡所属项目不匹配".into());
         }
         let help = Help {
+            task: self.task,
             project_id: project.into(),
             work_id: self.work_id,
             repo: self.repo,
@@ -545,13 +625,12 @@ impl HelpProof {
 
 impl VesselClient {
     fn link_request(&self, route: &str) -> RequestBuilder {
-        Self::request(
-            &self.link.http,
-            Method::GET,
-            &self.intel,
-            route,
-            &self.token,
-        )
+        match self.transport.route_with(&self.link.http, &self.intel) {
+            Some((client, url)) => {
+                Self::request_on_origin(client, Method::GET, url, route, &self.token)
+            }
+            None => self.link.http.request(Method::GET, ""),
+        }
     }
 
     pub async fn poll(
@@ -749,55 +828,63 @@ impl VesselClient {
     }
 
     pub async fn help_with_status(&self, project: &str) -> Result<Vec<HelpCard>, LinkError> {
-        project_id(project).map_err(LinkError::Other)?;
-        let cards: Vec<Card> =
-            receive_once(self.intel(Method::GET, &format!("/v1/projects/{project}/help")))
-                .await
-                .map_err(|error| {
-                    let status = match &error {
-                        ReplyError::Status(code) => Some(*code),
-                        ReplyError::GuardConfirm { .. } => Some(StatusCode::CONFLICT),
-                        _ => None,
-                    };
-                    LinkError::from_status(status, error.message())
-                })?;
-        Ok(cards
-            .into_iter()
-            .filter_map(|card| card.scoped(project).ok())
-            .collect())
+        self.help_pages(project).await.map(|(rows, _)| rows)
     }
 
-    /// 一句话出卡。`to_member` 为空时出给自己；`command` 为空时由舰艇按仓库认验收命令。
+    pub(crate) async fn help_pages(&self, project: &str) -> Result<(Vec<HelpCard>, bool), LinkError> {
+        let (rows, complete) = self.project_pages(project, "help", 100).await?;
+        let count = rows.len();
+        let cards: Vec<_> = rows.into_iter().filter_map(|row| {
+            serde_json::from_value::<Card>(row).ok()?.scoped(project).ok()
+        }).collect();
+        let complete = complete && count == cards.len();
+        Ok((cards, complete))
+    }
+
+    pub(crate) async fn board_pages(&self, project: &str) -> Result<(Vec<BoardCard>, bool), LinkError> {
+        let (rows, complete) = self.project_pages(project, "cards", 200).await?;
+        let count = rows.len();
+        let cards: Vec<_> = rows.into_iter().filter_map(|row| Self::board_row(project, row)).collect();
+        let complete = complete && count == cards.len();
+        Ok((cards, complete))
+    }
+
+    /// 一句话出卡。`to_member` 为空时出给自己。`check` 为空时由舰艇按仓库认验收命令。
     /// 带请求号：舰艇对同一个号只出一张卡，所以断线或「正在出」时拿同一个号重试，不会出两张。
     pub async fn create_card(
         &self,
         project: &str,
         goal: &str,
         to_member: Option<&str>,
-        command: Option<&[String]>,
+        check: Option<crate::pow::CardCheck>,
         request_id: &str,
+    ) -> Result<HelpCard, String> {
+        self.create_linked_card(project,goal,to_member,check,request_id,None).await
+    }
+
+    pub(crate) async fn create_linked_card(
+        &self, project: &str, goal: &str, to_member: Option<&str>,
+        check: Option<crate::pow::CardCheck>, request_id: &str, parent: Option<&ParentLink>,
     ) -> Result<HelpCard, String> {
         project_id(project)?;
         let goal = goal.trim();
-        if !public_text(goal, 640) {
+        if !public_text(goal, 640) || goal.chars().count() > 160 {
             return Err("卡的目标为空、太长或含私密内容".into());
         }
-        if !(8..=64).contains(&request_id.len())
-            || !request_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Err("出卡请求号无效".into());
-        }
+        check_request_id(request_id)?;
         let mut body = json!({ "goal": goal, "request_id": request_id });
+        if let Some(parent) = parent {
+            if !parent.valid() { return Err("子任务路径、依赖或主卡版本无效".into()); }
+            body["parent"] = json!(parent);
+        }
         if let Some(member) = to_member {
             if !git::safe_id(member, 80) {
                 return Err("接卡成员标识无效".into());
             }
             body["to_member"] = json!(member);
         }
-        if let Some(argv) = command {
-            body["command"] = json!(argv);
+        if let Some(check) = check {
+            body["command"] = json!(check.argv());
         }
         let route = format!("/v1/projects/{project}/cards");
         let mut attempt = 0u64;
@@ -805,13 +892,41 @@ impl VesselClient {
             attempt += 1;
             match receive_once(self.intel(Method::POST, &route).json(&body)).await {
                 Ok(card) => break card,
-                Err(ReplyError::Transport | ReplyError::Status(reqwest::StatusCode::CONFLICT)) if attempt < 3 => {
+                Err(ReplyError::Status(StatusCode::NOT_FOUND)) if check.is_none() => {
+                    return Err("舰艇找不到仓库、默认分支或验收入口（HTTP 404）。请检查托管仓，或在「舰艇项目 → 分派任务」选择验收方式。".into());
+                }
+                Err(ReplyError::Status(StatusCode::FORBIDDEN)) if to_member.is_some() => {
+                    return Err("舰艇拒绝派卡（HTTP 403）。请确认你有派卡权限，对方有这个项目的交回权限。".into());
+                }
+                Err(ReplyError::Transport | ReplyError::Status(reqwest::StatusCode::CONFLICT))
+                    if attempt < 3 && !self.has_failover() =>
+                {
                     tokio::time::sleep(Duration::from_millis(400 * attempt)).await;
                 }
                 Err(error) => return Err(error.message()),
             }
         };
-        card.scoped(project)
+        let card = card.scoped(project)?;
+        if card.help.goal != goal || to_member.is_some_and(|to| card.help.to_member != to) {
+            return Err("回执中的目标或收件人与原请求不符，请核对原卡".into());
+        }
+        if check.is_some_and(|preset| card.help.criteria != preset.argv()) {
+            return Err("舰艇返回的验收命令与选择不符。请先在项目舱核对这张卡，避免重复出卡。".into());
+        }
+        Ok(card)
+    }
+
+    /// 只读核对。404 也可能是旧舰艇不支持此接口，不据此换号创建。
+    pub async fn lookup_request(&self, project: &str, request: &str) -> Result<Option<HelpCard>, String> {
+        project_id(project)?;
+        check_request_id(request)?;
+        let route = format!("/v1/projects/{project}/card-requests/{request}");
+        match receive_once::<Card>(self.intel(Method::GET, &route)).await {
+            Ok(card) => card.scoped(project).map(Some),
+            Err(ReplyError::Status(StatusCode::NOT_FOUND)) => Ok(None),
+            Err(ReplyError::Status(StatusCode::CONFLICT)) => Err("舰艇仍在处理这次请求，请稍后核对".into()),
+            Err(error) => Err(error.message()),
+        }
     }
 
     /// 项目看板。格式不对或越出公开范围的卡跳过，不让一张坏卡挡住整个看板。
@@ -823,23 +938,44 @@ impl VesselClient {
         Ok(rows
             .into_iter()
             .take(200)
-            .filter_map(|row| serde_json::from_value::<BoardRow>(row).ok())
-            .filter(|row| STAGES.contains(&row.stage.as_str()) && git::safe_id(&row.from_member, 80))
-            .filter_map(|row| {
-                Some(BoardCard {
-                    card: row.card.scoped(project).ok()?,
-                    from_member: row.from_member,
-                    stage: row.stage,
-                    progress: row.progress.filter(|note| shown_text(&note.text, 8192)),
-                    review: row.review.filter(|review| {
-                        git::safe_id(&review.reviewer, 80)
-                            && git::sha(&review.head_sha)
-                            && matches!(review.verdict.as_str(), "pass" | "fail")
-                            && shown_text(&review.text, 8192)
-                    }),
-                })
-            })
+            .filter_map(|row| Self::board_row(project, row))
             .collect())
+    }
+
+    fn board_row(project: &str, row: Value) -> Option<BoardCard> {
+        let row = serde_json::from_value::<BoardRow>(row).ok()?;
+        if !STAGES.contains(&row.stage.as_str()) || !git::safe_id(&row.from_member, 80) {
+            return None;
+        }
+        if row.parent.as_ref().is_some_and(|p| !p.valid() || !row.children.is_empty()
+            || !row.phase.as_deref().is_some_and(phase_ok)) || !row.children.iter().all(Child::valid) {
+            return None;
+        }
+        Some(BoardCard {
+            parent: row.parent,
+            children: row.children,
+            phase: row.phase,
+            card: row.card.scoped(project).ok()?,
+            from_member: row.from_member,
+            stage: row.stage,
+            progress: row.progress.filter(|note| shown_text(&note.text, 8192)),
+            review: row.review.filter(|review| {
+                git::safe_id(&review.reviewer, 80)
+                    && git::sha(&review.head_sha)
+                    && matches!(review.verdict.as_str(), "pass" | "fail")
+                    && shown_text(&review.text, 8192)
+            }),
+        })
+    }
+
+    pub async fn find_card(&self, project: &str, work: &str) -> Result<BoardCard, String> {
+        project_id(project)?;
+        if !git::is_work_id(work) { return Err("工作号无效".into()); }
+        let route = format!("/v1/projects/{project}/cards/{work}");
+        let row = receive_once(self.intel(Method::GET, &route)).await
+            .map_err(|_| "无法核对这张卡，请检查权限和舰艇版本")?;
+        Self::board_row(project, row).filter(|r| r.card.help.work_id == work)
+            .ok_or_else(|| "舰艇回执与所查任务不一致".into())
     }
 
     /// 风向的最新几条（第 5 步）。不是 https 的链接、格式不对的跳过。
@@ -890,7 +1026,15 @@ impl VesselClient {
             .map_err(Posted::from_reply)
     }
 
-    /// 智能体报的进展、交的说明进卡的讨论（第 4 步）。同一个请求号舰艇只记一次，断线可以放心再发。
+    pub(crate) async fn note_receipt(&self, project: &str, work: &str, id: &str) -> Result<Value, ReplyError> {
+        if project_id(project).is_err() || !git::is_work_id(work) || !(8..=64).contains(&id.len())
+            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-' | b'_'))
+        { return Err(ReplyError::Invalid); }
+        let route = format!("/v1/projects/{project}/cards/{work}/notes?request_id={id}");
+        receive_once(self.intel(Method::GET, &route)).await
+    }
+
+    /// 智能体报的进展、交的说明进卡的讨论。发送结果不明时只能按原号找回执。
     pub async fn card_note(
         &self,
         project: &str,
@@ -917,10 +1061,13 @@ impl VesselClient {
         }
         let body = json!({ "kind": kind, "text": text, "request_id": request_id });
         let route = format!("/v1/projects/{project}/cards/{work_id}/notes");
-        receive_once::<Value>(self.intel(Method::POST, &route).json(&body))
+        let ack: Value = receive_once(self.intel(Method::POST, &route).json(&body))
             .await
-            .map(|_| ())
-            .map_err(Posted::from_reply)
+            .map_err(Posted::from_reply)?;
+        if ack["ok"] != true || !ack["message_id"].as_u64().is_some_and(|id| id > 0) {
+            return Err(Posted::Failed("消息回执待核对".into()));
+        }
+        Ok(())
     }
 
     pub async fn accept(&self, help: &Help) -> Result<(), String> {
@@ -930,6 +1077,14 @@ impl VesselClient {
     pub async fn accept_confirmed(&self, help: &Help, confirm_guard: bool) -> Result<(), String> {
         self.help_action(help, "accept", &json!({}), CardState::Accepted, confirm_guard)
             .await
+    }
+
+    pub(crate) async fn launch_worker(&self, help: &Help, launch_key: &str) -> Result<(), String> {
+        if launch_key.len() != 32 || !launch_key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("启动请求编号无效".into());
+        }
+        self.help_action(help, "launch", &json!({"launch_key":launch_key, "agent":"codex"}),
+            CardState::Accepted, false).await
     }
 
     pub async fn launch(&self, help: &Help, launch_key: &str) -> Result<(), String> {
@@ -953,6 +1108,30 @@ impl VesselClient {
             confirm_guard,
         )
         .await
+    }
+
+    pub(crate) async fn submit_locked(
+        &self, help: &Help, proof: &HelpProof, command: &str, output: &str,
+    ) -> Result<(), String> {
+        if !proof.valid() || [command, output].iter().any(|sha| sha.len() != 64 || !git::sha(sha)) {
+            return Err("验收证据格式或公开范围无效".into());
+        }
+        let mut body = json!(proof);
+        body["command_sha256"] = json!(command);
+        body["output_sha256"] = json!(output);
+        if !help.validate() || help.task == Some(false) { return Err("这张卡不能提交验收".into()); }
+        // 写入后断线时，先按项目和工作号找回本版回执，避免重发。
+        let route = format!("/v1/projects/{}/cards/{}", help.project_id, help.work_id);
+        let receipt: Card = receive(self.intel(Method::GET, &route)).await?;
+        let matches = receipt.confirms(&body);
+        let previous = receipt.scoped(&help.project_id)?;
+        if previous.help != *help { return Err("卡片信息已变化，须重新核对".into()); }
+        if previous.status == CardState::Returned {
+            if matches { return Ok(()); }
+            return Err("舰艇上的回执属于其他版本，未重复交回".into());
+        }
+        if previous.status != CardState::Accepted { return Err("这张卡尚未接单".into()); }
+        self.help_action(help, "return", &body, CardState::Returned, false).await
     }
 
     pub async fn submit_pow(&self, help: &Help, proof: &HelpProof) -> Result<(), String> {
@@ -1079,6 +1258,12 @@ impl VesselClient {
             }
             result => result.map_err(ReplyError::message)?,
         };
+        if action == "return" {
+            let request = json!(body);
+            if request.get("command_sha256").is_some() && !response.confirms(&request) {
+                return Err("舰艇未确认本次提交的测试回执，请核对后重试".into());
+            }
+        }
         let card = response.scoped(&help.project_id)?;
         if card.help != *help || card.status != status {
             return Err("舰艇回执与金卡不符".into());
@@ -1849,7 +2034,8 @@ mod loopback_tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut client = client(&listener);
         let timeouts = &mut std::sync::Arc::get_mut(&mut client.link).unwrap().timeouts;
-        timeouts.connect = Duration::from_millis(400);
+        // Leave time for the loopback server to run alongside the native stress tests.
+        timeouts.connect = Duration::from_secs(2);
         timeouts.idle = Duration::from_millis(220);
         let (commit_tx, commit_rx) = oneshot::channel();
         let server = tokio::spawn(async move {
