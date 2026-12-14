@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { extname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { audit, releaseTargets } from './license-sbom.mjs';
 import { releaseError, releaseStep, reportFailure } from './release-diagnostics.mjs';
@@ -83,6 +83,14 @@ function releaseSecurity() {
     if (urls.length || file === 'src-tauri/src/brain.rs') endpoints[file] = urls;
   }
   return { csp, endpoints, cage_release: cage.release, capabilities: access };
+}
+
+// Tauri 会把带盘符的 frontendDist 解析成 URL，导致换机器后找不到首页。
+export function windowsFrontendPath(tauri, dist) {
+  const path = win32.relative(tauri, dist);
+  assert(path && !win32.isAbsolute(path) && !path.includes(':'),
+    'Keep the Windows project and CARGO_TARGET_DIR on the same drive to embed the frontend');
+  return path.replaceAll('\\', '/');
 }
 
 export function distributionFiles(dist = join(desktop, 'dist')) {

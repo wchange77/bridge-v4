@@ -58,7 +58,10 @@ export async function verifyArtifacts(out) {
     const path = join(out, name);
     if (reports.has(name)) {
       assert(lstatSync(path).isFile(), 'Release report must be a regular file');
-    } else if (name.startsWith('._') && (entries.has(name.slice(2)) || reports.has(name.slice(2))) &&
+    } else if (name === 'acceptance.json') {
+      // Optional; the desktop helper validates this separately.
+    } else if (name.startsWith('._') &&
+      (entries.has(name.slice(2)) || reports.has(name.slice(2)) || name === '._acceptance.json') &&
       appleDouble(path)) {
       // macOS on SMB writes AppleDouble data beside known release files.
     } else if (/\.(deb|dmg|msi|exe|appimage|pkg|rpm)$/i.test(name)) {
@@ -151,7 +154,31 @@ async function verify(out) {
     const msi = report.artifacts.find(artifact => extname(artifact.name).toLowerCase() === '.msi');
     report.msi = inspectWindowsMsi(join(out, msi.name), report.version);
   }
-  return report;
+  return { ...report, acceptance: verifyAcceptance(out, report.manifest_sha256) };
+}
+
+function verifyAcceptance(out, digest) {
+  if (existsSync(join(out, 'acceptance.json'))) {
+    const target = resolve(desktop, process.env.CARGO_TARGET_DIR ?? 'src-tauri/target');
+    const name = process.platform === 'win32' ? 'bridge-release-acceptance.exe' : 'bridge-release-acceptance';
+    const result = spawnSync(join(target, 'release', 'examples', name), [out, digest], {
+      encoding: 'utf8', windowsHide: true, timeout: 2_000, maxBuffer: 1024,
+    });
+    const status = result.stdout?.trim();
+    if (result.status === 0 && (status === 'current' || status === 'stale')) return { status };
+  }
+  return { status: 'unavailable', message: '验收状态不可用' };
+}
+
+function buildCommit() {
+  try {
+    const options = { timeout: 3_000 };
+    if (run('git', ['status', '--porcelain'], options)) return undefined;
+    const sha = run('git', ['rev-parse', '--verify', 'HEAD^{commit}'], options).trim();
+    return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function run(program, args, options = {}) {
@@ -240,6 +267,7 @@ async function build(out, offline) {
     assert(lstatSync(out).isDirectory() && readdirSync(out).length === 0, 'Installer output directory is not empty or is linked');
   });
   const report = preflight(offline);
+  const commit = buildCommit();
   const target = resolve(desktop, process.env.CARGO_TARGET_DIR ?? 'src-tauri/target');
   if (offline && process.platform === 'win32') {
     releaseStep('Windows offline tools', 'Seed CARGO_TARGET_DIR/.tauri with the pinned WiX and NSIS cache.', () => checkWindowsOfflineTools(target));
@@ -257,6 +285,13 @@ async function build(out, offline) {
     offline ? 'Check the offline tool cache, MSVC/SDK or native build prerequisites and the first compiler error.' :
       'Check the native SDK and the first compiler or bundler error.',
     () => run(process.execPath, ['scripts/package.mjs'], { env }));
+  try {
+    run('cargo', ['build', '--manifest-path', 'src-tauri/Cargo.toml', '--locked',
+      '--release', '--features', 'native-ui', '--example', 'bridge-release-acceptance'],
+    { env, timeout: 120_000 });
+  } catch {
+    // The release verifier still works without its optional acceptance helper.
+  }
   for (const [file, expected] of [['src-tauri/Cargo.lock', report.sbom.locks.cargo_sha256], ['package-lock.json', report.sbom.locks.npm_sha256]]) {
     if (await sha256(join(desktop, file)) !== expected) {
       throw releaseError('Lockfile integrity', file + ' changed during packaging', 'Build from the pinned project without updating dependencies.');
@@ -286,6 +321,7 @@ async function build(out, offline) {
     writeFileSync(join(out, 'SHA256SUMS'), lines.join('\n') + '\n', { flag: 'wx' });
     const checked = {
       ...await verify(out), operation: 'build', offline, host, compiler,
+      build_commit: commit && buildCommit() === commit ? commit : undefined,
       lockfiles: report.sbom.locks, checks: ['preflight', 'native-bundle', 'sha256',
         ...(process.platform === 'win32' ? ['msi-tables'] : [])],
     };

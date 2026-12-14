@@ -4,7 +4,7 @@
 
 原生打包需要 Node 22、npm、匹配宿主的 Rust 工具链和 `npm ci` 安装的锁定依赖。Linux x64 需要 GTK 3、WebKitGTK 4.1 和 Debian 打包工具。macOS Intel 或 Apple Silicon 需要 Xcode 命令行工具。Windows x64 使用 MSVC 构建工具和系统 WebView2。GNU 目标用于交叉检查。
 
-从 `desktop/` 运行下列命令。构建缓存由 `CARGO_TARGET_DIR` 指定，输出目录须为空。
+从 `desktop/` 运行下列命令。构建缓存由 `CARGO_TARGET_DIR` 指定，输出目录须为空。Windows 的仓库和缓存放在同一数据盘，制包脚本用相对目录让 Tauri 嵌入页面。安装后还要在没有制包目录的另一台机器上打开首页和「舰艇项目」。
 
 ```sh
 scripts/build-release.sh --output /path/to/release

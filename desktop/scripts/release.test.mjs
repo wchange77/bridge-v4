@@ -4,13 +4,13 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { releaseError } from './release-diagnostics.mjs';
 import { checkUnixMode, checkWindowsAcl } from './verify-personal-lock.mjs';
 import { validateMsiTables, verifyArtifacts } from './release-artifacts.mjs';
-import { auditDesktopSource } from './release-preflight.mjs';
+import { auditDesktopSource, windowsFrontendPath } from './release-preflight.mjs';
 import { license } from './license-sbom.mjs';
 
 const script = name => fileURLToPath(new URL(name, import.meta.url));
@@ -42,6 +42,12 @@ function expectFailure(result, operation, reason) {
   assert.deepEqual(evidence.errors, [result.stderr.trim()]);
 }
 
+test('Windows release embeds the frontend from a relative directory and refuses a drive URL', () => {
+  const root = win32.join('D:/', 'workspace', 'bridge', 'desktop', 'src-tauri');
+  assert.equal(windowsFrontendPath(root, win32.join('D:/', 'workspace', 'out', 'bridge-frontend-dist')), '../../../out/bridge-frontend-dist');
+  assert.throws(() => windowsFrontendPath(root, win32.join('F:/', 'out', 'bridge-frontend-dist')), /same drive/);
+});
+
 test('an installer set from each native platform yields verified checksums', async t => {
   for (const [platform, names] of [
     ['win32', ['Bridge_0.1.0_x64_en-US.msi', 'Bridge_0.1.0_x64-setup.exe']],
@@ -57,6 +63,20 @@ test('an installer set from each native platform yields verified checksums', asy
       name, bytes: Buffer.byteLength(content[name]), sha256: sha(content[name]),
     })));
   }
+});
+
+test('corrupt acceptance degrades while installer SHA-256 remains mandatory', t => {
+  const name = 'Bridge_0.1.0_amd64.deb';
+  const { dir, sums } = fixture(t, [name]);
+  writeFileSync(join(dir, 'acceptance.json'), '{bad json');
+  const result = node('release-artifacts.mjs', '--verify', dir);
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.passed, true);
+  assert.equal(report.manifest_sha256, sha(sums));
+  assert.deepEqual(report.acceptance, { status: 'unavailable', message: '验收状态不可用' });
+  writeFileSync(join(dir, name), 'changed');
+  expectFailure(node('release-artifacts.mjs', '--verify', dir), 'verify', /SHA-256 mismatch/);
 });
 
 test('verification rejects a partial pair, a corrupt artifact and undeclared installers', t => {

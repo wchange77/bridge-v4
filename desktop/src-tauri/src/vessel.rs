@@ -252,7 +252,7 @@ pub struct Vessel {
 const VESSEL_CONFIG: &str = "vessel-config.json";
 const VESSEL_SESSION: &str = "vessel-session.json";
 
-fn read_regular_nofollow(path: &Path, limit: u64, require_private: bool) -> Option<String> {
+pub(crate) fn read_regular_nofollow(path: &Path, limit: u64, require_private: bool) -> Option<String> {
     use std::io::Read;
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
