@@ -2378,7 +2378,7 @@ pub use handover::HotHandover;
 mod tidy;
 mod tools;
 
-pub use tidy::{Tidied, TidyView};
+pub use tidy::{Tidied, TidyTarget, TidyView};
 
 use tools::{awaiting, awaiting_note, idle, open_question, undelivered};
 

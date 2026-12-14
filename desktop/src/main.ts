@@ -82,6 +82,7 @@ const diffNavigation = setupDiffNavigation((line) => {
 const native = isTauri();
 const home = setupHome({
   native,
+  confirm: (action, target, scope) => confirm(action, target, scope, false, ''),
   showWorkbench: () => switchView('workbench'),
   openProject: (path, branch) => {
     const suite = () => discovery?.repos.find(item => item.path === path)?.suite;

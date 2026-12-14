@@ -290,7 +290,8 @@ export async function auditHome(page, { timed = false } = {}) {
     assert.deepEqual(await called(page, 'vessel_task_lookup'), []);
     assert.deepEqual(await called(page, 'vessel_project_readiness'), []);
   }
-  const first = gates.first();
+  assert.equal(await gates.first().getAttribute('data-kind'),'alert');
+  const first = gates.filter({hasText:'改登录页的报错文案'}).first();
   const title = await first.locator('h3').textContent();
   const look = first.getByRole('button', { name: '看一眼' });
   await look.click();
@@ -496,6 +497,9 @@ export async function auditHome(page, { timed = false } = {}) {
   const mergeGate = gates.filter({ hasText: '修导出文件名的转义' });
   assert.equal(await mergeGate.locator('.home-gate-tag').textContent(), '等你合并');
   await mergeGate.getByRole('button', { name: /^合并/ }).click();
+  await page.locator('#approval[open]').waitFor();
+  assert.match(await page.locator('#approval-scope').innerText(), /f{40}/);
+  await page.locator('#approve-button').click();
   await undo.waitFor();
   await undo.click();
   await page.locator('#home-toast-text', { hasText: '已撤销，没有合并' }).waitFor();
@@ -511,6 +515,14 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.deepEqual(await page.locator('#home-rows .home-row-state').allTextContents(), ['你在审', '可以合并', '在做', '等对方接', '你在审']);
   assert.equal(await page.locator('#home-rows .home-row-sub').nth(2).textContent(), 'alpha · 给 carol · 进展：目录写好了 · 3 分钟前');
   assert.equal(await page.locator('#home-rows .home-row').nth(1).getByRole('button', { name: '合并', exact: true }).count(), 1);
+  if (timed) {
+    await page.locator('#home-rows .home-row').nth(1).getByRole('button', {name:'合并',exact:true}).click();
+    await page.locator('#approval[open]').waitFor();
+    await page.locator('#approve-button').click();
+    await page.waitForFunction(() => window.__bridgeSmoke.some(([name]) => name === 'card_merge'),null,{timeout:9000});
+    const [merge] = await called(page,'card_merge');
+    assert.deepEqual(merge.slice(0,4),['card_merge','alpha','wk-20261204-0800-aa02','f'.repeat(40)]);
+  }
   const seen = await called(page, 'card_seen');
   await page.locator('#home-rows .home-row').nth(2).getByRole('button', { name: /^网页看卡/ }).click();
   assert.deepEqual((await called(page, 'vessel_open_web')).at(-1),
@@ -531,6 +543,12 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.equal(await tidyGate.locator('.home-gate-tag').textContent(), '清理建议');
   assert.equal(await tidyGate.locator('.home-gate-line').textContent(), '「修复导出文件名乱码」「改按钮颜色」：卡都合并了、审查都交了');
   await tidyGate.getByRole('button', { name: /^清理/ }).click();
+  await page.locator('#approval[open]').waitFor();
+  const scope = await page.locator('#approval-scope').innerText();
+  assert.match(scope,/a{40}/);
+  assert.match(scope,/b{40}/);
+  assert.match(scope,/保留.*bridge-wk-20261203-1500-d0d0/);
+  await page.locator('#approve-button').click();
   await undo.waitFor();
   assert.match(await page.locator('#home-toast-text').textContent(), /5 秒后清理 2 棵工作树/);
   await undo.click();
@@ -704,8 +722,14 @@ export async function auditHome(page, { timed = false } = {}) {
   await worktrees.getByText('2 棵用完了，可以清理；1 棵留着：有没提交的改动').waitFor();
   if (timed) {
     await worktrees.getByRole('button', { name: '清理' }).click();
+    await page.locator('#approval[open]').waitFor();
+    await page.locator('#approve-button').click();
     await page.locator('#home-toast-text', { hasText: '清理了 2 棵工作树；1 棵没动：「清理日志目录」有没提交的改动' }).waitFor({ timeout: 9000 });
-    assert.deepEqual(await called(page, 'card_tidy'), [['card_tidy']]);
+    const [tidied] = await called(page, 'card_tidy');
+    assert.deepEqual(tidied[1].map(t=>[t.work_id,t.head,t.scope,t.project,t.key]),[
+      ['wk-20261203-1700-a8b9','a'.repeat(40),'fixture-desk','alpha','tree0'],
+      ['wk-20261203-1600-c0c0','b'.repeat(40),'fixture-desk','alpha','tree1'],
+    ]);
     await worktrees.getByText('1 棵留着：有没提交的改动').waitFor();
     // 点「要改」时补的那一句，跟着交审查一起交。
     await page.locator('.home-nav[data-page=today]').click();

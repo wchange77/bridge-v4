@@ -26,7 +26,7 @@ use bridge_v4_desktop::{
     terminal::{Output, TerminalState, Terminals, ToolSummaryCard},
     vessel::{
         CardBoard, CardView, Connect, HealthView, HelpLaunch, HelpRunner, JoinBundle,
-        ProjectCheckout, ProjectEntry, Tidied, TidyView, Verdict, Vessel, View as VesselView, discover_local_join_bundle,
+        ProjectCheckout, ProjectEntry, Tidied, TidyTarget, TidyView, Verdict, Vessel, View as VesselView, discover_local_join_bundle,
         parse_join_bundle,
     },
     vessel_client::{
@@ -1172,8 +1172,8 @@ fn card_tidy_view(state: State<Desktop>) -> TidyView {
 
 /// 清理用完的工作树：每棵删之前再核一遍，不带 --force。
 #[tauri::command]
-async fn card_tidy(state: State<'_, Desktop>) -> Result<Tidied, String> {
-    let result = state.cards.tidy(&state.desk).await;
+async fn card_tidy(state: State<'_, Desktop>, targets: Vec<TidyTarget>) -> Result<Tidied, String> {
+    let result = state.cards.tidy(&state.desk, &targets).await;
     state.dirty.emit();
     result
 }

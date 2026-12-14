@@ -1685,8 +1685,30 @@ async fn used_up_worktrees_are_offered_for_cleanup_only_when_nothing_would_be_lo
     let view = board.tidy_view();
     assert_eq!((view.ready.len(), view.kept.len()), (1, 0));
     assert_eq!(view.ready[0].goal, "修好导出按钮");
+    let approved = [TidyTarget {
+        scope: card.scope.clone(), project: card.card.project_id.clone(), key: card.key().to_owned(),
+        work_id: WORK.into(), worktree: tree.clone(), head: base.clone(),
+    }];
+    for changed in [
+        TidyTarget { head: "0".repeat(40), ..approved[0].clone() },
+        TidyTarget { scope: "changed".into(), ..approved[0].clone() },
+        TidyTarget { project: "another".into(), ..approved[0].clone() },
+        TidyTarget { key: "later".into(), ..approved[0].clone() },
+    ] {
+        assert!(board.tidy(&desk, &[changed]).await.is_err());
+    }
+    assert!(tree.exists());
     // 五分钟内不重核。
     assert!(!board.tidy_scan(&desk).await);
+    // 忽略项也可能是机主唯一的构建产物，不能随干净工作树一起移除。
+    let exclude = dir.path().join(".git/info/exclude");
+    std::fs::write(&exclude, "build-cache/\n").unwrap();
+    std::fs::create_dir(tree.join("build-cache")).unwrap();
+    std::fs::write(tree.join("build-cache/out.bin"), "sample").unwrap();
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert!(board.tidy_view().ready.is_empty(), "忽略产物仍在时，不允许清理");
+    std::fs::rename(tree.join("build-cache"), state.path().join("saved")).unwrap();
     // 有没提交的改动：不动。
     std::fs::write(tree.join("scratch.txt"), "x").unwrap();
     rescan(&board);
@@ -1704,8 +1726,7 @@ async fn used_up_worktrees_are_offered_for_cleanup_only_when_nothing_would_be_lo
     rescan(&board);
     board.tidy_scan(&desk).await;
     assert_eq!(board.tidy_view().kept[0].kept.as_deref(), Some("被锁住了"));
-    let held = board.tidy(&desk).await.unwrap();
-    assert_eq!((held.removed, held.kept.len()), (0, 1));
+    assert!(board.tidy(&desk, &approved).await.is_err());
     assert!(tree.exists());
     git(dir.path(), &["worktree", "unlock", tree.to_str().unwrap()]);
     // 智能体还在跑：不动。
@@ -1739,11 +1760,26 @@ async fn used_up_worktrees_are_offered_for_cleanup_only_when_nothing_would_be_lo
     board.store(&asked).unwrap();
 
     // 清：删掉工作树，不带 --force；卡的记录里不再有它。
-    let done = board.tidy(&desk).await.unwrap();
+    rescan(&board);
+    board.tidy_scan(&desk).await;
+    assert!(board.tidy(&desk, &[]).await.is_err());
+    // 预览后，另一棵干净的工作树也合并了。它不在用户确认的范围里。
+    let later = state.path().join("later-tree");
+    git(dir.path(), &["worktree", "add", "-q", "--detach", later.to_str().unwrap(), &base]);
+    let mut second = card.clone();
+    second.card.work_id = "wk-20261204-0100-a1b2".into();
+    second.run_id = second.card.work_id.clone();
+    second.worktree = Some(later.clone());
+    board.store(&second).unwrap();
+    let done = board.tidy(&desk, &approved).await.unwrap();
     assert_eq!((done.removed, done.kept.len()), (1, 0));
     assert!(!tree.exists());
     assert_eq!(board.get(WORK).unwrap().worktree, None);
-    assert!(board.tidy_view().ready.is_empty());
+    assert!(later.exists());
+    assert_eq!(board.tidy_view().ready.len(), 1);
+    assert_eq!(board.tidy_view().ready[0].worktree, later);
+    second.phase = Phase::Working;
+    board.store(&second).unwrap();
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(calls.contains(&format!("worktree rm --worktree path:{} --json", tree.display())), "{calls}");
     assert!(!calls.contains("--force"), "{calls}");
@@ -1867,8 +1903,7 @@ async fn tidy_protects_reused_review_worktrees_blocked_waiting_truncated_and_ope
     board.tidy_soon();
     board.tidy_scan(&desk).await;
     assert!(board.tidy_view().ready.is_empty() && board.tidy_view().kept.is_empty());
-    let res = board.tidy(&desk).await.unwrap();
-    assert_eq!(res.removed, 0);
+    assert!(board.tidy(&desk, &[]).await.is_err());
     assert!(tree.exists(), "重启中的审查工作树绝不能被删");
     board.unretire(&tree);
     assert!(board.leftovers.lock().is_empty());
@@ -1902,8 +1937,7 @@ async fn tidy_protects_reused_review_worktrees_blocked_waiting_truncated_and_ope
             .as_deref()
             .is_some_and(|why| why.contains("截断"))
     );
-    let kept = board.tidy(&desk).await.unwrap();
-    assert_eq!((kept.removed, kept.kept.len()), (0, 1));
+    assert!(board.tidy(&desk, &[]).await.is_err());
     assert!(tree.exists());
 
     // (c) 带未决 asks 的卡不被 trim 淘汰；即便被替换 retire 进 Leftover，open_asks 也会拦住清理。

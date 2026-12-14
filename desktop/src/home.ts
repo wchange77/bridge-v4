@@ -42,6 +42,7 @@ export type HomePage = 'today' | 'local' | 'projects';
 
 export interface HomeApi {
   native: boolean;
+  confirm(action: string, target: string, scope: string): Promise<boolean>;
   /** 切到旧版工作台。 */
   showWorkbench(): void;
   openProject(path: string, branch: string): void;
@@ -70,7 +71,6 @@ const PATH = {
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7.5v5l3 2',
   cross: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M9 9l6 6 M15 9l-6 6',
   upload: 'M12 16V5 M7 10l5-5 5 5 M5 20h14',
-  spark: 'M12 4l1.8 4.6L18 10l-4.2 1.4L12 16l-1.8-4.6L6 10l4.2-1.4z',
   box: 'M4 8l8-4 8 4v8l-8 4-8-4z M4 8l8 4 8-4 M12 12v8',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z',
 };
@@ -113,6 +113,8 @@ export function setupHome(api: HomeApi) {
   let page: HomePage = 'today';
   let tab: Tab = 'doing';
   let cards: CardView[] = [];
+  let failedReads = '';
+  let cardsUnavailable = false;
   let vessel: VesselView | null = null;
   /** 用完的 Orca 工作树（第 5 步）。 */
   let tidy: TidyView | null = null;
@@ -153,9 +155,10 @@ export function setupHome(api: HomeApi) {
     const list = gates(cards, offers, now(), vessel?.cleanup ?? [], vessel?.alerts ?? [], vessel?.asks ?? [], tidy);
     return [...new Map(list.map(item => [item.key, item])).values()];
   };
-  const stale = (id: string) => Boolean(id && (vessel?.sources?.some(item => item.project === id && !item.available)
+  const stale = (id: string) => Boolean(id && (cardsUnavailable || !vessel?.connected || vessel.sources?.some(item => item.project === id && !item.available)
     || vessel?.revoked_projects?.includes(id)));
-  const partial = () => sourceNotice(vessel?.sources ?? [])
+  const partial = () => failedReads || sourceNotice(vessel?.sources ?? []) || vessel?.team_note || vessel?.alerts_note
+    || (vessel?.configured && !vessel.connected && !vessel.auth_expired ? '舰艇已断开，待办可能不全。' : '')
     || (vessel?.configured && !vessel.auth_expired && !vessel.sources ? '仅显示已读取的卡，完整范围待核对。' : '');
   const artifacts = setupArtifacts($('home-check-box'));
   const inspection = setupInspection($('home-check-box'));
@@ -330,17 +333,22 @@ export function setupHome(api: HomeApi) {
           invoke<TidyView>('card_tidy_view'),
         ]);
         if (ticket !== generation) continue;
+        const previousScope = vessel?.scope;
+        cardsUnavailable = nextCards.status === 'rejected' || nextVessel.status === 'rejected';
+        const missed = [nextCards.status === 'rejected' && '本机任务',nextVessel.status === 'rejected' && '舰艇',
+          nextTidy.status === 'rejected' && '清理清单'].filter(Boolean);
+        failedReads = missed.length ? missed.join('、') + '读取失败，待办可能不全。' : '';
         if (nextVessel.status === 'fulfilled') changeOwner(nextVessel.value);
         else if (vessel) {
           const known = vessel.sources ?? vessel.projects.map(project => ({ project, checked_at: null }));
           changeOwner({ ...vessel, sources: known.map(item => ({ ...item, available: false, complete: false, reason: '刷新失败' })) });
         }
         if (vessel?.configured && !vessel.auth_expired && vessel.scope) {
-          // 并行返回的本机清理建议没有成员字段。换人或撤权后只用新一轮的结果。
-          if (ticket !== generation) { render(); again = true; continue; }
+          // 换人或撤权后只用新一轮并行读取的结果。
+          if (ticket !== generation) { if (previousScope) render(); again = true; continue; }
           if (nextCards.status === 'fulfilled') cards = nextCards.value.filter(card =>
             card.scope === vessel?.scope && card.run_id && !vessel?.revoked_projects?.includes(card.project));
-          if (nextTidy.status === 'fulfilled') tidy = nextTidy.value;
+          tidy = nextTidy.status === 'fulfilled' && !cardsUnavailable ? nextTidy.value : null;
         }
       } while (again);
     })();
@@ -502,19 +510,38 @@ export function setupHome(api: HomeApi) {
         '在 Orca 里起你的 Codex 审一遍了，写好报告会出现在「等你拍板」');
       // 第 5 步：清理用完的工作树。删了就回不来，5 秒内可撤销。
       case 'tidy': {
-        const count = tidy?.ready.length ?? 0;
-        return later('tidy', `5 秒后清理 ${count} 棵工作树`, async () => {
-          const result = await call<Tidied>('tidy', 'card_tidy', {});
-          if (result) note(tidiedText(result));
-        }, '已撤销，没有清理');
+        if (!tidy?.ready.length || held('tidy') || busy.has('tidy')) return;
+        const ticket = generation;
+        const { ready, kept } = tidy;
+        const targets = ready.map(({ scope, project, key, work_id, worktree, head }) =>
+          ({ scope, project, key, work_id, worktree, head }));
+        if (!vessel?.scope || targets.some(row => row.scope !== vessel?.scope || stale(row.project))) {
+          return note('项目授权尚未核实，请刷新清单。');
+        }
+        const details = ready.map((item, i) =>
+          `${i+1}. ${item.project} · ${item.goal}\n${item.work_id}\n${item.worktree}\n${item.head}`);
+        for (const item of kept) details.push(`保留 · ${item.worktree}\n${item.kept}`);
+        return void api.confirm('移除工作树，确认后 5 秒内可撤销', `仅清理下列 ${targets.length} 棵工作树`,
+          details.join('\n\n')).then(ok => {
+          if (!ok || ticket !== generation) return;
+          later('tidy', `5 秒后清理 ${targets.length} 棵工作树`, async () => {
+            if (ticket !== generation || targets.some(row => stale(row.project))) return note('清单已失效，没有清理。');
+            const result = await call<Tidied>('tidy', 'card_tidy', { targets });
+            if (result) note(tidiedText(result));
+          }, '已撤销，没有清理');
+        });
       }
       case 'merge': {
         const team = `team:merge:${projectId}/${workId}`;
         if (!seen?.base_sha || !seen.acceptance_sha256 || !seen.head_sha || seen.kind !== 'merge'
           || seen.work_id !== workId || seen.project !== projectId) return note('本版证据不完整，请先核对舰艇任务板');
+        const ticket = generation;
         const { head_sha, base_sha, acceptance_sha256 } = seen;
-        return later(team, `5 秒后合并「${short(title)}」· ${head_sha.slice(0, 10)}`, () =>
-          call(team, 'card_merge', { ...target, head_sha, base_sha, acceptance_sha256 }, '本版已合并'), '已撤销，没有合并');
+        return void api.confirm('合入主线，确认后 5 秒内可撤销', `${projectId} · ${title}`,
+          `${workId}\n待合入 ${head_sha}\n基线 ${base_sha}\n验收 ${acceptance_sha256}\n请先核对项目要求的审查证据。`).then(ok => {
+          if (ok && ticket === generation && !stale(projectId)) later(team, `5 秒后合并「${short(title)}」· ${head_sha.slice(0, 10)}`, () =>
+            call(team, 'card_merge', { ...target, head_sha, base_sha, acceptance_sha256 }, '本版已合并'), '已撤销，没有合并');
+        });
       }
       case 'pass':
       case 'rework': {
@@ -881,17 +908,22 @@ export function setupHome(api: HomeApi) {
     const queue = renderQueue(cards, list, vessel?.given ?? [], range, stale);
     voyage.update({
       rows: previews(queue, cards, vessel, stale), partial: range, waiting: list.length,
+      alert: list.find(item => item.kind === 'alert' && item.error)?.title ?? '',
       configured: !!vessel?.configured, connected: !!vessel?.connected && !vessel.auth_expired,
       status: vessel?.auth_expired ? '登录已过期' : $('home-vessel-label').textContent ?? '',
     });
-    $('home-headline').textContent = !api.native ? '这个页面要在舰桥桌面端里用。' : range
-      ? '待办范围不全，请查看任务队列。' : headline(vessel, numbers);
+    $('home-headline').textContent = !api.native ? '这个页面要在舰桥桌面端里用。' : range || headline(vessel, numbers);
+    $('home-headline').dataset.tone = range ? 'orange' : 'muted';
     const statBox = $('home-stats');
     keepFocus(statBox, () => statBox.replaceChildren(
       stat('等你拍板', range ? (numbers.gates ? numbers.gates + '+' : '—') : numbers.gates, PATH.gate, 'ink', () => $('home-gates-title').scrollIntoView({ block: 'start', behavior: 'smooth' }), 'stat:gates'),
-      stat('在做', numbers.doing, PATH.activity, 'ink', () => pickTab('doing', true), 'stat:doing'),
-      stat('交回了', numbers.back, PATH.done, 'ink', () => pickTab('back', true), 'stat:back'),
-      stat('设备告警', numbers.alerts, PATH.alert, numbers.severe ? 'red' : 'ink', () => $('home-gates-title').scrollIntoView({ block: 'start', behavior: 'smooth' }), 'stat:alerts'),
+      stat('在做', cardsUnavailable ? '—' : numbers.doing, PATH.activity, 'ink', () => pickTab('doing', true), 'stat:doing'),
+      stat('交回了', cardsUnavailable ? '—' : numbers.back, PATH.done, 'ink', () => pickTab('back', true), 'stat:back'),
+      stat('设备告警', !vessel?.connected || vessel.alerts_note ? '—' : numbers.alerts, PATH.alert, numbers.severe ? 'red' : 'ink', () => {
+        const alert = root.querySelector<HTMLButtonElement>('.home-gate[data-kind=alert] button:enabled');
+        if (alert) alert.focus();
+        else if (vessel?.configured) openDevices();
+      }, 'stat:alerts'),
     ));
     renderCompose();
     renderGates(list);
@@ -1013,8 +1045,7 @@ export function setupHome(api: HomeApi) {
     }
     if (gate.since) meta.append(node('span', '', gate.since));
     if (gate.risk === 'risky') meta.append(node('span', 'home-gate-risk', '有风险'));
-    const why = node('p', 'home-gate-why');
-    why.append(icon(PATH.spark, 16), node('span', '', gate.rec ? `推荐「${gate.label}」：${gate.why}` : gate.why));
+    const why = node('p', 'home-gate-why', gate.why);
     const actions = node('div', 'home-gate-acts');
     const waiting = held(gate.key);
     const readOnly = stale(gate.project);
@@ -1056,6 +1087,7 @@ export function setupHome(api: HomeApi) {
       actions.append(take);
     }
     if (gate.kind === 'alert') actions.append(knob(gate.other, 'home-gate-other', openDevices, gate.key + ':other'));
+    card.setAttribute('aria-label',gate.title);
     card.append(meta, node('h3', '', gate.title), node('p', 'home-gate-line', gate.line), why, actions);
     return card;
   }

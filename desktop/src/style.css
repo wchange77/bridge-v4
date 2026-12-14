@@ -624,6 +624,7 @@ dialog dt { color: var(--muted) }
 #vessel-join-status[data-state=ok] { color: var(--green) }
 
 .approval dd { max-height: 190px; overflow: auto }
+#approval-scope { white-space:pre-wrap; overflow-wrap:anywhere }
 #help-criteria { margin: 0; padding-inline-start: 16px }
 #help-dialog dl { margin: 0 }
 dialog footer {

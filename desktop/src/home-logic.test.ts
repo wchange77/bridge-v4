@@ -252,7 +252,7 @@ test('cards for others: review and merge asks, review cards and work sent back b
 });
 
 test('used-up worktrees are offered for cleanup and the radar shows three lines', () => {
-  const spent = (goal: string, kept: string | null = null): Spent => ({ work_id: 'wk-x', goal, kind: 'work', worktree: '/w/x', kept });
+  const spent = (goal: string, kept: string | null = null): Spent => ({ scope:'a', project:'alpha', key:'run', head:'a'.repeat(40), work_id: 'wk-x', goal, kind: 'work', worktree: '/w/x', kept });
   assert.equal(tidyGate(null), null);
   assert.equal(tidyGate({ ready: [], kept: [], checked_at: 0 }), null);
   const view = {
@@ -579,7 +579,7 @@ test('device alerts wait for you after your cards, the severe ones first', () =>
   assert.deepEqual([warning.key, warning.kind, warning.title, warning.line, warning.source, warning.since], [
     'alert:' + 'a'.repeat(32), 'alert', 'desk（alice）的磁盘用了 91%', '超过 90% 了。清出空间以后这条自己消失。', '舰艇 · 设备告警', '2 分钟前',
   ]);
-  assert.deepEqual([warning.act, warning.label, warning.other, warning.rec, warning.bulk, warning.error], ['ack', '知道了', '看设备', true, false, false]);
+  assert.deepEqual([warning.act, warning.label, warning.other, warning.rec, warning.bulk, warning.error], ['ack', '知道了', '看设备', false, false, false]);
   const host = alertGate(alert({ id: 'b'.repeat(32), device: '_vessel:host', hub: true, item: 'repos', level: 'critical', used_pct: 96 }), NOW);
   assert.deepEqual([host.title, host.error], ['舰艇主机的仓库盘用了 96%', true]);
   assert.match(host.line, /满了会写不进文件/);
@@ -590,7 +590,7 @@ test('device alerts wait for you after your cards, the severe ones first', () =>
   const waiting = card({ work_id: 'wk-20261204-0900-cccc', attention: 'you', advice: 'hand_back', risk: 'safe', phase: 'ready' });
   const list = gates([waiting], [offer()], NOW, [{ id: 'c1', targets: [{ path: '/tmp/x' }] }],
     [alert(), alert({ id: 'b'.repeat(32), level: 'critical', since: NOW - 600 })]);
-  assert.deepEqual(list.map((gate) => gate.kind), ['card', 'alert', 'alert', 'offer', 'clean']);
+  assert.deepEqual(list.map((gate) => gate.kind), ['alert', 'card', 'alert', 'offer', 'clean']);
   assert.deepEqual(list.filter((gate) => gate.kind === 'alert').map((gate) => gate.error), [true, false]);
   assert.deepEqual(bulkPlan(list).count, 1, 'device alerts are never approved in bulk');
   const numbers = stats([waiting], list);

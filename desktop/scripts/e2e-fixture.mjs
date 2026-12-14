@@ -64,10 +64,10 @@ export function installDesktopFixture() {
   // 第 5 步：用完的 Orca 工作树（两棵能清、一棵留着），风向两条。
   let tidy = {
     ready: [
-      { work_id: 'wk-20261203-1700-a8b9', goal: '修复导出文件名乱码', kind: 'work', worktree: '/fixture/orca/bridge-wk-20261203-1700-a8b9', kept: null },
-      { work_id: 'wk-20261203-1600-c0c0', goal: '改按钮颜色', kind: 'review', worktree: '/fixture/orca/bridge-review-wk-20261203-1600-c0c0-aaaaaaaa', kept: null },
+      { scope:'fixture-desk',project:'alpha',key:'tree0',head:'a'.repeat(40),work_id: 'wk-20261203-1700-a8b9', goal: '修复导出文件名乱码', kind: 'work', worktree: '/fixture/orca/bridge-wk-20261203-1700-a8b9', kept: null },
+      { scope:'fixture-desk',project:'alpha',key:'tree1',head:'b'.repeat(40),work_id: 'wk-20261203-1600-c0c0', goal: '改按钮颜色', kind: 'review', worktree: '/fixture/orca/bridge-review-wk-20261203-1600-c0c0-aaaaaaaa', kept: null },
     ],
-    kept: [{ work_id: 'wk-20261203-1500-d0d0', goal: '清理日志目录', kind: 'work', worktree: '/fixture/orca/bridge-wk-20261203-1500-d0d0', kept: '有没提交的改动' }],
+    kept: [{ scope:'fixture-desk',project:'alpha',key:'tree2',head:'c'.repeat(40),work_id: 'wk-20261203-1500-d0d0', goal: '清理日志目录', kind: 'work', worktree: '/fixture/orca/bridge-wk-20261203-1500-d0d0', kept: '有没提交的改动' }],
     checked_at: now,
   };
   const radar = [
@@ -599,7 +599,7 @@ export function installDesktopFixture() {
           }
           case 'card_tidy_view': return tidy;
           case 'card_tidy': {
-            calls.push([command]);
+            calls.push([command, args.targets]);
             const removed = tidy.ready.length;
             tidy = { ready: [], kept: tidy.kept, checked_at: Math.floor(Date.now() / 1000) };
             return { removed, kept: ['「清理日志目录」有没提交的改动'] };

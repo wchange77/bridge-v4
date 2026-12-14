@@ -9,7 +9,7 @@ mod team;
 pub use queue::TaskLookup;
 
 pub use projects::{ProjectCheckout, ProjectEntry, Readiness};
-pub use card::{Attention, CardBoard, CardView, HotHandover, ReturnPin, Tidied, TidyView, ToolError, Verdict};
+pub use card::{Attention, CardBoard, CardView, HotHandover, ReturnPin, Tidied, TidyTarget, TidyView, ToolError, Verdict};
 pub use team::{GivenCard, Team, TeamAsk};
 
 #[cfg(test)]

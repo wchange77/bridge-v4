@@ -7,6 +7,7 @@ export interface DeskSnapshot {
   status: string;
   partial: string;
   waiting: number;
+  alert: string;
   connected: boolean;
   configured: boolean;
 }
@@ -114,6 +115,8 @@ export function setupVoyage(home: HTMLElement, actions: Actions) {
   const detail = node('p','vb-detail');
   const note = node('p','vb-warning');
   note.setAttribute('role','status');
+  const alert = knob('', 'vb-alert', () => actions.classic('pending'));
+  alert.hidden = true;
   const facts = node('div','vb-facts');
   const operations = node('div','vb-actions');
   const shelf = node('section','vb-shelf');
@@ -137,7 +140,7 @@ export function setupVoyage(home: HTMLElement, actions: Actions) {
   const list = node('ul','vb-list');
   const empty = node('p','vb-empty');
   shelf.append(filters,list,empty);
-  panel.append(note,info,heading,detail,facts,operations,shelf);
+  panel.append(alert,note,info,heading,detail,facts,operations,shelf);
   const layout = node('div','vb-layout');
   layout.append(scene, panel);
   root.append(top,layout);
@@ -204,6 +207,8 @@ export function setupVoyage(home: HTMLElement, actions: Actions) {
     status.textContent = state.status;
     note.textContent = state.partial;
     note.hidden = !state.partial;
+    alert.hidden = !state.alert;
+    alert.textContent = state.alert ? '严重告警　' + state.alert + '　›' : '';
     pending.textContent = state.waiting ? '全部待办　' + state.waiting + (state.partial ? '+' : '') : '查看待办';
     pending.title = '包括设备告警、清理和其他待确认事项';
     refresh.textContent = !state.configured ? '连接舰艇后，这里会显示你的任务。' : state.partial
@@ -300,7 +305,8 @@ export function setupVoyage(home: HTMLElement, actions: Actions) {
       state = null; visible = []; stars.clear(); selected = last = search.value = '';
       filter = '全部';
       list.replaceChildren(); facts.replaceChildren(); operations.replaceChildren();
-      for (const el of [phase,stamp,heading,detail,note,status,refresh,pending]) el.textContent = '';
+      alert.hidden = true;
+      for (const el of [phase,stamp,heading,detail,note,status,refresh,pending,alert]) el.textContent = '';
     },
   };
 }

@@ -25,18 +25,12 @@
   /* 开关：关着是灰轨，开着是绿轨（状态色），白色圆钮 */
   --h-track: #d4d4d8;
   --h-knob: #ffffff;
-  --h-gold: linear-gradient(105deg, #fbe9b7 0%, #ecc967 46%, #dcae3f 62%, #f6e2a0 100%);
-  --h-gold-ink: #2a1f05;
-  --h-gold-sub: #4a3a0e;
   --h-gold-dark: #1f1a0e;
   --h-gold-pale: #fbe9b7;
-  --h-gold-soft: #fff8e1;
-  --h-gold-edge: rgba(42, 31, 5, 0.35);
-  --h-gold-rec: rgba(251, 233, 183, 0.2);
   --h-error: #8a1c13;
   --h-error-ink: #ffffff;
   /* 赤金卡：严重的设备告警（和网页版舰桥 app.css 的 --ember-* 同一套，深浅色不变） */
-  --h-ember: linear-gradient(140deg, #ff9a62 -45%, #c7321f 6%, #6e0e10 100%);
+  --h-ember: #901f1c;
   --h-ember-ink: #fff3e6;
   --h-ember-lo: #6e0e10;
   --h-ember-edge: #f2b84b;
@@ -132,6 +126,9 @@
 .home-main { min-width: 0; padding: 36px 44px 64px; border-radius: 18px 0 0 18px; background: var(--h-bg) }
 .home-page { max-width: 920px; display: flex; flex-direction: column; gap: 26px }
 .home-head { display: flex; flex-direction: column; gap: 2px }
+#home-today { gap: 14px; max-width: 1120px }
+#home-today .home-head { flex-direction: row; align-items: baseline; gap: 5px 16px; flex-wrap: wrap }
+#home-headline { overflow-wrap: anywhere }
 .home-head h1 { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em }
 .home-sub { color: var(--h-muted) }
 .home-flex { flex: 1 1 auto }
@@ -142,14 +139,14 @@
   border-radius: 11px; background: var(--h-sel); font-size: 12px; font-weight: 600; color: var(--h-ink2); font-variant-numeric: tabular-nums;
 }
 
-.home-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px }
+.home-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid var(--h-line) }
 .home-stat {
-  min-height: 88px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 14px 16px;
-  border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-card); color: var(--h-ink); text-align: left;
+  min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 12px;
+  border: 0; border-radius: 0; background: transparent; color: var(--h-ink); text-align: left;
 }
 .home-stat:hover { background: var(--h-raise) }
 .home-stat-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--h-muted) }
-.home-stat-value { font-size: 28px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums }
+.home-stat-value { font-size: 18px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums }
 
 .home-compose { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
 .home-input {
@@ -187,38 +184,37 @@
 .home-gates { display: flex; flex-direction: column; gap: 12px }
 .home-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
 .home-section-head h2 { font-size: 17px; font-weight: 600 }
-.home-gate-list { display: flex; flex-direction: column; gap: 12px }
+.home-gate-list { display: flex; flex-direction: column; gap: 1px; background: var(--h-line) }
 .home-gate-list:empty { display: none }
-.home-gate { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border-radius: 14px; background: var(--h-gold); color: var(--h-gold-ink) }
+.home-gate { display: flex; flex-direction: column; gap: 3px; padding: 11px 14px; background: var(--h-card); color: var(--h-ink) }
 .home-gate h3 { font-size: 17px; font-weight: 600; overflow-wrap: anywhere }
-.home-gate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--h-gold-sub) }
-.home-gate-tag { padding: 2px 8px; border-radius: 10px; background: var(--h-gold-dark); color: var(--h-gold-pale); font-weight: 600 }
+.home-gate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--h-muted) }
+.home-gate-tag { padding: 1px 6px; border-radius: 4px; background: var(--h-gold-pale); color: var(--h-gold-dark); font-weight: 600 }
 .home-gate[data-error=true] .home-gate-tag { background: var(--h-error); color: var(--h-error-ink) }
-.home-gate-risk { padding: 1px 8px; border: 1px solid var(--h-gold-edge); border-radius: 10px; font-weight: 600 }
+.home-gate-risk { color: var(--h-red); font-weight: 600 }
 .home-gate-line { overflow-wrap: anywhere }
-.home-gate-why { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; color: var(--h-gold-sub) }
-.home-gate-why svg { flex: 0 0 16px; margin-top: 1px }
+.home-gate-why { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; color: var(--h-muted) }
 .home-gate-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px }
 .home-gate-main {
   min-height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px;
-  border: 0; border-radius: 10px; background: var(--h-gold-dark); color: var(--h-gold-pale); font-weight: 600;
+  border: 0; border-radius: 7px; background: var(--h-pri); color: var(--h-pri-ink); font-weight: 600;
 }
 .home-gate-main:hover:not(:disabled) { opacity: 0.88 }
 .home-gate-main:disabled { opacity: 0.6 }
-.home-gate-rec { padding: 1px 6px; border-radius: 6px; background: var(--h-gold-rec); font-size: 11px }
-.home-gate-other { min-height: 40px; padding: 0 14px; border: 1px solid var(--h-gold-edge); border-radius: 10px; background: var(--h-gold-soft); color: var(--h-gold-ink) }
-.home-gate :focus-visible { outline-color: var(--h-gold-dark) }
+.home-gate-rec { font-size: 12px; font-weight: 400 }
+.home-gate-other { min-height: 40px; padding: 0 14px; border: 1px solid var(--h-line); border-radius: 7px; background: var(--h-raise); color: var(--h-ink) }
+.home-gate:has(.home-gate-risk) .home-gate-main { background: var(--h-raise); color: var(--h-ink) }
+.home-gate:has(.home-gate-risk) .home-gate-other { background: var(--h-pri); color: var(--h-pri-ink); font-weight: 600 }
 /* 严重的设备告警是赤金卡（用户 11-13 定的闪卡分级：金 = 待你决定，赤金 = 严重告警）。 */
 .home-gate[data-kind=alert][data-error=true] { background: var(--h-ember); color: var(--h-ember-ink) }
 .home-gate[data-kind=alert][data-error=true] :is(.home-gate-meta, .home-gate-why) { color: var(--h-ember-ink) }
 .home-gate[data-kind=alert][data-error=true] .home-gate-tag { background: var(--h-ember-edge); color: var(--h-ember-lo) }
 .home-gate[data-kind=alert][data-error=true] .home-gate-main { background: var(--h-ember-ink); color: var(--h-ember-lo) }
-.home-gate[data-kind=alert][data-error=true] .home-gate-rec { background: rgba(110, 14, 16, 0.12) }
 .home-gate[data-kind=alert][data-error=true] .home-gate-other { border-color: rgba(255, 243, 230, 0.55); background: transparent; color: var(--h-ember-ink) }
 .home-gate[data-kind=alert][data-error=true] :focus-visible { outline-color: var(--h-ember-ink) }
 
 @media (min-width: 1100px) {
-  .home-gate { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 24px }
+  .home-gate { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 24px }
   .home-gate > :not(.home-gate-acts) { grid-column: 1 }
   .home-gate-acts { grid-column: 2; grid-row: 1 / span 4; margin-top: 0; flex-wrap: nowrap }
 }

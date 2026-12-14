@@ -111,7 +111,7 @@ export interface VesselView {
   radar?: RadarItem[];
 }
 /** 一棵用完的 Orca 工作树（第 5 步）：卡合并了、审查交了。`kept` 是不清的原因。 */
-export interface Spent { work_id: string; goal: string; kind: 'work' | 'review'; worktree: string; kept: string | null }
+export interface Spent { scope:string; project:string; key:string; head:string; work_id: string; goal: string; kind: 'work' | 'review'; worktree: string; kept: string | null }
 export interface TidyView { ready: Spent[]; kept: Spent[]; checked_at: number }
 /** 清完的结果。 */
 export interface Tidied { removed: number; kept: string[] }
@@ -192,8 +192,8 @@ const WHY: Record<Act, string> = {
   pass: '它审完建议通过。看过报告再点：结论和报告进卡的讨论，5 秒内可撤销。',
   rework: '把报告退给接卡人，它的智能体照着改，改完再交回给你审。',
   review: '在 Orca 里起你的 Codex，只读地审一遍改动，用的是你的订阅；写好报告你再定通过还是要改。',
-  merge: '测试和审查都过了，合进主线；谁先点算谁，5 秒内可撤销。',
-  tidy: '有没提交的改动、只在本机的提交、智能体还在跑、被锁住的都不动；不带 --force。5 秒内可撤销。',
+  merge: '请核对提交和项目要求的外部审查。确认后 5 秒内可撤销。',
+  tidy: '先看完整清单。有本机改动、被忽略的产物、活跃会话或锁的工作树都保留。确认后 5 秒内可撤销。',
 };
 
 const DONE: Phase[] = ['returned', 'merged'];
@@ -334,7 +334,7 @@ export function alertGate(alert: DeviceAlert, now: number): Gate {
     workId: alert.id,
     ask: 0,
     options: [],
-    rec: true,
+    rec: false,
     title,
     line,
     source: '舰艇 · 设备告警',
@@ -349,13 +349,14 @@ export function alertGate(alert: DeviceAlert, now: number): Gate {
   };
 }
 
-/** 「等你拍板」：出错的在前，再按卡的新旧：它问你的话、等你的卡、它想出的卡；然后是设备告警（严重的在前）、舰艇出给你的卡，最后是清理请求。 */
+/** 「等你拍板」：严重设备告警和出错的卡在前，再按卡的新旧：它问你的话、等你的卡、它想出的卡；然后是普通设备提醒、舰艇出给你的卡，最后是清理请求。 */
 export function gates(cards: readonly CardView[], offers: readonly Offer[], now: number, cleanups: readonly CleanOffer[] = [],
   alerts: readonly DeviceAlert[] = [], asks: readonly TeamAsk[] = [], tidy: TidyView | null = null): Gate[] {
   const ordered = [...cards];
   ordered.sort((a, b) => Number(b.attention === 'error') - Number(a.attention === 'error') || b.updated_at - a.updated_at);
   const started = new Set(cards.filter(card => card.kind !== 'review').map(card => card.project + '/' + card.work_id));
-  const list: Gate[] = [];
+  const urgent = [...alerts].sort((a,b) => b.since - a.since).map(item => alertGate(item,now));
+  const list = urgent.filter(item => item.error);
   for (const card of ordered) {
     if (card.paused) continue;
     const open = openAsks(card);
@@ -366,8 +367,7 @@ export function gates(cards: readonly CardView[], offers: readonly Offer[], now:
   }
   // 等你审查、等你合并（第 4 步）。这次交回已经在本机审着的，看审查卡自己的金卡。
   for (const ask of liveAsks(cards, asks)) list.push(teamGate(ask));
-  const urgent = [...alerts].sort((a, b) => Number(b.level === 'critical') - Number(a.level === 'critical') || b.since - a.since);
-  for (const alert of urgent) list.push(alertGate(alert, now));
+  list.push(...urgent.filter(item => !item.error));
   for (const offer of offers) {
     if (started.has(offer.project_id + '/' + offer.work_id)) continue;
     const kernel = isKernelOffer(offer);
@@ -439,7 +439,7 @@ export function tidyGate(view: TidyView | null): Gate | null {
     workId: '',
     ask: 0,
     options: [],
-    rec: true,
+    rec: false,
     title: `清理 ${ready.length} 棵用完的工作树`,
     line: `${names}${ready.length > 2 ? ` 等 ${ready.length} 棵` : ''}：卡都合并了、审查都交了`,
     source: '本机 · Orca',
@@ -503,7 +503,7 @@ function teamGate(ask: TeamAsk): Gate {
     workId: ask.work_id,
     ask: 0,
     options: [],
-    rec: true,
+    rec: review,
     title: ask.goal,
     line: review ? `${ask.worker} 交回了，请你审一次`
       : ask.reviewer ? `${ask.reviewer} 审查过了，测试也过了` : `${ask.worker} 交回了，测试过了`,
@@ -533,7 +533,7 @@ function cardGate(card: CardView, now: number): Gate {
     workId: card.work_id,
     ask: 0,
     options: [],
-    rec: true,
+    rec: !risky,
     title: cardTitle(card),
     line: card.reason ?? card.note ?? phaseLabel(card.phase),
     source: `Orca · ${agentName(card.agent)}${reviewing ? (card.phase === 'ready' ? ' 审完了' : ' 在审') : ''}`,

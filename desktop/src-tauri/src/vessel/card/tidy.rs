@@ -1,5 +1,5 @@
 //! 第 5 步「清理建议」在舰桥这头（用户 12-04 定）：合并了的卡、交了的审查留下的 Orca 工作树，
-//! 「等你拍板」出一张「清理 N 棵用完的工作树」，点一下全清，5 秒内可撤销。
+//! 展示完整清单，确认后 5 秒内可撤销。执行时只复核已选的工作树。
 //!
 //! 只清这台舰桥自己记过的工作树：两份舰桥共用一个 Orca 时，不碰对方的。照参考项目第 11 节，这几种不动：
 //! 智能体还在跑、它问你的话还没定、有没提交的改动、工作树上的提交不是交回或审的那一个（有只在本机的提交）、
@@ -42,11 +42,8 @@ pub struct Leftover {
 /// 一棵用完的工作树。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Spent {
-    #[serde(skip)]
     scope: String,
-    #[serde(skip)]
     project: String,
-    #[serde(skip)]
     key: String,
     pub work_id: String,
     pub goal: String,
@@ -56,8 +53,26 @@ pub struct Spent {
     pub kept: Option<String>,
     #[serde(skip)]
     repo: PathBuf,
-    #[serde(skip)]
-    head: String,
+    pub head: String,
+}
+
+/// 只接受清单中的原登录、项目和执行。实际操作的路径始终取自本机记录。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TidyTarget {
+    pub scope: String,
+    pub project: String,
+    pub key: String,
+    pub work_id: String,
+    pub worktree: PathBuf,
+    pub head: String,
+}
+
+impl TidyTarget {
+    fn matches(&self, spent: &Spent) -> bool {
+        self.scope == spent.scope && self.project == spent.project && self.key == spent.key
+            && self.work_id == spent.work_id && self.worktree == spent.worktree && self.head == spent.head
+    }
 }
 
 /// 给首页的：能清的、用完了但不动的（带原因）。
@@ -159,9 +174,12 @@ async fn check(spent: &Spent, rows: &Result<Vec<AgentRow>, String>) -> Result<()
     if head.trim() != spent.head {
         return Err("工作树上的提交不是交回或审的那一个，可能有只在本机的提交".into());
     }
-    let status = git::git_text(&spent.worktree, &["status", "--porcelain"], 64 * 1024)
+    let status = git::git_text(&spent.worktree, &["status", "--porcelain", "--ignored=matching"], 64 * 1024)
         .await
         .map_err(unreadable)?;
+    if status.lines().any(|line| line.starts_with("!! ")) {
+        return Err("有 Git 忽略的文件，请先核对并保留产物".into());
+    }
     if !status.trim().is_empty() {
         return Err("有没提交的改动".into());
     }
@@ -311,12 +329,21 @@ impl CardBoard {
     }
 
     /// 清理：每棵删之前再核一遍，不带 --force；清掉的不再记。
-    pub async fn tidy(&self, desk: &Desk) -> Result<Tidied, String> {
+    pub async fn tidy(&self, desk: &Desk, targets: &[TidyTarget]) -> Result<Tidied, String> {
+        let view = self.tidy_view();
+        if targets.is_empty() || targets.len() > view.ready.len() || targets.iter().any(|t| !view.ready.iter().any(|s| t.matches(s))) {
+            return Err("清理清单已变化，请重新核对".into());
+        }
         let candidates = self.candidates();
         let rows = desk.orca.agents(desk.state_dir()).await;
         let mut removed = 0;
-        let mut kept = Vec::new();
+        let mut kept = view.kept.iter().filter_map(|s| {
+            s.kept.as_ref().map(|why| format!("「{}」{why}", short(&s.goal)))
+        }).collect::<Vec<_>>();
         for spent in candidates {
+            if !targets.iter().any(|target| target.matches(&spent)) {
+                continue;
+            }
             if !spent.worktree.is_dir() {
                 self.forget(&spent);
                 continue;
