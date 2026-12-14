@@ -20,6 +20,14 @@ export function matchesTeam(card: CardView, data: Team) {
     Array.isArray(data.children) && Array.isArray(data.recipients);
 }
 
+export function returnStatus(children: Child[]) {
+  const pending = children.filter(c => c.required && (c.phase !== 'returned' || !c.head_sha)).length;
+  const active = children.filter(c => c.phase === 'running').length;
+  const note = !children.length ? '还没有子任务' : pending ? '仍需 ' + pending + ' 项交回，主卡暂不能交回'
+    : active ? '还有选做子任务在执行，主卡暂不能交回' : '必需项已交回，请核对结果并整合后复测';
+  return '子任务执行中 ' + active + '/2 · ' + note;
+}
+
 export function childReason(row: Child, team: Team): string {
   switch (row.phase) {
     case 'failed': return '已停写，在子卡重试';

@@ -1,7 +1,7 @@
 import { guardComposition } from './home-compose.ts';
 import { knob, message, node } from './home-dom.ts';
 import { runArgs, runKey, type CardView } from './home-logic.ts';
-import { childInput, childReason, matchesTeam, pendingChild, releaseChild, submitChild, type Team } from './home-children-logic.ts';
+import { childInput, childReason, returnStatus, matchesTeam, pendingChild, releaseChild, submitChild, type Team } from './home-children-logic.ts';
 import { invoke } from './native.ts';
 
 export function setupChildren(after: HTMLElement, start: (card: CardView, work: string) => void, handover: (card: CardView) => void) {
@@ -56,11 +56,7 @@ export function setupChildren(after: HTMLElement, start: (card: CardView, work: 
         if (!['returned','merged'].includes(card.phase)) content.append(knob('换机、报告失败或重试','home-button',() => handover(card)));
         return;
       }
-      const pending = data.children.filter(c => c.required && (c.phase !== 'returned' || !c.head_sha));
-      const activeCount = data.children.filter(c => c.phase === 'running').length;
-      info.textContent = [feedback, '子任务执行中 ' + activeCount + '/2', data.children.length === 0 ? '还没有子任务'
-        : pending.length ? '仍需 ' + pending.length + ' 项交回，主卡暂不能交回' : '必需项已交回，请核对结果并整合后复测',
-        data.blocked].filter(Boolean).join(' · ');
+      info.textContent = [feedback, returnStatus(data.children), data.blocked].filter(Boolean).join(' · ');
       for (const child of data.children) {
         const row = node('article','home-form-note');
         const state = childReason(child,data);

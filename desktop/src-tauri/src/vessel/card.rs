@@ -1462,8 +1462,8 @@ impl CardBoard {
                 if run.card.task == Some(true) {
                     let row = session.client.find_card(&run.card.project_id, &run.card.work_id).await?;
                     if row.card.help != run.card || !vessel.still(&session) { return Err("原卡已变化".into()); }
-                    if row.children.iter().any(|c| c.required && c.phase != "returned") {
-                        return Err("仍有必需子任务未交回，请查看子任务进度".into());
+                    if row.children.iter().any(|c| blocks_return(c.required, &c.phase)) {
+                        return Err("仍有子任务在执行，或必需子任务未交回，请查看子任务进度".into());
                     }
                 }
                 run.approval = Some(pin.clone());
@@ -1783,6 +1783,14 @@ impl CardBoard {
     }
 }
 
+fn blocks_return(required: bool, phase: &str) -> bool {
+    phase == "running" || (required && phase != "returned")
+}
+
+fn visible_change(path: &str) -> bool {
+    !path.starts_with(".bridge/artifacts/")
+}
+
 fn view(run: &Run) -> CardView {
     let (attention, advice, risk, reason) = judge(run);
     CardView {
@@ -1816,8 +1824,8 @@ fn view(run: &Run) -> CardView {
         worktree: run.worktree.clone(),
         checked: run.checked.clone().map(|mut result| {
             // 交付物可只授权存在状态，不把文件名从另一条桌面路径带出去。
-            result.files.retain(|file| !file.path.starts_with(".bridge/artifacts/"));
-            result.test_config.retain(|path| !path.starts_with(".bridge/artifacts/"));
+            result.files.retain(|file| visible_change(&file.path));
+            result.test_config.retain(|path| visible_change(path));
             result
         }),
         said: run.said.clone(),
@@ -1889,9 +1897,10 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
         ),
         Phase::Ready => {
             let checked = run.checked.as_ref();
-            let touched = checked.map(|c| c.test_config.clone()).unwrap_or_default();
+            let touched: Vec<_> = checked.into_iter().flat_map(|c| &c.test_config)
+                .filter(|path| visible_change(path)).map(String::as_str).collect();
             if touched.is_empty() {
-                let files = checked.map_or(0, |c| c.files.len());
+                let files = checked.map_or(0, |c| c.files.iter().filter(|f| visible_change(&f.path)).count());
                 (
                     Attention::You,
                     Some(Advice::HandBack),
@@ -2003,6 +2012,7 @@ fn validate_criteria(criteria: &[String], digest: Option<&str>) -> Result<CardCh
 
 /// 改了它，验收命令本身就可能变了。
 fn test_config(path: &str) -> bool {
+    if !visible_change(path) { return false; }
     let name = path.rsplit('/').next().unwrap_or(path);
     matches!(
         name,

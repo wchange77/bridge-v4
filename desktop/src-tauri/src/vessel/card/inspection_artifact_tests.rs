@@ -129,8 +129,8 @@ async fn package_report_missing_old_screenshot_and_bad_checksum_are_distinct() {
 #[tokio::test]
 async fn existence_only_and_malformed_reports_cannot_open_paths_or_leak_private_details() {
     let f = Fixture::new();
-    fs::write(f.folder.join("restricted.json"), REPORT).unwrap();
-    let mut restricted = artifact("report", "restricted.json", REPORT.as_bytes());
+    fs::write(f.folder.join("package.json"), REPORT).unwrap();
+    let mut restricted = artifact("report", "package.json", REPORT.as_bytes());
     restricted["visibility"] = json!("presence");
     let report = r#"{"schema":1,"log":"do not expose"}"#;
     fs::write(f.folder.join("bad.json"), report).unwrap();
@@ -138,13 +138,19 @@ async fn existence_only_and_malformed_reports_cannot_open_paths_or_leak_private_
     let page = f.read(json!({})).await.unwrap();
     assert_eq!(page["items"][0], json!({"visibility":"presence","kind":"report","status":"present"}));
     assert!(f.open(&page, 0).await.is_err());
-    let path = format!(".bridge/artifacts/{WORK}/restricted.json");
-    f.board.runs.lock().get_mut("run-1").unwrap().checked.as_mut().unwrap().files.push(
-        super::super::super::ProofDiff {path, insertions:1, deletions:0}
-    );
-    assert!(!serde_json::to_string(&f.board.views()).unwrap().contains("restricted.json"));
+    let path = format!(".bridge/artifacts/{WORK}/package.json");
+    {
+        let mut runs = f.board.runs.lock();
+        let c = runs.get_mut("run-1").unwrap().checked.as_mut().unwrap();
+        c.test_config.push(path.clone());
+        c.files.push(super::super::super::ProofDiff {path, insertions:1, deletions:0});
+    }
+    let cards = f.board.views();
+    assert!(!serde_json::to_string(&cards).unwrap().contains("package.json"));
+    assert_eq!(cards[0].reason.as_deref(), Some("验收通过，改了 1 个文件"));
+    assert!(cards[0].pin.is_some());
     let diff = f.board.card_inspect("scope-a","alpha",WORK,"run-1",json!({"range":"handback"})).await.unwrap();
-    assert!(!diff.to_string().contains("restricted.json"));
+    assert!(!diff.to_string().contains("package.json"));
     let bad = f.open(&page, 1).await.unwrap();
     assert_eq!(bad["detail"]["status"], "unavailable");
     assert!(!bad.to_string().contains("do not expose"));

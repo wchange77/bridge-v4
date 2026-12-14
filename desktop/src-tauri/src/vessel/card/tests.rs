@@ -269,6 +269,15 @@ fn push_failures_say_why() {
 }
 
 #[test]
+fn running_children_block_the_parent_even_when_optional() {
+    for required in [false, true] {
+        assert!(blocks_return(required, "running"));
+        assert!(!blocks_return(required, "returned"));
+        for phase in ["queued", "failed"] { assert_eq!(blocks_return(required, phase), required); }
+    }
+}
+
+#[test]
 fn attention_risk_and_advice_follow_the_phase() {
     let root = Path::new("/w");
     let base = "1".repeat(40);
@@ -388,6 +397,7 @@ fn small_rules() {
 
     assert!(test_config("package.json") && test_config("crates/a/Cargo.toml") && test_config(".cargo/config.toml"));
     assert!(!test_config("src/package.rs") && !test_config("Cargo.lock"));
+    assert!(!test_config(".bridge/artifacts/fixture/package.json"));
 
     assert_eq!(tail_of("中文abc", 4), "abc");
     assert_eq!(tail_of("abc", 10), "abc");

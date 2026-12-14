@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { childInput, childReason, matchesTeam, pendingChild, submitChild, type Team } from './home-children-logic.ts';
+import { childInput, childReason, returnStatus, matchesTeam, pendingChild, submitChild, type Team } from './home-children-logic.ts';
 import type { CardView } from './home-logic.ts';
 
 const card = { scope:'desk', project:'alpha', work_id:'parent', run_id:'local', round:2 } as CardView;
@@ -10,6 +10,13 @@ function child(id: string, path = 'src'): Team['children'][number] {
   return { work_id:id, to_member:'bob', phase:'queued', paths:[path], head_sha:null, status:'accepted',
     depends_on:[], required:true, agent:'codex' };
 }
+
+test('选做子任务执行中也须等它停写，未接单或已停写则不阻塞主卡', () => {
+  const c = { ...child('one'), required:false };
+  assert.match(returnStatus([{...c,phase:'running'}]), /选做子任务在执行，主卡暂不能交回/);
+  for (const phase of ['failed','queued','returned'] as const) assert.doesNotMatch(returnStatus([{...c,phase}]), /暂不能交回/);
+  assert.match(returnStatus([child('two')]), /仍需 1 项交回/);
+});
 
 test('同级子任务只用主卡、核对过的目录和现有依赖', () => {
   const data = { ...team, children:[child('one')] };
