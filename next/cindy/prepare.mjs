@@ -1,12 +1,12 @@
 // Materialize only the pinned public source. Never run a push or reuse a user's checkout.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, lstatSync } from 'node:fs';
+import { existsSync, mkdirSync, lstatSync, copyFileSync, constants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '3e89db93f0de7f7400e54e945eeb07fbd4836e9a';
-const expectedTree = '69478c79cbe74d33fb143a4b721fbbe521679aa8';
+const expectedTree = 'd2cfd688f5ce56b4807860b36d402dbf9e01c3dc';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy');
@@ -36,6 +36,17 @@ if (fresh) {
   git('checkout', '--detach', revision);
   git('apply', '--check', '--index', '--unidiff-zero', patch);
   git('apply', '--index', '--unidiff-zero', patch);
+  const portrait = 'apps/desktop/src/renderer/assets/bot-presets/crush.png';
+  copyFileSync(fileURLToPath(new URL('../assets/crush.png', import.meta.url)),
+    path.join(dest, portrait), constants.COPYFILE_EXCL);
+  git('add', '--', portrait);
+  const scenes = 'apps/desktop/src/renderer/assets/wallpapers/bridge';
+  mkdirSync(path.join(dest, scenes), { recursive: true });
+  for (const name of ['salt-silk', 'amber-crossing', 'wind-line', 'tide-glass', 'orchid', 'lapis', 'green-river', 'snow-pines', 'riviera', 'after-hours', 'alpine', 'islands', 'eclipse', 'astronomer', 'blue-orbit', 'hour-of-moss']) {
+    copyFileSync(fileURLToPath(new URL('../assets/wallpapers/' + name + '.png', import.meta.url)),
+      path.join(dest, scenes, name + '.png'), constants.COPYFILE_EXCL);
+    git('add', '--', scenes + '/' + name + '.png');
+  }
 }
 if (git('write-tree') !== expectedTree || git('diff', '--name-only')) {
   throw Error('Source differs from the tested Bridge tree. No local changes were reset.');

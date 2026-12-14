@@ -29,7 +29,7 @@ function origin(input) {
     || (a===192 && b===168) || (a===100 && b>=64 && b<=127)
   );
   const local6=net.isIPv6(host) && (host==='::1' || /^f[cd]/i.test(host));
-  if (url.protocol!=='https:' && !local && !local6) throw Error('origin');
+  if (!local && !local6) throw Error('origin');
   return url;
 }
 
@@ -58,10 +58,11 @@ function binding() {
 function connect() {
   const {base,auth}=binding();
   // Fixed routes only. No redirects, cookies, proxies or caller-provided hosts.
-  return (route, method='GET') => new Promise((resolve,reject)=>{
+  return (route, method='GET', body) => new Promise((resolve,reject)=>{
     const transport=base.protocol==='https:'?https:http;
     const req=transport.request(new URL(route,base),{method,agent:false,
-      headers:{Authorization:'Bearer '+auth,'X-Bridge':'1',Accept:'application/json'}},response=>{
+      headers:{Authorization:'Bearer '+auth,'X-Bridge':'1',Accept:'application/json',
+        ...(body ? {'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)} : {})}},response=>{
       const fail=(code)=>{response.destroy();reject(Error(code));};
       if (response.statusCode!==200) return fail(response.statusCode===404?'unsupported':'denied');
       const data=[];let size=0;
@@ -75,7 +76,7 @@ function connect() {
     const limit=setTimeout(()=>req.destroy(Error('timeout')),5500);
     req.once('close',()=>clearTimeout(limit));
     req.once('error',e=>reject(Error(e.message==='timeout'?'timeout':'connection')));
-    req.end();
+    req.end(body);
   });
 }
 
@@ -151,4 +152,43 @@ async function handle(row, handler=read) {
     : Object.keys(params).length!==0))return reply(-32602,'No custom options');
   return {jsonrpc:'2.0',id:row.id,result:await handler(row.method,process.platform,null,params.project)};
 }
-module.exports={read,handle,normalize,origin};
+async function seatFingerprint(request=connect()) {
+  const result=await request('/api/vessel/link/whoami');
+  if (result?.ok!==true || result.who!=='node' || !valid(result.member) || !valid(result.device)) throw Error('denied');
+  return require('node:crypto').createHash('sha256').update(['bridge-share-v1',result.member,result.device].join('\0')).digest('hex');
+}
+
+// This interface is only exposed to the trusted desktop. Never accept an URL or run code.
+async function share(input, request) {
+  try {
+    const {op,id,title,note,audience}=input??{};
+    const action={op};
+    if(!['list','publish','read','reply','finish','reopen','withdraw'].includes(op))throw Error('invalid');
+    if(!['list','publish'].includes(op)){
+      if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))throw Error('invalid');
+      action.id=id;
+    }
+    if(op==='publish'){
+      if(typeof title!=='string'||!title.trim()||title.length>120||typeof audience!=='string'||!/^[a-f0-9]{64}$/.test(audience))throw Error('invalid');
+      action.title=title.trim();
+      action.audience=audience;
+    }
+    if(op==='reply'||op==='publish'){
+      if(typeof note!=='string'||!note.trim()||note.length>1200)throw Error('invalid');
+      action.note=note.trim();
+    }
+    if(Object.keys(input).some(k=>!Object.hasOwn(action,k)))throw Error('invalid');
+    const r=await (request||connect())('/api/vessel/shared-tasks','POST',JSON.stringify(action));
+    if(!r?.ok||!r.data)throw Error('invalid');
+    return r;
+  } catch(e) {
+    return {ok:false,error:['timeout','unsupported','invalid','denied'].includes(e.message)?e.message:'unavailable'};
+  }
+}
+async function onlineDevices(request=connect()) {
+  const state=await request('/api/vessel/workspace','GET');
+  if (state?.schema!=='bridge.workspace/1' || !valid(state.current))throw Error('invalid');
+  return devices(state.devices).filter(d=>d.name!==state.current && !d.current && /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(d.name))
+    .map(d=>d.name);
+}
+module.exports={read,handle,normalize,origin,share,seatFingerprint,onlineDevices};

@@ -19,15 +19,14 @@ def render(name):
 def build(folder, engine=None):
     node = {'entry': 'node/worker.cjs', 'protocol': 'json-rpc-stdio'}
     manifest = dict(schemaVersion=3, id=folder, minCindyVersion='0.1.174',
-                    version='0.1.0', entry='main.js', launch='on-demand', node=node)
+                    version='0.5.2', entry='main.js', launch='on-demand', node=node)
     mapping = {'node/resolve.cjs': 'resolve.cjs'}
     files = {}
     if engine:
-        manifest['version'] = '0.1.1'
         key, title, arg = engine
         node['entries'] = ['node/acp.cjs']
         manifest.update(
-            name='舰桥 · ' + title,
+            name='crush · ' + title,
             description='按需检测本机 '+title+'，通过原生 ACP 会话接入。只支持本机默认环境。',
             harnesses=[{'id': key, 'name': title, 'entry': 'node/acp.cjs',
                         'standaloneProvider': True, 'protocol': 'acp'}])
@@ -35,7 +34,7 @@ def build(folder, engine=None):
                         'node/acp.cjs': 'acp.cjs', 'node/engine.cjs': 'engine.cjs'})
         files['node/spec.json'] = render({'id': key, 'argv': [arg]})
     else:
-        manifest.update(name='舰桥 · Claude 本机入口',
+        manifest.update(name='crush · Claude 本机入口',
                         description='手动检查 Cage、ReClaude、Claude 与 FFSB 的本机入口，不访问账户或启动会话。',
                         panel={'title': 'Claude 本机入口', 'html': 'panel.html', 'position': 'tab'})
         mapping.update({'main.js': 'claude-main.js', 'node/worker.cjs': 'claude-worker.cjs'})
@@ -48,7 +47,7 @@ def build(folder, engine=None):
         f.parent.mkdir(exist_ok=True,parents=True)
         f.write_bytes(text.encode('utf8'))
     if '--pack' in sys.argv:
-        path=ROOT/'out'/(folder+'-'+manifest['version']+'.cindy')
+        path=ROOT/'out'/(folder.replace('bridge-', 'crush-', 1)+'-'+manifest['version']+'.crush')
         path.parent.mkdir(exist_ok=True)
         with ZipFile(path,'w') as z:
             for rel,text in sorted(files.items()):

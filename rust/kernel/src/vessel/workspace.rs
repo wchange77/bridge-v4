@@ -82,7 +82,7 @@ fn snapshot(app: &Vessel, req: &Request, post: bool) -> vessel_intel::Result<Val
     )
 }
 
-fn reply(result: vessel_intel::Result<Value>) -> Response {
+pub(super) fn reply(result: vessel_intel::Result<Value>) -> Response {
     let (code, body) = match result {
         Ok(data) => (StatusCode::OK, data),
         Err(Error::Invalid) => (StatusCode::BAD_REQUEST, json!({"ok":false})),

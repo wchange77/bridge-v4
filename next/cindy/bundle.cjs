@@ -28,8 +28,7 @@ if (
 const copy = (a, b) =>
   fs.cpSync(a, b, { recursive: true, verbatimSymlinks: true });
 const del = (x) => fs.rmSync(x, { recursive: true, force: true });
-const icon =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024"><rect x="34" y="34" width="444" height="444" rx="126" fill="#08756f"/><path d="M251 111v177H128z M291 161l98 127h-98z M106 328h300l-46 60H151Z" stroke="#fff" fill="none" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const icon = fs.readFileSync(p.join(source, "apps/desktop/src/renderer/assets/bot-presets/crush.png"));
 async function prepare() {
   if (!fs.existsSync(dep)) {
     const file = p.join(platform, "app.asar");
@@ -59,16 +58,25 @@ async function prepare() {
   if (plat === "linux") copy(p.join(base, "linux"), p.join(out, "linux"));
   for (const n of ["LICENSE", "NOTICE"])
     copy(p.join(source, n), p.join(out, "Cindy-" + n));
-  copy(
-    p.join(source, "config/endpoint.json"),
-    p.join(out, "bridge-endpoint.json"),
-  );
+  // The upstream schema requires all keys. Use non-routable service names for disabled transports.
+  const endpoints = JSON.parse(fs.readFileSync(p.join(source, "config/endpoint.json"), "utf8"));
+  for (const [key, val] of Object.entries(endpoints)) {
+    if (typeof val !== "string" || !/^(https?|wss?):\/\//.test(val)) continue;
+    const url = new URL(val);
+    url.hostname = key.toLowerCase() + ".bridge.invalid";
+    endpoints[key] = url.href.replace(/\/$/, "");
+  }
+  fs.writeFileSync(p.join(out, "bridge-endpoint.json"), JSON.stringify(endpoints));
   copy(
     "../plugins/vessel/bridge-vessel/node/vessel.cjs",
     p.join(out, "bridge-connector.cjs"),
   );
   const logo = await sharp(Buffer.from(icon)).resize(512, 512).png().toBuffer();
   fs.writeFileSync(p.join(out, "icon.png"), logo);
+  copy(
+    p.join(source, "apps/desktop/src/renderer/assets/bot-presets/crush.png"),
+    p.join(out, "companion-preset-avatars/cindy.png"),
+  );
   const icons = [16, 32, 48, 64, 128, 256];
   const pngs = await Promise.all(
     icons.map((size) =>
@@ -97,7 +105,7 @@ async function prepare() {
     .trim()
     .split("\n")) {
     const [h, name] = line.split(/\s+/);
-    if (!/^bridge-[a-z]+-[0-9.]+\.cindy$/.test(name)) throw Error("bad file");
+    if (!/^crush-[a-z]+-[0-9.]+\.crush$/.test(name)) throw Error("bad file");
     const buf = fs.readFileSync("../out/" + name);
     if (require("crypto").createHash("sha256").update(buf).digest("hex") !== h)
       throw Error("bad package");
@@ -123,9 +131,9 @@ async function prepare() {
   copy(p.join(compiled, "renderer"), p.join(vite, "renderer"));
   const metadata = {
     name: "bridge-vessel",
-    productName: "舰桥",
-    description: "舰桥和舰艇",
-    version: "0.5.0",
+    productName: "crush",
+    description: "crush · 舰桥和舰艇",
+    version: "0.5.3",
     main: ".vite/build/index.js",
     private: true,
   };

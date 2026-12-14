@@ -32,10 +32,14 @@ test("requires a plain origin and refuses public cleartext or userinfo", () => {
     "https://vessel.example?key=abc",
     withUser.href,
   ]) {
-    if (x === "https://vessel.example/")
-      assert.equal(origin(x).hostname, "vessel.example");
-    else assert.throws(() => origin(x));
+    assert.throws(() => origin(x));
   }
+  assert.equal(origin('http://[::1]/').hostname, '[::1]');
+  for (const octet of [64,127]) {
+    const ip=[100,octet,0,2].join('.');
+    assert.equal(origin('https://' + ip + '/').hostname,ip);
+  }
+  assert.throws(()=>origin('https://' + [100,128,0,2].join('.')));
 });
 test("validates access levels, project IDs and repositories", () => {
   assert.deepEqual(normalize([project]), [project]);

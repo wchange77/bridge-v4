@@ -15,7 +15,7 @@ const packages = {};
 for (const line of outputs) {
   const [sha, file] = line.split(/\s+/);
   if (
-    !/^bridge-[a-z]+-[0-9.]+\.cindy$/.test(file) ||
+    !/^crush-[a-z]+-[0-9.]+\.crush$/.test(file) ||
     sha !== sum(path.join(next, "out", file))
   )
     throw Error("Unexpected built-in module");

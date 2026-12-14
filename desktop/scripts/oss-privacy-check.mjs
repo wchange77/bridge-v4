@@ -102,6 +102,23 @@ const approvedBinaryMagic = {
 };
 
 export const approvedBinaries = Object.freeze({
+  'next/assets/crush.png': 'da94b1e9564d657fd0290839d771258c9549733ec5389a73d6029c13b2bd7ea9',
+  'next/assets/wallpapers/after-hours.png': '0d5436fe0246b977e0d0611cfa3f86c98ad7d5f133ecc5d838d1bd224e6e09f7',
+  'next/assets/wallpapers/alpine.png': '247563a1b6ad1bb3d8fd092e95513136a0bcb68ebf5a7654249a08c4ebce7e1b',
+  'next/assets/wallpapers/amber-crossing.png': '17d9873ff6d05ddc1c687f0b07f83782d1c8a0e3352d4043b15fbe0143e4d147',
+  'next/assets/wallpapers/astronomer.png': 'cd6dca88b5fce42a5d5879446496f91d4156dad5028711ee9dd78130e2770d60',
+  'next/assets/wallpapers/blue-orbit.png': '99fefc8e2c3ae42cdb54fa7f1980b411491e749189e3f3a455352e8d3c7d14b0',
+  'next/assets/wallpapers/eclipse.png': '7b1f0fa5bb256c47ba7f43f9f8d65f8e55ab4dca1f7219da16d8e70483103bf9',
+  'next/assets/wallpapers/green-river.png': 'ee0d86f07aef56ae741cd60a17d3b1c9eb3e8093994d0fea956a1b51ac390da7',
+  'next/assets/wallpapers/hour-of-moss.png': '0bfdeb4e84e05348de8b455989f319020e2aa352cbe7034fb14e640ab9c2c3e6',
+  'next/assets/wallpapers/islands.png': '1ae127ca7d1353261f8b8741d86f2348e4d5f83d3eb64daa5433ffd89764bdb0',
+  'next/assets/wallpapers/lapis.png': '780ad00c8056265bf50a6e71629a11330fac5f88352597dd15474b889e5dafca',
+  'next/assets/wallpapers/orchid.png': '0ee56ce986428e004b8e90ea6205ab5668408112d94c8e23060f5ea53309ed36',
+  'next/assets/wallpapers/riviera.png': '5fac5d1fa1ba8defe850a4cd3f5bba85f788947da9aed1c15d85df146d7f28d6',
+  'next/assets/wallpapers/salt-silk.png': 'e28cc359499d5d6fa72096b89099f5c0fb183983ee21ed540014b89343d96232',
+  'next/assets/wallpapers/snow-pines.png': 'd60d450a069bca902189ea3c0f69f7fe240329abc5d02a338dbe1a7649d73846',
+  'next/assets/wallpapers/tide-glass.png': '4c0fe1f1fcaa11fd4d1e29746b5bdfa9ae86a27d6b54a067d34efbf9427ff40a',
+  'next/assets/wallpapers/wind-line.png': '9f106c4d63301eb7979c09ba8b028b298a51bde8a60b6ef31ac1dbd92b064ca7',
   'docs/assets/hero-banner.jpg': 'b3841d047dbbff1357f2550a6bebacf7b431a7160f1725a3c964e927a0896120',
   'desktop/src-tauri/icons/icon.icns': '7833707606db6d2c8c9e533be9fad16b76a955b3428304721414691665a05499',
   'desktop/src-tauri/icons/icon.ico': 'e645356604b69d140181967b1dd3bc2fdf0ebf162c81bc2e03c0d22a3d402ec9',

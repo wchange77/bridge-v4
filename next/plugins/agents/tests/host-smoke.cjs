@@ -18,7 +18,7 @@ function verify(r) {
 async function verifyPackage(name) {
   const dir=fs.mkdtempSync(path.join(base,'.host-'));
   const manifest=require(path.join(base,name,'ghost.json'));
-  const source=path.join(base,'out',name+'-'+manifest.version+'.cindy');
+  const source=path.join(base,'out',name.replace('bridge-', 'crush-')+'-'+manifest.version+'.crush');
   const make=()=>new GhostManager({
     getRootDir:()=>path.join(dir,'ghosts'),
     getLocale:()=>'zh-CN',

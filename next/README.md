@@ -1,58 +1,44 @@
-# 舰桥和舰艇 · 0.5.0
+# crush · 桌面 0.5.3
 
-打开舰桥就可以从对话开始。选择本机模型，或者点击 Gemini、ChatGPT、Claude 网页按钮在同一个窗口打开侧栏。网页和本机 CLI 各自使用自己的账号与服务，额度由服务方决定。选中网页正文，点地址栏右侧的书签加号，预览后确认保存到本机对话库。
+舰桥是桌面，舰艇是局域网服务。首次启动进入本机工作区，没有产品账号或云主机选项。已有工作区、已安装插件及对话库使用稳定的存储标识。系统的 SSH 授权和模型服务的第三方登录仍由原工具管理。
 
-舰桥桌面和舰艇面板都基于 Cindy v0.1.174 的公共源码，无需 Cindy 账号。「舰艇」直接打开授权工作区。「本机工具」按可用性展示终端入口，Claude Cage、ReClaude 与 Claude Code 各自保留原有登录环境。Orca 可在内置终端查询状态。系统识别到 Codex Desktop 时，可单独打开该原生应用。
+## 从这里开始
 
-## 安装独立插件
+- 在首页选择「本机工具」进入原生 CLI，或选择网页 AI 在侧栏打开网站。选择正文，点击地址栏的书签加号，核对后保存到本机对话库。
+- 「舰艇」查看授权项目、权限和在线设备。「远程连接」列出同组在线设备，可打开 SSH 终端。「共享任务」只发布确认过的标题和说明。详见[局域网协作](docs/LAN.md)。
+- 「插件」按用途筛选，支持独立安装、停用、升级和卸载。「舰艇市场」读取单独的 Git 市场，详情见[市场接入](catalog/README.md)。
+- 「设置 → 外观」内有银盐摄影、岩彩绘卷、丝网假日、电影概念美术四个系列，共 16 张本地壁纸。
 
-在仓库根目录执行以下命令，需要 Python 3.9+。
+## 随附组件
+
+| 名称 | 用途 |
+|---|---|
+| [crush · 舰艇](plugins/vessel/README.md) | 工作区、权限、在线状态与局域网协作 |
+| [crush · 对话库](plugins/history/README.md) | 本机 SQLite 归档、去重、检索、任务与网页选文 |
+| [crush · Gemini CLI](plugins/agents/README.md) | 本机 Gemini ACP 接口 |
+| [crush · Antigravity CLI](plugins/agents/README.md) | 独立的 Antigravity ACP 接口 |
+| [crush · DeepSeek Harness](plugins/agents/README.md) | 根据版本选择 profile 或子命令 |
+| [crush · Claude 本机入口](plugins/agents/README.md) | 识别 Cage、ReClaude、Claude 和 FFSB，继续使用原生授权 |
+
+组件不安装第三方 CLI。对话库没有网络和 Node 权限，其余随附组件使用本机 Node 工作进程。构建时固定随附包摘要。非内置组件仍由用户确认安装。
+
+## 开发与复测
+
+需要 Python 3.9+、Git、Git LFS、Node.js 22.13+ 和 pnpm 11.28.9。以下命令从仓库根目录运行，平台资源示例为 Linux x64。
 
 ```sh
 python3 -B next/pack.py
-```
-
-在舰桥开发版或兼容的 Cindy v0.1.174 上选择「插件 → 添加插件 → 从文件安装」，从 `next/out/` 挑选所需的 `.cindy` 包。除对话库外，其余包使用本机 Node 进程，请在安装对话框核对来源和权限。可以分别停用或卸载。
-
-| 插件 | 现在可以做什么 |
-|---|---|
-| [舰艇](plugins/vessel/README.md) | 使用已有设备绑定直接查询项目、权限与在线设备，Mac 仅返回摘要 |
-| [对话库](plugins/history/README.md) | 选择网页正文或任务选文，确认保存、检索、去重 |
-| [Gemini CLI](plugins/agents/README.md) | 按需检测并转接本机 `gemini --acp` |
-| [Antigravity CLI](plugins/agents/README.md) | 独立转接 `agy acp` |
-| [DeepSeek Harness](plugins/agents/README.md) | 按本机版本使用 `dsh --profile acp` 或已声明的 `dsh acp` 子命令 |
-| [Claude 本机入口](plugins/agents/README.md) | 检查 Cage、ReClaude、Claude、FFSB 的安装入口，提供原生命令提示。还不能接管已有会话 |
-
-引擎插件不安装第三方工具。原有 Codex 与 Claude 能力仍由宿主提供。插件清单不向模型添加通用工具。对话库的三个操作只向插件页面开放。没有启用整页采集、自动上传或跨设备同步。
-
-## 在 Ubuntu 准备个人版源码
-
-准备 Git、Git LFS、Node.js 22.13+ 和 pnpm 11.28.9。在仓库根目录执行以下命令。首次需要下载公共源码、依赖和平台资源。
-
-```sh
+node --test next/plugins/agents/tests/adapters.test.cjs next/plugins/history/test.cjs next/plugins/vessel/tests/*.test.cjs
 node next/cindy/prepare.mjs
 (
   cd next/.work/cindy
   git lfs pull --include="apps/desktop/native/sqlite-vec/linux-x64/vec0.so"
   pnpm install --frozen-lockfile
 )
+node next/tests/host.cjs
 bash next/cindy/desktop.sh
 ```
 
-示例使用 Linux x64。其他平台需要对应的原生依赖，当前尚未在这些平台完成集成测试。准备脚本校验上游提交和应用补丁后的 Git 树，禁止向上游推送。二次运行会核对已有文件，遇到本地编辑会停止，不会重置工作区。开发时直接执行启动脚本即可。
+`next/out/` 生成六个 `crush-*.crush` 文件，可单独从「添加插件 → 从文件安装」导入。开发启动与系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
 
-启动脚本打开独立的 BridgePersonal 数据目录。它并不隔离网络或本机工具。模型和网页服务仍需各自授权。现有客户端不会被该脚本替换。
-
-## 复测
-
-```sh
-python3 -B next/pack.py
-node --test next/plugins/agents/tests/adapters.test.cjs next/plugins/history/test.cjs next/plugins/vessel/tests/*.test.cjs
-node next/tests/host.cjs
-```
-
-最后一项需要已安装依赖的 Cindy 源码。浏览器夹具需要 Playwright，可用 `CHROMIUM_PATH` 指定现有 Chromium。详情见[本轮验证记录](reports/2026-12-15.md)和[打包说明](cindy/BUILD.md)。
-
-## 来源与边界
-
-[上游和改动说明](cindy/README.md) · [上游授权](cindy/LICENSE) · [版权声明](cindy/NOTICE) · [项目交接](docs/HANDOFF.md)
+[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-lan.md)

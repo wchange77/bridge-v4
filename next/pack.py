@@ -36,7 +36,9 @@ def pack(folder, extras):
     if (manifest["id"] != source.name or manifest["launch"] != "on-demand"
             or not all(n.isdecimal() for n in manifest["version"].split("."))):
         raise ValueError(f"Invalid manifest {folder}")
-    package = OUT / (source.name + "-" + manifest["version"] + ".cindy")
+    if not manifest["name"].startswith("crush ") or "cindy" in manifest["name"].lower():
+        raise ValueError(f"Unexpected product name {folder}")
+    package = OUT / ("crush-" + source.name.removeprefix("bridge-") + "-" + manifest["version"] + ".crush")
     with ZipFile(package, "w") as archive:
         for name, data in payload.items():
             entry = ZipInfo(name, (2026, 12, 14, 0, 0, 0))

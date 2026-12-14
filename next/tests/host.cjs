@@ -30,7 +30,8 @@ async function run() {
     ];
     for (const folder of expected) {
       const manifest = require(path.join(base, 'plugins', folder, 'ghost.json'));
-      const file = path.join(base, 'out', manifest.id + '-' + manifest.version + '.cindy');
+      assert.match(manifest.name, /^crush /);
+      const file = path.join(base, 'out', manifest.id.replace('bridge-', 'crush-') + '-' + manifest.version + '.crush');
       const inspection = check(await mgr.inspect(file));
       check(await mgr.install(file, {
         namespace: null, installOrigin: 'manual', expectedPackageSha256: inspection.packageSha256,

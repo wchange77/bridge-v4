@@ -1,11 +1,17 @@
-# 舰桥和舰艇 · 0.5.0
+# crush · 舰桥和舰艇
 
-舰桥是一个从对话开始的本机桌面应用。网页、终端、对话库和项目协作都可以在同一窗口中使用。舰艇提供项目授权与设备协作，关闭桌面后服务继续运行。
+<img src="next/assets/crush.png" width="96" alt="crush 小海豹" />
 
-- **[开始使用和构建](next/README.md)** · 本机工具、网页选文、插件安装和开发环境
-- **[舰艇插件](next/plugins/vessel/README.md)** · 项目范围、协作成员与在线设备
-- **[上游与改动](next/cindy/README.md)** · 固定版本的 Cindy、个人版补丁和版权声明
-- **[验证记录](next/reports/2026-12-15.md)** · 平台、实测范围和已知限制
-- **[开发交接](next/docs/HANDOFF.md)** · 继续开发前先读这一页
+**一个桌面工作区，一台常驻的局域网服务器。** 从对话开始，在同一个窗口打开网页、终端、插件和项目。设备通过已有授权互认，不需要注册 crush 账号。
 
-当前内容位于 `develop/bridge-vessel`。新版桌面的源码入口是 `next/`，常驻服务在 `rust/kernel/`。早期桌面目录只保留作工程参考，构建 0.5.0 无需安装或启动它。旧版本的发行记录见[历史分支](https://github.com/wchange77/bridge-v4/tree/release/bridge-v0.4.5)。
+- **舰桥** 管理本机对话、模型、内嵌网页、终端、任务和独立插件。
+- **舰艇** 提供项目、权限、在线设备、共享任务和 Git 插件市场。可通过局域网或受信任的 Tailscale 网络连接。
+- **插件** 在「已安装」里管理，或从「舰艇市场」按用途挑选。未登记的草稿不自动分发。
+
+[开始使用和构建](next/README.md) · [局域网协作](next/docs/LAN.md) · [插件市场](next/catalog/README.md) · [功能核对表](next/reports/feature-check.tsv) · [验证结果](next/reports/2026-12-15-lan.md)
+
+## 来源
+
+crush 桌面和舰艇插件基于 [Cindy v0.1.174](next/cindy/README.md) 二次开发（Based on Cindy）。项目由本仓库独立维护，与上游没有官方隶属关系，未使用原作者背书。保留上游 [Apache 2.0 许可](next/cindy/LICENSE)、[NOTICE](next/cindy/NOTICE) 和适用的第三方声明。
+
+当前开发入口是 `next/` 和 `rust/kernel/`。早期桌面代码只作工程参考，不参与当前产品运行。旧发行记录见[历史分支](https://github.com/wchange77/bridge-v4/tree/release/bridge-v0.4.5)。

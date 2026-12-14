@@ -1,9 +1,9 @@
 {
   "schemaVersion": 3,
   "id": "bridge-vessel",
-  "name": "舰艇",
+  "name": "crush · 舰艇",
   "description": "连接舰艇，查看授权项目、协作成员和设备。启用时更新本机在线状态，不向模型注册工具。",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "minCindyVersion": "0.1.174",
   "entry": "main.js",
   "launch": "on-demand",

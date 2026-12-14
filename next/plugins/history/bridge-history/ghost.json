@@ -1,8 +1,8 @@
 {
   "schemaVersion": 3,
   "id": "bridge-history",
-  "name": "舰桥 · 对话库",
-  "version": "0.2.0",
+  "name": "crush · 对话库",
+  "version": "0.5.2",
   "description": "在本机保存手选的对话摘录，按来源、项目或正文离线检索。",
   "minCindyVersion": "0.1.174",
   "entry": "main.js",
