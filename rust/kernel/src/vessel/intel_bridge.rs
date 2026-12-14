@@ -1472,7 +1472,13 @@ mod tests {
         publish("alice",root,cargo,&empty);
         let mut moved_head = draft("moved-head","README.md");
         moved_head["parent"]["head_sha"] = json!(cargo);
-        assert_eq!(make(owner,moved_head).await.0,409);
+        moved_head["parent"]["required"] = json!(false);
+        let (status, extra) = make(owner,moved_head).await;
+        assert_eq!(status,201,"{extra}");
+        let extra = extra["work_id"].as_str().unwrap();
+        let row = pod.view(data,"alice","alpha",Some(extra),0).unwrap();
+        assert_eq!(row["tasks"][0]["base_sha"],base);
+        assert_eq!(get(owner,extra).await.1["parent"]["head_sha"],cargo);
         let merge = || pod.merge(data,"alice","alpha",json!({"work_id":root,"head_sha":cargo}));
         assert!(matches!(merge(),Err(PodError::Conflict)));
         assert_eq!(post(owner,root,"return",proof(cargo),None).await.0,409);
@@ -1523,6 +1529,10 @@ mod tests {
         let review = json!({"head_sha":readme,"verdict":"pass","report":"范围与结果均已核实"});
         assert_eq!(send(Method::POST,&format!("{cards}/{b}/review"),owner,Some(review),None).await.0,200);
         assert_eq!(post(worker,b,"return",proof(readme),None).await.0,200);
+        // 父卡已改 Cargo.toml，子卡从自己锁定的基线只改 README.md，仍能按范围交回。
+        assert_eq!(launch(owner,extra,"child-extra").await.0,200);
+        publish("alice",extra,readme,&empty);
+        assert_eq!(post(owner,extra,"return",proof(readme),None).await.0,200);
         let board = get(worker,root).await.1;
         let rows = board["children"].as_array().unwrap();
         assert_eq!(rows.iter().filter(|r|r["required"]==true && r["phase"]=="returned").count(),3);

@@ -74,9 +74,10 @@ impl Parent {
         }
         let tasks = app.0.tasks.as_ref().ok_or(Error::Unavailable)?;
         let source = tasks.execution_source(&root.details.scope(project))?;
-        // 源分支锁和成员锁由 source 持有到事务结束。父卡、子卡必须从同一提交起步。
-        tasks.scope_child(&mut task, &self.paths, &self.head_sha)?;
-        if source.base_sha != self.head_sha || source.head_sha != self.head_sha {
+        // head_sha 锁定派发瞬间的父卡进度。两张卡从同一主线基线分别检出，
+        // 子卡只核对自己的改动，父卡已有改动在汇总时保留。source 持锁到事务结束。
+        tasks.scope_child(&mut task, &self.paths, &source.base_sha)?;
+        if source.head_sha != self.head_sha {
             return Err(Error::Conflict);
         }
         if !source.paths.is_empty()
