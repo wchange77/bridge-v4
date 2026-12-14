@@ -321,6 +321,92 @@ fn path_search_form(text: &str) -> String {
     text.chars().map(path_symbol).flat_map(char::to_lowercase).collect()
 }
 
+const MIN_STATIC_SECRET_LEN: usize = 12;
+
+/// Single-source-of-truth linear-time (zero-backtracking) static outbound credential matcher at
+/// byte offset `i`, shared by `vessel-intel` privacy/write validation and `bridge-kernel`'s
+/// outbound 503 `egress_guard` middleware so write-time checks, read-time redaction, and egress
+/// circuit breaking never diverge.
+pub fn scan_static_credential_at(bytes: &[u8], i: usize) -> bool {
+    let n = bytes.len();
+    let b = bytes[i];
+    // Bounded compact JWT / JWE detection (RFC 7515 / 7516): starts at any base64url token
+    // boundary (no rigid `eyJ` prefix assumption — covers leading whitespace, arbitrary JSON key
+    // ordering, non-JSON/compressed payloads, `alg:none`, and 5-part JWE tokens).
+    if is_dash_token_byte(b) && !prev_ident_or_dash(bytes, i) && matches_compact_jwt_or_jwe(&bytes[i..])
+    {
+        return true;
+    }
+    match b {
+        b'-' if bytes[i..].starts_with(b"-----BEGIN ") => matches_pem_private_key(&bytes[i..]),
+        b's' if !prev_alnum(bytes, i)
+            && (bytes[i..].starts_with(b"sk-") || bytes[i..].starts_with(b"sk_")) =>
+        {
+            count_token_chars(&bytes[i + 3..], is_dash_token_byte) >= 16
+        }
+        b'B' | b'b' => {
+            (!prev_ident(bytes, i)
+                && starts_with_ignore_ascii_case(&bytes[i..], b"bearer ")
+                && matches_bearer_value(&bytes[i + 7..]))
+                || (!prev_ident(bytes, i) && matches_bridge_token(&bytes[i..]))
+        }
+        b'A' if !prev_alnum(bytes, i) => {
+            (bytes[i..].starts_with(b"AIza")
+                && !prev_ident_or_dash(bytes, i)
+                && count_token_chars(&bytes[i + 4..], is_dash_token_byte) >= 20)
+                || ((bytes[i..].starts_with(b"AKIA") || bytes[i..].starts_with(b"ASIA"))
+                    && matches_aws_key(&bytes[i..]))
+                || (!prev_ident_or_dash(bytes, i)
+                    && starts_with_ignore_ascii_case(&bytes[i..], b"authorization:")
+                    && matches_auth_header_value(&bytes[i + 14..]))
+        }
+        b'a' if !prev_ident_or_dash(bytes, i)
+            && starts_with_ignore_ascii_case(&bytes[i..], b"authorization:") =>
+        {
+            matches_auth_header_value(&bytes[i + 14..])
+        }
+        b'y' if !prev_ident_or_dash(bytes, i) && bytes[i..].starts_with(b"ya29.") => {
+            count_token_chars(&bytes[i + 5..], is_dot_token_byte) >= 16
+        }
+        b'1' if !prev_url_or_alnum(bytes, i) && bytes[i..].starts_with(b"1//") => {
+            count_token_chars(&bytes[i + 3..], is_dash_token_byte) >= 20
+        }
+        b'g' if !prev_ident_or_dash(bytes, i) => {
+            (bytes[i..].starts_with(b"github_pat_")
+                && count_token_chars(&bytes[i + 11..], is_underscore_token_byte) >= 16)
+                || (bytes[i..].starts_with(b"glpat-")
+                    && count_token_chars(&bytes[i + 6..], is_dash_token_byte) >= 16)
+                || (i + 4 <= n
+                    && bytes[i] == b'g'
+                    && bytes[i + 1] == b'h'
+                    && matches!(bytes[i + 2], b'p' | b'o' | b'u' | b's' | b'r')
+                    && bytes[i + 3] == b'_'
+                    && count_token_chars(&bytes[i + 4..], is_underscore_token_byte) >= 16)
+        }
+        b'x' if !prev_ident_or_dash(bytes, i)
+            && i + 5 <= n
+            && bytes[i..i + 3] == *b"xox"
+            && matches!(bytes[i + 3], b'b' | b'a' | b'p' | b'r' | b's')
+            && bytes[i + 4] == b'-' =>
+        {
+            count_token_chars(&bytes[i + 5..], is_slack_token_byte) >= 12
+        }
+        b'S' | b's'
+            if !prev_ident_or_dash(bytes, i)
+                && starts_with_ignore_ascii_case(&bytes[i..], b"set-cookie:") =>
+        {
+            matches_cookie_header_value(&bytes[i + 11..])
+        }
+        b'C' | b'c'
+            if !prev_ident_or_dash(bytes, i)
+                && starts_with_ignore_ascii_case(&bytes[i..], b"cookie:") =>
+        {
+            matches_cookie_header_value(&bytes[i + 7..])
+        }
+        _ => false,
+    }
+}
+
 /// Decodes a self-synchronizing 3-byte UTF-8 fullwidth/lookalike symbol mapped by `path_symbol`
 /// directly to its 1-byte ASCII equivalent. Every mapping in `path_symbol` shrinks 3 bytes -> 1 byte.
 #[inline]
@@ -502,6 +588,13 @@ where
         drop(unescaped);
     }
     false
+}
+
+/// Scans `body` across all shared outbound views using `scan_static_credential_at`.
+pub fn contains_static_outbound_secret(body: &[u8]) -> bool {
+    scan_outbound_views(body, |buf| {
+        (0..buf.len()).any(|i| scan_static_credential_at(buf, i))
+    })
 }
 
 #[inline]
@@ -802,12 +895,974 @@ fn unescape_json_escapes_in_place_bytes(buf: &mut Vec<u8>) -> bool {
     changed
 }
 
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack.len() >= prefix.len() && haystack[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+#[inline]
+fn prev_alnum(bytes: &[u8], i: usize) -> bool {
+    i > 0 && bytes[i - 1].is_ascii_alphanumeric()
+}
+
+#[inline]
+fn prev_ident(bytes: &[u8], i: usize) -> bool {
+    i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+}
+
+#[inline]
+fn prev_ident_or_dash(bytes: &[u8], i: usize) -> bool {
+    i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'-'))
+}
+
+#[inline]
+fn prev_url_or_alnum(bytes: &[u8], i: usize) -> bool {
+    i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b':' | b'/'))
+}
+
+#[inline]
+fn is_dash_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+}
+
+#[inline]
+fn is_underscore_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[inline]
+fn is_dot_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
+}
+
+#[inline]
+fn is_slack_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-'
+}
+
+#[inline]
+fn is_header_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+}
+
+fn count_token_chars(slice: &[u8], pred: fn(u8) -> bool) -> usize {
+    slice.iter().take_while(|&&b| pred(b)).count()
+}
+
+fn matches_pem_private_key(slice: &[u8]) -> bool {
+    let rest = &slice[11..];
+    let limit = rest.len().min(56);
+    let head = &rest[..limit];
+    for idx in 0..head.len() {
+        if head[idx..].starts_with(b"PRIVATE KEY-----") {
+            return head[..idx]
+                .iter()
+                .all(|&b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b' ' | b'-'));
+        }
+        if head[idx] == b'\n' || head[idx] == b'\r' {
+            return false;
+        }
+    }
+    false
+}
+
+#[inline]
+fn b64url_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+/// Decodes a bounded base64url segment (with optional trailing `=` padding) into `out`.
+/// Returns `None` if invalid alphabet/length or exceeds `out` capacity.
+fn decode_b64url_bounded(seg: &[u8], out: &mut [u8]) -> Option<usize> {
+    let trimmed = if seg.ends_with(b"==") {
+        &seg[..seg.len() - 2]
+    } else if seg.ends_with(b"=") {
+        &seg[..seg.len() - 1]
+    } else {
+        seg
+    };
+    if trimmed.is_empty() || trimmed.len() % 4 == 1 {
+        return None;
+    }
+    let decoded_len = (trimmed.len() / 4) * 3
+        + match trimmed.len() % 4 {
+            0 => 0,
+            2 => 1,
+            3 => 2,
+            _ => return None,
+        };
+    if decoded_len > out.len() {
+        return None;
+    }
+    let mut w = 0usize;
+    let mut i = 0usize;
+    while i + 4 <= trimmed.len() {
+        let a = b64url_val(trimmed[i])? as u32;
+        let b = b64url_val(trimmed[i + 1])? as u32;
+        let c = b64url_val(trimmed[i + 2])? as u32;
+        let d = b64url_val(trimmed[i + 3])? as u32;
+        let v = (a << 18) | (b << 12) | (c << 6) | d;
+        out[w] = ((v >> 16) & 0xFF) as u8;
+        out[w + 1] = ((v >> 8) & 0xFF) as u8;
+        out[w + 2] = (v & 0xFF) as u8;
+        w += 3;
+        i += 4;
+    }
+    let rem = trimmed.len() - i;
+    if rem == 2 {
+        let a = b64url_val(trimmed[i])? as u32;
+        let b = b64url_val(trimmed[i + 1])? as u32;
+        out[w] = (((a << 18) | (b << 12)) >> 16) as u8;
+        w += 1;
+    } else if rem == 3 {
+        let a = b64url_val(trimmed[i])? as u32;
+        let b = b64url_val(trimmed[i + 1])? as u32;
+        let c = b64url_val(trimmed[i + 2])? as u32;
+        let v = (a << 18) | (b << 12) | (c << 6);
+        out[w] = ((v >> 16) & 0xFF) as u8;
+        out[w + 1] = ((v >> 8) & 0xFF) as u8;
+        w += 2;
+    }
+    Some(w)
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static B64_SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Scans a single base64url segment up to `cap` bytes while enforcing strict trailing-only `=`
+/// padding placement. Rejects embedded/excess padding (`a=a`, `a===`, leading `=`) immediately at
+/// the first `=` so adjacent invalid candidates separated by `=` never overlap and total work
+/// across any input stays strictly linear O(N).
+#[inline]
+fn scan_b64url_seg(slice: &[u8], cap: usize) -> Option<(usize, bool)> {
+    let lim = slice.len().min(cap);
+    let mut n = 0usize;
+    while n < lim && is_dash_token_byte(slice[n]) {
+        n += 1;
+    }
+    #[cfg(test)]
+    B64_SCAN_STEPS.with(|c| c.set(c.get().saturating_add(n.max(1))));
+
+    if n == cap
+        && slice
+            .get(cap)
+            .is_some_and(|&b| is_dash_token_byte(b) || b == b'=')
+    {
+        return Some((cap, true));
+    }
+
+    let mut pad = 0usize;
+    while pad < 2 && n + pad < lim && slice[n + pad] == b'=' {
+        pad += 1;
+    }
+    if pad > 0 {
+        #[cfg(test)]
+        B64_SCAN_STEPS.with(|c| c.set(c.get().saturating_add(pad)));
+        if n == 0 {
+            return None;
+        }
+        if slice
+            .get(n + pad)
+            .is_some_and(|&b| is_dash_token_byte(b) || b == b'=')
+        {
+            return None;
+        }
+    }
+    Some((n + pad, false))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JsonHeaderState {
+    BeforeBrace,
+    AfterBrace,
+    InKey { utf8_rem: u8 },
+    InKeyEscape,
+    InKeyUnicode(u8),
+    AfterKey,
+    AfterColon,
+    Done,
+    Invalid,
+}
+
+/// Streaming O(1)-space prefix validator for long (>2048 B) base64url JOSE protected headers.
+/// Feeds decoded bytes chunk-by-chunk across the bounded scan window so legal JSON whitespace
+/// spanning past the initial 2048 B boundary (before `{`, after `{`, after `"key"`, or after `:`)
+/// is distinguished from definite syntax errors rather than misclassified as non-JWT.
+struct JsonHeaderPrefixParser {
+    state: JsonHeaderState,
+}
+
+impl JsonHeaderPrefixParser {
+    fn new() -> Self {
+        Self {
+            state: JsonHeaderState::BeforeBrace,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            match self.state {
+                JsonHeaderState::Done | JsonHeaderState::Invalid => return,
+                JsonHeaderState::BeforeBrace => {
+                    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                        continue;
+                    }
+                    self.state = if b == b'{' {
+                        JsonHeaderState::AfterBrace
+                    } else {
+                        JsonHeaderState::Invalid
+                    };
+                }
+                JsonHeaderState::AfterBrace => {
+                    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                        continue;
+                    }
+                    self.state = if b == b'"' {
+                        JsonHeaderState::InKey { utf8_rem: 0 }
+                    } else {
+                        JsonHeaderState::Invalid
+                    };
+                }
+                JsonHeaderState::InKey { utf8_rem } => {
+                    if utf8_rem > 0 {
+                        if (b & 0xC0) == 0x80 {
+                            self.state = JsonHeaderState::InKey {
+                                utf8_rem: utf8_rem - 1,
+                            };
+                        } else {
+                            self.state = JsonHeaderState::Invalid;
+                        }
+                    } else if b < 0x20 {
+                        self.state = JsonHeaderState::Invalid;
+                    } else if b == b'\\' {
+                        self.state = JsonHeaderState::InKeyEscape;
+                    } else if b == b'"' {
+                        // RFC 8259 allows empty JSON property names (`""`), e.g. `{"":1,"alg":"HS256"}`.
+                        self.state = JsonHeaderState::AfterKey;
+                    } else if b < 0x80 {
+                        self.state = JsonHeaderState::InKey { utf8_rem: 0 };
+                    } else if (0xC2..=0xDF).contains(&b) {
+                        self.state = JsonHeaderState::InKey { utf8_rem: 1 };
+                    } else if (0xE0..=0xEF).contains(&b) {
+                        self.state = JsonHeaderState::InKey { utf8_rem: 2 };
+                    } else if (0xF0..=0xF4).contains(&b) {
+                        self.state = JsonHeaderState::InKey { utf8_rem: 3 };
+                    } else {
+                        self.state = JsonHeaderState::Invalid;
+                    }
+                }
+                JsonHeaderState::InKeyEscape => {
+                    self.state = match b {
+                        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {
+                            JsonHeaderState::InKey { utf8_rem: 0 }
+                        }
+                        b'u' => JsonHeaderState::InKeyUnicode(4),
+                        _ => JsonHeaderState::Invalid,
+                    };
+                }
+                JsonHeaderState::InKeyUnicode(rem) => {
+                    if hex_val_byte(b).is_none() {
+                        self.state = JsonHeaderState::Invalid;
+                    } else if rem <= 1 {
+                        self.state = JsonHeaderState::InKey { utf8_rem: 0 };
+                    } else {
+                        self.state = JsonHeaderState::InKeyUnicode(rem - 1);
+                    }
+                }
+                JsonHeaderState::AfterKey => {
+                    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                        continue;
+                    }
+                    self.state = if b == b':' {
+                        JsonHeaderState::AfterColon
+                    } else {
+                        JsonHeaderState::Invalid
+                    };
+                }
+                JsonHeaderState::AfterColon => {
+                    if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                        continue;
+                    }
+                    self.state = if matches!(
+                        b,
+                        b'"' | b'{' | b'[' | b'-' | b'0'..=b'9' | b't' | b'f' | b'n'
+                    ) {
+                        JsonHeaderState::Done
+                    } else {
+                        JsonHeaderState::Invalid
+                    };
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum JoseHeaderParse {
+    Fields { alg: String, has_enc: bool },
+    BudgetExhausted,
+    NotJose,
+}
+
+/// Maximum container nesting depth parsed before conservatively treating a valid JSON JOSE header
+/// prefix as budget-exhausted (fail-closed) without recursion.
+const MAX_JOSE_JSON_DEPTH: usize = 64;
+
+fn decode_hex4(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let mut val = 0u16;
+    for &b in &bytes[..4] {
+        let d = match b {
+            b'0'..=b'9' => (b - b'0') as u16,
+            b'a'..=b'f' => (b - b'a' + 10) as u16,
+            b'A'..=b'F' => (b - b'A' + 10) as u16,
+            _ => return None,
+        };
+        val = (val << 4) | d;
+    }
+    Some(val)
+}
+
+/// Parses a JSON string literal starting at `bytes[*pos] == b'"'`, advancing `*pos` past the
+/// closing quote. Captures UTF-8 text into `capture` only when `capture` is `Some(...)`.
+fn parse_json_string(bytes: &[u8], pos: &mut usize, mut capture: Option<&mut String>) -> bool {
+    if bytes.get(*pos) != Some(&b'"') {
+        return false;
+    }
+    *pos += 1;
+    while *pos < bytes.len() {
+        let b = bytes[*pos];
+        if b == b'"' {
+            *pos += 1;
+            return true;
+        }
+        if b < 0x20 {
+            return false;
+        }
+        if b == b'\\' {
+            *pos += 1;
+            let Some(&esc) = bytes.get(*pos) else {
+                return false;
+            };
+            *pos += 1;
+            let ch = match esc {
+                b'"' => '"',
+                b'\\' => '\\',
+                b'/' => '/',
+                b'b' => '\u{0008}',
+                b'f' => '\u{000C}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b't' => '\t',
+                b'u' => {
+                    let Some(code) = decode_hex4(bytes.get(*pos..).unwrap_or(&[])) else {
+                        return false;
+                    };
+                    *pos += 4;
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        if bytes.get(*pos..*pos + 2) != Some(b"\\u") {
+                            return false;
+                        }
+                        *pos += 2;
+                        let Some(low) = decode_hex4(bytes.get(*pos..).unwrap_or(&[])) else {
+                            return false;
+                        };
+                        if !(0xDC00..=0xDFFF).contains(&low) {
+                            return false;
+                        }
+                        *pos += 4;
+                        let cp = 0x10000
+                            + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                        let Some(c) = char::from_u32(cp) else {
+                            return false;
+                        };
+                        c
+                    } else if (0xDC00..=0xDFFF).contains(&code) {
+                        return false;
+                    } else {
+                        let Some(c) = char::from_u32(code as u32) else {
+                            return false;
+                        };
+                        c
+                    }
+                }
+                _ => return false,
+            };
+            if let Some(buf) = capture.as_deref_mut() {
+                buf.push(ch);
+            }
+            continue;
+        }
+        if b < 0x80 {
+            if let Some(buf) = capture.as_deref_mut() {
+                buf.push(b as char);
+            }
+            *pos += 1;
+        } else {
+            let tail = &bytes[*pos..];
+            let s = match std::str::from_utf8(tail) {
+                Ok(valid) => valid,
+                Err(e) if e.valid_up_to() > 0 => {
+                    // Safe: `e.valid_up_to()` is guaranteed UTF-8 boundary.
+                    std::str::from_utf8(&tail[..e.valid_up_to()]).unwrap_or("")
+                }
+                Err(_) => return false,
+            };
+            let Some(ch) = s.chars().next() else {
+                return false;
+            };
+            if let Some(buf) = capture.as_deref_mut() {
+                buf.push(ch);
+            }
+            *pos += ch.len_utf8();
+        }
+    }
+    false
+}
+
+fn skip_json_ws(bytes: &[u8], pos: &mut usize) {
+    while let Some(&b) = bytes.get(*pos) {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            *pos += 1;
+        } else {
+            break;
+        }
+    }
+}
+
+fn skip_json_number(bytes: &[u8], pos: &mut usize) -> bool {
+    if bytes.get(*pos) == Some(&b'-') {
+        *pos += 1;
+    }
+    match bytes.get(*pos) {
+        Some(b'0') => *pos += 1,
+        Some(b'1'..=b'9') => {
+            *pos += 1;
+            while bytes.get(*pos).is_some_and(u8::is_ascii_digit) {
+                *pos += 1;
+            }
+        }
+        _ => return false,
+    }
+    if bytes.get(*pos) == Some(&b'.') {
+        *pos += 1;
+        if !bytes.get(*pos).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while bytes.get(*pos).is_some_and(u8::is_ascii_digit) {
+            *pos += 1;
+        }
+    }
+    if matches!(bytes.get(*pos), Some(b'e' | b'E')) {
+        *pos += 1;
+        if matches!(bytes.get(*pos), Some(b'+' | b'-')) {
+            *pos += 1;
+        }
+        if !bytes.get(*pos).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while bytes.get(*pos).is_some_and(u8::is_ascii_digit) {
+            *pos += 1;
+        }
+    }
+    true
+}
+
+/// Iteratively skips one JSON value with ZERO recursion. Returns `Ok(())` on valid value,
+/// `Err(true)` if nesting depth exceeds `MAX_JOSE_JSON_DEPTH` on a structurally valid prefix
+/// (budget exhausted -> conservative match), or `Err(false)` on invalid JSON syntax.
+fn skip_json_value_iterative(bytes: &[u8], pos: &mut usize) -> std::result::Result<(), bool> {
+    #[derive(Clone, Copy)]
+    enum Frame {
+        ObjStartOrEnd,
+        ObjAfterVal,
+        ArrStartOrEnd,
+        ArrAfterVal,
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut expect_value = true;
+
+    loop {
+        skip_json_ws(bytes, pos);
+        if expect_value {
+            let Some(&b) = bytes.get(*pos) else {
+                return Err(false);
+            };
+            match b {
+                b'"' => {
+                    if !parse_json_string(bytes, pos, None) {
+                        return Err(false);
+                    }
+                    expect_value = false;
+                }
+                b'{' => {
+                    if stack.len() >= MAX_JOSE_JSON_DEPTH {
+                        return Err(true);
+                    }
+                    *pos += 1;
+                    stack.push(Frame::ObjStartOrEnd);
+                    expect_value = false;
+                }
+                b'[' => {
+                    if stack.len() >= MAX_JOSE_JSON_DEPTH {
+                        return Err(true);
+                    }
+                    *pos += 1;
+                    stack.push(Frame::ArrStartOrEnd);
+                    expect_value = false;
+                }
+                b't' if bytes.get(*pos..*pos + 4) == Some(b"true") => {
+                    *pos += 4;
+                    expect_value = false;
+                }
+                b'f' if bytes.get(*pos..*pos + 5) == Some(b"false") => {
+                    *pos += 5;
+                    expect_value = false;
+                }
+                b'n' if bytes.get(*pos..*pos + 4) == Some(b"null") => {
+                    *pos += 4;
+                    expect_value = false;
+                }
+                b'-' | b'0'..=b'9' => {
+                    if !skip_json_number(bytes, pos) {
+                        return Err(false);
+                    }
+                    expect_value = false;
+                }
+                _ => return Err(false),
+            }
+            continue;
+        }
+
+        let Some(frame) = stack.last_mut() else {
+            return Ok(());
+        };
+        let Some(&b) = bytes.get(*pos) else {
+            return Err(false);
+        };
+        match *frame {
+            Frame::ObjStartOrEnd => {
+                if b == b'}' {
+                    *pos += 1;
+                    stack.pop();
+                } else if b == b'"' {
+                    if !parse_json_string(bytes, pos, None) {
+                        return Err(false);
+                    }
+                    skip_json_ws(bytes, pos);
+                    if bytes.get(*pos) != Some(&b':') {
+                        return Err(false);
+                    }
+                    *pos += 1;
+                    *frame = Frame::ObjAfterVal;
+                    expect_value = true;
+                } else {
+                    return Err(false);
+                }
+            }
+            Frame::ObjAfterVal => {
+                if b == b'}' {
+                    *pos += 1;
+                    stack.pop();
+                } else if b == b',' {
+                    *pos += 1;
+                    skip_json_ws(bytes, pos);
+                    if !parse_json_string(bytes, pos, None) {
+                        return Err(false);
+                    }
+                    skip_json_ws(bytes, pos);
+                    if bytes.get(*pos) != Some(&b':') {
+                        return Err(false);
+                    }
+                    *pos += 1;
+                    expect_value = true;
+                } else {
+                    return Err(false);
+                }
+            }
+            Frame::ArrStartOrEnd => {
+                if b == b']' {
+                    *pos += 1;
+                    stack.pop();
+                } else {
+                    *frame = Frame::ArrAfterVal;
+                    expect_value = true;
+                }
+            }
+            Frame::ArrAfterVal => {
+                if b == b']' {
+                    *pos += 1;
+                    stack.pop();
+                } else if b == b',' {
+                    *pos += 1;
+                    expect_value = true;
+                } else {
+                    return Err(false);
+                }
+            }
+        }
+    }
+}
+
+/// Zero-recursion top-level JSON object scanner for compact JOSE headers (<=18 KiB budget).
+/// Extracts ONLY top-level `"alg"` and `"enc"` string values; any nested extension field that
+/// exhausts the bounded depth budget on a structurally valid prefix returns `BudgetExhausted`
+/// so callers fail closed instead of dropping deeply nested credentials.
+fn parse_jose_header_fields(hdr_bytes: &[u8]) -> JoseHeaderParse {
+    let bytes = trim_ascii_ws_both(hdr_bytes);
+    if !bytes.starts_with(b"{") || !bytes.ends_with(b"}") {
+        return JoseHeaderParse::NotJose;
+    }
+    let mut pos = 1usize;
+    skip_json_ws(bytes, &mut pos);
+    if bytes.get(pos) == Some(&b'}') {
+        return JoseHeaderParse::NotJose;
+    }
+    let mut alg: Option<String> = None;
+    let mut has_enc = false;
+    let mut key_buf = String::new();
+    let mut val_buf = String::new();
+
+    loop {
+        skip_json_ws(bytes, &mut pos);
+        key_buf.clear();
+        if !parse_json_string(bytes, &mut pos, Some(&mut key_buf)) {
+            return JoseHeaderParse::NotJose;
+        }
+        skip_json_ws(bytes, &mut pos);
+        if bytes.get(pos) != Some(&b':') {
+            return JoseHeaderParse::NotJose;
+        }
+        pos += 1;
+        skip_json_ws(bytes, &mut pos);
+
+        let want_alg = key_buf == "alg";
+        let want_enc = key_buf == "enc";
+        if (want_alg || want_enc) && bytes.get(pos) == Some(&b'"') {
+            val_buf.clear();
+            if !parse_json_string(bytes, &mut pos, Some(&mut val_buf)) {
+                return JoseHeaderParse::NotJose;
+            }
+            if want_alg && !val_buf.is_empty() && alg.is_none() {
+                alg = Some(val_buf.clone());
+            } else if want_enc && !val_buf.is_empty() {
+                has_enc = true;
+            }
+        } else {
+            match skip_json_value_iterative(bytes, &mut pos) {
+                Ok(()) => {}
+                Err(true) => return JoseHeaderParse::BudgetExhausted,
+                Err(false) => return JoseHeaderParse::NotJose,
+            }
+        }
+
+        skip_json_ws(bytes, &mut pos);
+        match bytes.get(pos) {
+            Some(&b',') => {
+                pos += 1;
+            }
+            Some(&b'}') => {
+                pos += 1;
+                skip_json_ws(bytes, &mut pos);
+                if pos != bytes.len() {
+                    return JoseHeaderParse::NotJose;
+                }
+                break;
+            }
+            _ => return JoseHeaderParse::NotJose,
+        }
+    }
+
+    match alg {
+        Some(alg) => JoseHeaderParse::Fields { alg, has_enc },
+        None => JoseHeaderParse::NotJose,
+    }
+}
+
+/// Shared post-header compact JWS / JWE / RFC 7515 detached-payload JWS classifier used identically
+/// by both short (<=2048 B) and long (2049..=18432 B) JOSE headers after extracting `(alg, has_enc)`.
+fn matches_jose_post_header(
+    after1: &[u8],
+    seg2: usize,
+    seg2_hit_cap: bool,
+    alg: &str,
+    has_enc: bool,
+    max_seg_scan: usize,
+) -> bool {
+    if seg2_hit_cap {
+        return true;
+    }
+    let after2 = &after1[seg2 + 1..];
+    let Some((seg3, seg3_hit_cap)) = scan_b64url_seg(after2, max_seg_scan) else {
+        return false;
+    };
+    if seg3_hit_cap {
+        return true;
+    }
+    if after2.get(seg3) == Some(&b'.') && has_enc {
+        // 5-part compact JWE: header declares `"enc"`, seg4 non-empty (or hit cap), seg5 >= 10.
+        // If 5-part validation fails (e.g. a 3-part JWS followed by a sentence period `.`),
+        // fall through to 3-part JWS validation below.
+        let after3 = &after2[seg3 + 1..];
+        if let Some((seg4, seg4_hit_cap)) = scan_b64url_seg(after3, max_seg_scan) {
+            if seg4_hit_cap {
+                return true;
+            }
+            if seg4 > 0 && after3.get(seg4) == Some(&b'.') {
+                let after4 = &after3[seg4 + 1..];
+                if let Some((seg5, seg5_hit_cap)) = scan_b64url_seg(after4, max_seg_scan)
+                    && (seg5 >= 10 || seg5_hit_cap)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    if (seg2 >= 2 && seg3 >= 1)
+        || (seg2 == 0
+            && seg3 >= 1
+            && (!has_enc
+                || after2.get(seg3) != Some(&b'.')
+                || after2
+                    .get(seg3 + 1)
+                    .is_none_or(|&b| !is_dash_token_byte(b))))
+    {
+        return true;
+    }
+    seg2 >= 2
+        && seg3 == 0
+        && after2.first().is_none_or(|&b| !is_dash_token_byte(b))
+        && alg.eq_ignore_ascii_case("none")
+}
+
+fn matches_jose_header_parse(
+    parse: JoseHeaderParse,
+    after1: &[u8],
+    seg2: usize,
+    seg2_hit_cap: bool,
+    max_seg_scan: usize,
+) -> bool {
+    match parse {
+        JoseHeaderParse::Fields { alg, has_enc } => {
+            matches_jose_post_header(after1, seg2, seg2_hit_cap, &alg, has_enc, max_seg_scan)
+        }
+        JoseHeaderParse::BudgetExhausted => {
+            // When nested extension fields exhaust the JSON depth budget before `alg`/`enc` can be
+            // determined, fail closed across the union of valid JWS (including detached payload
+            // JWS) and 5-part compact JWE structures.
+            matches_jose_post_header(after1, seg2, seg2_hit_cap, "none", false, max_seg_scan)
+                || matches_jose_post_header(after1, seg2, seg2_hit_cap, "none", true, max_seg_scan)
+        }
+        JoseHeaderParse::NotJose => false,
+    }
+}
+
+/// Detects compact JWS (3-part), RFC 7515 detached-payload JWS (`hdr..sig`), and JWE (5-part)
+/// tokens by validating bounded base64url segment structure AND extracting identical JOSE header
+/// fields (`"alg"` and `"enc"`) across both short (<=2048 B) and long (<=18432 B) headers. Only
+/// headers exceeding the full 18 KiB budget fall back to O(1)-space streaming JSON prefix validation.
+fn matches_compact_jwt_or_jwe(slice: &[u8]) -> bool {
+    const MAX_HDR_B64: usize = 2048;
+    const MAX_HDR_TAIL_SCAN: usize = 16384;
+    const MAX_SEG_SCAN: usize = 8192;
+    // Shortest valid JWS header JSON `{"alg":"A"}` is 11 bytes -> 15 base64url chars (12+ floor).
+    let Some((seg1, seg1_hit_cap)) = scan_b64url_seg(slice, MAX_HDR_B64) else {
+        return false;
+    };
+    if seg1_hit_cap {
+        let total_hdr_cap = MAX_HDR_B64 + MAX_HDR_TAIL_SCAN;
+        let Some((full_seg1, full_hit_cap)) = scan_b64url_seg(slice, total_hdr_cap) else {
+            return false;
+        };
+        if full_hit_cap {
+            // Stream-decode 2048-char (4-aligned) blocks in O(1) space until the JSON header
+            // prefix is proven `Done`, proven `Invalid`, or the full 18 KiB budget ends.
+            let mut hdr_buf = [0u8; 1536];
+            let mut parser = JsonHeaderPrefixParser::new();
+            let decode_slice = &slice[..total_hdr_cap];
+            let mut offset = 0usize;
+            while offset < decode_slice.len()
+                && !matches!(parser.state, JsonHeaderState::Done | JsonHeaderState::Invalid)
+            {
+                let end = (offset + MAX_HDR_B64).min(decode_slice.len());
+                let Some(n) = decode_b64url_bounded(&decode_slice[offset..end], &mut hdr_buf) else {
+                    return false;
+                };
+                parser.feed(&hdr_buf[..n]);
+                offset = end;
+            }
+            return parser.state != JsonHeaderState::Invalid;
+        }
+        if slice.get(full_seg1) != Some(&b'.') {
+            return false;
+        }
+        let after1 = &slice[full_seg1 + 1..];
+        let Some((seg2, seg2_hit_cap)) = scan_b64url_seg(after1, MAX_SEG_SCAN) else {
+            return false;
+        };
+        if !seg2_hit_cap && after1.get(seg2) != Some(&b'.') {
+            return false;
+        }
+        let mut hdr_buf = vec![0u8; (full_seg1 / 4) * 3 + 3];
+        let Some(hdr_len) = decode_b64url_bounded(&slice[..full_seg1], &mut hdr_buf) else {
+            return false;
+        };
+        return matches_jose_header_parse(
+            parse_jose_header_fields(&hdr_buf[..hdr_len]),
+            after1,
+            seg2,
+            seg2_hit_cap,
+            MAX_SEG_SCAN,
+        );
+    }
+    if seg1 < 12 || slice.get(seg1) != Some(&b'.') {
+        return false;
+    }
+    let after1 = &slice[seg1 + 1..];
+    let Some((seg2, seg2_hit_cap)) = scan_b64url_seg(after1, MAX_SEG_SCAN) else {
+        return false;
+    };
+    // Reject structurally invalid seg2 immediately before JSON decoding; allow scan-cap reach.
+    if !seg2_hit_cap && after1.get(seg2) != Some(&b'.') {
+        return false;
+    }
+
+    let mut hdr_buf = [0u8; 1536];
+    let Some(hdr_len) = decode_b64url_bounded(&slice[..seg1], &mut hdr_buf) else {
+        return false;
+    };
+    matches_jose_header_parse(
+        parse_jose_header_fields(&hdr_buf[..hdr_len]),
+        after1,
+        seg2,
+        seg2_hit_cap,
+        MAX_SEG_SCAN,
+    )
+}
+
+#[inline]
+fn trim_ascii_ws_both(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.first() {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&b) = s.last() {
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn matches_bearer_value(slice: &[u8]) -> bool {
+    let trimmed = trim_ascii_spaces(slice);
+    count_token_chars(trimmed, is_header_token_byte) >= MIN_STATIC_SECRET_LEN
+}
+
+fn matches_bridge_token(slice: &[u8]) -> bool {
+    let (prefix_len, min_len) = if slice.starts_with(b"bvp_") || slice.starts_with(b"brf_") {
+        (4, 8)
+    } else if slice.starts_with(b"bvl_") {
+        (4, 16)
+    } else if slice.starts_with(b"bm_") {
+        (3, 16)
+    } else {
+        return false;
+    };
+    count_token_chars(&slice[prefix_len..], is_dash_token_byte) >= min_len
+}
+
+fn matches_aws_key(slice: &[u8]) -> bool {
+    if slice.len() < 20 {
+        return false;
+    }
+    if !slice[4..20]
+        .iter()
+        .all(|&b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return false;
+    }
+    slice.get(20).is_none_or(|&b| !b.is_ascii_alphanumeric())
+}
+
+fn matches_auth_header_value(slice: &[u8]) -> bool {
+    let rest = trim_ascii_spaces(slice);
+    let mut cand = rest;
+    let first_word = cand
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphabetic())
+        .count();
+    if first_word > 0 && cand.get(first_word) == Some(&b' ') {
+        cand = trim_ascii_spaces(&cand[first_word + 1..]);
+    }
+    count_token_chars(cand, is_header_token_byte) >= MIN_STATIC_SECRET_LEN
+}
+
+fn matches_cookie_header_value(slice: &[u8]) -> bool {
+    let rest = trim_ascii_spaces(slice);
+    let line_len = rest
+        .iter()
+        .take(256)
+        .take_while(|&&b| !matches!(b, b'\r' | b'\n' | b'"' | b'}'))
+        .count();
+    let line = &rest[..line_len];
+    for part in line.split(|&b| b == b';') {
+        if let Some(eq) = part.iter().position(|&b| b == b'=') {
+            let name = trim_ascii_spaces(&part[..eq]);
+            if name.is_empty()
+                || name.eq_ignore_ascii_case(b"path")
+                || name.eq_ignore_ascii_case(b"domain")
+                || name.eq_ignore_ascii_case(b"expires")
+                || name.eq_ignore_ascii_case(b"max-age")
+                || name.eq_ignore_ascii_case(b"samesite")
+            {
+                continue;
+            }
+            let val = trim_ascii_spaces(&part[eq + 1..]);
+            if count_token_chars(val, is_header_token_byte) >= MIN_STATIC_SECRET_LEN {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn trim_ascii_spaces(mut s: &[u8]) -> &[u8] {
+    while let Some(&first) = s.first() {
+        if first == b' ' || first == b'\t' {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
 impl Privacy {
     pub fn new(fingerprints: Vec<String>) -> Self {
         Self(fingerprints.into_iter().collect())
     }
 
     pub fn check(&self, text: &str, foreign: &[String]) -> Result<()> {
+        if contains_static_outbound_secret(text.as_bytes()) {
+            return Err(Error::Forbidden);
+        }
         let mut normalized = path_search_form(text);
         for depth in 0..=4 {
             if !normalized.contains('%') {
