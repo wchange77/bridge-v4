@@ -49,9 +49,32 @@ jobs:
           fi
           printf 'tag=%s\nrevision=%s\n' "$RELEASE_TAG" "$revision" >> "$GITHUB_OUTPUT"
 
+  # Only the asset fetcher can see a draft. No checkout or repository code runs here.
+  companion:
+    needs: resolve
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the pinned companion pack from the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'Bridge-companion-assets.zip'
+          echo '1dcd1d8a80536703409583533b70abc3e6927a6325b8e2d59f1db0585ecce438  Bridge-companion-assets.zip' | sha256sum --check --strict -
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bridge-companion
+          path: Bridge-companion-assets.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
   package:
     name: Package ${{ matrix.platform }}
-    needs: resolve
+    needs: [resolve, companion]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -82,6 +105,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bridge-companion
+          path: ${{ runner.temp }}/runtime-input
+      - name: Verify and unpack the companion assets outside the source tree
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          base = pathlib.Path(os.environ["RUNNER_TEMP"])
+          source = base / "runtime-input" / "Bridge-companion-assets.zip"
+          if hashlib.sha256(source.read_bytes()).hexdigest() != "1dcd1d8a80536703409583533b70abc3e6927a6325b8e2d59f1db0585ecce438":
+              raise SystemExit("Unexpected companion archive")
+          dest = base / "bridge-companion"
+          dest.mkdir()
+          with zipfile.ZipFile(source) as archive:
+              archive.extractall(dest)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf8") as env:
+              print(f"BRIDGE_COMPANION_DIR={dest}", file=env)
+          PY
       - name: Install and test the locked frontend & privacy gates
         shell: bash
         working-directory: desktop
@@ -207,6 +250,8 @@ jobs:
           cd "$out"
           sha256sum -- *.deb *.dmg *.msi *.exe SBOM-*.json bridge-vessel-*.tar.gz bridge-vessel-*.zip > SHA256SUMS
           sha256sum --check SHA256SUMS
+          # Already attached to this draft. Verify it without uploading it twice.
+          (cd "$base/bridge-companion" && sha256sum Bridge-companion-assets.zip) >> SHA256SUMS
       - name: Upload to the draft GitHub Release
         shell: bash
         env:
@@ -215,6 +260,9 @@ jobs:
           RELEASE_REVISION: ${{ needs.resolve.outputs.revision }}
         run: |
           [[ "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" == "$RELEASE_REVISION" ]]
+          mkdir "$RUNNER_TEMP/recheck"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'Bridge-companion-assets.zip' --dir "$RUNNER_TEMP/recheck"
+          cmp "$RUNNER_TEMP/recheck/Bridge-companion-assets.zip" "$RUNNER_TEMP/bridge-platforms/bridge-companion/Bridge-companion-assets.zip"
           assets=("$RUNNER_TEMP"/bridge-release/*)
           if status=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
             [[ "$status" == true ]] || { echo "The release is already published."; exit 1; }
