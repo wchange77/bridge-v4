@@ -1733,11 +1733,11 @@ export function mount(root, options = {}) {
     login.focus();
   }
 
-  async function request(path, args) {
+  async function request(path, args, verifyLogin = true) {
     if (expired) throw Object.assign(new Error('HTTP 401'), { status:401 });
     try { return await transport(path, args); }
     catch (cause) {
-      if (cause?.status === 401 && !args?.signal?.aborted) onUnauthorized();
+      if (verifyLogin && cause?.status === 401 && !args?.signal?.aborted) onUnauthorized();
       throw cause;
     }
   }
@@ -1793,7 +1793,8 @@ export function mount(root, options = {}) {
     }
     const ctx = { project, signal, memberId, onUnauthorized, readOnly: options.readOnly === true,
       focusTab: !!route?.work && !!main.querySelector('.vs-phone nav a:focus-visible'),
-      request: (path, args = {}) => request(path, { ...args, signal: args.signal || signal }) };
+      // 手机子接口的 401 由 confirmAccess 再查目录。只有目录明确过期才退出登录。
+      request: (path, args = {}) => request(path, { ...args, signal: args.signal || signal }, !route || path === api) };
     main.replaceChildren(podState('正在加载当前项目。', { loading: true }));
     if (route) return openPhone(ctx, route);
     void load(project, { request, signal }).then((data) => {
