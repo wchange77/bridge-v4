@@ -9,6 +9,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
 use regex::Regex;
@@ -22,7 +23,7 @@ use crate::{
     cards::title_of,
     chat::{BOT, append, checked_text, tell_project},
     components::ComponentId,
-    daily::{self, DAY, POST_AT, civil_from_days, local_offset, shown, utc, when},
+    daily::{self, DAY, POST_AT, civil_from_days, local_offset, safe_news, shown, utc, when},
     decode,
     guard::{self, ActionContext, ApiError, GuardDecision, Surface, Verdict},
     help::{card_row, lookup},
@@ -37,6 +38,10 @@ const MAX_ATTACHMENTS: usize = 20;
 const MAX_ATTACHMENT_NAME_BYTES: usize = 120;
 const MAX_ATTACHMENT_PATH_BYTES: usize = 360;
 const MAX_ATTACHMENT_SIZE: u64 = 52_428_800; // 50 MiB
+/// 单条原生周报最保守 JSON 序列化字节上限（200 × 70 KiB = 13.67 MiB，严格低于 `egress_guard`
+/// 16 MiB 上限并留 >= 2.3 MiB 余量，同时高于既有 64 KiB 大响应配额阈值）。
+const MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES: usize = 70 * 1024;
+const WEEKLY_ITEM_BUDGET_ERROR: &str = "单条周报序列化后超出 70 KiB 上限，请精简正文或附件";
 const ALLOWED_WEEKLY_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "pdf", "md", "txt", "csv", "json",
     "log", "zip", "xlsx", "docx", "pptx",
@@ -235,10 +240,6 @@ fn parse_period_week(period: &str) -> Option<(String, i64, i64)> {
 /// 校验周报周期（`YYYY-Www` 真实 ISO 周或 `YYYY-MM-DD` 真实日历日期，且年份 >= 1970）。
 pub fn valid_weekly_period(period: &str) -> bool {
     parse_period_week(period).is_some()
-}
-
-pub(crate) fn valid_period(period: &str) -> bool {
-    valid_weekly_period(period)
 }
 
 fn period_to_iso_week(period: &str) -> Option<String> {
@@ -548,20 +549,175 @@ fn check_weekly_guard(
     Ok((decision, confirmed))
 }
 
-fn audit_weekly_allowed(
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn upper_bound_field(value: &str) -> &str {
+    let mut c = ByteCounter(0);
+    let _ = serde_json::to_writer(&mut c, value);
+    if c.0 >= REDACTED.len() + 2 {
+        value
+    } else {
+        REDACTED
+    }
+}
+
+fn upper_bound_attachments(raw_json: &str) -> Vec<Attachment> {
+    let parsed: Vec<Attachment> = serde_json::from_str(raw_json).unwrap_or_default();
+    parsed
+        .into_iter()
+        .take(MAX_ATTACHMENTS)
+        .filter(|att| {
+            attachment_path_filename(&att.path) == Some(att.name.as_str())
+                && allowed_weekly_filename(&att.name)
+                && att.size >= 1
+                && att.size <= MAX_ATTACHMENT_SIZE
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+struct NativeItemUpperBound<'a> {
+    id: &'a str,
+    source: &'a str,
+    period: &'a str,
+    title: &'a str,
+    body: &'a str,
+    author: &'a str,
+    attachments: Vec<Attachment>,
+    created_at: i64,
+    updated_at: i64,
+    updated_by: &'a str,
+    editable: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upper_bound_native_item_json_bytes_parts(
+    id: &str,
+    kind: &str,
+    period: &str,
+    title: &str,
+    body: &str,
+    author: &str,
+    attachments_json: &str,
+    created_at: i64,
+    updated_at: i64,
+    updated_by: &str,
+) -> Result<usize> {
+    let item = NativeItemUpperBound {
+        id,
+        source: kind,
+        period: upper_bound_field(period),
+        title: upper_bound_field(title),
+        body: upper_bound_field(body),
+        author: upper_bound_field(author),
+        attachments: upper_bound_attachments(attachments_json),
+        created_at,
+        updated_at,
+        updated_by: upper_bound_field(updated_by),
+        editable: false,
+    };
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, &item).map_err(|_| Error::Storage)?;
+    Ok(counter.0)
+}
+
+fn upper_bound_native_item_json_bytes(row: &NativeRow) -> Result<usize> {
+    upper_bound_native_item_json_bytes_parts(
+        &row.id,
+        &row.kind,
+        &row.period,
+        &row.title,
+        &row.body,
+        &row.author,
+        &row.attachments_json,
+        row.created_at,
+        row.updated_at,
+        &row.updated_by,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn narrow_rollup_body_to_budget(
+    auto_id: &str,
+    period: &str,
+    title: &str,
+    body: String,
+    author: &str,
+    attachments_json: &str,
+    created_at: i64,
+    actor: &str,
+) -> Result<String> {
+    let measure = |candidate: &str| {
+        upper_bound_native_item_json_bytes_parts(
+            auto_id,
+            "auto",
+            period,
+            title,
+            candidate,
+            author,
+            attachments_json,
+            created_at,
+            i64::MIN,
+            actor,
+        )
+    };
+    if measure(&body)? <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES {
+        return Ok(body);
+    }
+    let mut bounds: Vec<usize> = body.char_indices().map(|(i, _)| i).collect();
+    bounds.push(body.len());
+    if measure("")? > MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES {
+        return Err(Error::Invalid);
+    }
+    let mut lo = 0usize;
+    let mut hi = bounds.len() - 1;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if measure(&body[..bounds[mid]])? <= MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(body[..bounds[lo]].to_owned())
+}
+
+fn weekly_item_budget_exceeded_response() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": WEEKLY_ITEM_BUDGET_ERROR })),
+    )
+        .into_response()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn audit_weekly_allowed_in_tx(
     app: &App,
+    conn: &Connection,
     project: &str,
     actor: &str,
     action: &str,
     target: &str,
-    decision: GuardDecision,
+    decision: &GuardDecision,
     confirmed: bool,
-) {
-    let mut flags = decision.risk_flags;
+) -> Result<()> {
+    let mut flags = decision.risk_flags.clone();
     if decision.verdict == Verdict::Confirm && confirmed {
         flags.push("confirmed_by_human".into());
     }
-    let _ = app.record_audit_raw(
+    app.record_audit_raw_in_tx(
+        conn,
         project,
         actor,
         None,
@@ -571,7 +727,8 @@ fn audit_weekly_allowed(
         &flags,
         Verdict::Allow,
         "ok",
-    );
+    )?;
+    Ok(())
 }
 
 struct NativeRow {
@@ -783,10 +940,12 @@ fn gather_week(
         .map(|tasks| tasks.waiting_reviews(project))
         .unwrap_or_default();
     let news: Vec<String> = if radar_on {
-        app.radar_titles(&utc(week_start), &utc(week_end), MAX_WEEKLY_NEWS)?
+        let titles: Vec<String> = app
+            .radar_titles(&utc(week_start), &utc(week_end), MAX_WEEKLY_NEWS)?
             .into_iter()
             .map(|title| title_of(&title))
-            .collect()
+            .collect();
+        safe_news(app, project, &titles)
     } else {
         Vec::new()
     };
@@ -803,7 +962,7 @@ fn gather_week(
     let (merges, reviews, idle, daily_texts, manual_rows) = {
         let db = app.0.database.lock()?;
         let (merges, reviews, idle) = if cards_on {
-            let card = |work: &str| lookup(&db, project, work).ok().flatten();
+            let card = |work: &str| lookup(app, &db, project, work).ok().flatten();
 
             let mut stmt = db.prepare(
                 "SELECT work_id FROM call_audit
@@ -925,6 +1084,127 @@ fn gather_week(
     Ok(summary)
 }
 
+enum RollupStep {
+    Done(RollupOutcome, Vec<u8>),
+    NeedsQuota(usize),
+}
+
+#[cfg(test)]
+static TEST_TX_ENTER_HOOKS: LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Box<dyn FnOnce() + Send>>>,
+> = LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+#[cfg(test)]
+fn fire_test_tx_enter_hook(headers: &HeaderMap) {
+    if let Some(key) = headers.get("x-test-tx-hook").and_then(|v| v.to_str().ok())
+        && let Some(hook) = TEST_TX_ENTER_HOOKS
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(key))
+    {
+        hook();
+    }
+}
+
+struct WeeklyCommitAuth<'a> {
+    headers: &'a HeaderMap,
+    expected_member: &'a str,
+    action: &'a str,
+    target: &'a str,
+    privacy_inputs: &'a [&'a str],
+}
+
+enum CommitAuthTxError {
+    Api(ApiError),
+    GuardBlocked(GuardDecision),
+    PrivacyBlocked,
+}
+
+fn verify_weekly_commit_auth_in_tx(
+    app: &App,
+    tx: &rusqlite::Transaction<'_>,
+    foreign: &[String],
+    project: &str,
+    auth: &WeeklyCommitAuth<'_>,
+) -> std::result::Result<(GuardDecision, bool), CommitAuthTxError> {
+    if !app.component_enabled(ComponentId::Weekly) {
+        return Err(CommitAuthTxError::Api(Error::NotFound.into()));
+    }
+    let caller = app
+        .project(auth.headers, project, Permission::Write)
+        .map_err(|e| CommitAuthTxError::Api(e.into()))?;
+    if !matches!(&caller, Identity::Member(m) if m == auth.expected_member) {
+        return Err(CommitAuthTxError::Api(Error::Forbidden.into()));
+    }
+    if auth
+        .privacy_inputs
+        .iter()
+        .any(|text| app.0.privacy.check(text, foreign).is_err())
+    {
+        return Err(CommitAuthTxError::PrivacyBlocked);
+    }
+    let confirmed = guard::confirmed_header(&caller, auth.headers);
+    let decision = guard::evaluate_guard_in_tx(
+        tx,
+        &ActionContext {
+            ts: now_sql(),
+            actor: auth.expected_member,
+            project_id: project,
+            work_id: None,
+            surface: Surface::Pod,
+            action: auth.action,
+            target: auth.target,
+            is_write_or_egress: true,
+            is_read: false,
+            is_authorized_project: true,
+            confirmed,
+        },
+    )
+    .map_err(|e| CommitAuthTxError::Api(e.into()))?;
+    if decision.verdict == Verdict::Block || (decision.verdict == Verdict::Confirm && !confirmed) {
+        return Err(CommitAuthTxError::GuardBlocked(decision));
+    }
+    Ok((decision, confirmed))
+}
+
+fn handle_commit_auth_tx_error(
+    app: &App,
+    project: &str,
+    auth: &WeeklyCommitAuth<'_>,
+    err: CommitAuthTxError,
+) -> ApiError {
+    match err {
+        CommitAuthTxError::Api(api_err) => api_err,
+        CommitAuthTxError::GuardBlocked(decision) => {
+            let _ = app.record_guard_decision(
+                project,
+                auth.expected_member,
+                None,
+                Surface::Pod,
+                auth.action,
+                auth.target,
+                &decision,
+                None,
+            );
+            ApiError::Guard(decision)
+        }
+        CommitAuthTxError::PrivacyBlocked => {
+            guard::record_denied_probe(
+                app,
+                project,
+                auth.expected_member,
+                None,
+                Surface::Pod,
+                auth.action,
+                auth.target,
+                &["sensitive_probe"],
+                "privacy_rejected",
+            );
+            Error::Forbidden.into()
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rollup_project(
     app: &App,
@@ -939,6 +1219,85 @@ fn rollup_project(
     overwrite_existing: bool,
     can_write: bool,
 ) -> Result<RollupOutcome> {
+    match rollup_project_step(
+        app,
+        project,
+        actor,
+        period,
+        week_start,
+        week_end,
+        now,
+        offset,
+        post_chat,
+        overwrite_existing,
+        can_write,
+        usize::MAX,
+        None,
+        None,
+    )
+    .map_err(|err| match err {
+        ApiError::Core(e) => e,
+        ApiError::Guard(_) => Error::Forbidden,
+        ApiError::Egress(_) => Error::Unavailable,
+    })? {
+        RollupStep::Done(outcome, _) => Ok(outcome),
+        RollupStep::NeedsQuota(_) => Err(Error::Unavailable),
+    }
+}
+
+fn egress_payload_safe(
+    checker: Option<&crate::EgressSafetyChecker>,
+    bytes: &[u8],
+) -> Result<()> {
+    crate::egress_json_response_safe(checker, bytes)
+}
+
+fn recheck_weekly_write(
+    app: &App,
+    headers: &HeaderMap,
+    project: &str,
+    expected_member: &str,
+    action: &str,
+    target: &str,
+) -> std::result::Result<(guard::GuardDecision, bool), ApiError> {
+    if !app.component_enabled(ComponentId::Weekly) {
+        return Err(Error::NotFound.into());
+    }
+    let caller = app.project(headers, project, Permission::Write)?;
+    if !matches!(&caller, Identity::Member(m) if m == expected_member) {
+        return Err(Error::Forbidden.into());
+    }
+    check_weekly_guard(app, &caller, headers, project, expected_member, action, target)
+}
+
+fn rollup_response_bytes(outcome: &RollupOutcome) -> Result<Vec<u8>> {
+    serde_json::to_vec(&json!({
+        "ok": true,
+        "created": outcome.created,
+        "period": outcome.period,
+        "item": outcome.item,
+        "empty": outcome.empty,
+    }))
+    .map_err(|_| Error::Storage)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rollup_project_step(
+    app: &App,
+    project: &str,
+    actor: &str,
+    period: &str,
+    week_start: i64,
+    week_end: i64,
+    now: i64,
+    offset: i64,
+    post_chat: bool,
+    overwrite_existing: bool,
+    can_write: bool,
+    max_large_bytes_allowed: usize,
+    egress_checker: Option<&crate::EgressSafetyChecker>,
+    commit_auth: Option<&WeeklyCommitAuth<'_>>,
+) -> std::result::Result<RollupStep, ApiError> {
     let auto_id = format!("auto-{period}");
     if !overwrite_existing {
         let db = app.0.database.lock()?;
@@ -949,128 +1308,312 @@ fn rollup_project(
                 params![project, auto_id],
                 native_row,
             )
-            .optional()?;
+            .optional()
+            .map_err(Error::from)?;
         if let Some(row) = existing {
             drop(db);
-            return Ok(RollupOutcome {
+            let outcome = RollupOutcome {
                 created: false,
                 period: period.to_owned(),
                 item: Some(to_weekly_item(app, project, row, can_write, None)?),
                 empty: false,
-            });
+            };
+            let payload = rollup_response_bytes(&outcome)?;
+            if payload.len() >= LARGE_WRITE_RESPONSE_THRESHOLD
+                && payload.len() > max_large_bytes_allowed
+            {
+                return Ok(RollupStep::NeedsQuota(payload.len()));
+            }
+            egress_payload_safe(egress_checker, &payload)?;
+            return Ok(RollupStep::Done(outcome, payload));
         }
     }
 
     let summary = gather_week(app, project, period, week_start, week_end, now)?;
+    #[cfg(test)]
+    {
+        let hook = app
+            .0
+            .rollup_after_gather_hook
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(cb) = hook {
+            cb();
+        }
+    }
     let Some(body) = compose_weekly(&summary, period, offset) else {
-        return Ok(RollupOutcome {
+        let outcome = RollupOutcome {
             created: false,
             period: period.to_owned(),
             item: None,
             empty: true,
-        });
+        };
+        let payload = rollup_response_bytes(&outcome)?;
+        if let Some(auth) = commit_auth {
+            #[cfg(test)]
+            fire_test_tx_enter_hook(auth.headers);
+            let auth_res: std::result::Result<(), CommitAuthTxError> = {
+                let mut db = app.0.database.lock()?;
+                let tx = db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(Error::from)?;
+                let foreign = app.other_project_labels(Some(project))?;
+                match verify_weekly_commit_auth_in_tx(app, &tx, &foreign, project, auth) {
+                    Err(err) => Err(err),
+                    Ok((dec, conf)) => {
+                        egress_payload_safe(egress_checker, &payload)?;
+                        audit_weekly_allowed_in_tx(
+                            app,
+                            &tx,
+                            project,
+                            auth.expected_member,
+                            auth.action,
+                            period,
+                            &dec,
+                            conf,
+                        )?;
+                        tx.commit().map_err(Error::from)?;
+                        Ok(())
+                    }
+                }
+            };
+            if let Err(err) = auth_res {
+                return Err(handle_commit_auth_tx_error(app, project, auth, err));
+            }
+        } else {
+            egress_payload_safe(egress_checker, &payload)?;
+        }
+        return Ok(RollupStep::Done(outcome, payload));
     };
     let body = truncate_utf8(&body, MAX_BODY_BYTES);
-    checked_text(app, project, &body, MAX_BODY_BYTES)?;
     let title = format!("自动周报汇总 · {period}");
+    let body =
+        narrow_rollup_body_to_budget(&auto_id, period, &title, body, BOT, "[]", i64::MIN, actor)?;
+    checked_text(app, project, &body, MAX_BODY_BYTES)?;
     checked_text(app, project, &title, MAX_TITLE_CHARS * 4)?;
 
     let chat_text = truncate_utf8(&body, MAX_CHAT_POST);
-    let chat_enabled = post_chat && app.component_enabled(ComponentId::Chat);
-    if chat_enabled {
+    if post_chat && app.component_enabled(ComponentId::Chat) {
         checked_text(app, project, &chat_text, MAX_CHAT_POST)?;
     }
 
+    let foreign = app.other_project_labels(Some(project))?;
     let mut sent_chat = false;
-    let (created, stored) = {
+    enum TxOutcome {
+        Done(RollupOutcome, Vec<u8>),
+        NeedsQuota(usize),
+        AuthErr(CommitAuthTxError),
+    }
+    let tx_outcome = {
         let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let prior_exists = tx
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(Error::from)?;
+        let prior_meta: Option<(String, String, i64)> = tx
             .query_row(
-                "SELECT 1 FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
-                params![project, auto_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if prior_exists && !overwrite_existing {
-            let row = tx.query_row(
-                "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                "SELECT author, attachments, created_at
                  FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
                 params![project, auto_id],
-                native_row,
-            )?;
-            tx.commit()?;
-            drop(db);
-            return Ok(RollupOutcome {
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(Error::from)?;
+        let prior_exists = prior_meta.is_some();
+        if prior_exists && !overwrite_existing {
+            let row = tx
+                .query_row(
+                    "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                     FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
+                    params![project, auto_id],
+                    native_row,
+                )
+                .map_err(Error::from)?;
+            let outcome = RollupOutcome {
                 created: false,
                 period: period.to_owned(),
-                item: Some(to_weekly_item(app, project, row, can_write, None)?),
+                item: Some(to_weekly_item_with(app, &foreign, row, can_write, None)),
                 empty: false,
-            });
-        }
-        let ts = now_sql();
-        tx.execute(
-            "INSERT INTO vessel_weekly_reports(
-                 project_id, id, kind, period, title, body, author, attachments, request_id, created_at, updated_at, updated_by
-             ) VALUES (?1, ?2, 'auto', ?3, ?4, ?5, ?6, '[]', NULL, ?7, ?7, ?8)
-             ON CONFLICT(project_id, id) DO UPDATE SET
-                 title=excluded.title,
-                 body=excluded.body,
-                 updated_at=excluded.updated_at,
-                 updated_by=excluded.updated_by",
-            params![project, auto_id, period, title, body, BOT, ts, actor],
-        )?;
-        let row = tx.query_row(
-            "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
-             FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
-            params![project, auto_id],
-            native_row,
-        )?;
-        if chat_enabled {
-            let thread: i64 = match tx
-                .query_row(
-                    "SELECT id FROM chat_threads WHERE project_id=?1 AND created_by=?2 AND request_id=?3",
-                    params![project, BOT, WEEKLY_THREAD_REQ],
-                    |r| r.get(0),
-                )
-                .optional()?
-            {
-                Some(id) => id,
-                None => tx.query_row(
-                    "INSERT INTO chat_threads(project_id,id,title,created_by,request_id,created_at)
-                     SELECT ?1,coalesce(max(id),0)+1,?2,?3,?4,?5 FROM chat_threads WHERE project_id=?1 RETURNING id",
-                    params![project, WEEKLY_THREAD_TITLE, BOT, WEEKLY_THREAD_REQ, ts],
-                    |r| r.get(0),
-                )?,
             };
-            let msg_req = format!("weekly-{period}");
-            let already_posted = tx
-                .query_row(
-                    "SELECT 1 FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND author=?3 AND request_id=?4",
-                    params![project, thread, BOT, msg_req],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
-            if !already_posted {
-                append(&tx, project, thread, "bot", BOT, &chat_text, Some(&msg_req))?;
-                tell_project(app, &tx, project, LinkKind::ChatUpdated, &thread.to_string())?;
-                sent_chat = true;
+            let payload = rollup_response_bytes(&outcome)?;
+            if payload.len() >= LARGE_WRITE_RESPONSE_THRESHOLD
+                && payload.len() > max_large_bytes_allowed
+            {
+                TxOutcome::NeedsQuota(payload.len())
+            } else {
+                egress_payload_safe(egress_checker, &payload)?;
+                tx.commit().map_err(Error::from)?;
+                TxOutcome::Done(outcome, payload)
+            }
+        } else {
+            // Re-verify write permission, Weekly component state, privacy, and risk guard INSIDE
+            // the IMMEDIATE write transaction right at the commit boundary (for BOTH pass 0 after
+            // blocking-pool queueing/gather_week AND quota-retry passes) so revocations or new
+            // guard blocks during gather_week NEVER commit weekly reports or chat messages.
+            let auth_check: std::result::Result<Option<(GuardDecision, bool)>, CommitAuthTxError> =
+                if let Some(auth) = commit_auth {
+                    verify_weekly_commit_auth_in_tx(app, &tx, &foreign, project, auth).map(Some)
+                } else {
+                    Ok(None)
+                };
+            match auth_check {
+                Err(err) => TxOutcome::AuthErr(err),
+                Ok(verified_dec) => {
+                    let ts = now_sql();
+                    // Overwriting an existing auto report preserves its attachments/author/created_at,
+                    // so re-narrow `body` against the actual preserved metadata if needed.
+                    let tx_body = if let Some((ref eff_author, ref eff_atts, eff_created)) =
+                        prior_meta
+                    {
+                        let narrowed = narrow_rollup_body_to_budget(
+                            &auto_id,
+                            period,
+                            &title,
+                            body.clone(),
+                            eff_author,
+                            eff_atts,
+                            eff_created,
+                            actor,
+                        )?;
+                        if narrowed != body {
+                            if narrowed.trim().is_empty() || narrowed.len() > MAX_BODY_BYTES {
+                                return Err(Error::Invalid.into());
+                            }
+                            if app.0.privacy.check(&narrowed, &foreign).is_err() {
+                                return Err(Error::Forbidden.into());
+                            }
+                        }
+                        narrowed
+                    } else {
+                        body.clone()
+                    };
+                    let tx_chat_text = if tx_body == body {
+                        chat_text.clone()
+                    } else {
+                        truncate_utf8(&tx_body, MAX_CHAT_POST)
+                    };
+                    tx.execute(
+                        "INSERT INTO vessel_weekly_reports(
+                             project_id, id, kind, period, title, body, author, attachments, request_id, created_at, updated_at, updated_by
+                         ) VALUES (?1, ?2, 'auto', ?3, ?4, ?5, ?6, '[]', NULL, ?7, ?7, ?8)
+                         ON CONFLICT(project_id, id) DO UPDATE SET
+                             title=excluded.title,
+                             body=excluded.body,
+                             updated_at=excluded.updated_at,
+                             updated_by=excluded.updated_by",
+                        params![project, auto_id, period, title, tx_body, BOT, ts, actor],
+                    )
+                    .map_err(Error::from)?;
+                    let row = tx
+                        .query_row(
+                            "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                             FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
+                            params![project, auto_id],
+                            native_row,
+                        )
+                        .map_err(Error::from)?;
+                    if upper_bound_native_item_json_bytes(&row)? > MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES
+                    {
+                        return Err(Error::Invalid.into());
+                    }
+                    let chat_enabled = post_chat && app.component_enabled(ComponentId::Chat);
+                    if chat_enabled {
+                        if tx_body != body {
+                            if tx_chat_text.trim().is_empty() || tx_chat_text.len() > MAX_CHAT_POST
+                            {
+                                return Err(Error::Invalid.into());
+                            }
+                            if app.0.privacy.check(&tx_chat_text, &foreign).is_err() {
+                                return Err(Error::Forbidden.into());
+                            }
+                        }
+                        let thread: i64 = match tx
+                            .query_row(
+                                "SELECT id FROM chat_threads WHERE project_id=?1 AND created_by=?2 AND request_id=?3",
+                                params![project, BOT, WEEKLY_THREAD_REQ],
+                                |r| r.get(0),
+                            )
+                            .optional()
+                            .map_err(Error::from)?
+                        {
+                            Some(id) => id,
+                            None => tx
+                                .query_row(
+                                    "INSERT INTO chat_threads(project_id,id,title,created_by,request_id,created_at)
+                                     SELECT ?1,coalesce(max(id),0)+1,?2,?3,?4,?5 FROM chat_threads WHERE project_id=?1 RETURNING id",
+                                    params![project, WEEKLY_THREAD_TITLE, BOT, WEEKLY_THREAD_REQ, ts],
+                                    |r| r.get(0),
+                                )
+                                .map_err(Error::from)?,
+                        };
+                        let msg_req = format!("weekly-{period}");
+                        let already_posted = tx
+                            .query_row(
+                                "SELECT 1 FROM chat_messages WHERE project_id=?1 AND thread_id=?2 AND author=?3 AND request_id=?4",
+                                params![project, thread, BOT, msg_req],
+                                |_| Ok(()),
+                            )
+                            .optional()
+                            .map_err(Error::from)?
+                            .is_some();
+                        if !already_posted {
+                            append(&tx, project, thread, "bot", BOT, &tx_chat_text, Some(&msg_req))?;
+                            tell_project(app, &tx, project, LinkKind::ChatUpdated, &thread.to_string())?;
+                            sent_chat = true;
+                        }
+                    }
+                    let outcome = RollupOutcome {
+                        created: !prior_exists,
+                        period: period.to_owned(),
+                        item: Some(to_weekly_item_with(app, &foreign, row, can_write, None)),
+                        empty: false,
+                    };
+                    let payload = rollup_response_bytes(&outcome)?;
+                    if payload.len() >= LARGE_WRITE_RESPONSE_THRESHOLD
+                        && payload.len() > max_large_bytes_allowed
+                    {
+                        // Drop uncommitted tx (zero DB write, zero chat post, zero audit) before reserving quota!
+                        TxOutcome::NeedsQuota(payload.len())
+                    } else {
+                        egress_payload_safe(egress_checker, &payload)?;
+                        if let Some(auth) = commit_auth
+                            && let Some((ref dec, conf)) = verified_dec
+                        {
+                            audit_weekly_allowed_in_tx(
+                                app,
+                                &tx,
+                                project,
+                                auth.expected_member,
+                                auth.action,
+                                period,
+                                dec,
+                                conf,
+                            )?;
+                        }
+                        tx.commit().map_err(Error::from)?;
+                        TxOutcome::Done(outcome, payload)
+                    }
+                }
             }
         }
-        tx.commit()?;
-        (!prior_exists, row)
     };
-    if sent_chat {
-        app.0.link_changed.send_replace(());
+    match tx_outcome {
+        TxOutcome::Done(outcome, payload) => {
+            if sent_chat {
+                app.0.link_changed.send_replace(());
+            }
+            Ok(RollupStep::Done(outcome, payload))
+        }
+        TxOutcome::NeedsQuota(needed) => Ok(RollupStep::NeedsQuota(needed)),
+        TxOutcome::AuthErr(err) => match commit_auth {
+            Some(auth) => Err(handle_commit_auth_tx_error(app, project, auth, err)),
+            None => Err(match err {
+                CommitAuthTxError::Api(api_err) => api_err,
+                CommitAuthTxError::GuardBlocked(decision) => ApiError::Guard(decision),
+                CommitAuthTxError::PrivacyBlocked => Error::Forbidden.into(),
+            }),
+        },
     }
-    Ok(RollupOutcome {
-        created,
-        period: period.to_owned(),
-        item: Some(to_weekly_item(app, project, stored, can_write, None)?),
-        empty: false,
-    })
 }
 
 /// 后台定时轮：为每个公开项目汇总上周周报（跳过已生成的周与空周）。
@@ -1160,6 +1703,7 @@ async fn list_weekly(
     State(app): State<App>,
     Path(project): Path<String>,
     headers: HeaderMap,
+    hold: Option<axum::Extension<crate::LargeResponseHold>>,
 ) -> Result<Json<WeeklyResponse>> {
     let caller = app.project(&headers, &project, Permission::Read)?;
     let can_write = matches!(
@@ -1168,6 +1712,7 @@ async fn list_weekly(
     );
     let caller_member = caller.member().map(str::to_owned);
     let response = tokio::task::spawn_blocking(move || -> Result<WeeklyResponse> {
+        let _hold = hold;
         let foreign = app.other_project_labels(Some(&project))?;
         let (native_rows, legacy_rows, workflow_rows) = {
             let db = app.0.database.lock()?;
@@ -1294,17 +1839,33 @@ async fn list_weekly(
     Ok(Json(response))
 }
 
+const LARGE_WRITE_RESPONSE_THRESHOLD: usize = 64 * 1024;
+
+fn json_bytes_response(
+    status: StatusCode,
+    bytes: Vec<u8>,
+    hold: Option<crate::LargeResponseHold>,
+) -> Response {
+    crate::json_bytes_response(status, bytes, hold)
+}
+
 async fn create_weekly(
     State(app): State<App>,
     Path(project): Path<String>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<(StatusCode, Json<WeeklyItem>), ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
+    if !app.component_enabled(ComponentId::Weekly) {
+        return Err(Error::NotFound.into());
+    }
     let caller = app.project(&headers, &project, Permission::Write)?;
     let Identity::Member(author) = &caller else {
         return Err(Error::Forbidden.into());
     };
+    let author = author.clone();
     let input: CreateWeekly = decode(payload)?;
     if input.attachments.len() > MAX_ATTACHMENTS {
         return Err(Error::Invalid.into());
@@ -1320,9 +1881,9 @@ async fn create_weekly(
         privacy_inputs.push(&att.path);
         privacy_inputs.push(&att.name);
     }
-    check_weekly_privacy(&app, &project, author, "weekly_write", &project, &privacy_inputs)?;
+    check_weekly_privacy(&app, &project, &author, "weekly_write", &project, &privacy_inputs)?;
 
-    if !valid_period(&input.period) {
+    if !valid_weekly_period(&input.period) {
         return Err(Error::Invalid.into());
     }
     let title = validate_title(&input.title)?;
@@ -1334,88 +1895,188 @@ async fn create_weekly(
         return Err(Error::Invalid.into());
     }
 
-    let (decision, confirmed) =
-        check_weekly_guard(&app, &caller, &headers, &project, author, "weekly_write", &project)?;
+    let _ =
+        check_weekly_guard(&app, &caller, &headers, &project, &author, "weekly_write", &project)?;
 
     let attachments_json = serde_json::to_string(&input.attachments).map_err(|_| Error::Storage)?;
-    let (status, stored) = {
-        let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(ref rid) = input.request_id
-            && let Some(prior) = tx
-                .query_row(
-                    "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
-                     FROM vessel_weekly_reports WHERE project_id=?1 AND author=?2 AND request_id=?3",
-                    params![project, author, rid],
-                    native_row,
-                )
-                .optional()?
-        {
-            let prior_atts: Vec<Attachment> =
-                serde_json::from_str(&prior.attachments_json).unwrap_or_default();
-            if prior.period != input.period
-                || prior.title != title
-                || prior.body != body
-                || prior_atts != input.attachments
-            {
-                return Err(Error::Conflict.into());
-            }
-            tx.commit()?;
-            drop(db);
-            return Ok((
-                StatusCode::OK,
-                Json(to_weekly_item(&app, &project, prior, true, Some(author.as_str()))?),
-            ));
-        }
-
-        let now = now_sql();
-        let offset = local_offset(now);
-        let (year, month, day) = civil_from_days((now + offset).div_euclid(DAY));
-        let hex: String = tx.query_row("SELECT lower(hex(randomblob(6)))", [], |r| r.get(0))?;
-        let id = format!("wkrep-{year:04}{month:02}{day:02}-{hex}");
-        tx.execute(
-            "INSERT INTO vessel_weekly_reports(
-                 project_id, id, kind, period, title, body, author, attachments, request_id, created_at, updated_at, updated_by
-             ) VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?6)",
-            params![
-                project,
-                id,
-                input.period,
-                title,
-                body,
-                author,
-                attachments_json,
-                input.request_id,
-                now
-            ],
-        )?;
-        let row = tx.query_row(
-            "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
-             FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
-            params![project, id],
-            native_row,
-        )?;
-        tx.commit()?;
-        (StatusCode::CREATED, row)
+    let commit_auth = WeeklyCommitAuth {
+        headers: &headers,
+        expected_member: &author,
+        action: "weekly_write",
+        target: &project,
+        privacy_inputs: &privacy_inputs,
     };
-    audit_weekly_allowed(&app, &project, author, "weekly_write", &stored.id, decision, confirmed);
-    Ok((
-        status,
-        Json(to_weekly_item(&app, &project, stored, true, Some(author.as_str()))?),
-    ))
+    let egress_checker = checker.as_ref().map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let (status, exact_bytes) = loop {
+        if attempts > 0 {
+            let _ = recheck_weekly_write(
+                &app,
+                &headers,
+                &project,
+                &author,
+                "weekly_write",
+                &project,
+            )?;
+            check_weekly_privacy(&app, &project, &author, "weekly_write", &project, &privacy_inputs)?;
+        }
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        enum CreateStep {
+            Done(StatusCode, Vec<u8>),
+            NeedsQuota(usize),
+            BudgetExceeded,
+            AuthErr(CommitAuthTxError),
+        }
+        let step: CreateStep = {
+            #[cfg(test)]
+            fire_test_tx_enter_hook(&headers);
+            let mut db = app.0.database.lock()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let foreign = app.other_project_labels(Some(&project))?;
+            match verify_weekly_commit_auth_in_tx(&app, &tx, &foreign, &project, &commit_auth) {
+                Err(err) => CreateStep::AuthErr(err),
+                Ok((tx_decision, tx_confirmed)) => {
+                    if let Some(ref rid) = input.request_id
+                        && let Some(prior) = tx
+                            .query_row(
+                                "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                                 FROM vessel_weekly_reports WHERE project_id=?1 AND author=?2 AND request_id=?3",
+                                params![project, author, rid],
+                                native_row,
+                            )
+                            .optional()?
+                    {
+                        let prior_atts: Vec<Attachment> =
+                            serde_json::from_str(&prior.attachments_json).unwrap_or_default();
+                        if prior.period != input.period
+                            || prior.title != title
+                            || prior.body != body
+                            || prior_atts != input.attachments
+                        {
+                            return Err(Error::Conflict.into());
+                        }
+                        let item =
+                            to_weekly_item_with(&app, &foreign, prior, true, Some(author.as_str()));
+                        let exact = serde_json::to_vec(&item).map_err(|_| Error::Storage)?;
+                        if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len()
+                        {
+                            CreateStep::NeedsQuota(exact.len())
+                        } else {
+                            egress_payload_safe(egress_checker, &exact)?;
+                            tx.commit()?;
+                            CreateStep::Done(StatusCode::OK, exact)
+                        }
+                    } else {
+                        let now = now_sql();
+                        let offset = local_offset(now);
+                        let (year, month, day) = civil_from_days((now + offset).div_euclid(DAY));
+                        let hex: String =
+                            tx.query_row("SELECT lower(hex(randomblob(6)))", [], |r| r.get(0))?;
+                        let id = format!("wkrep-{year:04}{month:02}{day:02}-{hex}");
+                        tx.execute(
+                            "INSERT INTO vessel_weekly_reports(
+                                 project_id, id, kind, period, title, body, author, attachments, request_id, created_at, updated_at, updated_by
+                             ) VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?6)",
+                            params![
+                                project,
+                                id,
+                                input.period,
+                                title,
+                                body,
+                                author,
+                                attachments_json,
+                                input.request_id,
+                                now
+                            ],
+                        )?;
+                        let row = tx.query_row(
+                            "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                             FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
+                            params![project, id],
+                            native_row,
+                        )?;
+                        if upper_bound_native_item_json_bytes(&row)?
+                            > MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES
+                        {
+                            CreateStep::BudgetExceeded
+                        } else {
+                            let stored_id = row.id.clone();
+                            let item = to_weekly_item_with(
+                                &app,
+                                &foreign,
+                                row,
+                                true,
+                                Some(author.as_str()),
+                            );
+                            let exact = serde_json::to_vec(&item).map_err(|_| Error::Storage)?;
+                            if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD
+                                && held_limit < exact.len()
+                            {
+                                CreateStep::NeedsQuota(exact.len())
+                            } else {
+                                egress_payload_safe(egress_checker, &exact)?;
+                                audit_weekly_allowed_in_tx(
+                                    &app,
+                                    &tx,
+                                    &project,
+                                    &author,
+                                    "weekly_write",
+                                    &stored_id,
+                                    &tx_decision,
+                                    tx_confirmed,
+                                )?;
+                                tx.commit()?;
+                                CreateStep::Done(StatusCode::CREATED, exact)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        match step {
+            CreateStep::Done(st, bytes) => break (st, bytes),
+            CreateStep::BudgetExceeded => return Ok(weekly_item_budget_exceeded_response()),
+            CreateStep::AuthErr(err) => {
+                return Err(handle_commit_auth_tx_error(&app, &project, &commit_auth, err));
+            }
+            CreateStep::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
+            }
+        }
+    };
+    Ok(json_bytes_response(status, exact_bytes, hold))
 }
 
 async fn patch_weekly(
     State(app): State<App>,
     Path((project, id)): Path<(String, String)>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<(StatusCode, Json<WeeklyItem>), ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
+    if !app.component_enabled(ComponentId::Weekly) {
+        return Err(Error::NotFound.into());
+    }
     let caller = app.project(&headers, &project, Permission::Write)?;
     let Identity::Member(editor) = &caller else {
         return Err(Error::Forbidden.into());
     };
+    let editor = editor.clone();
     if id.starts_with("legacy-") {
         return Err(Error::Forbidden.into());
     }
@@ -1454,10 +2115,10 @@ async fn patch_weekly(
             privacy_inputs.push(&att.name);
         }
     }
-    check_weekly_privacy(&app, &project, editor, "weekly_write", &id, &privacy_inputs)?;
+    check_weekly_privacy(&app, &project, &editor, "weekly_write", &id, &privacy_inputs)?;
 
     if let Some(ref period) = input.period
-        && !valid_period(period)
+        && !valid_weekly_period(period)
     {
         return Err(Error::Invalid.into());
     }
@@ -1473,113 +2134,267 @@ async fn patch_weekly(
         .transpose()
         .map_err(|_| Error::Storage)?;
 
-    let (decision, confirmed) =
-        check_weekly_guard(&app, &caller, &headers, &project, editor, "weekly_write", &id)?;
+    let _ = check_weekly_guard(&app, &caller, &headers, &project, &editor, "weekly_write", &id)?;
 
-    let stored = {
-        let mut db = app.0.database.lock()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = tx
-            .query_row(
-                "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
-                 FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
-                params![project, id],
-                native_row,
-            )
-            .optional()?
-            .ok_or(Error::NotFound)?;
-        if existing.kind == "manual" && existing.author != *editor {
-            return Err(Error::Forbidden.into());
-        }
-        if existing.kind == "auto"
-            && input.period.as_deref().is_some_and(|next| next != existing.period)
-        {
-            return Err(Error::Invalid.into());
-        }
-        let period = input.period.unwrap_or(existing.period);
-        let title = next_title.unwrap_or(existing.title);
-        let body = next_body.unwrap_or(existing.body);
-        let attachments_json = next_atts_json.unwrap_or(existing.attachments_json);
-        let now = now_sql();
-        tx.execute(
-            "UPDATE vessel_weekly_reports
-             SET period=?3, title=?4, body=?5, attachments=?6, updated_at=?7, updated_by=?8
-             WHERE project_id=?1 AND id=?2",
-            params![project, id, period, title, body, attachments_json, now, editor],
-        )?;
-        let row = tx.query_row(
-            "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
-             FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
-            params![project, id],
-            native_row,
-        )?;
-        tx.commit()?;
-        row
+    let commit_auth = WeeklyCommitAuth {
+        headers: &headers,
+        expected_member: &editor,
+        action: "weekly_write",
+        target: &id,
+        privacy_inputs: &privacy_inputs,
     };
-    audit_weekly_allowed(&app, &project, editor, "weekly_write", &stored.id, decision, confirmed);
-    Ok((
-        StatusCode::OK,
-        Json(to_weekly_item(&app, &project, stored, true, Some(editor.as_str()))?),
-    ))
+    let egress_checker = checker.as_ref().map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let exact_bytes = loop {
+        if attempts > 0 {
+            let _ = recheck_weekly_write(
+                &app,
+                &headers,
+                &project,
+                &editor,
+                "weekly_write",
+                &id,
+            )?;
+            check_weekly_privacy(&app, &project, &editor, "weekly_write", &id, &privacy_inputs)?;
+        }
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        enum PatchStep {
+            Done(Vec<u8>),
+            NeedsQuota(usize),
+            BudgetExceeded,
+            AuthErr(CommitAuthTxError),
+        }
+        let step: PatchStep = {
+            #[cfg(test)]
+            fire_test_tx_enter_hook(&headers);
+            let mut db = app.0.database.lock()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let foreign = app.other_project_labels(Some(&project))?;
+            match verify_weekly_commit_auth_in_tx(&app, &tx, &foreign, &project, &commit_auth) {
+                Err(err) => PatchStep::AuthErr(err),
+                Ok((tx_decision, tx_confirmed)) => {
+                    let existing = tx
+                        .query_row(
+                            "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                             FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
+                            params![project, id],
+                            native_row,
+                        )
+                        .optional()?
+                        .ok_or(Error::NotFound)?;
+                    if existing.kind == "manual" && existing.author != editor {
+                        return Err(Error::Forbidden.into());
+                    }
+                    if existing.kind == "auto"
+                        && input.period.as_deref().is_some_and(|next| next != existing.period)
+                    {
+                        return Err(Error::Invalid.into());
+                    }
+                    let before_bytes = upper_bound_native_item_json_bytes(&existing)?;
+                    let period = input.period.as_deref().unwrap_or(&existing.period);
+                    let title = next_title.as_deref().unwrap_or(&existing.title);
+                    let body = next_body.as_deref().unwrap_or(&existing.body);
+                    let attachments_json = next_atts_json
+                        .as_deref()
+                        .unwrap_or(&existing.attachments_json);
+                    let now = now_sql();
+                    tx.execute(
+                        "UPDATE vessel_weekly_reports
+                         SET period=?3, title=?4, body=?5, attachments=?6, updated_at=?7, updated_by=?8
+                         WHERE project_id=?1 AND id=?2",
+                        params![project, id, period, title, body, attachments_json, now, editor],
+                    )?;
+                    let row = tx.query_row(
+                        "SELECT id,kind,period,title,body,author,attachments,created_at,updated_at,updated_by
+                         FROM vessel_weekly_reports WHERE project_id=?1 AND id=?2",
+                        params![project, id],
+                        native_row,
+                    )?;
+                    let after_bytes = upper_bound_native_item_json_bytes(&row)?;
+                    let shrinking_oversized =
+                        before_bytes > MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES && after_bytes < before_bytes;
+                    if after_bytes > MAX_NATIVE_WEEKLY_ITEM_JSON_BYTES && !shrinking_oversized {
+                        PatchStep::BudgetExceeded
+                    } else {
+                        let rid = row.id.clone();
+                        let item =
+                            to_weekly_item_with(&app, &foreign, row, true, Some(editor.as_str()));
+                        let exact = serde_json::to_vec(&item).map_err(|_| Error::Storage)?;
+                        if exact.len() >= LARGE_WRITE_RESPONSE_THRESHOLD && held_limit < exact.len()
+                        {
+                            // Drop uncommitted tx (zero DB write, zero audit) before reserving exact quota!
+                            PatchStep::NeedsQuota(exact.len())
+                        } else {
+                            egress_payload_safe(egress_checker, &exact)?;
+                            audit_weekly_allowed_in_tx(
+                                &app,
+                                &tx,
+                                &project,
+                                &editor,
+                                "weekly_write",
+                                &rid,
+                                &tx_decision,
+                                tx_confirmed,
+                            )?;
+                            tx.commit()?;
+                            PatchStep::Done(exact)
+                        }
+                    }
+                }
+            }
+        };
+        match step {
+            PatchStep::Done(bytes) => break bytes,
+            PatchStep::BudgetExceeded => return Ok(weekly_item_budget_exceeded_response()),
+            PatchStep::AuthErr(err) => {
+                return Err(handle_commit_auth_tx_error(&app, &project, &commit_auth, err));
+            }
+            PatchStep::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
+            }
+        }
+    };
+    Ok(json_bytes_response(StatusCode::OK, exact_bytes, hold))
 }
 
 async fn trigger_rollup(
     State(app): State<App>,
     Path(project): Path<String>,
     headers: HeaderMap,
+    reserver: Option<axum::Extension<crate::LargeResponseReserver>>,
+    checker: Option<axum::Extension<crate::EgressSafetyChecker>>,
     Json(payload): Json<Value>,
-) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+) -> std::result::Result<Response, ApiError> {
     write_intent(&headers)?;
+    if !app.component_enabled(ComponentId::Weekly) {
+        return Err(Error::NotFound.into());
+    }
     let caller = app.project(&headers, &project, Permission::Write)?;
     let Identity::Member(actor) = &caller else {
         return Err(Error::Forbidden.into());
     };
+    let actor = actor.clone();
     let input: RollupRequest = decode(payload)?;
     if let Some(ref period) = input.period {
-        check_weekly_privacy(&app, &project, actor, "weekly_rollup", &project, &[period])?;
+        check_weekly_privacy(&app, &project, &actor, "weekly_rollup", &project, &[period])?;
     }
     let now = now_sql();
     let offset = local_offset(now);
     let (period, week_start, week_end) =
         resolve_target_week(input.period.as_deref(), input.last_week, now, offset)?;
-    let (decision, confirmed) =
-        check_weekly_guard(&app, &caller, &headers, &project, actor, "weekly_rollup", &project)?;
+    let _ =
+        check_weekly_guard(&app, &caller, &headers, &project, &actor, "weekly_rollup", &project)?;
 
     let post_chat = input.post_chat.unwrap_or(true);
-    let outcome = {
-        let app = app.clone();
-        let project = project.clone();
-        let actor = actor.clone();
-        let period = period.clone();
-        tokio::task::spawn_blocking(move || {
-            rollup_project(
-                &app,
-                &project,
-                &actor,
-                &period,
-                week_start,
-                week_end,
-                now,
-                offset,
-                post_chat,
-                true,
-                true,
-            )
-        })
+    let egress_checker = checker.map(|axum::Extension(c)| c);
+    let mut hold: Option<crate::LargeResponseHold> = None;
+    let mut attempts = 0usize;
+    let exact_bytes = loop {
+        let held_limit = if reserver.is_none() {
+            usize::MAX
+        } else {
+            hold.as_ref().map_or(0, |h| h.reserved_bytes)
+        };
+        let app_bg = app.clone();
+        let project_bg = project.clone();
+        let actor_bg = actor.clone();
+        let period_bg = period.clone();
+        let input_period_bg = input.period.clone();
+        let headers_bg = headers.clone();
+        let checker_bg = egress_checker.clone();
+        let recheck_auth = attempts > 0;
+        let run_now = now_sql();
+        // Move a cloned `LargeResponseHold` into the blocking task so even if the outer HTTP
+        // request is cancelled on client disconnect, the scan slot & buffer budget stay pinned
+        // until the blocking rollup exits (preventing concurrent retry bursts!).
+        let task_hold = hold.clone();
+        let step = tokio::task::spawn_blocking(
+            move || -> std::result::Result<RollupStep, ApiError> {
+                let _keep_hold = task_hold;
+                #[cfg(test)]
+                if _keep_hold.is_some()
+                    && let Ok(guard) = app_bg.0.blocking_rollup_entered.lock()
+                    && let Some(notify) = guard.as_ref()
+                {
+                    notify.notify_one();
+                }
+                if recheck_auth {
+                    let _ = recheck_weekly_write(
+                        &app_bg,
+                        &headers_bg,
+                        &project_bg,
+                        &actor_bg,
+                        "weekly_rollup",
+                        &project_bg,
+                    )?;
+                    if let Some(ref p) = input_period_bg {
+                        check_weekly_privacy(
+                            &app_bg,
+                            &project_bg,
+                            &actor_bg,
+                            "weekly_rollup",
+                            &project_bg,
+                            &[p],
+                        )?;
+                    }
+                }
+                let privacy_inputs: Vec<&str> = input_period_bg.as_deref().into_iter().collect();
+                let commit_auth = WeeklyCommitAuth {
+                    headers: &headers_bg,
+                    expected_member: &actor_bg,
+                    action: "weekly_rollup",
+                    target: &project_bg,
+                    privacy_inputs: &privacy_inputs,
+                };
+                rollup_project_step(
+                    &app_bg,
+                    &project_bg,
+                    &actor_bg,
+                    &period_bg,
+                    week_start,
+                    week_end,
+                    run_now,
+                    offset,
+                    post_chat,
+                    true,
+                    true,
+                    held_limit,
+                    checker_bg.as_ref(),
+                    Some(&commit_auth),
+                )
+            },
+        )
         .await
-        .map_err(|_| Error::Unavailable)??
+        .map_err(|_| Error::Unavailable)??;
+        match step {
+            RollupStep::Done(_outcome, bytes) => break bytes,
+            RollupStep::NeedsQuota(needed) => {
+                drop(hold.take());
+                attempts += 1;
+                if attempts > 4 {
+                    return Err(Error::Unavailable.into());
+                }
+                let Some(axum::Extension(ref rsv)) = reserver else {
+                    return Err(Error::Unavailable.into());
+                };
+                hold = Some(rsv.reserve(needed).await.map_err(ApiError::Egress)?);
+            }
+        }
     };
-    audit_weekly_allowed(&app, &project, actor, "weekly_rollup", &outcome.period, decision, confirmed);
-    Ok((
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "created": outcome.created,
-            "period": outcome.period,
-            "item": outcome.item,
-            "empty": outcome.empty,
-        })),
-    ))
+    Ok(json_bytes_response(StatusCode::OK, exact_bytes, hold))
 }
 
 pub(crate) fn routes() -> Router<App> {
@@ -1779,13 +2594,13 @@ mod tests {
         assert_eq!(iso_week_of_days(days_from_civil(2026, 1, 1)), (2026, 1));
         assert_eq!(iso_week_of_days(days_from_civil(2026, 12, 7)), (2026, 50));
 
-        assert!(valid_period("2026-W01"));
-        assert!(valid_period("2026-W53"));
-        assert!(valid_period("2026-12-04"));
-        assert!(!valid_period("2025-W53"));
-        assert!(!valid_period("2026-W00"));
-        assert!(!valid_period("2026-02-30"));
-        assert!(!valid_period("2026-12"));
+        assert!(valid_weekly_period("2026-W01"));
+        assert!(valid_weekly_period("2026-W53"));
+        assert!(valid_weekly_period("2026-12-04"));
+        assert!(!valid_weekly_period("2025-W53"));
+        assert!(!valid_weekly_period("2026-W00"));
+        assert!(!valid_weekly_period("2026-02-30"));
+        assert!(!valid_weekly_period("2026-12"));
 
         // 2026-12-07 是周一（东八区）
         let mon_0859 = days_from_civil(2026, 12, 7) * DAY - EAST8 + 8 * 3600 + 59 * 60;
@@ -2198,10 +3013,10 @@ mod tests {
 
     #[test]
     fn validation_blocks_pre_1970_zero_size_and_dangerous_double_extensions() {
-        assert!(!valid_period("0000-W01"));
-        assert!(!valid_period("1969-12-31"));
-        assert!(valid_period("1970-W01"));
-        assert!(valid_period("1970-01-01"));
+        assert!(!valid_weekly_period("0000-W01"));
+        assert!(!valid_weekly_period("1969-12-31"));
+        assert!(valid_weekly_period("1970-W01"));
+        assert!(valid_weekly_period("1970-01-01"));
 
         // 合法附件通过
         assert!(validate_attachments(&[Attachment {
