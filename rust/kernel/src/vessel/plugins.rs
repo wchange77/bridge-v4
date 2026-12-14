@@ -715,6 +715,8 @@ fn ensure_plugin_data_dir(state: &Path, id: &str) -> Result<PathBuf, PluginError
 fn create_private_exec_file(path: PathBuf) -> Result<(StagedBinary, File), PluginError> {
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
+    #[cfg(windows)]
+    platform::private_options(&mut opts);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -726,8 +728,8 @@ fn create_private_exec_file(path: PathBuf) -> Result<(StagedBinary, File), Plugi
     let staged = StagedBinary(path);
     #[cfg(unix)]
     fchmod_fd(&file, 0o700, "plugin-exec-file")?;
-    #[cfg(not(unix))]
-    if let Err(e) = platform::set_mode(staged.path(), 0o700) {
+    #[cfg(windows)]
+    if let Err(e) = platform::private_handle(&file) {
         drop(file);
         return Err(PluginError::Unavailable(format!("设置私有执行副本权限失败：{e}")));
     }

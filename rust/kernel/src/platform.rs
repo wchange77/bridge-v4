@@ -6,6 +6,11 @@ use std::io;
 use std::path::Path;
 use std::process::ExitStatus;
 
+#[cfg(windows)]
+mod plugin_acl;
+#[cfg(windows)]
+pub use plugin_acl::{private_handle, private_options, set_mode};
+
 /// 本地日历时间（等价于 CPython `time.localtime` 所需字段）
 #[derive(Clone, Copy, Debug)]
 pub struct LocalTm {
