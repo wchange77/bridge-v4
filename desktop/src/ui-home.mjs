@@ -433,6 +433,8 @@ export async function auditHome(page, { timed = false } = {}) {
     input.form.requestSubmit();
   });
   assert.equal((await called(page, 'card_answer')).length, answers);
+  // 与出卡输入框相同，先让选词那次回车结束，再单独按一次确认。
+  await page.evaluate(() => new Promise(done => setTimeout(done,0)));
   await input.press('Enter');
   await page.locator('#home-asks', { hasText: '你答：改成 5 分钟' }).waitFor();
   assert.deepEqual((await called(page, 'card_answer')).at(-1), ['card_answer', 'wk-20261204-0910-c4d8', 1, '改成 5 分钟']);
