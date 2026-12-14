@@ -1,5 +1,6 @@
 use crate::{
     git::{self, DiffSummary, FileStat},
+    telemetry::Telemetry,
     vessel_client::private_marker,
 };
 use parking_lot::Mutex;
@@ -72,11 +73,16 @@ static DIFF_EXPLAIN_CACHE: LazyLock<Mutex<DiffExplainCache>> = LazyLock::new(Mut
 #[derive(Default)]
 pub struct Brain {
     active: Mutex<(u64, Option<oneshot::Sender<()>>)>,
+    telemetry: Option<Telemetry>,
 }
 
 const DEFAULT_MODEL: &str = "local-model";
 
 impl Brain {
+    pub fn with_telemetry(telemetry: Telemetry) -> Self {
+        Self { telemetry: Some(telemetry), ..Self::default() }
+    }
+
     pub async fn classify(
         &self,
         ticket: u64,
@@ -93,7 +99,7 @@ impl Brain {
         local_llm_url: Option<&Url>,
         local_llm_model: Option<&str>,
     ) -> Option<Intent> {
-        self.run(ticket, classify_for_model(text, local_llm_url, local_llm_model))
+        self.run(ticket, classify_observed(text, local_llm_url, local_llm_model, self.telemetry.as_ref()))
             .await
     }
 
@@ -1223,6 +1229,15 @@ pub async fn classify_for_model(
     local_llm_url: Option<&Url>,
     local_llm_model: Option<&str>,
 ) -> Option<Intent> {
+    classify_observed(text, local_llm_url, local_llm_model, None).await
+}
+
+async fn classify_observed(
+    text: &str,
+    local_llm_url: Option<&Url>,
+    local_llm_model: Option<&str>,
+    telemetry: Option<&Telemetry>,
+) -> Option<Intent> {
     let text = text.trim();
     if text.is_empty() || text.len() > 2048 {
         return None;
@@ -1230,10 +1245,15 @@ pub async fn classify_for_model(
     if let Some(url) = local_llm_url.filter(|url| model_scheme_allowed(url))
         && shareable_hint(text)
         && let Ok(client) = local_client(COLD_START)
-        && let Some(intent) =
-            classify_with_model(&client, url.as_str(), local_llm_model, text).await
     {
-        return Some(intent);
+        let call = telemetry.map(Telemetry::start_call);
+        let answer = classify_with_model(&client, url.as_str(), local_llm_model, text).await;
+        if let Some(call) = call {
+            call.finish(answer.is_some());
+        }
+        if answer.is_some() {
+            return answer;
+        }
     }
     Some(offline_intent(text))
 }
@@ -1654,6 +1674,22 @@ mod tests {
         );
         assert_eq!(classify_with(&client, &url, "查看 ~/.ssh").await, None);
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+        let state = tempfile::tempdir().unwrap();
+        let telemetry = Telemetry::open(state.path());
+        let brain = Brain::with_telemetry(telemetry.clone());
+        assert_eq!(
+            brain.classify(1, "看改动", Some(&Url::parse(&url).unwrap())).await,
+            Some(Intent::GitDiff)
+        );
+        assert_eq!(brain.classify(2, "看改动", None).await, Some(Intent::Manual));
+        let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
+        let overview = telemetry.overview(crate::telemetry::Query {
+            start_ms: now - 60_000, end_ms: now + 60_000, tz_offset_minutes: 0, year_days: 366,
+        }).await.unwrap();
+        let overview = serde_json::to_value(overview).unwrap();
+        assert_eq!(overview["range"]["completed_calls"], 1);
+        assert_eq!(overview["range"]["total_calls"], 1);
+        assert_eq!(overview["usage_available"], false);
         task.abort();
         assert_eq!(classify_with(&client, &url, "看改动").await, None);
     }

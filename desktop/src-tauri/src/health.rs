@@ -501,6 +501,7 @@ mod tests {
         let connect = || Connect {
             endpoint: endpoint.clone(),
             intel_endpoint: None,
+            fallback: None,
             token: format!("bvl_{}", "A".repeat(43)),
             member_token: None,
             clean_signing_key: None,
@@ -625,6 +626,7 @@ mod tests {
         let connect = |member_token: Option<String>| Connect {
             endpoint: endpoint.clone(),
             intel_endpoint: None,
+            fallback: None,
             token: format!("bvl_{}", "A".repeat(43)),
             member_token,
             clean_signing_key: None,

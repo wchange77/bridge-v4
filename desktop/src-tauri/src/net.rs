@@ -1685,6 +1685,37 @@ fn tailscale_command(args: &[&str]) -> Command {
     cmd
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) async fn pinned_tailscale_peer(ip: std::net::Ipv4Addr, pin: &[u8; 32]) -> bool {
+    let Ok((status, bytes)) = run_tailscale(&["status", "--json"], Duration::from_secs(2)).await else {
+        return false;
+    };
+    status.success() && serde_json::from_slice(&bytes).is_ok_and(|state| pinned_peer_matches(&state, ip, pin))
+}
+
+#[cfg(target_os = "linux")]
+fn pinned_peer_matches(state: &Value, ip: std::net::Ipv4Addr, pin: &[u8; 32]) -> bool {
+    use subtle::ConstantTimeEq;
+
+    if state["BackendState"] != "Running" {
+        return false;
+    }
+    let Some(peers) = state["Peer"].as_object() else { return false };
+    let ip = ip.to_string();
+    let mut matches = peers.iter().filter(|(_, row)| {
+        row["TailscaleIPs"].as_array().is_some_and(|ips| ips.iter().any(|value| value == ip.as_str()))
+    });
+    let Some((key, peer)) = matches.next() else { return false };
+    let Some(public_key) = key.strip_prefix("nodekey:").and_then(|hex| hex::decode(hex).ok()) else {
+        return false;
+    };
+    matches.next().is_none()
+        && peer["Online"] == true
+        && peer["Active"] == true
+        && public_key.len() == 32
+        && bool::from(ring::digest::digest(&ring::digest::SHA256, &public_key).as_ref().ct_eq(pin))
+}
+
 async fn run_tailscale(
     args: &[&str],
     timeout: Duration,
@@ -1714,6 +1745,30 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn backup_wireguard_checks_identity_over_direct_and_derp_paths() {
+        let bytes = [7u8; 32];
+        let key = format!("nodekey:{}", hex::encode(bytes));
+        let pin = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let pin = pin.as_ref().try_into().unwrap();
+        let ip = std::net::Ipv4Addr::new(100, 76, 3, 2);
+        let mut value = serde_json::json!({"BackendState":"Running","Peer":{(&key):{
+            "Online":true,"Active":true,"CurAddr":"192.0.2.1:1234","TailscaleIPs":[ip.to_string()],
+        }}});
+        assert!(pinned_peer_matches(&value, ip, pin));
+        value["Peer"][&key]["CurAddr"] = serde_json::json!("");
+        assert!(pinned_peer_matches(&value, ip, pin));
+        assert!(!pinned_peer_matches(&value, ip, &[0; 32]));
+        for flag in ["Online", "Active"] {
+            value["Peer"][&key][flag] = json!(false);
+            assert!(!pinned_peer_matches(&value, ip, pin));
+            value["Peer"][&key][flag] = json!(true);
+        }
+        value["Peer"]["duplicate"] = value["Peer"][&key].clone();
+        assert!(!pinned_peer_matches(&value, ip, pin));
+    }
 
     #[tokio::test]
     async fn optional_agentd_requires_a_loopback_origin_and_skips_unconfigured_calls() {

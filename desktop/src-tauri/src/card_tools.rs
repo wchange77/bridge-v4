@@ -42,12 +42,13 @@ pub const SHIM_FLAG: &str = "--card-tools";
 pub const SERVER: &str = "bridge";
 /// 舰桥本机端点上收工具调用的地址。
 pub const ROUTE: &str = "/card/tool";
-/// 六个工具：第 1 步五个，第 2 步加了取知识。
-pub const TOOLS: [&str; 6] = [
+/// 七个工具：第 1 步五个，第 2 步加了取知识，之后加了审阅源码读取（`review_read_source`）。
+pub const TOOLS: [&str; 7] = [
     "card_get",
     "knowledge",
     "card_progress",
     "ask_owner",
+    "review_read_source",
     "submit_evidence",
     "card_create",
 ];
@@ -410,7 +411,7 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-/// 五个工具的说明。写短，省智能体的上下文。
+/// 每个工具的参数约定。
 pub fn definitions() -> Value {
     json!([
         {
@@ -463,12 +464,26 @@ pub fn definitions() -> Value {
             }
         },
         {
+            "name": "review_read_source",
+            "description": "仅审查卡可用：读取锁定基线到该提交的文本改动。参数 head_sha 与卡一致。",
+            "inputSchema": {
+                "type": "object",
+                "required": ["head_sha"],
+                "properties": { "head_sha": { "type": "string", "maxLength": 64 } },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "submit_evidence",
-            "description": "做完了：交一段说明（改了什么、怎么验的），舰桥马上跑锁定的验收命令。交完就停下。",
+            "description": "做活交说明后开始验收。审查另填锁定的 head_sha 与 reproduction，并在说明里写清反例及观察。",
             "inputSchema": {
                 "type": "object",
                 "required": ["summary"],
-                "properties": { "summary": { "type": "string", "minLength": 1, "maxLength": 2000 } },
+                "properties": {
+                    "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+                    "head_sha": { "type": "string", "maxLength": 64 },
+                    "reproduction": { "type": "string", "enum": ["reproduced", "not_reproduced", "blocked"] }
+                },
                 "additionalProperties": false
             }
         },
@@ -525,7 +540,11 @@ pub fn sandbox_dir(meta: Option<&Value>) -> Option<PathBuf> {
         .iter()
         .find_map(|key| meta.get(*key)?.get("sandboxCwd")?.as_str())?;
     let path = if cwd.starts_with("file:") {
-        reqwest::Url::parse(cwd).ok()?.to_file_path().ok()?
+        let url = reqwest::Url::parse(cwd).ok()?;
+        if url.has_host() {
+            return None;
+        }
+        url.to_file_path().ok()?
     } else {
         PathBuf::from(cwd)
     };
