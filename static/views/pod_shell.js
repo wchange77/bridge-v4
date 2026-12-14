@@ -1357,6 +1357,7 @@ function taskList(page, project, saved) {
 
 function cardSummary(card, task, tab) {
   if (tab === 'summary') {
+    if (!card) return block('当前进度', el('p', task.merged ? '已合并' : task.head_sha ? '已交回，尚未合并' : '尚未交回'));
     const summary = block('当前进度', el('p', card.from_member + ' → ' + card.to_member),
       el('p', cardStages[card.stage] + (task ? '' : ' · 讨论帮忙卡')));
     if (typeof card.progress?.text === 'string') {
@@ -1371,7 +1372,7 @@ function cardSummary(card, task, tab) {
     result.append(el('p', '还未查到交回提交。'));
   } else {
     result.append(el('code', '提交 ' + task.head_sha.slice(0, 12)), el('p', task.merged ? '已合并' : '尚未合并'));
-    if (card.proof?.head_sha === task.head_sha && typeof card.proof.summary === 'string') {
+    if (card?.proof?.head_sha === task.head_sha && typeof card.proof.summary === 'string') {
       result.append(el('p', card.proof.summary, 'vs-copy'));
     }
     if (task.pow?.checks && typeof task.pow.ready === 'boolean') {
@@ -1474,9 +1475,9 @@ function replyForm(ctx, path, thread, messages, lines) {
       outcome = '已回复原讨论。';
     } catch (cause) {
       if (signal.aborted) return;
-      if (cause?.status === 401) return denied();
       // 内容被拒收和换号可能同为 403。先向目录核实，避免误清其他讨论的草稿。
-      if ([403,404,409].includes(cause?.status) && !await confirmAccess()) return;
+      if ([401,403,404,409].includes(cause?.status) && !await confirmAccess()) return;
+      if (cause?.status === 401) outcome = '原讨论未能核实登录状态。草稿已保留。';
       if (cause?.status === 403) outcome = '这条回复未获准发送，请核对内容或项目权限。草稿已保留。';
       if (cause?.status === 404) outcome = '原讨论暂时不可用。草稿已保留。';
       if (cause?.status === 409) outcome = '回复需要另行确认。请回项目页查看原讨论。';
@@ -1522,22 +1523,30 @@ async function mountPhone(main, ctx) {
       shell.append(taskList(page, project, saved));
     } else {
       const cardPath = endpoint + '/cards/' + encodeURIComponent(work);
+      // 单独创建的工程任务可能没有帮忙卡。只在明确的 404 下核对同一工作号的任务板记录。
+      let standalone = false;
       const [card, data] = await Promise.all([
-        request(cardPath),
+        request(cardPath).catch(cause => {
+          if (cause?.status !== 404) throw cause;
+          standalone = true;
+          return null;
+        }),
         request(query(api, { project, work_id: work })),
       ]);
       if (signal.aborted) return;
       if (data?.member_id && data.member_id !== member ||
           data?.project?.project_id === project && data.project.access !== ctx.access) return denied();
       if (data?.ok !== true || data.member_id !== member || data.project?.project_id !== project ||
-          data.project.access !== ctx.access || !isCard(card, project, work) ||
+          data.project.access !== ctx.access || (!standalone && !isCard(card, project, work)) ||
           data.task_page?.work_id !== work || data.task_page.offset !== 0 || data.task_page.limit !== 1 ||
           data.task_page.complete !== true || data.task_page.next_offset !== null ||
-          !Array.isArray(data.tasks) || typeof card.task !== 'boolean' || data.tasks.length !== Number(card.task)) return fallback(unsupported);
+          !Array.isArray(data.tasks) || (standalone ? data.tasks.length !== 1 :
+            typeof card.task !== 'boolean' || data.tasks.length !== Number(card.task))) return fallback(unsupported);
       const task = data.tasks[0];
-      if (card.task && (task?.work_id !== work || task.worker !== card.to_member || typeof task.merged !== 'boolean' ||
+      if ((standalone || card.task) && (task?.work_id !== work || !validId(task.worker) ||
+          (!standalone && task.worker !== card.to_member) || typeof task.merged !== 'boolean' ||
           typeof task.head_sha !== 'string' || (task.head_sha && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(task.head_sha)) ||
-          task.merged && !task.head_sha) || card.stage === 'merged' && !task?.merged) return fallback(unsupported);
+          task.merged && !task.head_sha) || card?.stage === 'merged' && !task?.merged) return fallback(unsupported);
       const nav = el('nav', null, 'vs-brief-links');
       nav.setAttribute('aria-label', '任务详情');
       for (const [next, label] of Object.entries(phoneTabs)) {
@@ -1545,8 +1554,11 @@ async function mountPhone(main, ctx) {
         if (tab === next) link.setAttribute('aria-current', 'page');
         nav.append(link);
       }
-      shell.append(block(card.goal, nav));
-      if (tab === 'discussion') {
+      shell.append(block(standalone ? '工程验收任务' : card.goal, nav));
+      if (standalone && tab === 'discussion') {
+        if (!await confirmAccess()) return;
+        shell.append(block('讨论', el('p','没有可访问的关联讨论。')));
+      } else if (tab === 'discussion') {
         const path = endpoint + '/threads/' + card.thread_id + '/messages';
         const lines = await request(path);
         if (!await confirmAccess()) return;
@@ -1576,8 +1588,8 @@ async function mountPhone(main, ctx) {
     });
   } catch (cause) {
     if (signal.aborted) return;
-    if (cause?.status === 401) return denied();
-    if ([403,404].includes(cause?.status) && !await confirmAccess()) return;
+    if ([401,403,404].includes(cause?.status) && !await confirmAccess()) return;
+    if (cause?.status === 401) return fallback('当前无法核实任务访问权限，请返回项目页。');
     if (cause?.status === 403) return fallback('当前项目未开放任务卡视图，请返回项目页。');
     fallback(cause?.status === 404 ? '无权查看或任务不可用。' : readFailure(cause, '任务'));
   }
