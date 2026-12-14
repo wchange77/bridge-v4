@@ -644,7 +644,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn manifest_key_is_atomic_private_and_never_follows_symlinks() {
-        let base = std::env::temp_dir();
+        let base = crate::platform::preferred_tmp_dir();
         let root = base.join(format!("bridge-manifest-test-{}", sign::hex(&sign::random(8))));
         crate::platform::create_dir_0700(&root, false).unwrap();
         struct Fixture(std::path::PathBuf);
@@ -689,9 +689,9 @@ mod tests {
 
     #[test]
     fn default_deny_revocation_and_signed_card_lifecycle() {
-        let base = std::env::temp_dir();
+        let base = crate::platform::preferred_tmp_dir();
         let temp = base.join(format!("bridge-vessel-clean-{}", crate::sign::hex(&crate::sign::random(8))));
-        fs::create_dir(&temp).unwrap();
+        crate::platform::create_dir_0700(&temp, false).unwrap();
         struct Guard(std::path::PathBuf);
         impl Drop for Guard { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
         let _guard = Guard(temp.clone());

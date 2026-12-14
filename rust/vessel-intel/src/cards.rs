@@ -71,6 +71,8 @@ pub trait TaskFactory: Send + Sync {
     fn review(&self, project: &str, reviewer: &str, work_id: &str, head_sha: &str, verdict: &str, report_sha256: &str,
         is_link: bool) -> Result<()>;
     fn merged(&self, project: &str, work_id: &str) -> bool;
+    /// 原生宿主一次读取本项目的合并标记。其他宿主仍可只实现单卡查询。
+    fn merged_work_ids(&self, _project: &str) -> Option<BTreeSet<String>> { None }
     /// 每日一帖用：这个项目里等审查的任务，和还没在这次交回的提交上给结论的审查人。
     /// 档位不是轻档、交回了提交、验收的提交和测试都过了才算。只看任务板记下的证据，不跑 git。
     fn waiting_reviews(&self, project: &str) -> Vec<(String, Vec<String>)>;
@@ -978,19 +980,28 @@ async fn board(
 ) -> std::result::Result<Json<Value>, ApiError> {
     const LIMIT: usize = 200;
     let who = authorize_help(&app, &headers, &project, Permission::Read, "cards", None)?;
+    // 不在数据库锁内读 Git。同一快照既决定窗口，也用于标记已交回卡的阶段。
+    let merged_ids = {
+        let tasks = app.0.tasks.clone();
+        let project = project.clone();
+        tokio::task::spawn_blocking(move || tasks.and_then(|t| t.merged_work_ids(&project)))
+            .await
+            .map_err(|_| Error::Unavailable)?
+    };
+    let markers = merged_ids.as_ref().map(serde_json::to_string).transpose().map_err(|_| Error::Storage)?;
     let mut cards = {
         let db = app.0.database.lock()?;
         let mut statement = db.prepare(
             "SELECT thread_id,from_member,details,status,proof FROM help_cards WHERE project_id=?1
-            ORDER BY created_at DESC, work_id DESC LIMIT ?2 OFFSET ?3",
+            ORDER BY work_id IN (SELECT value FROM json_each(?4)), created_at DESC, work_id DESC LIMIT ?2 OFFSET ?3",
         )?;
-        statement.query_map(params![project, LIMIT as i64 + 1, page.offset.unwrap_or(0)],
+        statement.query_map(params![project, LIMIT as i64 + 1, page.offset.unwrap_or(0), markers],
             |row| Ok(card_row(row)?.with_task(&app, &db, &project)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let scanned = cards.len();
     cards.truncate(LIMIT);
-    let items = board_rows(app.clone(), project.clone(), cards).await?;
+    let items = board_rows(app.clone(), project.clone(), cards, merged_ids).await?;
     if app.project(&headers, &project, Permission::Read)?.member() != who.member() {
         return Err(Error::Forbidden.into());
     }
@@ -1013,7 +1024,7 @@ async fn fetch(
         .map_err(unavailable_card)?;
     let card = lookup(&app, &*app.0.database.lock()?, &project, &work)?
         .filter(|card| card.details.work_id == work).ok_or(Error::NotFound)?;
-    let mut rows = board_rows(app.clone(), project.clone(), vec![card]).await?;
+    let mut rows = board_rows(app.clone(), project.clone(), vec![card], None).await?;
     let mut document = json!(rows.pop().ok_or(Error::NotFound)?);
     crate::children::describe(&app, &project, &work, &mut document)?;
     let current = app.project(&headers, &project, Permission::Read).map_err(|err| unavailable_card(err.into()))?;
@@ -1052,7 +1063,7 @@ async fn request_card(
     Ok(Json(card))
 }
 
-async fn board_rows(app: App, project: String, cards: Vec<Card>) -> Result<Vec<BoardCard>> {
+async fn board_rows(app: App, project: String, cards: Vec<Card>, merged_ids: Option<BTreeSet<String>>) -> Result<Vec<BoardCard>> {
     let rows = {
         let db = app.0.database.lock()?;
         let mut said = db.prepare(
@@ -1087,7 +1098,7 @@ async fn board_rows(app: App, project: String, cards: Vec<Card>) -> Result<Vec<B
         }
         rows
     };
-    // 合并与否要读 Git，放到阻塞线程里。
+    // 非原生任务板可能要单独读 Git，仍放到阻塞线程里。
     let cards = tokio::task::spawn_blocking(move || {
         let tasks = app.0.tasks.clone();
         // 话里的私密内容随时可能加进拦截名单：看板上照聊天的办法替换掉。
@@ -1095,7 +1106,10 @@ async fn board_rows(app: App, project: String, cards: Vec<Card>) -> Result<Vec<B
         rows.into_iter()
             .filter(|(card, _, _)| card.visible(&app, &project))
             .map(|(card, progress, review)| {
-                let merged = || tasks.as_ref().is_some_and(|t| t.merged(&project, &card.details.work_id));
+                let merged = || match &merged_ids {
+                    Some(ids) => ids.contains(&card.details.work_id),
+                    None => tasks.as_ref().is_some_and(|t| t.merged(&project, &card.details.work_id)),
+                };
                 let stage = match card.status {
                     CardStatus::Offered => "open",
                     CardStatus::Accepted => "doing",
@@ -1283,6 +1297,7 @@ mod tests {
     struct FakeTasks {
         made: AtomicU32,
         rolled_back: AtomicU32,
+        batch: Mutex<Option<BTreeSet<String>>>,
         cards: Mutex<Vec<Made>>,
         strict: Mutex<Vec<String>>,
         reviews: Mutex<Vec<Reviewed>>,
@@ -1335,7 +1350,14 @@ mod tests {
         }
 
         fn merged(&self, _: &str, work_id: &str) -> bool {
+            assert!(self.batch.lock().unwrap().is_none(), "批读后不应逐卡查 Git");
             work_id.ends_with("0001")
+        }
+
+        fn merged_work_ids(&self, project: &str) -> Option<BTreeSet<String>> {
+            let batch = self.batch.lock().unwrap().clone();
+            if batch.is_some() { assert_eq!(project, "alpha"); }
+            batch
         }
 
         fn waiting_reviews(&self, _: &str) -> Vec<(String, Vec<String>)> {
@@ -1423,6 +1445,40 @@ mod tests {
             .iter()
             .map(|c| (c["work_id"].as_str().unwrap().to_owned(), c["stage"].as_str().unwrap().to_owned()))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn board_pages_keep_older_unmerged_returns_and_accepted_cards() {
+        let (app, tasks) = with_tasks();
+        let work = |i: usize| format!("wk-20261204-0100-{i:04x}");
+        let proof = json!({"base_sha":"1".repeat(40),"head_sha":HEAD,"test_exit_code":0,
+            "diff_stat":[{"path":"src/a.rs","insertions":1,"deletions":0}],"review":"pass","summary":"done"}).to_string();
+        app.0.database.lock().unwrap().execute(
+            "INSERT INTO chat_threads(project_id,id,title,created_by,request_id,created_at)
+            VALUES ('alpha',1,'work','alice','thread',1)", []).unwrap();
+        for n in 1..=201 {
+            let id = work(n);
+            let details = json!({"work_id":id,"repo":"demo/alpha","branch":format!("handback/bob/{id}"),
+                "goal":"work","prompt":"test","criteria":["true"],"to_member":"bob"}).to_string();
+            let status = if n == 2 { "accepted" } else { "returned" };
+            app.0.database.lock().unwrap().execute(
+                "INSERT INTO help_cards(project_id,work_id,thread_id,from_member,to_member,details,status,proof,created_at)
+                VALUES ('alpha',?1,1,'alice','bob',?2,?3,?4,?5)",
+                params![id, details, status, (n != 2).then_some(&proof), n as i64]).unwrap();
+            if !matches!(n, 100 | 101 | 200 | 201) { continue; }
+            *tasks.batch.lock().unwrap() = Some((3..=n).map(work).collect());
+            let (code, board) = send(&app, "GET", "/v1/projects/alpha/cards", ALICE, None).await;
+            assert_eq!(code, 200);
+            let expected: Vec<_> = [2, 1].into_iter().chain((3..=n).rev()).take(200)
+                .map(|i| (work(i), match i { 1 => "verify", 2 => "doing", _ => "merged" }.to_owned())).collect();
+            assert_eq!(stages(&board), expected);
+            if n == 201 {
+                let (code, tail) = send(&app, "GET", "/v1/projects/alpha/cards?offset=200", ALICE, None).await;
+                assert_eq!(code, 200);
+                assert_eq!(stages(&tail["items"]), vec![(work(3), "merged".to_owned())]);
+                assert_eq!(tail["complete"], true);
+            }
+        }
     }
 
     #[tokio::test]

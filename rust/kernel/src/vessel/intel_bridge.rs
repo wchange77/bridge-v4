@@ -610,6 +610,10 @@ impl TaskFactory for NativeTasks {
         self.access.members.intel_registry().is_ok_and(|data| self.pod().merged(&data, project, work_id))
     }
 
+    fn merged_work_ids(&self, project: &str) -> Option<std::collections::BTreeSet<String>> {
+        self.access.members.intel_registry().ok().map(|data| self.pod().merged_work_ids(&data, project))
+    }
+
     fn waiting_reviews(&self, project: &str) -> Vec<(String, Vec<String>)> {
         self.access.members.intel_registry().map(|data| self.pod().waiting_reviews(&data, project)).unwrap_or_default()
     }

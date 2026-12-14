@@ -1,5 +1,5 @@
 //! Project-scoped task board and Git handback evidence.
-use std::{collections::HashMap, path::Path};
+use std::{collections::{BTreeSet, HashMap}, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -158,13 +158,19 @@ impl Task {
 /// 一句话出卡（轻档、标准档）最多改多少个文件。
 const LIGHT_MAX_FILES: u32 = 100;
 
-/// 按默认分支根目录的标记文件定验收命令，和桌面舰桥认验收套件的规则一致。
+/// 优先仓根套件。嵌套套件仅测 rust/ 工作区，桌面与发布验收仍须分别进行。
 fn detect_command(repo: &Repo, commit: &str) -> Option<Vec<String>> {
     let names = repo.stdout(&["ls-tree", "--name-only", commit])?;
     let has = |name: &str| names.lines().any(|line| line == name);
     let argv: &[&str] = if has("Cargo.toml") { &["cargo", "test", "--locked"] }
         else if has("package.json") { &["npm", "test"] }
         else if has("pyproject.toml") || has("setup.py") { &["python3", "-B", "-m", "unittest", "discover"] }
+        else if has("rust") {
+            let files = repo.stdout(&["ls-tree", commit, "--", "rust/Cargo.toml", "rust/Cargo.lock"])?;
+            if files.lines().count() != 2 || !files.lines().all(|line|
+                line.starts_with("100644 blob ") || line.starts_with("100755 blob ")) { return None; }
+            &["cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml"]
+        }
         else { return None };
     Some(argv.iter().map(|arg| (*arg).to_owned()).collect())
 }
@@ -264,6 +270,10 @@ fn execution(
     vessel_intel::check_pod_execution(tx, headers, project, work, id).map_err(child_error)
 }
 
+// 标记只用来排队。真正显示已合并，仍须核对任务的交回提交。
+const TASK_PAGE: &str = "SELECT document FROM vessel_pod_tasks WHERE project=?1
+    ORDER BY work_id IN (SELECT value FROM json_each(?4)), work_id DESC LIMIT ?2 OFFSET ?3";
+
 impl Pod<'_> {
     fn repo(&self, data: &Value, project: &str) -> Option<Repo> {
         let name = repo_of(data, project);
@@ -324,6 +334,7 @@ impl Pod<'_> {
             Err(files::Error::Missing) => json!({"status":"missing","entries":0,"bytes":0}),
             Err(_) => json!({"status":"unknown","entries":null,"bytes":null}),
         };
+        let merged_heads = repo.as_ref().map(|g| pow::merged_heads(g, project)).unwrap_or_default();
         let db = db::open(self.db)?;
         let limit = if work.is_some() { 1 } else { 100 };
         let mut page = if let Some(work) = work {
@@ -334,26 +345,36 @@ impl Pod<'_> {
                 Err(err) => return Err(err),
             }
         } else {
-            let mut list = db.prepare("SELECT document FROM vessel_pod_tasks WHERE project=?1 ORDER BY work_id DESC LIMIT ?2 OFFSET ?3")?;
-            let docs = list.query_map(params![project, limit+1, offset], |r| r.get::<_, String>(0))?;
+            let markers = serde_json::to_string(&merged_heads.keys().collect::<Vec<_>>()).map_err(|_| Error::Unavailable)?;
+            let mut list = db.prepare(TASK_PAGE)?;
+            let docs = list.query_map(params![project, limit+1, offset, markers], |r| r.get::<_, String>(0))?;
             docs.map(|doc| decode::<Task>(&doc?)).collect::<Result<Vec<_>, Error>>()?
         };
         let next = (page.len() > limit as usize).then(|| i64::from(offset) + limit);
         page.truncate(limit as usize);
-        let branch_heads: HashMap<_, _> = branches.iter().filter_map(|b| Some((b["ref"].as_str()?, b["head_sha"].as_str()?))).collect();
-        let mut omitted_heads = HashMap::new();
-        let mut head_of = |reference: &str| -> Option<String> {
-            if let Some(&known) = branch_heads.get(reference) {
-                Some(known.to_owned())
-            } else if truncated {
-                // Cache misses as well as hits. Many tasks share the same target.
-                omitted_heads.entry(reference.to_owned())
-                    .or_insert_with(|| repo.as_ref().and_then(|repo| repo.head(reference))).clone()
-            } else {
-                None
+        let mut branch_heads: HashMap<_, _> = branches.iter().filter_map(|b| {
+            Some((b["ref"].as_str()?.to_owned(), b["head_sha"].as_str()?.to_owned()))
+        }).collect();
+        // 投影外的目标分支和交回分支一次补齐，只接受选中任务引用的直接提交，不逐卡启动 git。
+        if truncated {
+            let missing: BTreeSet<_> = page.iter().filter(|task| !task.evidence.head_sha.is_empty())
+                .flat_map(|task| std::iter::once(task.policy.target_ref.as_str())
+                    .chain(task.verification.pass().then_some(task.policy.source_ref.as_str())))
+                .filter(|r| !branch_heads.contains_key(*r) && r.starts_with("refs/heads/") && crate::git_gate::receive::valid_ref(r))
+                .collect();
+            if !missing.is_empty() {
+                let mut args = vec!["for-each-ref", "--format=%(refname)%09%(objectname)%09%(objecttype)%09%(symref)"];
+                args.extend(missing.iter().copied());
+                for row in repo.as_ref().and_then(|g| g.stdout(&args)).unwrap_or_default().lines() {
+                    let mut fields = row.split('\t');
+                    if let (Some(name), Some(sha), Some("commit"), Some("")) = (fields.next(), fields.next(), fields.next(), fields.next())
+                        && missing.contains(name) && pow::oid(sha) {
+                        branch_heads.insert(name.to_owned(), sha.to_owned());
+                    }
+                }
             }
-        };
-        let merged_heads = repo.as_ref().map(|g| pow::merged_heads(g, project)).unwrap_or_default();
+        }
+        let head_of = |reference: &str| branch_heads.get(reference).map(String::as_str);
         let mut tasks = Vec::new();
         for task in page {
             let head = task.evidence.head_sha.as_str();
@@ -361,10 +382,10 @@ impl Pod<'_> {
             // 已经留下合并标记，或者目标分支现在就停在交回的提交上：合并过了。
             let merged = !head.is_empty()
                 && (merged_heads.get(&task.work_id).map(String::as_str) == Some(head)
-                    || target_head.as_deref() == Some(head));
+                    || target_head == Some(head));
             let ready = task.verification.pass() && task.valid_command() && task.has_members(data, project)
-                && target_head.as_deref().is_some_and(|now| now == task.policy.base_sha || now == head)
-                && head_of(&task.policy.source_ref).as_deref() == Some(head);
+                && target_head.is_some_and(|now| now == task.policy.base_sha || now == head)
+                && head_of(&task.policy.source_ref) == Some(head);
             tasks.push(task.view(data, project, id, ready, merged));
         }
         Ok(json!({"ok":true,"member_id":id,"project":{"project_id":project,"access":access.name(),"default_ref":target,"git_missing":repo.is_none()},
@@ -470,6 +491,11 @@ impl Pod<'_> {
     pub(crate) fn merged(&self, data: &Value, requested: &str, work: &str) -> bool {
         let Some(project) = project_key(data, requested) else { return false };
         pow::valid_work_id(work) && self.repo(data, project).is_some_and(|repo| pow::merged(&repo, project, work).is_some())
+    }
+
+    pub(crate) fn merged_work_ids(&self, data: &Value, requested: &str) -> BTreeSet<String> {
+        let Some(project) = project_key(data, requested) else { return BTreeSet::new() };
+        self.repo(data, project).map(|repo| pow::merged_heads(&repo, project).into_keys().collect()).unwrap_or_default()
     }
 
     /// 每日一帖用：这个项目里等审查的任务和还没审的人，按工作号排。读不到就当没有。
@@ -625,6 +651,30 @@ mod tests {
     use crate::{git_gate::receive::server_git, proc, sign};
 
     #[test]
+    fn task_pages_keep_unmerged_work_ahead_of_recent_history() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE vessel_pod_tasks(
+            project TEXT, work_id TEXT, document TEXT, PRIMARY KEY(project,work_id))").unwrap();
+        let work = |i: usize| format!("wk-20261204-0100-{i:04x}");
+        for n in 1..=201 {
+            db.execute("INSERT INTO vessel_pod_tasks VALUES ('alpha',?1,?1),('other',?1,'foreign')", [work(n)]).unwrap();
+            if !matches!(n, 100 | 101 | 200 | 201) { continue; }
+            let markers = serde_json::to_string(&(3..=n).map(work).collect::<Vec<_>>()).unwrap();
+            let mut stmt = db.prepare(TASK_PAGE).unwrap();
+            let selected = stmt.query_map(params!["alpha", 101, 0, markers], |r| r.get::<_, String>(0)).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            let expected: Vec<_> = [2, 1].into_iter().chain((3..=n).rev()).take(101).map(work).collect();
+            assert_eq!(selected, expected);
+            let tail = stmt.query_map(params!["alpha", 101, 100, markers], |r| r.get::<_, String>(0)).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            assert_eq!(tail, (3..=n).rev().skip(98).take(101).map(work).collect::<Vec<_>>());
+            let open = stmt.query_map(params!["alpha", 101, 0, "[]"], |r| r.get::<_, String>(0)).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            assert_eq!(open, (1..=n).rev().take(101).map(work).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn task_drafts_lock_the_requested_review_quorum() {
         let mut draft = json!({"title":"demo","worker":"alice","tester":"runner","command":["true"],
             "paths":["src"],"max_files":1,
@@ -716,6 +766,26 @@ mod tests {
         let bare = git(&["commit-tree", &empty, "-p", &base, "-m", "no suite"], b"");
         git(&["update-ref", "refs/heads/main", &bare], b"");
         assert!(matches!(pod.create_card(&registry, "alice", "alpha", "alice", "x", None, None, &privacy), Err(Error::Missing)));
+
+        let nested = |files: &str, marker: &str| {
+            let inner = git(&["mktree"], files.as_bytes());
+            let top = git(&["mktree"], format!("{marker}040000 tree {inner}\trust\n").as_bytes());
+            git(&["commit-tree", &top, "-m", "rust workspace"], b"")
+        };
+        let files = format!("100644 blob {blob}\tCargo.lock\n100644 blob {blob}\tCargo.toml\n");
+        let workspace = nested(&files, "");
+        git(&["update-ref", "refs/heads/main", &workspace], b"");
+        let made = pod.create_card(&registry, "alice", "alpha", "alice", "只测 Rust 工作区", None, None, &privacy).unwrap();
+        assert_eq!(made["command"], json!(["cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml"]));
+        let source = Repo::open(&repo).unwrap();
+        for (name, command) in [("Cargo.toml", "cargo"), ("package.json", "npm"), ("setup.py", "python3"), ("pyproject.toml", "python3")] {
+            let sha = nested(&files, &format!("100644 blob {blob}\t{name}\n"));
+            assert_eq!(detect_command(&source, &sha).unwrap()[0], command);
+        }
+        for invalid in [format!("100644 blob {blob}\tCargo.toml\n"), files.replacen("100644", "120000", 1),
+            files.replace(&format!("100644 blob {blob}\tCargo.toml"), &format!("040000 tree {empty}\tCargo.toml"))] {
+            assert_eq!(detect_command(&source, &nested(&invalid, "")), None);
+        }
     }
 
     #[test]
