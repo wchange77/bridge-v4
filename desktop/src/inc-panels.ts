@@ -1,7 +1,7 @@
 import { invoke } from './native.ts';
 import type { Partner, Suite, Worktree } from './desk.ts';
 import { explainOfflineDiff } from './diff-analysis.ts';
-import { ReviewDraft, canUseNativeDiffModel, classifyGuardError, handoverPreview, filterReview, groupCalls, callRisk, exportCalls } from './panel-logic.ts';
+import { ReviewDraft, canUseNativeDiffModel, classifyGuardError, handoverLines, handoverPreview, filterReview, groupCalls, callRisk, exportCalls } from './panel-logic.ts';
 import {
   agyConfirmText,
   auditSurfaceLabel,
@@ -853,7 +853,7 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
       }
     }
 
-    const sourceLines = doc.source_markdown.split(/\r?\n/);
+    const sourceLines = handoverLines(doc.source_markdown);
     const struckLines = new Set<number>();
     const commentedLines = new Set<number>();
     const inserted = new Map<number, HandoverAnnotation[]>();
@@ -1152,7 +1152,7 @@ export function setupHandoverPanel(opts: HandoverPanelOptions) {
     void (async () => {
       const selected = currentDoc;
       if (!selected || deciding || finalizeButton.disabled) return;
-      const totalLines = selected.source_markdown.split(/\r?\n/).length;
+      const totalLines = handoverLines(selected.source_markdown).length;
       const start = Number(lineStartInput.value);
       const end = opSelect.value === 'insert' ? start : Number(lineEndInput.value);
       const checked = validateHandoverAnnotation(opSelect.value, start, end, annTextInput.value, totalLines);

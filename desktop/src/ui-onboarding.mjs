@@ -11,7 +11,7 @@ export function installOnboardingFixture() {
   let connection;
   shell.invoke = (command, args) => {
     if (command === 'vessel_snapshot') return Promise.resolve({
-      configured: Boolean(connection), connected: Boolean(connection), projects: connection?.projects.map((p) => p.project_id) ?? [],
+      scope: connection ? 'fixture-onboarding' : null, configured: Boolean(connection), connected: Boolean(connection), projects: connection?.projects.map((p) => p.project_id) ?? [],
       help: [], cleanup: [],
       local_llm_url: connection?.local_llm_url ?? null,
       local_llm_model: connection?.local_llm_model ?? null,

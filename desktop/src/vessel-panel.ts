@@ -14,6 +14,7 @@ interface View {
   connected: boolean;
   configured: boolean;
   endpoint?: string | null;
+  member?: string | null;
   projects: string[];
   revoked_projects?: string[];
   auth_expired?: boolean;
@@ -72,7 +73,8 @@ interface Api {
   onWork(launch: { terminal: number; worktrees: Worktree[] }): void;
   onProof(id: number, result: TestView, allowed: boolean): void;
   onModelChange(url: string | null, model?: string | null): void;
-  onVesselState?(state: { connected: boolean; projects: string[]; hasMemberToken: boolean }): void;
+  onVesselState?(state: { connected: boolean; projects: string[]; hasMemberToken: boolean }, view: View): void;
+  onConnectionChanged?(): void;
   discoveredRepos?(): readonly DiscoveredRepo[];
 }
 
@@ -180,7 +182,7 @@ export function setupVessel(api: Api) {
       connected: view.connected,
       projects: [...view.projects],
       hasMemberToken: Boolean(view.has_member_token),
-    });
+    }, view);
     const cleanActions = document.getElementById('clean-actions');
     if (cleanActions) cleanActions.hidden = view.cleanup.length === 0;
     const cards = el('cards');
@@ -224,7 +226,12 @@ export function setupVessel(api: Api) {
     if (result) api.onProof(id, result[0], result[1] && view.connected);
   }
 
-  setupVesselJoin(api, () => view.configured, () => view.endpoint ?? '', async () => { await refresh(); await evidence(); });
+  setupVesselJoin(api, () => view.configured, () => view.endpoint ?? '', async () => {
+    api.onConnectionChanged?.();
+    cardKey = '';
+    await refresh();
+    await evidence();
+  });
 
   button('clean-settings-link').onclick = () => button('clean-control').click();
   const cleanHistoryLink = document.getElementById('clean-history-link');

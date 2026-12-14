@@ -1,7 +1,7 @@
 // Playwright serializes this function into an otherwise normal browser context.
 export function installDesktopFixture() {
   const calls = [];
-  const counts = { terminal_read: 0, desktop_snapshot: 0, local_git_diff_window: 0, local_git_diff: 0 };
+  const counts = { cards_view: 0, terminal_read: 0, desktop_snapshot: 0, local_git_diff_window: 0, local_git_diff: 0 };
   const states = [1, 2].map((id) => ({ id, state: 'running', exit_code: null }));
   const callbacks = new Map();
   const events = new Map();
@@ -29,6 +29,10 @@ export function installDesktopFixture() {
   let moved = false;
   let proxyNow = 'OPENAI-B';
   let exitNodeActive = true;
+  const accepted = [];
+  const children = new Map();
+  const execution = { phase:'active', owner_device:'old', device:'target', can_write:false, round:1,
+    head_sha:'f'.repeat(40), target_device:null, target_sha:null };
   let help = ['校验公开文档', '复核发布说明'].map((goal, i) => ({
     goal, project_id: 'alpha', work_id: `wk-20261202-2100-abd${i}`, repo: 'owner/repo', branch: 'work/review',
     prompt: '公开任务说明', criteria: ['检查引用', '验收通过'], to_member: 'desk',
@@ -44,7 +48,7 @@ export function installDesktopFixture() {
   const head = 'f'.repeat(40);
   let asks = [
     { kind: 'review', project: 'alpha', work_id: 'wk-20261204-0800-aa01', goal: '给设置页加深色模式', worker: 'bob', reviewer: null, tier: 'standard', head_sha: head },
-    { kind: 'merge', project: 'alpha', work_id: 'wk-20261204-0800-aa02', goal: '修导出文件名的转义', worker: 'bob', reviewer: 'desk', tier: 'standard', head_sha: head },
+    { kind: 'merge', project: 'alpha', work_id: 'wk-20261204-0800-aa02', goal: '修导出文件名的转义', worker: 'bob', reviewer: 'desk', tier: 'standard', head_sha: head, base_sha: '1'.repeat(40), acceptance_sha256: '2'.repeat(64) },
     // 这一张已经在本机审着（见下面的审查卡），首页不再出「请你审查」。
     { kind: 'review', project: 'alpha', work_id: 'wk-20261204-0800-aa05', goal: '给表格加排序', worker: 'carol', reviewer: null, tier: 'standard', head_sha: head },
   ];
@@ -71,8 +75,11 @@ export function installDesktopFixture() {
     { source: 'feed', id: 'b', title: '一篇讲代码审查的长文', summary: '', url: 'https://news.example/b', published_at: '2026-12-03T09:00:00Z' },
   ];
   const run = (work_id, goal, phase, extra = {}) => ({
-    project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
+    scope: 'fixture-desk', run_id: 'run-' + work_id, project: 'alpha', work_id, goal, prompt: null, criteria: ['npm', 'test'], agent: 'codex', phase, step: null,
     attention: 'quiet', advice: null, risk: null, reason: null, note: null, worktree: `/fixture/orca/bridge-${work_id}`,
+    pin: extra.checked?.passed ? { base_sha: '1'.repeat(40), head_sha: extra.checked.commit, command_sha256: '2'.repeat(64),
+      output_sha256: extra.checked.output_sha256, checked_at: extra.checked.at } : null,
+    receipt: ['returned','merged'].includes(phase) && !extra.awaiting,
     checked: null, said: null, progress: [], summary: null, asks: [], updated_at: now - 120, ...extra,
   });
   const checked = (files, extra = {}) => ({ commit: 'd'.repeat(40), exit_code: 0, passed: true, files, output_sha256: 'e'.repeat(64),
@@ -87,7 +94,7 @@ export function installDesktopFixture() {
   ];
   let cards = [
     run('wk-20261204-0900-a1f3', '改登录页的报错文案', 'ready', { attention: 'you', advice: 'hand_back', risk: 'safe',
-      reason: '验收通过，改了 3 个文件', updated_at: now - 360,
+      reason: '验收通过，改了 3 个文件', updated_at: now - 360, base_sha:'1'.repeat(40), round:1,
       used: [
         { kind: 'doc', path: 'alpha/docs/knowledge/copy.md', title: '界面文案规范', at: now - 700 },
         { kind: 'skill', path: 'skills/copywriting@1.2.0', title: 'copywriting', at: now - 650 },
@@ -202,10 +209,23 @@ export function installDesktopFixture() {
     __bridgeEmit(event, payload) { for (const listener of events.get(event) ?? []) listener({ payload }); },
     // 界面测试改一张卡（比如额度恢复了、它接着做了），再 __bridgeEmit('desktop-dirty') 让首页刷新。
     __bridgeTouch: (work_id, patch) => touch(work_id, patch),
+    __bridgeReleased: () => { if (execution.phase === 'prepared') execution.phase = 'released'; },
+    __bridgeOffer: () => help.push({ ...help[0], work_id:'wk-20261213-0123-abcd', branch:'handback/desk/wk-20261213-0123-abcd',
+      goal:'验证接单与开工', task:true, criteria:['npm','test'] }),
     __TAURI_INTERNALS__: {
       transformCallback(callback) { const id = callbacks.size + 1; callbacks.set(id, callback); return id; },
       async invoke(command, args) {
         if (command === 'plugin:event|listen') { events.set(args.event, [...(events.get(args.event) ?? []), callbacks.get(args.handler)]); return 1; }
+        if (command.startsWith('card_') && args?.work_id) {
+          if (args.scope !== 'fixture-desk' || !args.project) throw Error('缺少原卡项目或身份');
+          if (!['card_accept', 'card_start', 'card_review_start', 'card_merge', 'card_execution', 'card_discussion'].includes(command) &&
+            !cards.some(c => c.work_id === args.work_id && c.project === args.project && c.run_id === args.run_id)) {
+            throw Error('未指定本机原执行');
+          }
+        }
+        if (command === 'card_create' || command === 'card_give') {
+          if (args.scope !== 'fixture-desk' || !args.request_id) throw Error('出卡缺少身份或请求号');
+        }
         switch (command) {
           case 'desktop_snapshot':
             counts.desktop_snapshot += 1;
@@ -381,8 +401,9 @@ export function installDesktopFixture() {
             };
           case 'local_calls_timeline':
             return args.work_id ? localCalls.filter((row) => row.work_id === args.work_id) : localCalls;
-          case 'vessel_snapshot': return { configured: linked, connected: linked, endpoint, projects: linked ? ['alpha'] : [], help: linked ? help : [],
+          case 'vessel_snapshot': return { accepted, scope: linked ? 'fixture-desk' : null, configured: linked, connected: linked, endpoint, projects: linked ? ['alpha'] : [], help: linked ? help : [],
             cleanup: linked && clean.enabled && !moved ? [offer] : [], alerts: linked ? alerts : [], alerts_note: null,
+            sources: linked ? [{ project: 'alpha', checked_at: now, complete: true, available: true, reason: null }] : [],
             member: linked ? 'desk' : null, asks: linked ? asks : [], given: linked ? given : [], team_note: null,
             radar: linked ? radar : [] };
           case 'vessel_local_join_bundle': return null;
@@ -477,7 +498,7 @@ export function installDesktopFixture() {
             calls.push([command, args.action]);
             if (args.action === 'clear_exit') exitNodeActive = false;
             return { action: args.action, ok: true, message: args.action === 'clear_exit' ? '已清除 Exit-Node' : '已重连 Tailscale' };
-          case 'cards_view': return cards;
+          case 'cards_view': counts.cards_view++; return cards;
           case 'orca_setup_view': return setup;
           case 'orca_set_up':
             calls.push([command]);
@@ -489,6 +510,71 @@ export function installDesktopFixture() {
             cards = [created, ...cards];
             return created;
           }
+          case 'card_discussion': {
+            const {scope,project,work_id,query} = args;
+            calls.push([command,query.op,scope,project,work_id]);
+            const known = [...cards,...given].some(c => c.work_id === work_id && c.project === project)
+              || project === 'project-18' && work_id === 'wk-20261212-1027-abcd';
+            if (!known || query.op !== 'read' || query.offset !== 0 || scope !== 'fixture-desk' || args.run_id)
+              throw Error('讨论目标错误');
+            return { scope,project,work_id,member_id:'desk',thread_id:31,offset:0,next_offset:null,confirmed:null,
+              sources:[{work_id,kind:'summary',source_id:'c'.repeat(64),sha256:'d'.repeat(64),at:now,
+                summary:'这张卡的共享记录 · ' + work_id}] };
+          }
+          case 'card_children': {
+            const query = args.query;
+            calls.push([command, query.action, args.project, args.work_id]);
+            if (query.action === 'status') return {scope:args.scope, project:args.project, work_id:args.work_id,run_id:args.run_id,
+              member:'desk',round:1,head_sha:'1'.repeat(40),recipients:['desk','bob'],parent:null,children:[...children.values()]};
+            if (query.action === 'create') {
+              if (!query.request_id || query.round !== 1 || query.head_sha !== '1'.repeat(40)
+                  || query.paths?.[0] !== 'tests' || query.to_member !== 'bob' || !query.required) throw Error('子任务请求错误');
+              if (!children.has(query.request_id)) children.set(query.request_id,{...query,agent:'codex',
+                project_id:args.project,work_id:'wk-20261213-0202-c111',status:'offered',phase:'queued',head_sha:null});
+            }
+            return children.get(query.request_id) ?? null;
+          }
+          case 'card_artifacts': {
+            const card = cards.find(c => c.run_id === args.run_id);
+            const file = args.query.file;
+            calls.push([command, args.project, args.work_id, args.query]);
+            if (file && (file.version !== '7'.repeat(64) || file.index !== 1)) throw Error('材料不可见');
+            return { scope:args.scope,project:args.project,work_id:args.work_id,run_id:args.run_id,
+              version:'7'.repeat(64),head:card.checked.commit,round:1,device:'fixture',source:'manifest',current:true,
+              check:{...card.checked,command:card.criteria},
+              items:[{kind:'screenshot',visibility:'presence',status:'present'},
+                {kind:'report',name:'tests.json',visibility:'details',status:'pending',device:'fixture',sha256:'a'.repeat(64)}],
+              detail:file && {index:1,status:'matched',recorded:card.checked.commit,source_commit:card.checked.commit,
+                actual:'a'.repeat(64),report:{tests:12,failed:0,skipped:1,exit_code:0}} };
+          }
+          case 'card_inspect': {
+            const card = cards.find(c => c.run_id === args.run_id);
+            const { range, file } = args.query;
+            calls.push([command, args.project, args.work_id, args.query]);
+            if (range !== 'handback' || file && (file.version !== '4'.repeat(64) || file.index !== 0)) throw Error('范围错误');
+            return { scope:args.scope,project:args.project,work_id:args.work_id,run_id:args.run_id,range,
+              version:'4'.repeat(64),base:card.base_sha,head:card.checked.commit,
+              files:[{path:card.checked.files[0].path,status:'M'}],partial:false,round:1,device:'fixture',
+              check:{...card.checked,current:true,selected:true,receipt:false,command:card.criteria},
+              detail:file && {index:0,lines:[{before:null,after:8,text:'示例修改'}]} };
+          }
+          case 'card_execution': {
+            const { action, seen } = args.query;
+            calls.push([command, action, args.project, args.work_id]);
+            if (action === 'status') return { state:{...execution, project_id:args.project, work_id:args.work_id},
+              local_id:null, local_sha:null, paused:false };
+            if (seen.state.phase !== execution.phase || seen.state.head_sha !== execution.head_sha) throw Error('版本已变化');
+            if (action === 'prepare' && execution.phase === 'active') {
+              Object.assign(execution,{ phase:'prepared',target_device:'target',target_sha:execution.head_sha });
+            } else if (action === 'claim' && execution.phase === 'released') {
+              Object.assign(execution,{ phase:'active',owner_device:'target',target_device:null,target_sha:null,can_write:true,round:2 });
+            } else throw Error('交接顺序错误');
+            return null;
+          }
+          case 'card_accept':
+            calls.push([command, args.project, args.work_id]);
+            accepted.push([args.project, args.work_id]);
+            return null;
           case 'card_start': {
             calls.push([command, args.project, args.work_id]);
             const started = run(args.work_id, help.find((item) => item.work_id === args.work_id)?.goal ?? args.work_id, 'starting');
@@ -519,17 +605,41 @@ export function installDesktopFixture() {
             return { removed, kept: ['「清理日志目录」有没提交的改动'] };
           }
           case 'vessel_open_link': calls.push([command, args.url]); return null;
+          case 'vessel_template_catalog':
+            calls.push([command,args.scope,args.project]);
+            if (args.scope !== 'fixture-desk' || args.project !== 'alpha') throw Error('错误项目');
+            return { scope:args.scope,project:args.project,checks:[{id:'desktop_npm',marker:'desktop/package.json'}],
+              skills:[{id:'smoke',version:'1.2',sha256:'a'.repeat(64)}],decisions:[] };
+          case 'vessel_projects':
+            calls.push([command]);
+            return Array.from({ length: 19 }, (_, i) => ({ project_id: 'project-' + i, repo: 'repo-' + i,
+              path: '/fixture/vessel/repo-' + i, local: false, bound: false }));
+          case 'vessel_task_lookup':
+            calls.push([command, args.scope, args.project, args.work_id]);
+            if (args.work_id !== 'wk-20261212-1027-abcd') throw Error('不可查看');
+            return { project: args.project, work_id: args.work_id, goal: '检查时刻表', from_member: 'desk',
+              to_member: 'bob', stage: 'open', task: false };
+          case 'vessel_project_readiness': {
+            calls.push([command, args.project, args.repo]);
+            const yes = { available: true, checked_at: now };
+            return { view: yes, pull: yes, git_key_count: 4, assign: yes, start: { available: false, reason: '本机未关联', checked_at: now },
+              recipients: [{ member: 'desk', access: 'owner' }, { member: 'bob', access: 'handback' }] };
+          }
+          case 'vessel_pull_project':
+            calls.push([command, args.project, args.repo, args.path]);
+            return { path: args.path, branch: 'main', updated: true, bound: false };
           case 'card_give':
-            calls.push([command, args.project, args.goal, args.to_member]);
-            given = [{ project: args.project, work_id: 'wk-20261204-1200-9ive', goal: args.goal, to_member: args.to_member, state: 'open',
+            calls.push([command, args.project, args.goal, args.to_member, ...(args.check ? [args.check] : [])]);
+            given = [{ project: args.project, work_id: 'wk-20261204-1200-a9be', goal: args.goal, to_member: args.to_member, state: 'open',
               progress: null, review: null }, ...given];
-            return null;
+            return { project_id: args.project, work_id: given[0].work_id, to_member: args.to_member, status: 'offered' };
+          case 'card_give_lookup': return null;
           case 'card_merge':
-            calls.push([command, args.project, args.work_id]);
+            calls.push([command, args.project, args.work_id, args.head_sha, args.base_sha, args.acceptance_sha256]);
             asks = asks.filter((item) => item.work_id !== args.work_id);
             given = given.map((item) => item.work_id === args.work_id ? { ...item, state: 'merged' } : item);
             return null;
-          case 'card_hand_back': calls.push([command, args.work_id]);
+          case 'card_hand_back': calls.push([command, args.work_id, args.pin, args.include_merge]);
             return touch(args.work_id, { phase: 'returning', step: 'push', attention: 'quiet', advice: null, risk: null, reason: null });
           case 'card_nudge': calls.push([command, args.work_id]);
             return touch(args.work_id, { phase: 'working', attention: 'quiet', advice: null, risk: null, reason: null,
@@ -561,7 +671,53 @@ export function installDesktopFixture() {
             Object.assign(tools, { ok: true, text: '装好了：Codex 新开的会话里能用', fix: false });
             return { ...tools };
           }
-          case 'vessel_open_web': calls.push(args.page ? [command, args.project, args.page] : [command, args.project]); return null;
+          case 'vessel_open_web':
+            if (args.page === 'card') calls.push([command, args.project, args.page, args.work_id, args.scope]);
+            else calls.push(args.page ? [command, args.project, args.page] : [command, args.project]);
+            return null;
+          case 'telemetry_overview': {
+            calls.push([command, args.start_ms, args.end_ms, args.year_days]);
+            const todayIso = new Date().toISOString().slice(0, 10);
+            return {
+              degraded: false,
+              dropped_events: 0,
+              range: {
+                total_calls: 6,
+                completed_calls: 6,
+                error_calls: 0,
+                cancelled_calls: 0,
+                fresh_input_tokens: 1200,
+                cache_read_tokens: 4800,
+                cache_write_tokens: 600,
+                output_tokens: 900,
+                total_tokens: 7500,
+                total_cost_usd: 0.12,
+                cache_reuse: 0.727,
+                cache_read_rate: 0.8,
+              },
+              daily_rollup: [
+                {
+                  local_day: todayIso,
+                  calls: 6,
+                  fresh_input_tokens: 1200,
+                  cache_read_tokens: 4800,
+                  cache_write_tokens: 600,
+                  output_tokens: 900,
+                  total_tokens: 7500,
+                  total_cost_usd: 0.12,
+                },
+              ],
+            };
+          }
+          case 'card_hot_handover': {
+            calls.push([command, args.work_id]);
+            return {
+              work_id: args.work_id,
+              prompt: '<bridge_handover_data_fixture>\n# 热切换交接包\n已脱敏摘要\n</bridge_handover_data_fixture>',
+              omitted_middle: 2,
+              canonical_project_key: 'alpha',
+            };
+          }
           default: throw new Error(`Unexpected fixture command ${command}`);
         }
       },

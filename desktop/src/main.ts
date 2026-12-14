@@ -1,4 +1,4 @@
-import { boundedDiffRange, DIFF_LINE_HEIGHT, displayDiffLine } from './diff-index.ts';
+import { boundedDiffRange, DIFF_LINE_HEIGHT, displayDiffLine, requireDiffWindow } from './diff-index.ts';
 import { OFFLINE_DIFF_LIMIT } from './diff-analysis.ts';
 import { setupDiffNavigation } from './diff-navigation.ts';
 import { setupPaneLayout } from './pane-layout.ts';
@@ -7,7 +7,6 @@ import { TerminalPane } from './terminal.ts';
 import { invoke, isTauri, listen, stateNames, type TerminalChunk, type TerminalState } from './native.ts';
 import {
   buildMcpClientConfig,
-  matchDiscoveredRepo,
   phaseName,
   partnerName,
   providerName,
@@ -35,7 +34,6 @@ import {
   statusLine,
   updateTerminal,
   type DiffLine,
-  type DiffWindow,
   type Intent,
   type HandoverSummary,
 } from './workbench.ts';
@@ -44,6 +42,12 @@ import { setupAgyPanel, setupCallsPanel, setupDiffAndToolSummary, setupHandoverP
 import { canUseNativeDiffModel } from './panel-logic.ts';
 import { setupVessel } from './vessel-panel.ts';
 import { setupHome } from './home.ts';
+import {
+  approveConfirmPlan,
+  confirmModalState,
+  confirmModalStep,
+  type ApproveConfirmPlan,
+} from './home-logic.ts';
 
 const DIFF_PADDING_Y = 8;
 const DIFF_OVERSCAN = 16;
@@ -79,6 +83,17 @@ const native = isTauri();
 const home = setupHome({
   native,
   showWorkbench: () => switchView('workbench'),
+  openProject: (path, branch) => {
+    const suite = () => discovery?.repos.find(item => item.path === path)?.suite;
+    applyProjectSelection(path, branch, suite() ?? 'cargo', true);
+    const selected = project;
+    switchView('workbench');
+    button('context-project').focus();
+    void refreshDiscovery().then(() => {
+      const detected = suite();
+      if (project === selected && detected && project.suite !== detected) applyProjectSelection(path, branch, detected, true);
+    });
+  },
   discoveredRepos: () => discovery?.repos ?? [],
 });
 const sessions = new Map<number, TerminalState>();
@@ -193,6 +208,8 @@ function render() {
   });
 }
 
+// 差异审阅抽屉后端 IPC 随独立 S4 接入；本切片保持 #diff-review-bar 隐藏且零后端调用。
+
 function selectTerminal(id: number, pointer = false) {
   active = id;
   activeRunner = undefined;
@@ -250,8 +267,9 @@ function renderProjectList() {
   const items: HTMLElement[] = [];
   const usedPaths = new Set<string>();
 
-  for (const projectId of vesselState.projects) {
-    const matched = matchDiscoveredRepo(projectId, undefined, repos);
+  for (const projectId of vesselState.connected ? vesselState.projects : []) {
+    const path = home.projects.boundPath(projectId);
+    const matched = repos.find(repo => repo.path === path);
     if (matched) usedPaths.add(matched.path);
     const row = document.createElement('button');
     row.type = 'button';
@@ -265,14 +283,15 @@ function renderProjectList() {
     tag.className = 'project-tag';
     tag.textContent = '舰艇';
     const meta = document.createElement('small');
-    meta.textContent = matched ? `${matched.branch} / ${matched.suite}` : '点击在设置中绑定本地目录';
+    meta.textContent = matched ? `${matched.branch} / ${matched.suite}` : '前往「舰艇项目」拉取或更新';
     row.append(title, tag, meta);
     row.title = matched ? matched.path : projectId;
     row.onclick = () => {
       if (matched) {
         applyProjectSelection(matched.path, matched.branch, matched.suite, true);
       } else {
-        void settings().catch(report);
+        switchView('home');
+        home.showProjects(projectId);
       }
     };
     items.push(row);
@@ -350,22 +369,6 @@ function renderDiscovery() {
   renderProjectList();
 }
 
-function autoMatchProjectFromDiscovery() {
-  const repos = discovery?.repos ?? [];
-  if (!repos.length || userPickedRepo) return;
-  for (const projectId of vesselState.projects) {
-    const matched = matchDiscoveredRepo(projectId, undefined, repos);
-    if (matched) {
-      applyProjectSelection(matched.path, matched.branch, matched.suite, false);
-      return;
-    }
-  }
-  if (!project.repo) {
-    const first = repos[0];
-    applyProjectSelection(first.path, first.branch, first.suite, false);
-  }
-}
-
 async function refreshDiscovery() {
   if (!native) {
     renderDiscovery();
@@ -378,7 +381,8 @@ async function refreshDiscovery() {
     if (ticket !== discoveryGeneration) return;
     discovery = result;
     renderDiscovery();
-    autoMatchProjectFromDiscovery();
+    const first = result.repos[0];
+    if (first && !userPickedRepo && !project.repo) applyProjectSelection(first.path, first.branch, first.suite, false);
   } catch {
     if (ticket === discoveryGeneration) renderDiscovery();
   }
@@ -513,11 +517,23 @@ function present(dialogId: string): Promise<boolean> {
 
 function confirm(action: string, target: string, scope: string, readOnly = false, callWorkId?: string) {
   if (dialog('approval').open) return Promise.resolve(false);
+  el('approval-title').textContent = '人工确认';
   el('approval-action').textContent = action;
   el('approval-target').textContent = target;
   el('approval-scope').textContent = scope;
-  button('approve-button').hidden = readOnly;
-  dialog('approval').querySelector<HTMLButtonElement>('button[value=cancel]')!.textContent = readOnly ? '关闭' : '取消';
+  const errEl = el('approval-error');
+  errEl.hidden = true;
+  errEl.textContent = '';
+  const altBtn = button('approve-alternate');
+  altBtn.hidden = true;
+  altBtn.disabled = false;
+  const approveBtn = button('approve-button');
+  approveBtn.hidden = readOnly;
+  approveBtn.disabled = false;
+  approveBtn.textContent = '确认';
+  const cancelBtn = dialog('approval').querySelector<HTMLButtonElement>('button[value=cancel]')!;
+  cancelBtn.disabled = false;
+  cancelBtn.textContent = readOnly ? '关闭' : '取消';
   const workId = callWorkId ?? snapshot?.worktrees.find((tree) => tree.session === active)?.id;
   const link = button('approval-calls');
   const related = Boolean(workId && isValidWorkId(workId)) && (!dialog('calls-dialog').open || readOnly);
@@ -529,6 +545,120 @@ function confirm(action: string, target: string, scope: string, readOnly = false
     link.onclick = null;
     if (navigate) callsPanel.open(undefined,workId);
     return approved;
+  });
+}
+
+function confirmApprovalPlan(
+  plan: ApproveConfirmPlan,
+  handlers: { primary: () => Promise<void>; alternate?: () => Promise<void> },
+): Promise<'primary' | 'alternate' | 'cancelled'> {
+  const modal = dialog('approval');
+  if (modal.open) return Promise.resolve('cancelled');
+  const opener = document.activeElement;
+  el('approval-title').textContent = plan.title;
+  el('approval-action').textContent = plan.okLabel;
+  el('approval-target').textContent = plan.meta || '当前工作树';
+  el('approval-scope').textContent = plan.desc;
+  const errEl = el('approval-error');
+  errEl.hidden = true;
+  errEl.textContent = '';
+  button('approval-calls').hidden = true;
+  const cancelBtn = modal.querySelector<HTMLButtonElement>('button[value=cancel]')!;
+  cancelBtn.textContent = plan.cancelLabel;
+  const altBtn = button('approve-alternate');
+  altBtn.hidden = !plan.alternateLabel;
+  altBtn.textContent = plan.alternateLabel ?? '';
+  const okBtn = button('approve-button');
+  okBtn.hidden = false;
+  okBtn.textContent = plan.okLabel;
+
+  let modalState = confirmModalStep(confirmModalState(), { type: 'open' }).state;
+  const syncLocked = (locked: boolean) => {
+    cancelBtn.disabled = locked;
+    altBtn.disabled = locked;
+    okBtn.disabled = locked;
+    okBtn.textContent = locked && modalState.activeAction === 'primary' ? '执行中…' : plan.okLabel;
+    altBtn.textContent = locked && modalState.activeAction === 'alternate' ? '执行中…' : (plan.alternateLabel ?? '');
+  };
+  syncLocked(false);
+
+  return new Promise((resolve) => {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let settled = false;
+    const finish = (outcome: 'primary' | 'alternate' | 'cancelled') => {
+      if (settled) return;
+      settled = true;
+      listeners.abort();
+      if (modal.open) modal.close(outcome);
+      if (opener instanceof HTMLElement && opener.isConnected && !opener.matches(':disabled')) {
+        opener.focus({ preventScroll: true });
+      }
+      resolve(outcome);
+    };
+
+    modal.addEventListener('cancel', (event) => {
+      const step = confirmModalStep(modalState, { type: 'escape' });
+      event.preventDefault();
+      if (!step.blocked) {
+        modalState = step.state;
+        finish('cancelled');
+      }
+    }, { signal });
+
+    modal.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const step = confirmModalStep(modalState, { type: 'escape' });
+      if (step.preventDefault) event.preventDefault();
+    }, { signal });
+
+    modal.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const submitter = event.submitter;
+      const val = submitter instanceof HTMLButtonElement ? submitter.value : 'cancel';
+      if (val === 'cancel') {
+        const step = confirmModalStep(modalState, { type: 'cancel' });
+        if (!step.blocked) {
+          modalState = step.state;
+          finish('cancelled');
+        }
+        return;
+      }
+      const action: 'primary' | 'alternate' = val === 'alternate' && handlers.alternate ? 'alternate' : 'primary';
+      const step = confirmModalStep(modalState, { type: 'start', action });
+      if (step.blocked) return;
+      modalState = step.state;
+      errEl.hidden = true;
+      errEl.textContent = '';
+      syncLocked(step.controlsLocked);
+      const runner = action === 'alternate' ? handlers.alternate! : handlers.primary;
+      void runner().then(
+        () => {
+          modalState = confirmModalStep(modalState, { type: 'succeed' }).state;
+          syncLocked(false);
+          finish(action);
+        },
+        (error: unknown) => {
+          const failed = confirmModalStep(modalState, { type: 'fail', error: String(error) });
+          modalState = failed.state;
+          syncLocked(failed.controlsLocked);
+          errEl.textContent = modalState.error;
+          errEl.hidden = !modalState.error;
+        },
+      );
+    }, { signal });
+
+    modal.addEventListener('close', () => {
+      if (settled) return;
+      const step = confirmModalStep(modalState, { type: 'close' });
+      if (!step.blocked) {
+        modalState = step.state;
+        finish('cancelled');
+      }
+    }, { signal });
+
+    modal.showModal();
+    cancelBtn.focus({ preventScroll: true });
   });
 }
 
@@ -892,6 +1022,10 @@ function onDiffScroll() {
 diffEl.addEventListener('scroll', onDiffScroll, { passive: true });
 new ResizeObserver(() => onDiffScroll()).observe(diffEl);
 
+async function fetchDiffWindow(repo: string, id: number | null, start: number, limit: number, force = false) {
+  return requireDiffWindow(await invoke('local_git_diff_window', { repo, id, start, limit, force }), start, limit);
+}
+
 function linkDiffIndex(cache: DiffCache, repo: string, id: number | null) {
   diffNavigation.setSource({
     key: cache.source,
@@ -900,7 +1034,7 @@ function linkDiffIndex(cache: DiffCache, repo: string, id: number | null) {
     read: async (start, limit) => cache.legacyLines
       ? { hash: cache.hash, start, lines: cache.legacyLines.slice(start, start + limit)
         .map((text) => ({ text, kind: classifyDiffLine(text) })) }
-      : invoke<DiffWindow>('local_git_diff_window', { repo, id, start, limit, force: false }),
+      : fetchDiffWindow(repo, id, start, limit),
   });
 }
 
@@ -939,6 +1073,14 @@ async function refreshDiff(force = false) {
   const ticket = ++diffGeneration;
   try {
     await readDiffWindow(source, ticket, force);
+  } catch {
+    if (ticket === diffGeneration) {
+      diffCache = undefined;
+      diffPaintedKey = '';
+      diffNavigation.setSource();
+      delete diffEl.dataset.virtual;
+      diffEl.textContent = 'Git 差异暂不可用';
+    }
   } finally {
     if (ticket === diffGeneration) diffEl.removeAttribute('aria-busy');
   }
@@ -961,16 +1103,14 @@ async function readDiffWindow(source: string, ticket: number, force: boolean) {
       fetchLimit = Math.max(1, fetchEnd - fetchStart);
     }
     try {
-      let win = await invoke<DiffWindow>('local_git_diff_window', { repo, id, start: fetchStart, limit: fetchLimit, force });
+      let win = await fetchDiffWindow(repo, id, fetchStart, fetchLimit, force);
       if (ticket !== diffGeneration) return;
       diffWindowSupported = true;
       const clamped = boundedDiffRange(Math.max(0, diffEl.scrollTop - DIFF_PADDING_Y), viewport, win.total_lines);
       if (win.total_lines > 0 && (clamped.start < win.start || clamped.end > win.start + win.lines.length)) {
         const retryStart = Math.max(0, clamped.start - DIFF_OVERSCAN);
         const retryEnd = Math.min(win.total_lines, clamped.end + DIFF_OVERSCAN);
-        win = await invoke<DiffWindow>('local_git_diff_window', {
-          repo, id, start: retryStart, limit: Math.max(1, retryEnd - retryStart), force: false,
-        });
+        win = await fetchDiffWindow(repo, id, retryStart, Math.max(1, retryEnd - retryStart));
         if (ticket !== diffGeneration) return;
       }
       diffCache = {
@@ -984,14 +1124,14 @@ async function readDiffWindow(source: string, ticket: number, force: boolean) {
       linkDiffIndex(diffCache, repo, id);
       renderDiffViewport(false);
       return;
-    } catch (error) {
+    } catch {
       if (ticket !== diffGeneration) return;
-      if (diffWindowSupported) throw error;
     }
   }
 
-  const diff = await invoke<string>('local_git_diff', { repo, id });
+  const diff = await invoke<unknown>('local_git_diff', { repo, id });
   if (ticket !== diffGeneration) return;
+  if (typeof diff !== 'string') throw new Error('Git 差异暂不可用');
   if (!diffWindowSupported) diffWindowUnsupported = true;
   paintLegacyDiff(source, diff);
 }
@@ -1055,6 +1195,7 @@ function switchView(view: View) {
   });
   if (view === 'terminal') expanded = true;
   home.show(view === 'home');
+  if (view === 'workbench') renderProjectList();
   render();
 }
 
@@ -1215,7 +1356,7 @@ const diffAndSummary = setupDiffAndToolSummary({
     return {
       total, lines: cache.lines,
       read: async () => {
-        const window = await invoke<DiffWindow>('local_git_diff_window', { repo, id, start: 0, limit: OFFLINE_DIFF_LIMIT });
+        const window = await fetchDiffWindow(repo, id, 0, OFFLINE_DIFF_LIMIT);
         if (window.start !== 0 || window.hash !== cache.hash || diffCache?.hash !== cache.hash || cache.source !== diffTargetKey()) return;
         return window.lines;
       },
@@ -1356,8 +1497,8 @@ if (native) {
       void invoke('cage_quota').then(refreshSnapshot).catch(report);
     }
   };
-  async function runLocalVerify(id: number): Promise<TestView | undefined> {
-    if (!(await confirm('运行锁定验收测试', '当前工作树', '本机执行已选项目的验收入口'))) return undefined;
+  async function runLocalVerify(id: number, skipConfirm = false, rethrowError = false): Promise<TestView | undefined> {
+    if (!skipConfirm && !(await confirm('运行锁定验收测试', '当前工作树', '本机执行已选项目的验收入口'))) return undefined;
     verifying.add(id);
     results.delete(id);
     shareable.delete(id);
@@ -1368,6 +1509,7 @@ if (native) {
       outcome = await invoke<TestView>('verify_work', { id });
       results.set(id, outcome);
     } catch (error) {
+      if (rethrowError) throw error;
       report(error);
     } finally {
       verifying.delete(id);
@@ -1388,12 +1530,32 @@ if (native) {
       if (id === undefined) return;
       const checks = proofChecks(results.get(id));
       const localPassed = checks.ancestry && checks.tests && checks.scope;
-      if (localPassed && shareable.has(id) && !checks.review) {
-        await vesselCatalog?.submitProof(false);
+      const plan = approveConfirmPlan(vesselState.connected, {
+        repository: project.repo,
+        branch: project.branch,
+      });
+      let verifiedOutcome: TestView | undefined;
+      const choice = await confirmApprovalPlan(plan, {
+        primary: async () => {
+          if (!localPassed) {
+            verifiedOutcome = await runLocalVerify(id, true, true);
+          }
+        },
+        alternate: plan.alternatePayload
+          ? async () => {
+              if (!localPassed) {
+                await runLocalVerify(id, true, true);
+              }
+            }
+          : undefined,
+      });
+      if (choice === 'cancelled' || active !== id) return;
+      if (choice === 'alternate') {
+        report('已完成本机验收（仅验收不发布）');
         return;
       }
-      const outcome = await runLocalVerify(id);
-      if (!outcome || active !== id) return;
+      if (!plan.primaryPayload.auto_release) return;
+      if (!localPassed && !verifiedOutcome) return;
       const updated = proofChecks(results.get(id));
       if (updated.ancestry && updated.tests && updated.scope && shareable.has(id) && !updated.review) {
         await vesselCatalog?.submitProof(false);
@@ -1477,7 +1639,9 @@ if (native) {
       brain(url ? (localModelName ? `${localModelName} · 局域网建议` : '局域网小模型 · 建议就绪') : '离线规则，手动选用动作');
     },
     onInbox: (count) => { pendingVessel = count; render(); },
-    onVesselState: (next) => {
+    onConnectionChanged: () => home.projects.sync(null),
+    onVesselState: (next, view) => {
+      home.projects.sync(view);
       const changed = vesselState.connected !== next.connected || vesselState.projects.join() !== next.projects.join();
       if (changed) {
         skillCatalogRevision += 1;

@@ -9,6 +9,10 @@
     <title>舰桥 Bridge</title>
     <link rel="stylesheet" href="./src/style.css">
     <link rel="stylesheet" href="./src/home.css">
+    <link rel="stylesheet" href="./src/home-transfer.css">
+    <link rel="stylesheet" href="./src/home-inspection.css">
+    <link rel="stylesheet" href="./src/home-discussion.css">
+    <link rel="stylesheet" href="./src/companion/desk.css">
   </head>
   <body>
     <div class="shell" id="app" data-view="home">
@@ -19,6 +23,7 @@
             <p class="home-group-label">我的</p>
             <button type="button" class="home-nav" data-page="today" aria-current="page"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z"/></svg><span class="home-nav-label">今天</span><span class="home-badge" id="home-badge" hidden></span></button>
             <button type="button" class="home-nav" data-page="local"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h18v11H3z M8 20h8 M12 16v4"/></svg><span class="home-nav-label">本机</span></button>
+            <button type="button" class="home-nav" data-page="projects"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M12 10v7m-3-3 3 3 3-3"/></svg><span class="home-nav-label">舰艇项目</span></button>
           </div>
           <div class="home-group">
             <p class="home-group-label"><span id="home-vessel-label">舰艇</span><span class="home-dot" id="home-vessel-dot" data-tone="muted" aria-hidden="true"></span></p>
@@ -95,7 +100,61 @@
               <p class="home-hint" id="home-tools-hint" hidden>「装进 Codex」用 Codex 自己的命令，在它的设置里加一条叫 bridge 的工具，指向这个舰桥；新开的 Codex 会话才有。工具只在舰桥派到 Orca 的卡里能用。</p>
               <p class="home-hint" id="home-setup-install" hidden>Orca 可以从 GitHub 上 stablyai/orca 的发布页下载安装，装好再点「再查一遍」。</p>
             </section>
+            <section class="home-box home-telemetry" id="home-telemetry-box" aria-labelledby="home-telemetry-title">
+              <div class="home-box-head">
+                <h2 class="home-box-title" id="home-telemetry-title">本机调用观测</h2>
+                <span class="home-hint" id="home-telemetry-status" role="status">暂无本机调用记录</span>
+              </div>
+              <div class="home-telemetry-card">
+                <div class="home-telemetry-bar">
+                  <div class="home-telemetry-presets" role="group" aria-label="调用时间范围">
+                    <button type="button" class="home-button small" id="home-telemetry-today" data-telemetry-preset="today" aria-pressed="false">今天</button>
+                    <button type="button" class="home-button small" id="home-telemetry-7d" data-telemetry-preset="7d" aria-pressed="true">近 7 天</button>
+                    <button type="button" class="home-button small" id="home-telemetry-30d" data-telemetry-preset="30d" aria-pressed="false">近 30 天</button>
+                  </div>
+                  <form class="home-telemetry-form" id="home-telemetry-form" autocomplete="off">
+                    <label class="visually-hidden" for="home-telemetry-query">自然语言时间筛选</label>
+                    <input id="home-telemetry-query" class="home-input home-telemetry-input" type="text" maxlength="120" placeholder="例：昨天、近7天、3小时前、2026-12-01 ~ 2026-12-07" aria-describedby="home-telemetry-query-hint">
+                    <button type="submit" class="home-button small" id="home-telemetry-apply">筛选</button>
+                  </form>
+                </div>
+                <p class="home-hint" id="home-telemetry-query-hint">支持中文或英文时间表达；数据仅存本机。</p>
+                <p class="home-form-error" id="home-telemetry-error" role="alert"></p>
+                <div class="home-telemetry-metrics" id="home-telemetry-metrics" aria-label="调用与缓存指标">
+                  <div class="home-telemetry-metric">
+                    <span class="home-telemetry-label">缓存复用率</span>
+                    <strong class="home-telemetry-value" id="home-telemetry-cache-reuse">--</strong>
+                    <span class="home-telemetry-sub" id="home-telemetry-cache-read">纯读命中 --</span>
+                  </div>
+                  <div class="home-telemetry-metric">
+                    <span class="home-telemetry-label">总 Token</span>
+                    <strong class="home-telemetry-value" id="home-telemetry-tokens">0</strong>
+                    <span class="home-telemetry-sub" id="home-telemetry-cost">$0.00</span>
+                  </div>
+                  <div class="home-telemetry-metric">
+                    <span class="home-telemetry-label">调用次数</span>
+                    <strong class="home-telemetry-value" id="home-telemetry-calls">0 次</strong>
+                    <span class="home-telemetry-sub" id="home-telemetry-degraded" hidden></span>
+                  </div>
+                </div>
+                <div class="home-telemetry-heatmap" id="home-telemetry-heatmap" role="region" aria-label="365 天调用热力图"></div>
+              </div>
+            </section>
             <div class="home-local-groups" id="home-local-groups"></div>
+          </section>
+          <section class="home-page" id="home-projects" aria-labelledby="home-project-title" hidden>
+            <header class="home-head">
+              <h1 id="home-project-title" tabindex="-1">舰艇项目</h1>
+              <p class="home-sub">只显示你有权访问的项目。已有目录先核对仓库来源，再快进更新。</p>
+            </header>
+            <fieldset id="home-project-controls" aria-labelledby="home-project-title">
+              <div class="home-section-head">
+                <p class="home-flex" id="home-project-status" role="status"></p>
+                <button type="button" class="home-button" id="home-project-refresh">刷新</button>
+                <button type="button" class="home-primary" id="home-project-connect" data-key="projects:connect" hidden>连接舰艇</button>
+              </div>
+              <ul class="home-list" id="home-project-list"></ul>
+            </fieldset>
           </section>
         </main>
         <aside class="home-drawer" id="home-drawer" aria-labelledby="home-drawer-title" hidden>
@@ -128,10 +187,22 @@
           <section class="home-drawer-part" id="home-review-box" aria-labelledby="home-review-title" hidden>
             <div class="home-drawer-part-head"><h3 id="home-review-title">审查</h3><span id="home-review-meta"></span></div>
             <p class="home-said-text" id="home-review-text"></p>
+            <div class="home-field" id="home-review-manual" hidden>
+              <label for="home-review-manual-note">人工核验依据</label>
+              <input class="home-input home-answer-input" id="home-review-manual-note" type="text" maxlength="200" autocomplete="off">
+              <div><button class="home-button small" id="home-review-manual-pass" type="button">人工核验通过</button></div>
+            </div>
             <div class="home-field" id="home-review-note-box" hidden>
+              <label for="home-review-preset">审查结论说明预设</label>
+              <select class="home-input" id="home-review-preset" aria-describedby="home-review-note-hint">
+                <option value="__custom__">自定义说明</option>
+                <option value="✓ 实现与验收均通过">✓ 实现与验收均通过</option>
+                <option value="✕ 需补充边界测试与修正">✕ 需补充边界测试与修正</option>
+                <option value="✕ 改动偏离目标，请按报告修改">✕ 改动偏离目标，请按报告修改</option>
+              </select>
               <label for="home-review-note">要改的话，补一句改哪里（可选）</label>
               <input class="home-input" id="home-review-note" type="text" maxlength="200" autocomplete="off" placeholder="比如：空字符串的情况单独写一条测试" aria-describedby="home-review-note-hint">
-              <p class="home-field-hint" id="home-review-note-hint">点「要改」时放在报告最前面，对方的智能体先看到这一句。</p>
+              <p class="home-field-hint" id="home-review-note-hint">点「通过」会忽略改动意见；点「要改」时需选 ✕ 预设或填写批注，放在报告最前面。</p>
             </div>
           </section>
           <section class="home-drawer-part" id="home-check-box" aria-labelledby="home-check-title">
@@ -199,7 +270,7 @@
                 <div class="home-field">
                   <label for="home-vessel-member">成员令牌</label>
                   <input id="home-vessel-member" class="home-input" type="password" spellcheck="false" placeholder="bm_" aria-describedby="home-vessel-member-hint">
-                  <p class="home-field-hint" id="home-vessel-member-hint">项目舱发给你的。填了才收得到设备告警。</p>
+                  <p class="home-field-hint" id="home-vessel-member-hint">由项目舱提供。本机开工和接收设备告警都需要成员令牌。</p>
                 </div>
                 <div class="home-field">
                   <label for="home-vessel-intel">智力中枢地址</label>
@@ -478,6 +549,16 @@
                 <button type="button" class="text-button" id="diff-next" disabled>下一处</button>
                 <p id="diff-nav-status" class="muted" role="status">等待 Git 差异</p>
               </div>
+              <div class="section-actions diff-review-bar" id="diff-review-bar" hidden>
+                <label class="diff-review-file-label">基线文件 <select id="diff-review-files"><option value="">选择待审文件…</option></select></label>
+                <label class="diff-review-toggle"><input type="checkbox" id="diff-review-ignore-ws">忽略空白（-w）</label>
+                <button type="button" class="text-button" id="diff-review-prev-hunk" disabled>上一块</button>
+                <button type="button" class="text-button" id="diff-review-next-hunk" disabled>下一块</button>
+                <button type="button" class="text-button" id="diff-review-accept-hunk" disabled>接受当前 hunk</button>
+                <button type="button" class="text-button" id="diff-review-reject-hunk" disabled>拒绝当前 hunk</button>
+                <p id="diff-review-status" class="muted" role="status"></p>
+                <pre id="diff-review-preview" class="log diff-review-preview" tabindex="0" aria-label="当前基线差异块" hidden></pre>
+              </div>
             </details>
             <pre id="git-diff" class="log" tabindex="0" aria-label="Git 差异内容">等待选择项目</pre>
           </section>
@@ -525,9 +606,11 @@
             <div><dt>目标</dt><dd id="approval-target"></dd></div>
             <div><dt>影响范围</dt><dd id="approval-scope"></dd></div>
           </dl>
+          <p id="approval-error" class="muted" role="alert" hidden></p>
           <footer>
             <button class="button quiet" value="cancel" autofocus>取消</button>
             <button class="text-button" id="approval-calls" type="button" hidden>查看相关 Calls</button>
+            <button class="button quiet" value="alternate" id="approve-alternate" hidden></button>
             <button class="button confirm" value="confirm" id="approve-button">确认</button>
           </footer>
         </form>

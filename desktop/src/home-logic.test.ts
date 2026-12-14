@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ACT_LABEL, CARD_AGENT, agentName, ago, alertGate, badge, bulkPlan, bytes, cardState, cleanLine, cleanPlan, clock, deviceName, exhausted, gates,
-  giveTo, givenRows, headline, healthLine, radarRows, tidiedText, tidyGate, tidyText, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet,
+  ACT_LABEL, CARD_AGENT, CUSTOM_REVIEW_PRESET, agentName, ago, alertGate, approveConfirmPlan, badge, bulkPlan, bytes, canDismissConfirmModal, cardState, cleanLine, cleanPlan, clock, confirmModalState, confirmModalStep, deviceName, exhausted, gates,
+  giveTo, givenRows, headline, healthLine, presetDirection, radarRows, reviewNoteFor, tidiedText, tidyGate, tidyText, healthRows, hostOf, isDone, isKernelOffer, orcaState, phaseLabel, phaseTone, quotaText, rows, setupView, sheet,
   stats, sweepView, vesselLine,
-  type CardView, type CleanPreview, type DeviceAlert, type GivenCard, type Offer, type RadarItem, type SetupItem, type Spent, type TeamAsk,
+  type CardView, type CleanPreview, type DeviceAlert, type GivenCard, type Offer, type RadarItem, type ReviewPresetOption, type SetupItem, type Spent, type TeamAsk,
 } from './home-logic.ts';
+import { renderReviewVisibility } from './home.ts';
+import { sourceNotice, taskDescription, taskQueue } from './home-queue.ts';
 import type { HealthView } from './panel-logic.ts';
 
 const NOW = 1_800_000_000;
 
 function card(overrides: Partial<CardView> = {}): CardView {
   return {
-    project: 'alpha', work_id: 'wk-20261204-1000-aaaa', goal: '改登录页的报错文案', prompt: null,
+    scope: 'fixture-a', run_id: 'run-a', project: 'alpha', work_id: 'wk-20261204-1000-aaaa', goal: '改登录页的报错文案', prompt: null,
     criteria: ['npm', 'test'], agent: 'codex', phase: 'working', step: null, attention: 'quiet',
     advice: null, risk: null, reason: null, note: null, worktree: '/w/bridge-wk', checked: null,
     said: null, updated_at: NOW - 30, ...overrides,
@@ -30,6 +32,27 @@ function offer(overrides: Partial<Offer> = {}): Offer {
 const passed = (files = [{ path: 'src/a.ts', insertions: 3, deletions: 1 }], testConfig: string[] = []) => ({
   commit: 'c'.repeat(40), exit_code: 0, passed: true, files, output_sha256: 'f'.repeat(64),
   tail: 'ok', test_config: testConfig, at: NOW - 10,
+});
+
+test('the manual review controls stay visible while waiting without a report', () => {
+  const waiting = card({
+    kind: 'review', phase: 'waiting',
+    review: {
+      reviewer: 'me', head_sha: '1'.repeat(40), base_sha: '0'.repeat(40),
+      verdict: null, text: '', at: NOW, sent: false, refused: false,
+    },
+  });
+  const elements = new Map([
+    ['home-review-box', { hidden: true }],
+    ['home-review-text', { hidden: false }],
+    ['home-review-manual', { hidden: true }],
+  ]);
+  const view = sheet(waiting, NOW);
+  assert.equal(view.review, null);
+  renderReviewVisibility((id) => elements.get(id)!, waiting, view);
+  assert.equal(elements.get('home-review-box')!.hidden, false);
+  assert.equal(elements.get('home-review-manual')!.hidden, false);
+  assert.equal(elements.get('home-review-text')!.hidden, true);
 });
 
 test('labels, tones, names and time', () => {
@@ -76,6 +99,9 @@ test('waiting for you: errors first, then your cards by time, then offers not st
   assert.equal(waiting.bulk, false);
   assert.equal(fresh.kind, 'offer');
   assert.equal(fresh.act, 'accept');
+  const accepted = gates([], [{ ...offer(), accepted: true }], NOW)[0];
+  assert.equal(accepted.act, 'start');
+  assert.equal(accepted.bulk, false);
   assert.equal(fresh.line, '验收命令：npm test');
   assert.equal(fresh.since, '');
   assert.equal(old.act, 'workbench');
@@ -154,7 +180,8 @@ test('the quota: cards stopped on it, when it comes back, and what the local pag
   assert.equal(quotaText([resumed], morning), '智能体没说用完');
   assert.equal(quotaText(all, morning),
     'Claude 用完，它没说几点恢复；1 张卡等你点「让它接着改」。Codex 用完，14:20 恢复；1 张卡到点自动接着做，1 张卡等你点「让它接着改」');
-  assert.equal(quotaText([handed], until + 60), 'Codex 恢复了；1 张卡等你点「让它接着改」');
+  assert.equal(quotaText([handed], until + 60), 'Codex 已到预计恢复时间，待核实；1 张卡等你点「让它接着改」');
+  assert.match(quotaText([{ ...handed, missing: true }], morning), /失联.*未知/);
 });
 
 test('cards for others: review and merge asks, review cards and work sent back by a review', () => {
@@ -217,7 +244,11 @@ test('cards for others: review and merge asks, review cards and work sent back b
   assert.equal(sheet(card({ review: { ...back.review!, verdict: 'pass' } }), NOW).review, null);
   // 进展进没进讨论：舰艇没收的标出来。
   const noted = sheet(card({ progress: [{ text: '加了转义', at: NOW - 30, team: 'kept' }, { text: '在改', at: NOW - 20, team: 'posted' }] }), NOW);
-  assert.deepEqual(noted.notes.map((note) => note.when), ['刚刚', '刚刚 · 舰艇没收，只在本机']);
+  assert.deepEqual(noted.notes.map((note) => note.when), ['刚刚 · 已到原卡', '刚刚 · 舰艇没收，只在本机']);
+  const queued = sheet(card({ progress: [{ text:'进展', at:NOW, team:'checking' }],
+    summary:{ text:'说明', at:NOW, team:'unconfirmed' } }), NOW);
+  assert.match(queued.notes[0].when, /正在核对回执，不会重发/);
+  assert.match(queued.summary!.when, /未找到匹配回执，请核对原卡讨论/);
 });
 
 test('used-up worktrees are offered for cleanup and the radar shows three lines', () => {
@@ -285,22 +316,22 @@ test('the given tab says how far each card got', () => {
   // 在本机审着的：「你在审」。
   assert.equal(givenRows([card('c', 'review')], [], NOW)[0].state, '你在审');
   assert.deepEqual(givenRows(given, asks, NOW).map((row) => [row.state, row.sub, row.act, row.label]), [
-    ['等对方接', '给 bob', null, ''],
-    ['在做', '给 bob · 进展：加了 Esc 关闭弹窗 · 3 分钟前', null, ''],
-    ['等你审查', '给 bob', 'review', '让智能体审一遍'],
-    ['在改', '给 bob · 你说要改：文件名没转义，导出的时候会把斜杠当成目录名', null, ''],
-    ['可以合并', '给 bob', 'merge', '合并'],
-    ['等合并', '给 bob', null, ''],
-    ['已合并', '给 bob', null, ''],
-    ['在交回', '给 bob', null, ''],
-    ['在审查', '给 bob', null, ''],
+    ['等对方接', 'alpha · 给 bob', null, ''],
+    ['在做', 'alpha · 给 bob · 进展：加了 Esc 关闭弹窗 · 3 分钟前', null, ''],
+    ['等你审查', 'alpha · 给 bob', 'review', '让智能体审一遍'],
+    ['在改', 'alpha · 给 bob · 你说要改：文件名没转义，导出的时候会把斜杠当成目录名', null, ''],
+    ['可以合并', 'alpha · 给 bob', 'merge', '合并'],
+    ['等合并', 'alpha · 给 bob', null, ''],
+    ['已合并', 'alpha · 给 bob', null, ''],
+    ['在交回', 'alpha · 给 bob', null, ''],
+    ['在审查', 'alpha · 给 bob', null, ''],
   ]);
   // 你点「要改」时补的一句在报告最前面：这一行就写这一句。
   const said = givenRows([card('y', 'rework', { review: { reviewer: 'me', head_sha: '1'.repeat(40), verdict: 'fail',
     text: '审查人说：空字符串的情况单独写一条测试\n\n看了 diff，未发现问题。\n结论：通过\n\n（智能体建议通过，审查人定的是要改）', at: NOW } })], [], NOW)[0].sub;
-  assert.equal(said, '给 bob · 你说要改：空字符串的情况单独写一条测试');
+  assert.equal(said, 'alpha · 给 bob · 你说要改：空字符串的情况单独写一条测试');
   const long = givenRows([card('x', 'doing', { progress: { text: '长'.repeat(60), at: NOW } })], [], NOW)[0].sub;
-  assert.equal(long, `给 bob · ${'长'.repeat(40)}… · 刚刚`);
+  assert.equal(long, `alpha · 给 bob · ${'长'.repeat(40)}… · 刚刚`);
 });
 
 test('the headline says what is waiting and what is running', () => {
@@ -384,6 +415,22 @@ test('the task sheet after verification lists files and flags the test config', 
   assert.deepEqual(waiting.acts.map((act) => act.act), ['open_orca', 'verify']);
 });
 
+test('two questions and a permission keep independent identities, delivery and session lifetime', () => {
+  const run = card({ phase: 'waiting', attention: 'you', permission: true, round: 2, device: 'desk', observed_at: NOW,
+    asks: [1,2].map(id => ({ id, what: {kind:'question',text:'问题 ' + id, options:[]}, at: NOW, reply:null })) });
+  const list = gates([run], [], NOW);
+  assert.deepEqual(list.map(g => g.act), ['answer', 'answer', 'open_orca']);
+  assert(!list.some(g => g.bulk));
+  run.asks![0].reply = { text:'答复一', sent:false, at:NOW, work_id:null, delivery:{outcome:'unknown'} };
+  assert.deepEqual(gates([run], [], NOW).map(g => g.act), ['answer','open_orca']);
+  assert.match(sheet(run, NOW).asks.find(a => a.id === 1)!.state, /送达未知/);
+  assert.match(sheet(run, NOW).given.map(g => g.text).join('|'), /desk · 第 2 轮/);
+  run.permission = false;
+  run.missing = true;
+  assert.equal(cardState(run).label, '原会话失联');
+  assert.equal(gates([run], [], NOW).filter(g => g.label.includes('许可')).length, 0);
+});
+
 test('handing back shows where it is, and what was last said to the agent', () => {
   const returning = sheet(card({ phase: 'returning', step: 'test', checked: passed() }), NOW);
   assert.deepEqual(returning.steps.map((step) => step.state), ['done', 'done', 'now', 'todo', 'todo']);
@@ -391,12 +438,16 @@ test('handing back shows where it is, and what was last said to the agent', () =
   const fresh = sheet(card({ phase: 'returning', step: null }), NOW);
   assert.equal(fresh.steps[0].state, 'now');
 
-  const returned = sheet(card({ phase: 'returned', checked: passed() }), NOW);
+  const reviewPending = sheet(card({ phase: 'returned', step: 'return', receipt: false, awaiting: 'bob', checked: passed() }), NOW);
+  assert.deepEqual(reviewPending.steps.map(step => step.state), ['done', 'done', 'done', 'now', 'todo']);
+  assert.equal(reviewPending.checks[2].state, 'wait');
+  assert.equal(reviewPending.passed, '2 / 4');
+  const returned = sheet(card({ phase: 'returned', receipt: true, checked: passed() }), NOW);
   assert.deepEqual(returned.steps.map((step) => step.state), ['done', 'done', 'done', 'done', 'todo']);
   assert.equal(returned.checks[3].note, '等有合并权限的人');
   assert.deepEqual(returned.acts, [{ act: 'web', label: '在舰艇里看', primary: false }]);
 
-  const merged = sheet(card({ phase: 'merged', checked: passed() }), NOW);
+  const merged = sheet(card({ phase: 'merged', receipt: true, checked: passed() }), NOW);
   assert.ok(merged.steps.every((step) => step.state === 'done'));
   assert.equal(merged.passed, '4 / 4');
 
@@ -467,7 +518,7 @@ test('what the agent asked you and the cards it wants to open', () => {
   const [question, toBob, toMe, plain] = list;
   assert.deepEqual([question.title, question.line, question.options, question.act, question.label, question.rec, question.bulk],
     ['导出用 CSV 还是 XLSX？', '卡：改登录页的报错文案', ['CSV', 'XLSX'], 'answer', '写回答…', false, false]);
-  assert.equal(question.key, 'ask:busy:1');
+  assert.equal(question.key, sheet(busy, NOW).asks.find(item => item.id === 1)?.key);
   assert.equal(question.source, 'Orca · Codex 问你');
   assert.equal(question.since, '2 分钟前');
   assert.deepEqual([toBob.title, toBob.label, toBob.other, toBob.rec], ['请 bob 看一下样式', '出卡给 bob', '不出', false]);
@@ -608,4 +659,195 @@ test('settings drawers: health report rows and the clean request sheet', () => {
   assert.deepEqual([bare.notice, bare.confirm, bare.tone], [['多步门卫要你再确认一次，点「清理」就算确认了。'], true, 'orange']);
   const warned = sweepView({ ...quiet, guard_warnings: ['留意路径'] });
   assert.deepEqual([warned.notice, warned.confirm, warned.tone], [['留意路径'], false, 'orange']);
+});
+
+const REVIEW_PRESETS: readonly ReviewPresetOption[] = [
+  { value: '交付符合预期，验收通过', label: '✓ 预设：交付符合预期，验收通过' },
+  { value: '结论不够完整，请补充具体代码位置与验证结果', label: '✕ 打回预设：结论不够完整，请补充代码位置与验证结果' },
+];
+
+test('reviewNoteFor blocks rejecting with an approve preset', () => {
+  const picker = { selected: REVIEW_PRESETS[0].value, customText: '', presets: REVIEW_PRESETS };
+  assert.equal(presetDirection(picker), 'approve');
+  const result = reviewNoteFor(picker, 'reject');
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.focus, 'custom');
+    assert.equal(result.direction, 'approve');
+    assert.match(result.reason, /打回/);
+  }
+});
+
+test('reviewNoteFor blocks approving with a reject preset', () => {
+  const picker = { selected: REVIEW_PRESETS[1].value, customText: '', presets: REVIEW_PRESETS };
+  assert.equal(presetDirection(picker), 'reject');
+  const result = reviewNoteFor(picker, 'approve');
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.focus, 'select');
+    assert.equal(result.direction, 'reject');
+    assert.match(result.reason, /打回/);
+  }
+});
+
+test('reviewNoteFor rejects empty custom note on reject and allows non-empty custom text', () => {
+  const blank = reviewNoteFor({ selected: CUSTOM_REVIEW_PRESET, customText: '   \t  ', presets: REVIEW_PRESETS }, 'reject');
+  assert.equal(blank.ok, false);
+  if (!blank.ok) {
+    assert.equal(blank.focus, 'custom');
+    assert.equal(blank.direction, 'custom');
+  }
+  const filled = reviewNoteFor({ selected: CUSTOM_REVIEW_PRESET, customText: '  缺少边界测试  ', presets: REVIEW_PRESETS }, 'reject');
+  assert.deepEqual(filled, { ok: true, note: '缺少边界测试', direction: 'custom' });
+});
+
+test('reviewNoteFor concatenates preset with supplemental text and honors fallback on approve', () => {
+  const passWithExtra = reviewNoteFor({
+    selected: REVIEW_PRESETS[0].value,
+    customText: ' 已在隔离目录复验单测 ',
+    presets: REVIEW_PRESETS,
+  }, 'approve');
+  assert.deepEqual(passWithExtra, {
+    ok: true,
+    note: '交付符合预期，验收通过（已在隔离目录复验单测）',
+    direction: 'approve',
+  });
+
+  const rejectWithExtra = reviewNoteFor({
+    selected: REVIEW_PRESETS[1].value,
+    customText: '请补齐 review.rs:335 附近测试',
+    presets: REVIEW_PRESETS,
+  }, 'reject');
+  assert.deepEqual(rejectWithExtra, {
+    ok: true,
+    note: '结论不够完整，请补充具体代码位置与验证结果（请补齐 review.rs:335 附近测试）',
+    direction: 'reject',
+  });
+
+  const customApproveFallback = reviewNoteFor({
+    selected: CUSTOM_REVIEW_PRESET,
+    customText: '   ',
+    presets: REVIEW_PRESETS,
+  }, 'approve', '默认验收通过');
+  assert.deepEqual(customApproveFallback, { ok: true, note: '默认验收通过', direction: 'custom' });
+});
+
+test('approveConfirmPlan forks release confirmation vs approve-only flow', () => {
+  const withRelease = approveConfirmPlan(true, { repository: 'team/bridge', branch: 'main' });
+  assert.equal(withRelease.needsConfirm, true);
+  assert.equal(withRelease.okLabel, '验收并通过/发布');
+  assert.equal(withRelease.alternateLabel, '仅验收不发布');
+  assert.equal(withRelease.meta, 'team/bridge · main');
+  assert.deepEqual(withRelease.primaryPayload, { decision: 'approve', auto_release: true });
+  assert.deepEqual(withRelease.alternatePayload, { decision: 'approve', auto_release: false });
+
+  const withoutRelease = approveConfirmPlan(false);
+  assert.equal(withoutRelease.needsConfirm, false);
+  assert.equal(withoutRelease.okLabel, '仅验收不发布');
+  assert.equal(withoutRelease.alternateLabel, null);
+  assert.deepEqual(withoutRelease.primaryPayload, { decision: 'approve', auto_release: false });
+  assert.equal(withoutRelease.alternatePayload, null);
+});
+
+test('confirmModalStep locks Escape, cancel, close, and double-submit while running', () => {
+  let state = confirmModalState();
+  assert.equal(canDismissConfirmModal(state), true);
+
+  const opened = confirmModalStep(state, { type: 'open' });
+  state = opened.state;
+  assert.equal(state.open, true);
+  assert.equal(opened.controlsLocked, false);
+
+  const started = confirmModalStep(state, { type: 'start', action: 'primary' });
+  state = started.state;
+  assert.equal(state.running, true);
+  assert.equal(started.controlsLocked, true);
+  assert.equal(canDismissConfirmModal(state), false);
+
+  for (const dismiss of [{ type: 'escape' as const }, { type: 'cancel' as const }, { type: 'close' as const }]) {
+    const blocked = confirmModalStep(state, dismiss);
+    assert.equal(blocked.blocked, true);
+    assert.equal(blocked.preventDefault, true);
+    assert.equal(blocked.controlsLocked, true);
+    assert.equal(blocked.state.open, true);
+    assert.equal(blocked.state.running, true);
+  }
+
+  const doubleSubmit = confirmModalStep(state, { type: 'start', action: 'alternate' });
+  assert.equal(doubleSubmit.blocked, true);
+  assert.equal(doubleSubmit.state.activeAction, 'primary');
+});
+
+test('confirmModalStep unlocks on failure and resets cleanly on success or idle cancel', () => {
+  const opened = confirmModalStep(confirmModalState(), { type: 'open' }).state;
+  const running = confirmModalStep(opened, { type: 'start', action: 'alternate' }).state;
+
+  const failed = confirmModalStep(running, { type: 'fail', error: '网络超时' });
+  assert.equal(failed.state.open, true);
+  assert.equal(failed.state.running, false);
+  assert.equal(failed.state.error, '网络超时');
+  assert.equal(failed.controlsLocked, false);
+  assert.equal(canDismissConfirmModal(failed.state), true);
+
+  // After failure unlocks the modal, Esc can dismiss it cleanly.
+  const dismissed = confirmModalStep(failed.state, { type: 'escape' });
+  assert.equal(dismissed.blocked, false);
+  assert.equal(dismissed.preventDefault, false);
+  assert.equal(dismissed.state.open, false);
+
+  // Success closes modal and clears running state.
+  const succeeded = confirmModalStep(running, { type: 'succeed' });
+  assert.deepEqual(succeeded.state, { open: false, running: false, activeAction: null, error: '' });
+  assert.equal(succeeded.controlsLocked, false);
+});
+
+test('同号卡按项目定位，讨论及未关联项目不能误用本机工程动作', async () => {
+  const { default: cases } = await import('../scripts/work-cases.json', { with: { type: 'json' } });
+  const [alpha, beta, self, delegated, help, chat, unbound] = cases;
+  const board = [alpha, beta, delegated, unbound].map(item => ({
+    project: item.project_id, work_id: item.work_id!, to_member: item.to_member, goal: item.goal,
+    state: 'open' as const, progress: null, review: null,
+  }));
+  const sent = givenRows(board, [], NOW);
+  assert.equal(new Set(sent.map(row => row.key)).size, 4);
+  assert.deepEqual(sent.map(row => [row.project, row.workId, row.act]), [
+    ['alpha', 'wk-20261212-1027-abcd', null], ['beta', 'wk-20261212-1027-abcd', null],
+    ['alpha', 'wk-20261212-1029-a002', null], ['gamma', 'wk-20261212-1031-a004', null],
+  ]);
+  const review = card({ project: alpha.project_id, work_id: alpha.work_id!, kind: 'review',
+    review: { head_sha: 'f'.repeat(40) } as CardView['review'] });
+  const asked = [alpha, beta].map(item => ({ kind: 'review' as const, project: item.project_id,
+    work_id: item.work_id!, worker: item.to_member, reviewer: null, goal: item.goal, tier: 'standard', head_sha: 'f'.repeat(40) }));
+  assert.deepEqual(gates([review], [], NOW, [], [], asked).map(gate => gate.project), ['beta']);
+  const asking = [alpha, beta].map(item => card({ project: item.project_id, work_id: item.work_id!,
+    asks: [1, 2].map(id => ({ id, what: { kind: 'question', text: '第' + id + '题', options: [] }, at: NOW, reply: null })) }));
+  const runs = [...asking, { ...asking[0], run_id: 'next-run' }, { ...asking[0], scope: 'fixture-b' }];
+  assert.equal(new Set(rows(runs, 'doing', NOW).map(row => row.key)).size, 4);
+  const questions = gates(runs, [], NOW);
+  assert.equal(new Set(questions.map(row => row.key)).size, 8);
+  assert.deepEqual(questions.map(item => item.local?.project), ['alpha', 'alpha', 'beta', 'beta', 'alpha', 'alpha', 'alpha', 'alpha']);
+  const offers = [self, help, chat].filter(row => row.work_id).map(item => offer({ ...item, prompt: item.goal }));
+  assert.deepEqual(gates([], offers, NOW).map(gate => gate.act), ['accept', 'workbench']);
+  assert.equal(isKernelOffer({ ...offers[1], branch: 'handback/bob/' + help.work_id }), false);
+});
+
+test('待办、卡数和未读分别计算，重复事件不增项，代派已接不推断启动', () => {
+  const one = card({ attention: 'unseen', asks: [1, 2].map(id => ({
+    id, what: { kind: 'question', text: '第' + id + '题', options: [] }, at: NOW, reply: null,
+  })) });
+  const given: GivenCard = { project: 'beta', work_id: one.work_id, goal: '日期', state: 'doing', to_member: 'bob',
+    progress: null, review: null };
+  const input = gates([one], [], NOW);
+  const queue = taskQueue([one], [...input, ...input], [given, given]);
+  assert.deepEqual([queue.todo, queue.waiting, queue.unread], [2, 1, 1]);
+  assert.deepEqual(queue.rows.map(row => [row.project, row.group]), [['alpha','待我答'], ['alpha','待我答'], ['beta','已接单']]);
+  assert.match(sourceNotice([
+    { project: 'alpha', checked_at: NOW, available: false, complete: false, reason: '超时' },
+    { project: 'beta', checked_at: null, available: true, complete: false, reason: null },
+  ]), /部分结果.*alpha.*旧结果，只读.*超时.*beta.*范围不全/);
+  const old = { project: 'alpha', work_id: one.work_id, from_member: 'alice', to_member: 'bob', goal: '核对日期',
+    stage: 'verify', head_sha: 'a'.repeat(40), merged: true };
+  assert.match(taskDescription(old), /工程任务待核对$/);
+  assert.match(taskDescription({ ...old, task: false }), /没有工程任务$/);
+  assert.match(taskDescription({ ...old, task: true }), /已合并.*a{40}$/);
 });

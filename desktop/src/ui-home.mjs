@@ -190,6 +190,32 @@ async function auditPanels(page, gates) {
 
 // 首页：今天、抽屉、交回可撤销、全部按推荐、出卡、本机页一键配好 Orca。
 export async function auditHome(page, { timed = false } = {}) {
+  const voyage = page.locator('#home-voyage');
+  await voyage.waitFor({state:'attached'});
+  if (!await voyage.isVisible()) await page.locator('#home-voyage-toggle').click();
+  await voyage.locator('.vb-line').first().waitFor();
+  const reads = await called(page,'card_seen');
+  const search = voyage.getByRole('searchbox');
+  await search.fill('aa03');
+  assert.equal(await voyage.locator('.vb-line').count(),1);
+  assert.match(await voyage.locator('.vb-info').textContent(), /alpha.*wk-20261204-0800-aa03/);
+  assert.equal(await voyage.locator('.vb-facts button').count(),0,'代派卡无本机验收');
+  await search.fill('a1f3');
+  assert.match(await voyage.locator('.vb-info').textContent(), /alpha.*wk-20261204-0900-a1f3/);
+  assert.equal(await voyage.getByRole('button',{name:'核对',exact:true}).count(),1);
+  if (await voyage.locator('.vb-person button').count()) {
+    await voyage.getByRole('button',{name:'换同伴'}).click();
+    const dress = page.getByRole('dialog',{name:'选择同伴'});
+    await dress.locator('[data-person="nan"]').click();
+    await dress.getByRole('button',{name:'水滴'}).click();
+    await page.keyboard.press('Escape');
+    await dress.waitFor({state:'hidden'});
+    assert.equal(await voyage.locator('.vb-person h2').textContent(),'林澈');
+  }
+  assert.deepEqual(await called(page,'card_seen'),reads,'预览不会写已读');
+  await search.fill('');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await voyage.getByRole('button',{name:'今天',exact:true}).click();
   const gates = page.locator('#home-gate-list .home-gate');
   await gates.first().waitFor();
   assert.match(await page.locator('#home-headline').textContent(), /件事等你拍板/);
@@ -200,6 +226,21 @@ export async function auditHome(page, { timed = false } = {}) {
   assert(contrast.count > 30 && contrast.minimum >= 4.5, JSON.stringify(contrast.failures));
   assert.deepEqual(contrast.failures.filter((failure) => !failure.reason), []);
 
+  if (timed) {
+    const before = await page.evaluate(() => {
+      window.queueRows = [...document.querySelectorAll('#home-gate-list .home-gate, #home-rows li, .home-task-queue li')];
+      for (let i = 0; i < 10; i++) window.__bridgeEmit('desktop-dirty', i);
+      return window.__bridgeCounts.cards_view;
+    });
+    await page.waitForFunction(n => window.__bridgeCounts.cards_view > n, before);
+    const refresh = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [window.__bridgeCounts.cards_view, window.queueRows.filter(item => !item.isConnected).length];
+    });
+    assert.deepEqual(refresh, [before + 1, 0], '重复事件合并，不换掉静止的行');
+    assert.deepEqual(await called(page, 'vessel_task_lookup'), []);
+    assert.deepEqual(await called(page, 'vessel_project_readiness'), []);
+  }
   const first = gates.first();
   const title = await first.locator('h3').textContent();
   const look = first.getByRole('button', { name: '看一眼' });
@@ -209,6 +250,51 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.equal(await page.locator('#home-drawer-title').textContent(), title);
   assert.match(await page.locator('#home-sheet-bounds').textContent(), /Orca 默认跳过确认/);
   assert.match(await page.locator('#home-sheet-bounds').textContent(), /进不了主线/);
+  if (timed) {
+    assert.equal((await called(page, 'vessel_open_web')).filter(row => row[2] === 'card').length, 0);
+    await drawer.getByRole('button', { name: /^网页看卡/ }).click();
+    assert.deepEqual((await called(page, 'vessel_open_web')).at(-1),
+      ['vessel_open_web', 'alpha', 'card', 'wk-20261204-0900-a1f3', 'fixture-desk']);
+    await drawer.getByText('核对差异与验收证据').click();
+    const files = drawer.getByLabel('查看文件差异');
+    await files.selectOption({index:1});
+    await drawer.locator('button.home-diff-row').click();
+    await drawer.locator('.home-inspection textarea').fill('只在本机的批注');
+    await drawer.getByText('定位原行').click();
+    const reads = await called(page, 'card_inspect');
+    assert.deepEqual(reads.map(row => row[3]), [{range:'handback',file:null},
+      {range:'handback',file:{index:0,version:'4'.repeat(64)}}]);
+    await drawer.getByText('核对差异与验收证据').click();
+    await drawer.getByText('交付物与复测材料').click();
+    await drawer.getByText(/仅可查看存在状态/).waitFor();
+    await drawer.getByRole('button', {name:'核对并查看 · tests.json'}).click();
+    await drawer.getByText(/测试 12 项 · 失败 0 · 跳过 1/).waitFor();
+    assert.deepEqual((await called(page,'card_artifacts')).map(row => row[3]),
+      [{file:null},{file:{index:1,version:'7'.repeat(64)}}]);
+    await drawer.getByText('交付物与复测材料').click();
+    await drawer.getByText('同级子任务与交回结果').click();
+    const target = drawer.getByLabel('子任务目标');
+    await target.fill('加回归覆盖');
+    await drawer.getByLabel('接卡成员 · Codex').selectOption('bob');
+    await drawer.getByLabel(/允许改动的相对路径/).fill('tests');
+    await target.dispatchEvent('compositionstart');
+    await target.press('Enter');
+    assert.equal((await called(page,'card_children')).length,1);
+    await target.dispatchEvent('compositionend');
+    await page.evaluate(() => new Promise(done => setTimeout(done,0)));
+    await drawer.getByRole('button',{name:'派出同级子任务'}).evaluate(b => { b.click(); b.click(); });
+    await drawer.getByText(/仍需 1 项交回/).waitFor();
+    await drawer.getByText(/bob · 等待接单/).waitFor();
+    assert.deepEqual((await called(page,'card_children')).map(row => row[1]),['status','create','status']);
+    await drawer.getByText('同级子任务与交回结果').click();
+    const discussion = drawer.getByText('原卡讨论与追问');
+    await discussion.click();
+    await drawer.getByText(/这张卡的共享记录 · wk-/).waitFor();
+    const readsHere = await called(page,'card_discussion');
+    assert.equal(readsHere.length,1);
+    assert.equal(readsHere[0][4],reads[0][2]);
+    await discussion.click();
+  }
   // 它取过的知识：新的在前。
   assert.deepEqual(await page.locator('#home-sheet-used .home-sheet-text').allTextContents(), ['copywriting@1.2.0', '界面文案规范']);
   await page.keyboard.press('Escape');
@@ -230,7 +316,12 @@ export async function auditHome(page, { timed = false } = {}) {
     await page.waitForFunction(() => window.__bridgeSmoke.some(([name]) => name === 'card_hand_back'), null, { timeout: 9000 });
     delay = Date.now() - start;
     assert(delay >= 4500, `handed back after ${delay} ms`);
-    await page.locator('#home-toast-text', { hasText: '已交回' }).waitFor();
+    await page.locator('#home-toast-text', { hasText: '等待舰艇回执' }).waitFor();
+    const [, , pin, autoMerge] = (await called(page, 'card_hand_back'))[0];
+    assert.equal(pin.base_sha, '1'.repeat(40));
+    assert.equal(pin.head_sha, 'd'.repeat(40));
+    assert.equal(pin.output_sha256, 'e'.repeat(64));
+    assert.equal(autoMerge, false);
   }
 
   const bulk = page.locator('#home-bulk');
@@ -257,6 +348,14 @@ export async function auditHome(page, { timed = false } = {}) {
   const input = page.locator('#home-asks .home-answer-input');
   assert.equal(await input.evaluate((item) => item === document.activeElement), true);
   await input.fill('改成 5 分钟');
+  const answers = (await called(page, 'card_answer')).length;
+  await input.evaluate(input => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles:true }));
+    input.form.requestSubmit();
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles:true }));
+    input.form.requestSubmit();
+  });
+  assert.equal((await called(page, 'card_answer')).length, answers);
   await input.press('Enter');
   await page.locator('#home-asks', { hasText: '你答：改成 5 分钟' }).waitFor();
   assert.deepEqual((await called(page, 'card_answer')).at(-1), ['card_answer', 'wk-20261204-0910-c4d8', 1, '改成 5 分钟']);
@@ -299,7 +398,35 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.match(await page.locator('#home-review-text').textContent(), /结论：通过/);
   assert.equal(await page.locator('#home-review-meta').textContent(), '它建议：通过 · 50 分钟前');
   assert.equal(await page.locator('#home-check-box').isHidden(), true);
-  assert.deepEqual(await page.locator('#home-drawer-acts button').allTextContents(), ['通过', '要改', '在 Orca 里打开']);
+  assert.deepEqual(await page.locator('#home-drawer-acts button').allTextContents(), ['通过', '要改', '在 Orca 里打开', '复制交接包']);
+  // 从抽屉入口验证「复制交接包」：成功写入剪贴板与剪贴板不可用降级提示两条路径。
+  await page.evaluate(() => {
+    window.__copiedHandover = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.__copiedHandover.push(text);
+        },
+      },
+    });
+  });
+  await page.locator('#home-drawer-acts').getByRole('button', { name: '复制交接包', exact: true }).click();
+  await page.locator('#home-toast-text', { hasText: '已复制交接包（已脱敏，截断中间 2 条）' }).waitFor();
+  assert.equal(await page.evaluate(() => window.__copiedHandover.length), 1);
+  assert.deepEqual(await called(page, 'card_hot_handover'), [['card_hot_handover', 'wk-20261204-0800-aa05']]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new Error('clipboard denied');
+        },
+      },
+    });
+  });
+  await page.locator('#home-drawer-acts').getByRole('button', { name: '复制交接包', exact: true }).click();
+  await page.locator('#home-toast-text', { hasText: '剪贴板不可用' }).waitFor();
   // 点「要改」时可以补一句改哪里（第 4 步真机）：放在报告最前面。这里先撤销，真交在量时延的那个窗口大小上。
   const remark = page.locator('#home-review-note');
   assert.equal(await remark.isVisible(), true);
@@ -333,8 +460,20 @@ export async function auditHome(page, { timed = false } = {}) {
   await page.locator('#home-tab-given').click();
   await page.locator('#home-rows .home-row').nth(4).waitFor();
   assert.deepEqual(await page.locator('#home-rows .home-row-state').allTextContents(), ['你在审', '可以合并', '在做', '等对方接', '你在审']);
-  assert.equal(await page.locator('#home-rows .home-row-sub').nth(2).textContent(), '给 carol · 进展：目录写好了 · 3 分钟前');
+  assert.equal(await page.locator('#home-rows .home-row-sub').nth(2).textContent(), 'alpha · 给 carol · 进展：目录写好了 · 3 分钟前');
   assert.equal(await page.locator('#home-rows .home-row').nth(1).getByRole('button', { name: '合并', exact: true }).count(), 1);
+  const seen = await called(page, 'card_seen');
+  await page.locator('#home-rows .home-row').nth(2).getByRole('button', { name: /^网页看卡/ }).click();
+  assert.deepEqual((await called(page, 'vessel_open_web')).at(-1),
+    ['vessel_open_web', 'alpha', 'card', 'wk-20261204-0800-aa03', 'fixture-desk']);
+  assert.deepEqual(await called(page, 'card_seen'), seen);
+  const dialog = page.getByRole('dialog',{ name:'原卡讨论' });
+  await page.locator('#home-rows .home-row').nth(2).getByRole('button',{name:/原卡讨论/}).click();
+  await dialog.getByText('这张卡的共享记录 · wk-20261204-0800-aa03').waitFor();
+  assert.deepEqual((await called(page,'card_discussion')).at(-1),
+    ['card_discussion','read','fixture-desk','alpha','wk-20261204-0800-aa03']);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
   await page.locator('#home-tab-given').press('ArrowRight');
   assert.equal(await page.locator('#home-tab-doing').getAttribute('aria-selected'), 'true');
 
@@ -381,9 +520,68 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.equal(await page.locator('#home-compose-hint').isHidden(), true);
   assert.equal(await spent.locator('.home-row-state').textContent(), '在做');
 
-  await page.locator('#home-goal').fill('补一条冒烟测试');
+  if (timed) {
+    await page.evaluate(() => { window.__bridgeOffer(); window.__bridgeEmit('desktop-dirty', 1); });
+    const one = gates.filter({ hasText:'验证接单与开工' });
+    await one.getByRole('button',{ name:/^接单/ }).click();
+    await one.getByRole('button',{ name:/^在本机开工/ }).waitFor();
+    assert.equal((await called(page, 'card_accept')).length, 1);
+    assert.equal((await called(page, 'card_start')).length, 0);
+    await one.getByRole('button',{ name:/^在本机开工/ }).click();
+    await one.waitFor({state:'detached'});
+    assert.equal((await called(page, 'card_start')).length, 1);
+    const local = page.locator('#home-rows .home-row').filter({ hasText:'验证接单与开工' });
+    await local.locator('.home-row-open').click();
+    await page.getByRole('button', {name:'换机继续'}).click();
+    const transfer = page.getByRole('dialog', {name:'换机继续'});
+    await transfer.getByRole('button',{name:'拉取并申请接手'}).click();
+    await transfer.getByText(/等待原机停写/).waitFor();
+    assert.equal(await transfer.getByText('接手并启动新一轮').count(),0);
+    await page.evaluate(() => window.__bridgeReleased());
+    await transfer.getByRole('button',{name:'核对执行权'}).click();
+    await transfer.getByRole('button',{name:'接手并启动新一轮'}).click();
+    await transfer.getByText(/第 2 轮/).waitFor();
+    assert.deepEqual((await called(page,'card_execution')).map(row => row[1]),
+      ['status','prepare','status','status','claim','status']);
+    await transfer.getByRole('button',{name:'关闭'}).click();
+    await page.keyboard.press('Escape');
+  }
+
+  if (timed) {
+    assert.equal((await called(page,'vessel_template_catalog')).length,0);
+    await page.locator('#home-goal').fill('菜单焦点错位');
+    await page.locator('#home-compose').getByRole('button',{name:'项目模板'}).click();
+    await page.getByLabel('模板类型').selectOption({index:1});
+    await page.getByLabel('模板验收方式').selectOption({index:1});
+    await page.getByLabel('引用项目 Skill').selectOption({index:1});
+    await page.getByRole('button',{name:'填入草稿'}).click();
+    await page.getByRole('button',{name:'撤下模板'}).waitFor();
+    assert.match(await page.locator('#home-goal').inputValue(),/先复现问题/);
+    assert.equal((await called(page,'card_create')).length,0);
+    assert.equal((await called(page,'vessel_template_catalog')).length,2);
+    await page.getByRole('button',{name:'撤下模板'}).click();
+    assert.equal(await page.locator('#home-goal').inputValue(),'菜单焦点错位');
+  }
+  await page.locator('#home-goal').fill('🚄'.repeat(161));
+  assert.equal(await page.locator('#home-create').isDisabled(), true);
   await page.locator('#home-goal').press('Enter');
-  await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor();
+  assert.equal((await called(page, 'card_create')).length, 0);
+  await page.locator('#home-goal').fill('补一条冒烟测试');
+  await page.locator('#home-goal').evaluate(input => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    input.form.requestSubmit();
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    input.form.requestSubmit();
+  });
+  assert.equal((await called(page, 'card_create')).length, 0);
+  // 选词结束的同一次回车仍应被抑制。下一拍才是用户单独按的一次确认。
+  await page.evaluate(() => new Promise(done => setTimeout(done,0)));
+  await page.locator('#home-goal').press('Enter');
+  await page.locator('#home-toast-text', { hasText: '卡出了' }).waitFor().catch(async error => {
+    console.error('首页出卡', page.viewportSize(), await called(page, 'card_create'),
+      await page.locator('#home-toast-text').textContent(), await page.locator('#home-compose-hint').textContent());
+    throw error;
+  });
   assert.deepEqual((await called(page, 'card_create')).at(-1), ['card_create', 'alpha', '补一条冒烟测试']);
   assert.equal(await page.locator('#home-goal').inputValue(), '');
   // 帮忙：开头写 @成员 就出给别人，本机不开工，进「出给别人」。
@@ -393,6 +591,45 @@ export async function auditHome(page, { timed = false } = {}) {
   assert.deepEqual(await called(page, 'card_give'), [['card_give', 'alpha', '给导出加一个进度条', 'bob']]);
   assert.equal((await called(page, 'card_create')).length, 1);
   assert.equal(await page.locator('#home-goal').inputValue(), '');
+
+  await page.locator('.home-nav[data-page=projects]').click();
+  await page.locator('#home-project-status', { hasText: '共 19 个项目' }).waitFor();
+  const last = page.locator('#home-project-list li').nth(18);
+  await last.getByRole('button', { name: '查旧卡 · project-18' }).click();
+  const byId = last.getByRole('searchbox', { name: '工作号 · project-18' });
+  await byId.fill('wk-20261212-1027-abcd');
+  await byId.press('Enter');
+  await last.getByText(/检查时刻表.*只有讨论，没有工程任务/).waitFor();
+  assert.deepEqual(await called(page, 'vessel_task_lookup'), [['vessel_task_lookup', 'fixture-desk', 'project-18', 'wk-20261212-1027-abcd']]);
+  await last.getByRole('button',{name:'原卡讨论'}).click();
+  await dialog.getByText('这张卡的共享记录 · wk-20261212-1027-abcd').waitFor();
+  assert.deepEqual((await called(page,'card_discussion')).at(-1),
+    ['card_discussion','read','fixture-desk','project-18','wk-20261212-1027-abcd']);
+  await dialog.getByRole('button',{name:'关闭讨论'}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(await called(page, 'vessel_project_readiness'), []);
+  await last.getByRole('button', { name: '核对条件 · project-18' }).click();
+  await last.getByText(/本机开工 不可用，.*未关联/).waitFor();
+  await last.getByText(/拉取 可用 · 当前成员适用于此项目的公钥登记 4 枚/).waitFor();
+  assert.deepEqual(await called(page, 'vessel_project_readiness'), [['vessel_project_readiness', 'project-18', 'repo-18']]);
+  await last.getByRole('button', { name: '分派任务 · project-18' }).click();
+  const goal = last.getByRole('textbox', { name: '给 project-18 出卡' });
+  await goal.fill('本机未关联');
+  await goal.press('Enter');
+  assert.equal((await called(page, 'card_create')).length, 1);
+  await last.getByRole('combobox', { name: '收件人 · project-18' }).fill('bob');
+  await goal.fill('测试项目切换');
+  await last.getByRole('combobox', { name: '验收方式 · project-18' }).selectOption('desktop_npm');
+  await goal.press('Enter');
+  await goal.waitFor({ state: 'hidden' });
+  assert.deepEqual((await called(page, 'card_give')).at(-1), ['card_give', 'project-18', '测试项目切换', 'bob', 'desktop_npm']);
+  assert.equal((await called(page, 'vessel_pull_project')).length, 0);
+  await last.getByRole('button', { name: '拉取到本机 · project-18' }).click();
+  await last.getByRole('button', { name: '打开本机项目 · project-18' }).waitFor();
+  assert.deepEqual((await called(page, 'vessel_pull_project')).at(-1),
+    ['vessel_pull_project', 'project-18', 'repo-18', '/fixture/vessel/repo-18']);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await auditA11y(page);
 
   await page.locator('.home-nav[data-page=local]').click();
   await page.locator('#home-setup-rows li').nth(3).waitFor();
@@ -438,7 +675,8 @@ export async function auditHome(page, { timed = false } = {}) {
   const count = await gates.count();
   const panels = await auditPanels(page, gates);
   await page.locator('.home-nav[data-page=today]').click();
-  await gates.first().waitFor();
+  assert.equal(await gates.count(), 0, '断开连接后不保留旧身份的待办');
+  assert.equal(await page.locator('#home-rows .home-row').count(), 0);
   const drawers = Object.values(panels);
   return {
     gates: count, a11y: a11y.violations + local.violations + drawers.reduce((sum, item) => sum + item.a11y, 0),

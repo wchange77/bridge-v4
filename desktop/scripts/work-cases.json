@@ -1,0 +1,58 @@
+[
+  {
+    "case": "same-id-alpha", "short_id": "#27", "project_id": "alpha",
+    "work_id": "wk-20261212-1027-abcd", "thread_id": 107, "request_id": "req-alpha-1027",
+    "from_member": "alice", "to_member": "bob", "repo": "alpha",
+    "branch": "handback/bob/wk-20261212-1027-abcd", "goal": "修复时刻表导出日期，保留旧文件兼容性",
+    "criteria": ["npm", "test"], "task": true, "bound": true, "status": "offered",
+    "allowed": ["track"], "failure": "不能打开 beta 的同号卡"
+  },
+  {
+    "case": "same-id-beta", "short_id": "#27", "project_id": "beta",
+    "work_id": "wk-20261212-1027-abcd", "thread_id": 108, "request_id": "req-beta-1027",
+    "from_member": "alice", "to_member": "bob", "repo": "beta",
+    "branch": "handback/bob/wk-20261212-1027-abcd", "goal": "检查日历提醒",
+    "criteria": ["npm", "test"], "task": true, "bound": true, "status": "offered",
+    "allowed": ["track"], "failure": "不能覆盖 alpha 的草稿或待办"
+  },
+  {
+    "case": "self", "short_id": "#28", "project_id": "alpha",
+    "work_id": "wk-20261212-1028-a001", "thread_id": 109, "request_id": "req-alpha-1028",
+    "from_member": "alice", "to_member": "alice", "repo": "alpha",
+    "branch": "handback/alice/wk-20261212-1028-a001", "goal": "核对时刻表表头",
+    "criteria": ["npm", "test"], "task": true, "bound": true, "status": "accepted",
+    "allowed": ["check_run"], "failure": "已接单不能当作已启动"
+  },
+  {
+    "case": "delegated", "short_id": "#29", "project_id": "alpha",
+    "work_id": "wk-20261212-1029-a002", "thread_id": 110, "request_id": "req-alpha-1029",
+    "from_member": "alice", "to_member": "bob", "repo": "alpha",
+    "branch": "handback/bob/wk-20261212-1029-a002", "goal": "核对日期格式",
+    "criteria": ["npm", "test"], "task": true, "bound": true, "status": "offered",
+    "allowed": ["track"], "failure": "发给 bob 的卡不能在 alice 本机启动"
+  },
+  {
+    "case": "chat-help", "short_id": "#30", "project_id": "alpha",
+    "work_id": "wk-20261212-1030-a003", "thread_id": 111, "request_id": null,
+    "from_member": "alice", "to_member": "bob", "repo": "alpha",
+    "branch": "help/date", "goal": "帮忙看看日期显示",
+    "criteria": ["回复讨论"], "task": false, "bound": true, "status": "offered",
+    "allowed": ["discussion"], "failure": "有工作号但没有工程任务，不能验收或合并"
+  },
+  {
+    "case": "chat", "short_id": null, "project_id": "alpha",
+    "work_id": null, "thread_id": 112, "request_id": null,
+    "from_member": "alice", "to_member": "bob", "repo": null,
+    "branch": null, "goal": "周五一起看时刻表吗？",
+    "criteria": [], "task": false, "bound": true, "status": null,
+    "allowed": ["discussion"], "failure": "普通讨论不能用讨论号冒充工作号"
+  },
+  {
+    "case": "unbound", "short_id": "#31", "project_id": "gamma",
+    "work_id": "wk-20261212-1031-a004", "thread_id": 113, "request_id": "req-gamma-1031",
+    "from_member": "alice", "to_member": "bob", "repo": "gamma",
+    "branch": "handback/bob/wk-20261212-1031-a004", "goal": "检查公交站名",
+    "criteria": ["npm", "test"], "task": true, "bound": false, "status": "offered",
+    "allowed": ["track", "assign"], "failure": "本机未关联仓库，仅允许授权的代派"
+  }
+]
