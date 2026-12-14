@@ -114,6 +114,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let scope = "a".repeat(64);
         let help = Help {
+            task: None,
             project_id: "alpha".into(),
             work_id: "wk-20261201-2100-abcd".into(),
             repo: "public".into(),

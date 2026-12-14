@@ -56,6 +56,8 @@ pub struct TeamAsk {
     pub reviewer: Option<String>,
     pub tier: String,
     pub head_sha: String,
+    pub base_sha: String,
+    pub acceptance_sha256: String,
 }
 
 impl TeamAsk {
@@ -112,8 +114,8 @@ fn reviewed_by(task: &BoardTask, member: &str) -> bool {
 
 /// 这张卡该不该由你合：接卡人能合就它自己合；审查人里有能合的就给他们；都不能就给项目里能合的人。
 fn merge_is_mine(team: &Team, task: &BoardTask, me: &str) -> bool {
-    if task.worker == me || task.can_merge.contains(&task.worker) {
-        return false;
+    if task.can_merge.contains(&task.worker) {
+        return task.worker == me && merger(&team.access);
     }
     let reviewers: Vec<&String> = task.reviewers.iter().filter(|member| task.can_merge.contains(member)).collect();
     if reviewers.is_empty() {
@@ -131,10 +133,10 @@ pub fn asks(teams: &[Team], me: &str) -> Vec<TeamAsk> {
             let Some(card) = team.board.iter().find(|card| card.help.work_id == task.work_id) else {
                 continue;
             };
-            if task.merged || card.stage == "merged" || task.worker == me || !handed(task) {
+            if task.merged || card.stage == "merged" || !handed(task) || card.help.task == Some(false) {
                 continue;
             }
-            let kind = if task.reviewers.iter().any(|member| member == me) && !reviewed_by(task, me) {
+            let kind = if task.worker != me && task.reviewers.iter().any(|member| member == me) && !reviewed_by(task, me) {
                 AskKind::Review
             // 合并要等帮忙卡交回（看板上到了「待验收」）：接卡人的舰桥审查过了才交回。
             } else if task.ready && card.stage == "verify" && merge_is_mine(team, task, me) {
@@ -151,6 +153,8 @@ pub fn asks(teams: &[Team], me: &str) -> Vec<TeamAsk> {
                 reviewer: (kind == AskKind::Merge).then(|| task.reviewers.first().cloned()).flatten(),
                 tier: task.tier.clone(),
                 head_sha: task.head_sha.clone(),
+                base_sha: task.base_sha.clone(),
+                acceptance_sha256: task.acceptance_sha256.clone(),
             });
         }
     }
@@ -212,6 +216,7 @@ mod tests {
     fn card(work: &str, from: &str, to: &str, stage: &str) -> TeamCard {
         TeamCard {
             help: Help {
+                task: None,
                 project_id: "alpha".into(),
                 work_id: work.into(),
                 repo: "alpha".into(),
@@ -310,7 +315,7 @@ mod tests {
             task.ready = true;
             task.reviews.insert("alice".into(), review("pass", HEAD));
         }
-        // 接卡人 dan 自己能合：它的舰桥合，谁都不出卡。
+        // 接卡人 dan 自己有合并权，只向本人显示合并入口。
         team.tasks[2].can_merge = vec!["dan".into()];
         let list = asks(std::slice::from_ref(&team), "carol");
         assert_eq!(list.iter().map(|ask| (ask.kind, ask.work_id.as_str())).collect::<Vec<_>>(),
@@ -344,6 +349,8 @@ mod tests {
             reviewer: None,
             tier: "standard".into(),
             head_sha: HEAD.into(),
+            base_sha: "b".repeat(40),
+            acceptance_sha256: "c".repeat(64),
         }
         .key();
         assert!(key.starts_with("Review:alpha:wk-") && key.ends_with(HEAD));

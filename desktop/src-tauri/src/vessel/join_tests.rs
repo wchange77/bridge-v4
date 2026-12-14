@@ -131,20 +131,19 @@ fn parses_only_portable_join_bundles() {
             "projects",
             json!([{"project_id": "demo", "repo": "demo"}, {"project_id": "demo", "repo": "other"}]),
         ),
-        (
-            "projects",
-            json!(
-                (0..17)
-                    .map(|i| json!({"project_id": format!("p{i}"), "repo": "demo"}))
-                    .collect::<Vec<_>>()
-            ),
-        ),
     ] {
         let mut bad = bundle.clone();
         bad[field] = value;
         let message = parse_join_bundle(&bad.to_string()).err().expect(field);
         assert!(!message.contains("never-reflect-this"));
     }
+    let mut large = bundle.clone();
+    large["projects"] = json!((0..20).map(|i| json!({"project_id": format!("p{i}"), "repo": "demo"})).collect::<Vec<_>>());
+    let slots = parse_join_bundle(&large.to_string()).unwrap().projects;
+    assert_eq!(slots.len(), 16);
+    assert_eq!(slots[15].project_id, "p15");
+    large["projects"][19]["project_id"] = json!("p15");
+    assert!(parse_join_bundle(&large.to_string()).is_err());
     let duplicate = bundle
         .to_string()
         .replacen('{', "{\"schema\":\"bridge-vessel-join-v1\",", 1);
