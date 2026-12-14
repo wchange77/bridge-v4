@@ -305,12 +305,12 @@ impl Index {
         }
         if self.head.is_none() {
             // 工作区只展开已有普通文件。未跟踪文件绝不接收由客户端传来的路径去读。
-            let file = self.root.join(&entry.path);
+            let mut parts = entry.path.split('/').peekable();
             let mut local = self.root.clone();
-            for part in entry.path.split('/') {
+            while let Some(part) = parts.next() {
                 local.push(part);
                 let meta = std::fs::symlink_metadata(&local).map_err(|_| LARGE)?;
-                if local == file {
+                if parts.peek().is_none() {
                     if !meta.is_file() || meta.len() > 1024 * 1024 {
                         return Err(LARGE);
                     }

@@ -92,8 +92,9 @@ fn hunk_positions() {
 async fn added_and_deleted_files_show_only_the_numbered_source_lines() {
     let mut f = Fixture::new();
     let repo = &f.run.repo;
-    fs::write(repo.join("hello.txt"), "hello\n").unwrap();
-    git(repo, &["add", "hello.txt"]);
+    fs::create_dir(repo.join("src")).unwrap();
+    fs::write(repo.join("src").join("hello.txt"), "hello\n").unwrap();
+    git(repo, &["add", "src/hello.txt"]);
     let staged = f.read(json!({"range":"workspace"})).await.unwrap();
     let addition = f.file("workspace", &staged, 0).await.unwrap();
     let expected = json!([{"before":null,"after":1,"text":"hello"}]);
