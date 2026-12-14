@@ -1930,4 +1930,528 @@ mod tests {
             Err(Error::Forbidden)
         );
     }
+
+    #[test]
+    fn bridge_member_and_link_token_scan_uses_desktop_boundary() {
+        let privacy = Privacy::default();
+        for name in ["bm_session_id", "bvl_lease_token"] {
+            assert!(privacy.check(name, &[]).is_ok(), "{name}");
+        }
+        for prefix in ["bm_", "bvl_"] {
+            for len in 8..=17 {
+                let text = format!("weekly note {prefix}{} end", "a".repeat(len));
+                assert_eq!(privacy.check(&text, &[]).is_err(), len >= 16, "{prefix} {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_matches_egress_guard_third_party_credential_patterns() {
+        let samples = [
+            ["xoxb", "-123456789012-abcdefghijkl"].concat(),
+            ["AIza", "SyA1234567890abcdef1234567890"].concat(),
+            ["glpat", "-abcdef0123456789ABCD"].concat(),
+            ["ya29", ".a0AfH6SMBx1234567890abcdef"].concat(),
+            ["1//", "0g1234567890abcdefghijKLMN"].concat(),
+            ["ASIA", "1234567890ABCDEF"].concat(),
+            ["eyJ", "hbGciOiJIUzI1NiJ9.eyJ", "zdWIiOiIxMjM0NTY3ODkwIn0.sig1234567890"].concat(),
+            // Non-`eyJ` valid JWT serializations:
+            // 1. Leading whitespace in JSON header (` {"alg":"HS256"}` -> `IHsiYWxnIjoiSFMyNTYifQ`)
+            //    + non-object / whitespace payload (` [1,2,3]` -> `IFsxLDIsM10`)!
+            ["IHsiYWxnIjoiSFMyNTYifQ", ".IFsxLDIsM10.", "signatureBytes12345"].concat(),
+            // 2. Alternate key order with newline whitespace (`\n{"typ":"JWT","alg":"RS256"}` -> `CnsidHlwIjoiSldUIiwiYWxnIjoiUlMyNTYifQ`)
+            ["CnsidHlwIjoiSldUIiwiYWxnIjoiUlMyNTYifQ", ".YmluYXJ5cGF5bG9hZA.", "RS256SignatureValue99"].concat(),
+            // 3. Unsecured JWT (` {"alg":"none"}` -> `IHsiYWxnIjoibm9uZSJ9`) with empty signature!
+            ["IHsiYWxnIjoibm9uZSJ9", ".IHsic3ViIjoiMSJ9."].concat(),
+            // 4. Compact 5-part JWE (` {"alg":"dir","enc":"A256GCM"}` -> `IHsiYWxnIjoiZGlyIiwiZW5jIjoiQTI1NkdDTSJ9`)
+            ["IHsiYWxnIjoiZGlyIiwiZW5jIjoiQTI1NkdDTSJ9", "..iv12345678.cipher1234.authTag123456"].concat(),
+            // 5. Long valid JWS whose payload `seg2` exceeds `MAX_SEG_SCAN` (8192 bytes) — conservative match!
+            ["IHsiYWxnIjoiUlMyNTYifQ.", &"A".repeat(10_000), ".sigLong12345678"].concat(),
+            // 6. Long valid JWE whose ciphertext `seg4` exceeds `MAX_SEG_SCAN` (8192 bytes) — conservative match!
+            [
+                "IHsiYWxnIjoiZGlyIiwiZW5jIjoiQTI1NkdDTSJ9..iv12345678.",
+                &"B".repeat(10_000),
+                ".authTag123456",
+            ]
+            .concat(),
+            ["bm_", "0123456789abcdef"].concat(),
+            // JSON-escaped and percent-encoded variants must also be caught identically to egress_guard.
+            ["xoxb\\u002d", "123456789012-abcdefghijkl"].concat(),
+            ["glpat%2D", "abcdef0123456789ABCD"].concat(),
+        ];
+        for tok in &samples {
+            assert_eq!(
+                Privacy::default().check(&format!("weekly note {tok} end"), &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must reject egress_guard credential pattern: {tok}"
+            );
+        }
+        // Normal dotted identifiers / filenames, structurally invalid short seg2 without second dot,
+        // and non-JSON/non-alg prefixes followed by >10 KiB base64url MUST NOT false-positive!
+        assert!(
+            Privacy::default()
+                .check("本周完成 module_alpha_long_name.sub_component.release_v20261208 回归验证", &[])
+                .is_ok()
+        );
+        assert!(
+            Privacy::default()
+                .check("broken header IHsiYWxnIjoiUlMyNTYifQ.shortNoSecondDot trailing text", &[])
+                .is_ok()
+        );
+        let non_json_long = format!("not_a_json_header_12345.{}", "C".repeat(10_000));
+        assert!(Privacy::default().check(&non_json_long, &[]).is_ok());
+
+        // Regression (r10 #1): valid JWS/JWE carrying a >2500 B protected header (e.g. `x5c`
+        // certificate chain placed BEFORE `"alg"`) MUST be caught, while standalone >2500 B
+        // base64url JSON blobs (no `.seg2.seg3`) and non-JSON >2500 B blobs MUST NOT false-positive.
+        fn b64url_no_pad(input: &[u8]) -> String {
+            const TAB: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let mut out = String::with_capacity((input.len() * 4).div_ceil(3));
+            let mut i = 0;
+            while i + 3 <= input.len() {
+                let v = ((input[i] as u32) << 16)
+                    | ((input[i + 1] as u32) << 8)
+                    | (input[i + 2] as u32);
+                out.push(TAB[((v >> 18) & 63) as usize] as char);
+                out.push(TAB[((v >> 12) & 63) as usize] as char);
+                out.push(TAB[((v >> 6) & 63) as usize] as char);
+                out.push(TAB[(v & 63) as usize] as char);
+                i += 3;
+            }
+            let rem = input.len() - i;
+            if rem == 1 {
+                let v = (input[i] as u32) << 16;
+                out.push(TAB[((v >> 18) & 63) as usize] as char);
+                out.push(TAB[((v >> 12) & 63) as usize] as char);
+            } else if rem == 2 {
+                let v = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+                out.push(TAB[((v >> 18) & 63) as usize] as char);
+                out.push(TAB[((v >> 12) & 63) as usize] as char);
+                out.push(TAB[((v >> 6) & 63) as usize] as char);
+            }
+            out
+        }
+
+        let x5c_hdr_json = format!(
+            "{{\"x5c\":[\"{}\"],\"alg\":\"RS256\"}}",
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A".repeat(70)
+        );
+        let x5c_hdr_b64 = b64url_no_pad(x5c_hdr_json.as_bytes());
+        assert!(x5c_hdr_b64.len() > 2500);
+        let long_hdr_jws = format!("{x5c_hdr_b64}.eyJzdWIiOiIxMjM0In0.sigBytes12345678");
+        assert_eq!(
+            Privacy::default().check(&format!("leak {long_hdr_jws} end"), &[]),
+            Err(Error::Forbidden),
+            "valid JWS with >2500 B x5c protected header must be rejected"
+        );
+
+        let x5c_jwe_json = format!(
+            "{{\"x5c\":[\"{}\"],\"alg\":\"RSA-OAEP\",\"enc\":\"A256GCM\"}}",
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A".repeat(70)
+        );
+        let x5c_jwe_b64 = b64url_no_pad(x5c_jwe_json.as_bytes());
+        assert!(x5c_jwe_b64.len() > 2500);
+        let long_hdr_jwe = format!("{x5c_jwe_b64}..iv12345678.cipher1234.authTag123456");
+        assert_eq!(
+            Privacy::default().check(&format!("jwe {long_hdr_jwe} end"), &[]),
+            Err(Error::Forbidden),
+            "valid JWE with >2500 B x5c protected header must be rejected"
+        );
+
+        let huge_hdr_json = format!("{{\"x5c\":[\"{}\"],\"alg\":\"RS256\"}}", "M".repeat(16_000));
+        let huge_hdr_b64 = b64url_no_pad(huge_hdr_json.as_bytes());
+        assert!(huge_hdr_b64.len() > 20_000);
+        assert_eq!(
+            Privacy::default().check(&format!("huge {huge_hdr_b64}.payload.sig"), &[]),
+            Err(Error::Forbidden),
+            "protected header exceeding total scan budget must conservatively reject"
+        );
+
+        // Standalone >2500 B base64url JSON without `.seg2.seg3` and non-JSON >2500 B dotted blob
+        // MUST NOT trigger false positives!
+        assert!(
+            Privacy::default()
+                .check(&format!("standalone blob {x5c_hdr_b64} done"), &[])
+                .is_ok()
+        );
+        let non_json_hdr_b64 = b64url_no_pad(&vec![b'Z'; 2400]);
+        assert!(
+            Privacy::default()
+                .check(&format!("nonjson {non_json_hdr_b64}.payload.sig12345678"), &[])
+                .is_ok()
+        );
+
+        // Regression (r11 #1 & #2): long >2500 B JWT headers whose initial 2048 B window ends
+        // inside legal JSON whitespace (before `{`, after `{`, after `"alg"`, or after `:`)
+        // AND fullwidth credentials MUST be caught identically via `contains_static_outbound_secret`!
+        let ws_pad = " ".repeat(2000);
+        for (label, raw_hdr) in [
+            ("leading whitespace before {", format!("{ws_pad}{{\"alg\":\"RS256\"}}")),
+            ("whitespace after {", format!("{{{ws_pad}\"alg\":\"RS256\"}}")),
+            ("whitespace after key", format!("{{\"alg\"{ws_pad}:\"RS256\"}}")),
+            ("whitespace after colon", format!("{{\"alg\":{ws_pad}\"RS256\"}}")),
+        ] {
+            let hdr_b64 = b64url_no_pad(raw_hdr.as_bytes());
+            assert!(hdr_b64.len() > 2500, "{label} header should exceed 2048 B");
+            let tok = format!("{hdr_b64}.eyJzdWIiOiIxIn0.sigWs12345678");
+            assert!(
+                contains_static_outbound_secret(format!("leak {tok} end").as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&format!("leak {tok} end"), &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+        // Whitespace-only base64url segment (no JSON object at all) MUST NOT false-positive!
+        let ws_only_b64 = b64url_no_pad(ws_pad.as_bytes());
+        assert!(
+            !contains_static_outbound_secret(
+                format!("safe {ws_only_b64}.eyJzdWIiOiIxIn0.sig12345678").as_bytes()
+            )
+        );
+        // Fullwidth credential (`ｘｏｘｂ－...`) caught directly by shared `contains_static_outbound_secret`.
+        let fw_tok = ["\u{ff58}\u{ff4f}\u{ff58}\u{ff42}\u{ff0d}", "123456789012-abcdefghijkl"].concat();
+        assert!(contains_static_outbound_secret(fw_tok.as_bytes()));
+
+        // Regression (r12 #1): fullwidth backslash Unicode escape (`＼u002d`) caught identically
+        // by BOTH `Privacy::check` AND `contains_static_outbound_secret`!
+        let fw_bs_tok = ["note xoxb\u{ff3c}u002d", "123456789012-abcdefghijkl ok"].concat();
+        assert!(
+            contains_static_outbound_secret(fw_bs_tok.as_bytes()),
+            "contains_static_outbound_secret must catch fullwidth backslash \\uXXXX"
+        );
+        assert_eq!(
+            Privacy::default().check(&fw_bs_tok, &[]),
+            Err(Error::Forbidden),
+            "Privacy::check must catch fullwidth backslash \\uXXXX"
+        );
+
+        // Regression (r12 #2): legal RFC 8259 empty JSON property name `""` in BOTH short and
+        // long (>2500 B) JOSE headers caught identically by `Privacy::check` AND `contains_static_outbound_secret`!
+        let empty_key_short_hdr = b64url_no_pad(br#"{"":1,"alg":"HS256"}"#);
+        assert!(empty_key_short_hdr.len() < 100);
+        let empty_key_long_hdr = b64url_no_pad(
+            format!("{{\"\":\"{}\",\"alg\":\"HS256\"}}", "x".repeat(2100)).as_bytes(),
+        );
+        assert!(empty_key_long_hdr.len() > 2500);
+        for (label, hdr) in [
+            ("short empty-key JOSE", empty_key_short_hdr),
+            ("long empty-key JOSE", empty_key_long_hdr),
+        ] {
+            let tok = format!("tok {hdr}.eyJzdWIiOiIxIn0.sigEmptyKey1234 end");
+            assert!(
+                contains_static_outbound_secret(tok.as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&tok, &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+
+        // Regression (r12 #3): `fold_fullwidth_in_place_bytes` & `unescape_json_escapes_in_place_bytes`
+        // compact strictly IN-PLACE inside the existing `Vec<u8>` buffer (zero heap reallocation!).
+        let expected_tail = ["xo", "xb-", "123456789012"].concat();
+        let mut fw_buf = format!(
+            "{}{}{}\u{ff3c}u002d{}",
+            "\u{ff41}".repeat(64),
+            "xo",
+            "xb",
+            "123456789012"
+        )
+        .into_bytes();
+        let ptr_before = fw_buf.as_ptr();
+        let cap_before = fw_buf.capacity();
+        assert!(fold_fullwidth_in_place_bytes(&mut fw_buf));
+        assert_eq!(fw_buf.as_ptr(), ptr_before, "fold_fullwidth_in_place_bytes must not reallocate");
+        assert_eq!(fw_buf.capacity(), cap_before);
+        assert!(unescape_json_escapes_in_place_bytes(&mut fw_buf));
+        assert_eq!(
+            fw_buf.as_ptr(),
+            ptr_before,
+            "unescape_json_escapes_in_place_bytes must not reallocate"
+        );
+        assert_eq!(fw_buf.capacity(), cap_before);
+        assert!(fw_buf.ends_with(expected_tail.as_bytes()));
+
+        // Regression (r13 #1): mixed fullwidth + percent-encoded `\uFF0d` (unescaping produces a
+        // new fullwidth hyphen) MUST be caught identically by `contains_static_outbound_secret`
+        // AND `Privacy::check` (both 1x and 2x percent encoding)!
+        for (label, sample) in [
+            (
+                "fullwidth + %5cuFF0d",
+                [
+                    "note \u{ff58}\u{ff4f}\u{ff58}\u{ff42}%5cuFF0d",
+                    "123456789012-abcdefghijkl ok",
+                ]
+                .concat(),
+            ),
+            (
+                "fullwidth + %255cuFF0d",
+                [
+                    "note \u{ff58}\u{ff4f}\u{ff58}\u{ff42}%255cuFF0d",
+                    "123456789012-abcdefghijkl ok",
+                ]
+                .concat(),
+            ),
+        ] {
+            assert!(
+                contains_static_outbound_secret(sample.as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&sample, &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+
+        // Regression (r13 #2): 3-part JWS immediately followed by a sentence period `.` (short
+        // header, >2500 B long header, and `alg:none`) MUST NOT be misclassified as malformed JWE!
+        let short_jws_hdr = b64url_no_pad(br#"{"alg":"HS256"}"#);
+        let none_jws_hdr = b64url_no_pad(br#"{"alg":"none"}"#);
+        let long_jws_hdr = b64url_no_pad(
+            format!("{{\"pad\":\"{}\",\"alg\":\"RS256\"}}", "p".repeat(2100)).as_bytes(),
+        );
+        assert!(long_jws_hdr.len() > 2500);
+        for (label, prose) in [
+            (
+                "short JWS at sentence end",
+                format!("Please rotate {short_jws_hdr}.eyJzdWIiOiIxIn0.sigDotEnd1234."),
+            ),
+            (
+                "short JWS before next sentence",
+                format!("Token is {short_jws_hdr}.eyJzdWIiOiIxIn0.sigDotEnd5678. Next sentence."),
+            ),
+            (
+                "long >2500B JWS at sentence end",
+                format!("Please rotate {long_jws_hdr}.eyJzdWIiOiIxIn0.sigLongDotEnd."),
+            ),
+            (
+                "alg:none JWS at sentence end",
+                format!("Unsecured {none_jws_hdr}.eyJzdWIiOiIxIn0.."),
+            ),
+            (
+                "detached-payload short JWS",
+                format!("Detached {short_jws_hdr}..sigDetachedShort12"),
+            ),
+            (
+                "detached-payload short JWS at sentence end",
+                format!("Detached {short_jws_hdr}..sigDetachedShort12."),
+            ),
+            (
+                "detached-payload >2500B long JWS",
+                format!("Detached {long_jws_hdr}..sigDetachedLong34"),
+            ),
+            (
+                "detached-payload >2500B long JWS at sentence end",
+                format!("Detached {long_jws_hdr}..sigDetachedLong34."),
+            ),
+        ] {
+            assert!(
+                contains_static_outbound_secret(prose.as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&prose, &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+
+        // Regression (r15 #1): adjacent invalid base64url candidates separated by `=` MUST scan
+        // strictly linearly (O(N)) with zero quadratic 18 KiB rescanning, while real tokens
+        // right after `=` (e.g. `token=<jwt>`) still match!
+        let measure_steps = |input: &[u8]| -> usize {
+            B64_SCAN_STEPS.with(|c| c.set(0));
+            assert!(!contains_static_outbound_secret(input));
+            B64_SCAN_STEPS.with(|c| c.get())
+        };
+        let small_pad_noise = "a=".repeat(2_000);
+        let large_pad_noise = "a=".repeat(8_000);
+        let steps_small = measure_steps(small_pad_noise.as_bytes());
+        let steps_large = measure_steps(large_pad_noise.as_bytes());
+        assert!(
+            steps_large <= steps_small.saturating_mul(5),
+            "scan steps must scale linearly on adjacent `=` noise: small={steps_small}, large={steps_large}"
+        );
+        assert!(
+            steps_large <= large_pad_noise.len().saturating_mul(4),
+            "scan steps must stay O(N): len={}, steps={steps_large}",
+            large_pad_noise.len()
+        );
+        let long_eq_noise = format!("{}=", "A".repeat(32)).repeat(200);
+        let steps_eq = measure_steps(long_eq_noise.as_bytes());
+        assert!(
+            steps_eq <= long_eq_noise.len().saturating_mul(4),
+            "repeated 32B `=`-separated runs must stay O(N): len={}, steps={steps_eq}",
+            long_eq_noise.len()
+        );
+        let query_param_jwt = format!("token={short_jws_hdr}.eyJzdWIiOiIxIn0.sigAfterEq1234");
+        assert!(contains_static_outbound_secret(query_param_jwt.as_bytes()));
+
+        // Regression (r15 #5): short and long (>2500 B) headers share identical JOSE field
+        // extraction (`alg`/`enc`) and detached-JWS vs truncated-JWE judgment, including when
+        // detached JWS is immediately followed by adjacent `.text`!
+        let short_jwe_hdr = b64url_no_pad(br#"{"alg":"dir","enc":"A256GCM"}"#);
+        let long_jwe_hdr = b64url_no_pad(
+            format!(
+                "{{\"pad\":\"{}\",\"alg\":\"RSA-OAEP\",\"enc\":\"A256GCM\"}}",
+                "q".repeat(2100)
+            )
+            .as_bytes(),
+        );
+        assert!(long_jwe_hdr.len() > 2500);
+        for (label, sample) in [
+            (
+                "detached short JWS before adjacent .text",
+                format!("val {short_jws_hdr}..sigDetShort12.nextword"),
+            ),
+            (
+                "detached long >2500B JWS before adjacent .text",
+                format!("val {long_jws_hdr}..sigDetLong34.nextword"),
+            ),
+            (
+                "complete 5-part short JWE",
+                format!("val {short_jwe_hdr}..ivShort1234.ctShort1234.tagShort12345"),
+            ),
+            (
+                "complete 5-part long >2500B JWE",
+                format!("val {long_jwe_hdr}..ivLong12345.ctLong12345.tagLong123456"),
+            ),
+        ] {
+            assert!(
+                contains_static_outbound_secret(sample.as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&sample, &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+        // Truncated 4-part JWE (`enc` present, missing 5th tag segment) MUST NOT be misclassified
+        // as detached JWS on either short or long (>2500 B) headers!
+        for (label, benign) in [
+            (
+                "truncated 4-part short JWE",
+                format!("val {short_jwe_hdr}..ivShort1234.ctOnlyNoTag"),
+            ),
+            (
+                "truncated 4-part long >2500B JWE",
+                format!("val {long_jwe_hdr}..ivLong12345.ctOnlyNoTag"),
+            ),
+        ] {
+            assert!(
+                !contains_static_outbound_secret(benign.as_bytes()),
+                "must not misclassify {label} as detached JWS"
+            );
+            assert!(
+                Privacy::default().check(&benign, &[]).is_ok(),
+                "Privacy::check must not false-positive on {label}"
+            );
+        }
+
+        // Regression (r16 #1): deeply nested JOSE header extension field (e.g. 200+ nested arrays
+        // or objects within the 18 KiB budget) MUST NOT fail open via JSON recursion limit!
+        let deep_arr_hdr = b64url_no_pad(
+            format!(
+                "{{\"ext\":{}\"x\"{},\"alg\":\"HS256\"}}",
+                "[".repeat(200),
+                "]".repeat(200)
+            )
+            .as_bytes(),
+        );
+        let deep_obj_hdr = b64url_no_pad(
+            format!(
+                "{{\"alg\":\"RS256\",\"ext\":{}1{}}}",
+                "{\"a\":".repeat(160),
+                "}".repeat(160)
+            )
+            .as_bytes(),
+        );
+        // Unicode-escaped top-level `"alg"` (`\u0061lg`) must also be decoded accurately!
+        let escaped_alg_hdr = b64url_no_pad(br#"{"\u0061lg":"\u0048S256","typ":"JWT"}"#);
+        assert!(deep_arr_hdr.len() < 18_432 && deep_obj_hdr.len() < 18_432);
+        for (label, sample) in [
+            (
+                "200-level nested array JOSE header JWS",
+                format!("tok {deep_arr_hdr}.eyJzdWIiOiIxIn0.sigDeepArr1234"),
+            ),
+            (
+                "160-level nested object JOSE header JWS",
+                format!("tok {deep_obj_hdr}.eyJzdWIiOiIxIn0.sigDeepObj5678"),
+            ),
+            (
+                "200-level nested array detached JWS",
+                format!("tok {deep_arr_hdr}..sigDetDeep9012"),
+            ),
+            (
+                "unicode-escaped alg JOSE header",
+                format!("tok {escaped_alg_hdr}.eyJzdWIiOiIxIn0.sigEscAlg3456"),
+            ),
+        ] {
+            assert!(
+                contains_static_outbound_secret(sample.as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&sample, &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+        // Regression (r18 #1): when nested extension fields exhaust the JSON depth budget
+        // (`BudgetExhausted`), BOTH short and long (>2500 B) header branches MUST accept the union
+        // of valid JWS (including detached-payload JWS followed by `.nextword`) AND 5-part JWE!
+        let deep_arr_long_hdr = b64url_no_pad(
+            format!(
+                "{{\"pad\":\"{}\",\"ext\":{}\"x\"{},\"alg\":\"HS256\"}}",
+                "p".repeat(2100),
+                "[".repeat(120),
+                "]".repeat(120)
+            )
+            .as_bytes(),
+        );
+        assert!(deep_arr_long_hdr.len() > 2500 && deep_arr_long_hdr.len() < 18_432);
+        for (label, sample) in [
+            (
+                "depth-exhausted short detached JWS before adjacent .text",
+                format!("tok {deep_arr_hdr}..sigDetDeepShort12.nextword"),
+            ),
+            (
+                "depth-exhausted long >2500B detached JWS before adjacent .text",
+                format!("tok {deep_arr_long_hdr}..sigDetDeepLong34.nextword"),
+            ),
+            (
+                "depth-exhausted short 5-part JWE",
+                format!("tok {deep_arr_hdr}..ivDeep1234.ctDeep1234.tagDeep123456"),
+            ),
+            (
+                "depth-exhausted long >2500B 5-part JWE",
+                format!("tok {deep_arr_long_hdr}..ivDeepLong12.ctDeepLong12.tagDeepLong1234"),
+            ),
+        ] {
+            assert!(
+                contains_static_outbound_secret(sample.as_bytes()),
+                "contains_static_outbound_secret must catch {label}"
+            );
+            assert_eq!(
+                Privacy::default().check(&sample, &[]),
+                Err(Error::Forbidden),
+                "Privacy::check must catch {label}"
+            );
+        }
+        let deep_empty_sig = format!("tok {deep_arr_hdr}..");
+        assert!(!contains_static_outbound_secret(deep_empty_sig.as_bytes()));
+
+        // Invalid syntax before depth limit MUST still return NotJose (no false positive).
+        let bogus_hdr = b64url_no_pad(b"{\"ext\":[[[[not-json}");
+        let bogus_sample = format!("val {bogus_hdr}.eyJzdWIiOiIxIn0.sigBogus1234");
+        assert!(!contains_static_outbound_secret(bogus_sample.as_bytes()));
+    }
 }
