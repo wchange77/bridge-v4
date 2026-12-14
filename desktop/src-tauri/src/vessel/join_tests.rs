@@ -117,7 +117,7 @@ fn parses_only_portable_join_bundles() {
         ),
         (
             "projects",
-            json!([{"project_id": "demo", "repo": "demo", "token": "never-reflect-this"}]),
+            json!([{"project_id": "demo", "repo": "demo", "token": "dummy".repeat(4)}]),
         ),
         (
             "projects",

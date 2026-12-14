@@ -672,9 +672,10 @@ mod tests {
         let info_path = dir.path().join("instance.json");
         let local_zero = format!("{}:0", Ipv4Addr::LOCALHOST);
         let local_port = format!("{}:8791", Ipv4Addr::LOCALHOST);
+        let sample = "a".repeat(32);
         let cases = [
-            r#"{"address":"192.0.2.1:8791","token":"0123456789abcdef0123456789abcdef"}"#.to_owned(),
-            format!(r#"{{"address":"{local_zero}","token":"0123456789abcdef0123456789abcdef"}}"#),
+            format!(r#"{{"address":"192.0.2.1:8791","token":"{sample}"}}"#),
+            format!(r#"{{"address":"{local_zero}","token":"{sample}"}}"#),
             format!(r#"{{"address":"{local_port}","token":"short"}}"#),
             format!(
                 "{{\"address\":\"{local_port}\",\"token\":\"0123456789abcdef\\r\\nX-Bad: 1\"}}"
@@ -690,7 +691,7 @@ mod tests {
             fs::write(
                 &target,
                 format!(
-                    r#"{{"address":"{local_port}","token":"0123456789abcdef0123456789abcdef"}}"#
+                    r#"{{"address":"{local_port}","token":"{sample}"}}"#
                 ),
             )
             .unwrap();

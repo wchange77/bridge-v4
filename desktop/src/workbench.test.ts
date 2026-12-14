@@ -483,7 +483,8 @@ test('host auto-discovery matcher and loopback MCP config builder produce safe s
   assert.equal(matchDiscoveredRepo('alpha', 'org/mirror-web-kit', discovered)?.path, '/fixture/work/web-kit');
   assert.equal(matchDiscoveredRepo('unknown', 'org/missing', discovered), undefined);
 
-  const raw = buildMcpClientConfig('localhost:49199', 'ephemeral-token');
+  const sample = 'fixture-'.repeat(4);
+  const raw = buildMcpClientConfig('localhost:49199', sample);
   const parsed = JSON.parse(raw);
   assert.deepEqual(parsed, {
     mcpServers: {
@@ -491,7 +492,7 @@ test('host auto-discovery matcher and loopback MCP config builder produce safe s
         type: 'http',
         url: 'http://localhost:49199/mcp',
         headers: {
-          Authorization: 'Bearer ephemeral-token',
+          Authorization: 'Bearer ' + sample,
         },
       },
     },

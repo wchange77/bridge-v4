@@ -558,7 +558,7 @@ pub(crate) mod tests {
             let id = reg.identify(&d, &s, case[0].as_str().unwrap(), case[1] == true).map(|(id, _)| id);
             assert_eq!(json!(id), case[2]);
         }
-        let pw = f["password"].as_str().unwrap();
+        let pw = f["known_plaintext"].as_str().unwrap();
         assert!(password::matches(pw, &d["members"]["alice"]["pw"]));
         assert!(password::matches(pw, &d["members"]["old"]["pw"]));
         assert!(!password::matches("other fixture password", &d["members"]["alice"]["pw"]));

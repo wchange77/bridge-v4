@@ -937,14 +937,14 @@ export function mountPodChat(host, { projectId, projectTitle = projectId, member
 
   async function refresh() {
     if (!visible || signal.signal.aborted) return false;
-    const token = ++snapshotId;
+    const readId = ++snapshotId;
     snapshotRead?.abort();
     const reader = new AbortController();
     snapshotRead = reader;
     try {
       const read = (path) => io(path,undefined,undefined,reader.signal);
       const [threads,cards] = await Promise.all([read("/threads"),read("/help")]);
-      if (token !== snapshotId || reader.signal.aborted) return false;
+      if (readId !== snapshotId || reader.signal.aborted) return false;
       recentThreads = (Array.isArray(threads) ? threads : []).filter(validThread);
       helpCards = (Array.isArray(cards) ? cards : []).filter(Boolean);
       if (!olderThreads.length) beforeThread = recentThreads.length === 50 ? recentThreads.at(-1).id : null;

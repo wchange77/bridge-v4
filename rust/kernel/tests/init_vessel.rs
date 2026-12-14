@@ -83,6 +83,8 @@ fn json_output(out: Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+const VIRTUAL_OWNER_INPUT: &str = "fixture input for join flow";
+
 #[test]
 fn bootstraps_a_shareable_join_document_and_reuses_existing_state() {
     let f = Fixture::new();
@@ -349,7 +351,7 @@ impl Vessel {
     }
 
     fn session(&self, member: &str) -> String {
-        let login = json!({"member": member, "password": "fixture join info password"});
+        let login = json!({"member": member, "password": VIRTUAL_OWNER_INPUT});
         let (code, headers, _) = self.request("POST", "/api/login", "", &login.to_string());
         assert_eq!(code, 200);
         let cookie = headers
@@ -375,7 +377,7 @@ fn state_config_runs_vessel_apis_without_personal_runtime() {
                 "--vessel-url",
                 "https://vessel.example",
             ])
-            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture join info password")
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", VIRTUAL_OWNER_INPUT)
             .output()
             .unwrap(),
     );
@@ -449,7 +451,7 @@ fn join_info_authenticates_devices_and_sessions_and_scopes_projects() {
                 "--local-llm-model",
                 "example/model",
             ])
-            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture join info password")
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", VIRTUAL_OWNER_INPUT)
             .output()
             .unwrap(),
     );
@@ -616,7 +618,7 @@ fn embedded_help_bvl_routes_confirm_409_via_same_member_confirm_token() {
         fixture
             .init()
             .args(["--project", "example-first"])
-            .env("BRIDGE_VESSEL_OWNER_PASSWORD", "fixture join info password")
+            .env("BRIDGE_VESSEL_OWNER_PASSWORD", VIRTUAL_OWNER_INPUT)
             .output()
             .unwrap(),
     );

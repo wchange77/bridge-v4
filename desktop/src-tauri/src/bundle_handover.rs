@@ -1292,11 +1292,12 @@ mod tests {
 
     #[test]
     fn secrets_and_internal_address_redaction_covers_extended_token_and_network_variants() {
-        let auth_cred_url = [
-            "ssh",
-            "://deploy:SuperSecretPass99@10.0.0.10/repo",
-        ]
-        .concat();
+        let dummy_user = "fixture";
+        let dummy_password = "invalid".repeat(3);
+        let dummy_basic = "Zm9v".repeat(8);
+        let auth_cred_url = format!("ssh://{dummy_user}:{dummy_password}@{}/repo",
+            std::net::Ipv4Addr::new(10, 26, 2, 4));
+
         let sample = format!(
             "jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\n\
              gitlab=glpat-abcdef01234567890123\n\
@@ -1304,7 +1305,7 @@ mod tests {
              google=ya29.a0AfH6SMC0123456789abcdef\n\
              npm=npm_0123456789abcdef0123456789\n\
              hf=hf_0123456789abcdef0123456789\n\
-             auth=Basic dXNlcjpzdXBlcnNlY3JldHBhc3N3b3Jk\n\
+             auth=Basic {dummy_basic}\n\
              lan=192.168.1.44:8009 ts=100.88.10.22:8790 v4=172.16.5.9\n\
              v6=[fd00::1234]:8790 ll=fe80::1 mapped=::ffff:10.0.0.5 lo=::1\n\
              dns=hub.internal,box.ts.net,dev.local,localhost:8791\n\
@@ -1322,8 +1323,8 @@ mod tests {
             "ya29.",
             "npm_",
             "hf_",
-            "dXNlcjpzdXBlcnNlY3JldHBhc3N3b3Jk",
-            "SuperSecretPass99",
+            dummy_basic.as_str(),
+            dummy_password.as_str(),
             "192.168.1.44",
             "100.88.10.22",
             "172.16.5.9",

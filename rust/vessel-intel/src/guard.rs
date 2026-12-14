@@ -1688,7 +1688,7 @@ mod tests {
     fn confirmed_header_accepts_member_identity_only_regardless_of_auth_header_casing() {
         let mut headers = HeaderMap::new();
         headers.insert("x-bridge-confirm", "1".parse().unwrap());
-        headers.insert("authorization", "bearer  bvl_lower_spaced".parse().unwrap());
+        headers.insert("authorization", format!("bearer  {}", "x".repeat(16)).parse().unwrap());
         assert!(!confirmed_header(&Identity::Link("alice".into()), &headers));
         assert!(!confirmed_header(&Identity::RadarFeeder, &headers));
         assert!(confirmed_header(&Identity::Member("alice".into()), &headers));

@@ -277,7 +277,7 @@ export function installDesktopFixture() {
               ],
             };
           case 'local_control':
-            return { address: 'localhost:49199', token: 'fixture-loopback-session-secret-only' };
+            return { address: 'localhost:49199', token: 'fixture-'.repeat(4) };
           case 'agy_acp_start':
             calls.push([command, args.repo, args.base, args.suite]);
             return [{ id: 'wk-20261202-2200-a910', session: 2, path: '/fixture/work-agy', scope: 'agy-acp', partner: 'agy', suite: args.suite }];

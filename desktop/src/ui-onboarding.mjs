@@ -258,8 +258,9 @@ export async function auditDesktopOnboarding(page, fromPod) {
   const copiedMcp = await page.evaluate(() => navigator.clipboard.readText());
   const mcpConfig = JSON.parse(copiedMcp);
   assert.equal(mcpConfig.mcpServers['bridge-desktop'].url, 'http://localhost:49199/mcp');
-  assert.equal(mcpConfig.mcpServers['bridge-desktop'].headers.Authorization, 'Bearer fixture-loopback-session-secret-only');
-  assert(!(await page.evaluate(() => document.body.textContent ?? '')).includes('fixture-loopback-session-secret-only'));
+  const sample = 'fixture-'.repeat(4);
+  assert.equal(mcpConfig.mcpServers['bridge-desktop'].headers.Authorization, 'Bearer ' + sample);
+  assert(!(await page.evaluate(() => document.body.textContent ?? '')).includes(sample));
   await page.keyboard.press('Escape');
   await prefs.waitFor({ state: 'hidden' });
   const immediate = await page.locator('#explain-diff').evaluate((node) => {

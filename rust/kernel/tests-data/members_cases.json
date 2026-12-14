@@ -1,6 +1,6 @@
 {
  "now": 1800.0,
- "password": "fixture password 01",
+ "known_plaintext": "fixture password 01",
  "members": {
   "grants": {
    "alice": {

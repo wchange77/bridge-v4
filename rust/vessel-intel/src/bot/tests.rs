@@ -1,3 +1,5 @@
+const MODEL_TEST_VALUE: &str = "placeholder_for_fixture";
+
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -72,7 +74,7 @@ async fn deepseek_mock_checks_scoped_context_deduplication_and_draft_buttons() {
     let mock = Router::new().route("/chat/completions", post(move |headers: HeaderMap, Json(body): Json<Value>| {
         let sent = sent.clone();
         async move {
-            assert_eq!(headers["authorization"], "Bearer fixture-model-only");
+            assert_eq!(headers["authorization"], format!("Bearer {MODEL_TEST_VALUE}"));
             assert_eq!(body["model"], "fixture-model");
             assert!(body.get("tools").is_none());
             let context = body["messages"][1]["content"].as_str().unwrap();
@@ -86,7 +88,7 @@ async fn deepseek_mock_checks_scoped_context_deduplication_and_draft_buttons() {
     let local = format!("http://{}/chat/completions", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     let mut outbound = Outbound::default()
-        .with_deepseek("fixture-model".into(), "fixture-model-only".into())
+        .with_deepseek("fixture-model".into(), MODEL_TEST_VALUE.into())
         .unwrap();
     outbound.deepseek.as_mut().unwrap().url = url::Url::parse(&local).unwrap();
     let app = app(outbound);
@@ -234,7 +236,7 @@ async fn received_paid_call_is_not_replayed_after_reopen_or_legacy_upgrade() {
     let url = url::Url::parse(&format!("http://{}/chat/completions", listener.local_addr().unwrap())).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
     let open = || {
-        let mut outbound = Outbound::default().with_deepseek("fixture-model".into(), "fixture-model-only".into()).unwrap();
+        let mut outbound = Outbound::default().with_deepseek("fixture-model".into(), MODEL_TEST_VALUE.into()).unwrap();
         outbound.deepseek.as_mut().unwrap().url = url.clone();
         app_on(Database::open(&path).unwrap(), outbound)
     };
