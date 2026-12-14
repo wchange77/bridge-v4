@@ -1532,13 +1532,25 @@ impl CardBoard {
         let pin = run.pin().filter(|pin| run.approval.as_ref() == Some(pin))
             .ok_or_else(|| StepError::Rework("这版还没有确认，请重新验收并确认交回".into()))?;
         while let Some(step) = run.step {
-            if !vessel.still(session) {
-                return Err(StepError::Retryable("舰艇连接已变更，稍后接着交回".into()));
+            if !vessel.still(session) || !self.allowed(run) {
+                return Err(StepError::Retryable("舰艇连接或授权已变更，稍后接着交回".into()));
             }
             let locked = locked_task(session, &card).await?;
             let task = pin.bind(&locked, &card, step)?;
             if !vessel.still(session) || !self.allowed(run) {
                 return Err("项目授权或登录已变化，请刷新后核对".into());
+            }
+            let can_merge = run.include_merge && task.reviewers.is_empty()
+                && matches!(locked.access.as_str(), "merge" | "owner");
+            let approved = run.merge_approval.as_ref().filter(|pin| pin.matches(task));
+            // 主线在交回前、两步之间或重连前都可能前进。旧确认不能用于新基线。
+            if can_merge && !task.ready && !task.merged
+                && (step == Step::Return || (step == Step::Merge && run.receipt && approved.is_some()))
+                && let Some(main) = main_moved(&path, &locked).await
+                && main != commit
+            {
+                return self.catch_up(session, run, &path, &locked.default_ref, &main)
+                    .await.map_err(StepError::Retryable);
             }
             let next = match step {
                 Step::Push => {
@@ -1608,9 +1620,7 @@ impl CardBoard {
                             .await?;
                         run.receipt = true;
                     }
-                    if run.include_merge && task.ready && task.reviewers.is_empty()
-                        && matches!(locked.access.as_str(), "merge" | "owner")
-                    {
+                    if can_merge {
                         run.merge_approval = Some(wire::MergePin::for_task(task)?);
                         Some(Step::Merge)
                     } else {
@@ -1622,20 +1632,13 @@ impl CardBoard {
                     if !run.receipt || !run.include_merge {
                         return Err("缺少当前版本的回执或合并确认".into());
                     }
-                    let approval = run.merge_approval.as_ref().filter(|pin| pin.matches(task));
-                    if let Some(merge) = approval.filter(|_| matches!(locked.access.as_str(), "merge" | "owner")
-                        && task.ready && task.reviewers.is_empty()) {
-                        if !task.merged && let Err(error) = session.client.merge_pinned(&card.project_id, merge).await {
-                            // 几张卡一起交回时，前一张合进去主线就往前走了：把新主线合进来、本机重验，
-                            // 新版必须重新确认。
-                            if let Some(main) = main_moved(&path, &locked).await {
-                                return self
-                                    .catch_up(session, run, &path, &locked.default_ref, &main)
-                                    .await
-                                    .map_err(StepError::Retryable);
-                            }
-                            return Err(StepError::Retryable(error));
-                        }
+                    if approved.is_some() && task.merged {
+                        // 同版已合并是历史事实，不依赖现在还能否合并。
+                        run.phase = Phase::Merged;
+                    } else if let Some(merge) = approved.filter(|_| can_merge) {
+                        if !task.ready { return Err("当前版本暂时不能合并，请重试并核对主线".into()); }
+                        // 回执不明时留在本步，重读标记后再决定是否追上主线。
+                        session.client.merge_pinned(&card.project_id, merge).await?;
                         run.phase = Phase::Merged;
                     } else {
                         run.phase = Phase::Returned;

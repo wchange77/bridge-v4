@@ -2494,7 +2494,7 @@ async fn reconnect_resumes_all_five_steps_without_reposting_or_accepting_another
     async fn read(State(p): Data) -> Result<Json<Value>, StatusCode> {
         let p = p.lock();
         if p.offline { return Err(StatusCode::SERVICE_UNAVAILABLE); }
-        Ok(Json(json!({"project":{"project_id":"alpha","access":"owner"}, "tasks":[p.task]})))
+        Ok(Json(json!({"project":{"project_id":"alpha","access":"owner","default_ref":"refs/heads/main"}, "tasks":[p.task]})))
     }
     async fn evidence(State(p): Data, Json(body): Json<Value>) -> StatusCode {
         let mut p = p.lock();
@@ -2524,6 +2524,7 @@ async fn reconnect_resumes_all_five_steps_without_reposting_or_accepting_another
         for key in ["work_id", "base_sha", "head_sha", "acceptance_sha256"] { assert_eq!(body[key], p.task[key]); }
         p.writes.push("merge".into());
         p.task["merged"] = json!(true);
+        p.task["pow"]["ready"] = json!(false); // 合并后主线又前进，回执丢失
         p.offline = true;
         StatusCode::SERVICE_UNAVAILABLE
     }
@@ -2552,6 +2553,11 @@ async fn reconnect_resumes_all_five_steps_without_reposting_or_accepting_another
         .route("/api/vessel/pod", get(read))
         .route("/api/vessel/pod/evidence", post(evidence))
         .route("/api/vessel/pod/merge", post(merge))
+        .route("/api/vessel/pod/rebase", post(|State(p): Data| async move {
+            let mut p = p.lock();
+            p.writes.push("rebase".into());
+            Json(json!({"ok":true,"base_sha":p.task["next"]}))
+        }))
         .route(&format!("/v1/projects/alpha/cards/{WORK}"), get(|State(p): Data| async move { Json(p.lock().card.clone()) }))
         .route(&format!("/v1/projects/alpha/help/{WORK}/return"), post(receipt))
         .with_state(pod.clone());
@@ -2591,9 +2597,20 @@ async fn reconnect_resumes_all_five_steps_without_reposting_or_accepting_another
     }
     pod.lock().offline = false;
     let board = CardBoard::open(state.path());
+    let pending = board.get(WORK).unwrap();
     let done = board.hand_back(&vessel, WORK, &pin, true).await.unwrap();
     assert_eq!((done.phase, done.step, done.receipt), (Phase::Merged, None, true));
     assert_eq!(pod.lock().writes, ["handback", "test", "return", "merge"]);
+    // 同一检查点，另一张卡先进入主线。本卡尚未合并，须重验，不能重复交回或套用旧确认。
+    let next = git(root, &["commit-tree", &format!("{base}^{{tree}}"), "-p", &base, "-m", "another card"]);
+    git(root, &["push", "-q", "origin", &format!("{next}:refs/heads/main")]);
+    pod.lock().task["merged"] = json!(false);
+    pod.lock().task["next"] = json!(next);
+    let pending = board.advance(&vessel, &session, pending).await.unwrap();
+    assert_eq!((pending.phase, pending.step, pending.receipt), (Phase::Verifying, None, false));
+    assert_eq!(pending.base, next);
+    assert_ne!(pending.pin().as_ref(), Some(&pin));
+    assert_eq!(pod.lock().writes, ["handback", "test", "return", "merge", "rebase"]);
     assert_eq!(git(origin.path(), &["rev-parse", &format!("refs/heads/{}", original.card.branch)]), pin.head_sha);
     server.abort();
 }
