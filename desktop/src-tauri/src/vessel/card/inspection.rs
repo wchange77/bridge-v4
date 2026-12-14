@@ -75,6 +75,9 @@ fn visible_device(run: &Run) -> Option<&str> {
 
 impl CardBoard {
     fn inspection_run(&self, scope: &str, project: &str, work: &str, id: &str) -> Result<Run, String> {
+        if let Some(vessel) = &self.vessel {
+            vessel.live_project(project, scope)?;
+        }
         self.get(id)
             .filter(|run| {
                 !id.is_empty()

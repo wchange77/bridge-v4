@@ -522,6 +522,11 @@ async fn scoped_board_keeps_identical_work_numbers_apart_and_rejects_old_tools()
     assert!(session.inbox.lock().interrupt("alpha"));
     assert_eq!(board.views().len(), 2, "短时断线不能丢掉本机记录");
     assert!(board.check_action(&scope, "alpha", work, &a.run_id).is_err());
+    assert_eq!(
+        board.card_inspect(&scope, "alpha", work, &a.run_id, json!({"range":"workspace"})).await.unwrap_err(),
+        owner.live_project("alpha", &scope).err().unwrap(),
+        "断线时保留本机摘要，但不重新读取工作区",
+    );
     assert!(board.owned("alpha", work).is_some());
     board.store(&board.get(&a.run_id).unwrap()).unwrap();
     board.tool(work, &key, &tree, "card_get", Value::Null).await.unwrap();
