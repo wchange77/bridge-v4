@@ -6,12 +6,13 @@
 use super::{Session, Vessel, fetch_base, launch::LaunchRecord};
 use review::{REVIEW_NUDGE, review_prompt, rework_message};
 use crate::{
+    codex_app::{QuotaProbe, Usage},
     desk::Desk,
     git,
     orca::{self, AgentLaunch, AgentRow, Sent},
-    pow::{self, Suite},
+    pow::{self, CardCheck},
     process::{capture, capture_tail},
-    vessel_client::{self as wire, Help, HelpProof, PodEvidence, PodMerge, ProofDiff},
+    vessel_client::{self as wire, Help, HelpProof, PodEvidence, ProofDiff},
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -120,6 +121,10 @@ pub enum Share {
     Local,
     /// 等着发。
     Pending,
+    /// 上次发送的结果还没有核实，只允许读回执。
+    Checking,
+    /// 原卡没有匹配的回执，留待机主核对。
+    Unconfirmed,
     Posted,
     /// 舰艇没收（内容不能外送之类），留在本机。
     Kept,
@@ -178,6 +183,10 @@ pub struct Review {
     /// 审查卡上：舰艇没收这份报告（可以只交结论）。
     #[serde(default)]
     pub refused: bool,
+    #[serde(default)]
+    source_read: Option<review::SourcePin>,
+    #[serde(default)]
+    evidence: Option<review::ReviewEvidence>,
 }
 
 /// 智能体经舰桥的工具交给你的一件事：问你一句，或想出一张卡。
@@ -213,7 +222,9 @@ pub enum AskKind {
 pub struct Reply {
     pub text: String,
     pub at: i64,
-    /// 回答送到它那里没有（送过一次就算，出卡不用送）。
+    /// 已核对送达。未知和拒绝都保留在原条目，禁止自动重发。
+    #[serde(default)]
+    pub delivery: Option<Delivery>,
     #[serde(default)]
     pub sent: bool,
     /// 出了卡时舰艇给的工作号。
@@ -259,8 +270,29 @@ pub enum ToolError {
     Refused(String),
 }
 
+/// 服务端接单和启动、Orca 创建现场、首次观察到进程分别记账。
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Execution {
+    device: String,
+    round: u64,
+    round_base: Option<String>,
+    paused: bool,
+    paths: Vec<String>,
+    accepted: bool,
+    dispatched: bool,
+    confirmed_at: Option<i64>,
+    permission: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Run {
+    #[serde(default)]
+    execution: Execution,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub run_id: String,
     pub card: Help,
     pub repo: PathBuf,
     pub base: String,
@@ -290,7 +322,10 @@ pub struct Run {
     /// 它经舰桥的工具报的进展，新的在后，最多留 5 句。
     #[serde(default)]
     pub progress: Vec<Note>,
-    /// 它做完交的说明。只留在本机，不送舰艇。
+    /// 还在发或等回执的原卡消息，独立于最近五句的显示窗口。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outbox: Vec<notes::Outgoing>,
+    /// 做活的说明回到原卡，审查意见由机主确认。
     #[serde(default)]
     pub summary: Option<Note>,
     /// 它问你的话、它想出的卡。
@@ -310,10 +345,16 @@ pub struct Run {
     pub updated_at: i64,
     #[serde(default)]
     pub seen_at: i64,
-    /// 主线前进后，新主线已经合进来、在重新验收：过了就接着交回。
+    /// 主线前进后正在重验，新版本需重新确认。
     #[serde(default)]
     pub resume: bool,
-    /// 帮忙卡的回执已经交过：再交回时不再交，舰艇只认同一份回执。
+    #[serde(default)]
+    approval: Option<ReturnPin>,
+    #[serde(default)]
+    include_merge: bool,
+    #[serde(default)]
+    merge_approval: Option<wire::MergePin>,
+    /// 核实过与本次确认完全一致的回执。
     #[serde(default)]
     pub receipt: bool,
     /// 停在额度上：几点恢复、几点自动接着做、已经自动接了几次。
@@ -328,6 +369,105 @@ pub struct Run {
     /// 交回了，在等谁审查。
     #[serde(default)]
     pub awaiting: Option<String>,
+}
+
+/// 交回时核对人看到的那次本机验收。不能用最近一次成功替换。
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnPin {
+    pub base_sha: String,
+    pub head_sha: String,
+    pub command_sha256: String,
+    pub output_sha256: String,
+    pub checked_at: i64,
+}
+
+impl Run {
+    fn worker(session: &Session, id: String, help: Help, repo: PathBuf, base: String, agent: &str) -> Self {
+        let at = now();
+        Self {
+            execution: Execution::default(),
+            scope: session.launch_binding.clone(),
+            run_id: id,
+            card: help,
+            repo,
+            base,
+            agent: agent.to_owned(),
+            launch_key: None,
+            launched: false,
+            worktree: None,
+            worktree_id: None,
+            session: None,
+            terminal: None,
+            phase: Phase::Starting,
+            checked: None,
+            step: None,
+            said: None,
+            progress: Vec::new(),
+            outbox: Vec::new(),
+            summary: None,
+            asks: Vec::new(),
+            used: Vec::new(),
+            note: None,
+            misses: 0,
+            tries: 0,
+            retry_at: 0,
+            updated_at: at,
+            seen_at: at,
+            resume: false,
+            approval: None,
+            include_merge: false,
+            merge_approval: None,
+            receipt: false,
+            quota: None,
+            kind: Kind::Work,
+            review: None,
+            awaiting: None,
+        }
+    }
+
+    fn writer(&self, session: &Session) -> Result<wire::VesselClient, String> {
+        if self.execution.paused { return Err("本轮已停写，请在换机面板核对执行权".into()); }
+        session.client.for_execution(self.execution.round, self.launch_key.as_deref())
+    }
+
+    fn pin(&self) -> Option<ReturnPin> {
+        let check = self.checked.as_ref()?;
+        let command = CardCheck::parse(&self.card.criteria)?;
+        if self.kind != Kind::Work || !check.passed || check.exit_code != Some(0)
+            || check.files.is_empty() || !git::sha(&self.base) || !git::sha(&check.commit)
+            || self.base == check.commit || self.base.len() != check.commit.len()
+            || check.output_sha256.len() != 64 || !git::sha(&check.output_sha256)
+        { return None; }
+        Some(ReturnPin {
+            base_sha: self.base.clone(), head_sha: check.commit.clone(),
+            command_sha256: command_hash(command), output_sha256: check.output_sha256.clone(),
+            checked_at: check.at,
+        })
+    }
+}
+
+impl ReturnPin {
+    fn bind<'a>(&self, locked: &'a Locked, card: &Help, step: Step) -> Result<&'a wire::BoardTask, StepError> {
+        let task = locked.task.as_ref().ok_or("任务板没有这张卡")?;
+        if task.worker != card.to_member || !matches!(locked.access.as_str(), "handback" | "merge" | "owner") {
+            return Err("当前成员没有这张卡的交回权限".into());
+        }
+        if locked.base != self.base_sha || task.command_sha256 != self.command_sha256
+            || locked.command_sha256.as_ref() != Some(&self.command_sha256)
+        {
+            return Err(StepError::Rework("锁定的基线或验收命令已变，请重新核对并验收".into()));
+        }
+        if matches!(step, Step::Test | Step::Return | Step::Merge)
+            && (task.head_sha != self.head_sha || !task.commit)
+        {
+            return Err("舰艇尚未确认本次提交，不能提交验收结果".into());
+        }
+        if matches!(step, Step::Return | Step::Merge) && (!task.test || task.output_sha256 != self.output_sha256) {
+            return Err("本次测试的回执尚未核实，请核对测试证据".into());
+        }
+        Ok(task)
+    }
 }
 
 /// 四种关注态：无事、等你、没看过、出错。
@@ -364,6 +504,17 @@ pub enum Advice {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CardView {
+    pub base_sha: String,
+    pub device: String,
+    pub round: u64,
+    pub paused: bool,
+    pub accepted: bool,
+    pub launched: bool,
+    pub observed_at: Option<i64>,
+    pub missing: bool,
+    pub permission: bool,
+    pub scope: String,
+    pub run_id: String,
     pub project: String,
     pub work_id: String,
     pub goal: String,
@@ -375,6 +526,9 @@ pub struct CardView {
     pub phase: Phase,
     /// 交回做到哪一步。
     pub step: Option<Step>,
+    pub pin: Option<ReturnPin>,
+    pub receipt: bool,
+    pub include_merge: bool,
     pub attention: Attention,
     pub advice: Option<Advice>,
     pub risk: Option<Risk>,
@@ -402,9 +556,25 @@ pub struct CardView {
     pub updated_at: i64,
 }
 
+impl CardView {
+    pub fn notification_keys(&self) -> Vec<String> {
+        if self.paused { return Vec::new(); }
+        let prefix = format!("{}:{}:{}:{}:{}", self.scope, self.project, self.work_id, self.run_id, self.round);
+        let mut keys: Vec<_> = self.asks.iter().filter(|q| q.reply.is_none())
+            .map(|q| format!("{prefix}:ask:{}", q.id)).collect();
+        if self.permission { keys.push(format!("{prefix}:permission")); }
+        if keys.is_empty() && matches!(self.attention, Attention::You | Attention::Error) {
+            keys.push(format!("{prefix}:{:?}", self.phase));
+        }
+        keys
+    }
+}
+
 /// 本机所有卡的执行记录。
 pub struct CardBoard {
+    vessel: Option<Arc<Vessel>>,
     file: PathBuf,
+    codex_quota: QuotaProbe,
     runs: Mutex<BTreeMap<String, Run>>,
     lanes: Mutex<BTreeSet<String>>,
     /// 舰桥的工具在本机的地址；舰桥起来后才有。
@@ -443,11 +613,18 @@ struct Locked {
 }
 
 impl CardBoard {
-    pub fn open(state_dir: &Path) -> Self {
+    #[cfg(test)]
+    pub(crate) fn open(state_dir: &Path) -> Self {
+        Self::load_state(state_dir, None)
+    }
+
+    fn load_state(state_dir: &Path, vessel: Option<Arc<Vessel>>) -> Self {
         let file = state_dir.join(RUNS_FILE);
         Self {
+            vessel,
             runs: Mutex::new(load(&file)),
             file,
+            codex_quota: QuotaProbe::open(state_dir),
             lanes: Mutex::default(),
             tools: Mutex::default(),
             keys: Mutex::default(),
@@ -477,8 +654,9 @@ impl CardBoard {
         self.runs
             .lock()
             .values()
-            .filter(|run| run.agent == agent && run.phase == Phase::Waiting)
-            .filter_map(|run| run.quota.as_ref().and_then(|hold| hold.until))
+            .filter(|run| self.allowed(run) && !run.execution.paused && run.misses == 0
+                && run.agent == agent && run.phase == Phase::Waiting)
+            .filter_map(|run| run.quota.as_ref().filter(|hold| !hold.slot_reset).and_then(|hold| hold.until))
             .filter(|until| *until > now)
             .max()
     }
@@ -506,31 +684,41 @@ impl CardBoard {
     }
 
     fn get(&self, work: &str) -> Option<Run> {
-        self.runs.lock().get(work).cloned()
+        self.runs.lock().get(work).filter(|run| self.allowed(run)).cloned()
     }
 
     /// 先落盘再改内存：写不进去就当没发生。记录太多被裁掉的卡，工作树另记下来等清理。
     /// 卡进入终态/出错、更换工作树或被裁掉时，立即撤销对应工具令牌并清理小纸条。
     fn store(&self, run: &Run) -> Result<(), String> {
+        if !self.allowed(run) {
+            return Err("执行归属已失效，保留原卡记录".into());
+        }
         let (replaced, dropped) = {
             let mut runs = self.runs.lock();
             let mut next = runs.clone();
-            let replaced = next
-                .insert(run.card.work_id.clone(), run.clone())
-                .filter(|previous| previous.worktree != run.worktree);
+            let old_review = if run.kind == Kind::Review && !run.scope.is_empty() {
+                let old = next.values().find(|r| r.kind == Kind::Review && r.scope == run.scope
+                    && r.card.project_id == run.card.project_id && r.card.work_id == run.card.work_id
+                    && r.run_id != run.run_id).map(|r| r.run_id.clone());
+                old.and_then(|key| next.remove(&key))
+            } else { None };
+            let replaced = next.insert(run.key().to_owned(), run.clone())
+                .filter(|previous| previous.worktree != run.worktree)
+                .or(old_review);
             let dropped = trim(&mut next);
             save(&self.file, &next)?;
             *runs = next;
             (replaced, dropped)
         };
         if let Some(old) = replaced {
-            self.disarm(&old.card.work_id, Some(&old.repo), old.worktree.as_deref());
+            self.disarm(old.key(), Some(&old.repo), old.worktree.as_deref());
+            if old.kind == Kind::Review { self.retire(&[old], true); }
         }
         for old in &dropped {
-            self.disarm(&old.card.work_id, Some(&old.repo), old.worktree.as_deref());
+            self.disarm(old.key(), Some(&old.repo), old.worktree.as_deref());
         }
         if matches!(run.phase, Phase::Returned | Phase::Merged | Phase::Broken) {
-            self.disarm(&run.card.work_id, Some(&run.repo), run.worktree.as_deref());
+            self.disarm(run.key(), Some(&run.repo), run.worktree.as_deref());
         }
         self.retire(&dropped, false);
         // 卡合并了、审查交了：用完的工作树多了一棵，提前核。
@@ -544,8 +732,22 @@ impl CardBoard {
         self.get(work).and_then(|run| run.worktree)
     }
 
+    pub async fn original_worktree(&self, id: &str) -> Result<PathBuf, String> {
+        let run = self.get(id).ok_or(MISSING)?;
+        let path = run.worktree.as_deref().ok_or("尚未核实原工作树")?;
+        let tree = orca::checked_worktree(&run.repo, path, &run.base, true).await?;
+        if self.get(id).as_ref().and_then(|r| r.worktree.as_deref()) != Some(path) {
+            return Err("原现场已变化，请刷新".into());
+        }
+        Ok(tree)
+    }
+
     pub fn views(&self) -> Vec<CardView> {
-        let mut views: Vec<_> = self.runs.lock().values().map(view).collect();
+        let runs = self.runs.lock();
+        let mut views: Vec<_> = runs.values().filter(|run| self.allowed(run) &&
+            !runs.values().any(|newer| newer.scope == run.scope && newer.kind == run.kind
+                && newer.card.project_id == run.card.project_id && newer.card.work_id == run.card.work_id
+                && newer.execution.round > run.execution.round)).map(view).collect();
         views.sort_by_key(|view| std::cmp::Reverse(view.updated_at));
         views
     }
@@ -566,34 +768,44 @@ impl CardBoard {
         project: &str,
         goal: &str,
         agent: &str,
-    ) -> Result<CardView, String> {
-        let request = crate::random_token::<12>().map_err(|_| "出卡请求号生成失败")?;
-        self.create_with(vessel, desk, project, goal, agent, &request).await
-    }
-
-    /// 出给自己并开工。请求号由调用方给：同一个号舰艇只出一张卡。
-    async fn create_with(
-        &self,
-        vessel: &Vessel,
-        desk: &Desk,
-        project: &str,
-        goal: &str,
-        agent: &str,
+        check: Option<CardCheck>,
         request: &str,
+        scope: &str,
     ) -> Result<CardView, String> {
+        let session = vessel.authorized_session(project)?;
+        if session.launch_binding != scope {
+            return Err("登录身份已变化，请重新核对出卡目标".into());
+        }
         if !orca::CARD_AGENTS.contains(&agent) {
             return Err("Orca 里不能起这个智能体".into());
         }
+        if !session.projects.get(project).is_some_and(|(_, path)| path.is_some()) {
+            return Err("请先在「舰艇项目」拉取并关联本机仓库，再出卡给自己".into());
+        }
+        // 本机开工需要从项目舱读取锁定的任务，单有设备授权只能查看清单和收发卡。
+        if !session.client.has_member_token() {
+            return Err("本机开工需要成员授权。请在「连接舰艇 → 高级选项」补充成员令牌，尚未创建任务卡。".into());
+        }
+        desk.orca.card_ready(desk.state_dir(), agent).await?;
         self.refuse_when_spent(agent)?;
-        let session = vessel.session()?;
-        if !session.projects.contains_key(project) {
-            return Err("这个项目不在舰艇给你的授权里".into());
+        let current = vessel.authorized_session(project)?;
+        if !Arc::ptr_eq(&session, &current) {
+            return Err("登录身份已变化，请重新核对出卡目标".into());
         }
         let card = session
             .client
-            .create_card(project, goal, None, None, request)
+            .create_card(project, goal, None, check, request)
             .await?;
-        self.begin(vessel, desk, &session, card.help, agent).await
+        if !vessel.still(&session) || card.help.to_member != session.member {
+            return Err("连接或收件人已变化，请在原身份下核对卡号".into());
+        }
+        if card.status == super::CardState::Returned {
+            return Err("原卡已交回，请查看结果".into());
+        }
+        let id = card.help.work_id.clone();
+        self.begin(vessel, desk, &session, card.help, agent)
+            .await
+            .map_err(|reason| format!("卡 {id} 已创建，启动未完成。请在原卡继续。{reason}"))
     }
 
     /// 收件箱里出给你的卡，在 Orca 里开工；已经开过工的原样返回。
@@ -604,20 +816,25 @@ impl CardBoard {
         project: &str,
         work: &str,
         agent: &str,
+        scope: &str,
     ) -> Result<CardView, String> {
-        if self.get(work).is_none() {
+        let session = vessel.authorized_session(project)?;
+        if session.launch_binding != scope { return Err("登录身份已变化，请刷新任务列表".into()); }
+        let help = if let Some(run) = self.owned(project, work) {
+            run.card
+        } else {
             self.refuse_when_spent(agent)?;
-        }
-        let session = vessel.session()?;
-        let help = match self.get(work) {
-            Some(run) => run.card,
-            None => session
-                .inbox
-                .lock()
-                .help
-                .get(&(project.to_owned(), work.to_owned()))
-                .cloned()
-                .ok_or("收件箱里没有这张卡")?,
+            let offer = session.inbox.lock().help.get(&(project.to_owned(), work.to_owned())).cloned();
+            match offer {
+                Some(help) => help,
+                None => {
+                    let row = session.client.find_card(project, work).await?;
+                    if row.card.status == super::CardState::Returned {
+                        return Err("该卡已交回".into());
+                    }
+                    row.card.help
+                }
+            }
         };
         self.begin(vessel, desk, &session, help, agent).await
     }
@@ -640,46 +857,27 @@ impl CardBoard {
             .authorized_project(&help)
             .ok_or("请先在「舰艇已连接」设置中为该项目填写本机 Git 仓库目录")?
             .clone();
-        let _lane = self.lane(&help.work_id)?;
-        if self.get(&help.work_id).is_none() {
+        let _starting = self.lane(&format!("start:{}:{}", help.project_id, help.work_id))?;
+        if !vessel.still(session) || !session.client.has_member_token() {
+            return Err("本机开工需要当前成员授权".into());
+        }
+        let id = match self.owned(&help.project_id, &help.work_id) {
+            Some(run) => run.run_id,
+            None => self.new_run_id(&help)?,
+        };
+        let _lane = self.lane(&id)?;
+        if self.get(&id).is_none() {
+            if help.task == Some(true) && session.client.lookup_execution(&help, None).await?.is_some() {
+                return Err("已存在本卡执行记录，请打开「换机接手」核对原机和轮次".into());
+            }
+            desk.orca.card_ready(desk.state_dir(), agent).await?;
             let repo = git::project_root(&path).await?;
             let locked = locked_task(session, &help).await?;
             ensure_base(&repo, &locked).await?;
-            let at = now();
-            self.store(&Run {
-                card: help.clone(),
-                repo,
-                base: locked.base,
-                agent: agent.to_owned(),
-                launch_key: None,
-                launched: false,
-                worktree: None,
-                worktree_id: None,
-                session: None,
-                terminal: None,
-                phase: Phase::Starting,
-                checked: None,
-                step: None,
-                said: None,
-                progress: Vec::new(),
-                summary: None,
-                asks: Vec::new(),
-                used: Vec::new(),
-                note: None,
-                misses: 0,
-                tries: 0,
-                retry_at: 0,
-                updated_at: at,
-                seen_at: at,
-                resume: false,
-                receipt: false,
-                quota: None,
-                kind: Kind::Work,
-                review: None,
-                awaiting: None,
-            })?;
+            self.store(&Run::worker(session, id.clone(), help.clone(), repo, locked.base, agent))?;
         }
-        let run = self.get(&help.work_id).ok_or(MISSING)?;
+        let run = self.get(&id).ok_or(MISSING)?;
+        if run.execution.paused { return Err("本机已停写，请先核对交接状态".into()); }
         if run.kind != Kind::Work {
             return Err("这张卡在本机是审查，不能接着做".into());
         }
@@ -697,6 +895,23 @@ impl CardBoard {
         session: &Arc<Session>,
         mut run: Run,
     ) -> Result<Run, String> {
+        if !self.allowed(&run) || !vessel.still(session) { return Err(MISSING.into()); }
+        desk.orca.card_ready(desk.state_dir(), &run.agent).await?;
+        let who = session.client.whoami().await?;
+        if who.member != session.member || session.client.help_binding(&who) != session.launch_binding
+            || !vessel.still(session) || !self.allowed(&run)
+        { return Err("当前设备或成员授权已变化".into()); }
+        if run.kind == Kind::Work && run.card.task == Some(true) && !run.execution.dispatched {
+            let found = session.client.find_card(&run.card.project_id, &run.card.work_id).await?;
+            if found.card.help != run.card { return Err("卡片内容已变化，请刷新后再开工".into()); }
+            if let Some(link) = found.parent {
+                if link.agent != run.agent { return Err("此子任务只支持同级 Codex".into()); }
+                run.execution.paths = link.paths;
+            }
+        }
+        run.execution.device = who.device;
+        run.execution.round = run.execution.round.max(1);
+        if run.execution.round_base.is_none() { run.execution.round_base = Some(run.base.clone()); }
         // 1 启动授权：钥匙先记进本机，再报舰艇；同一把钥匙重报，舰艇原样认。
         if !run.launched {
             let mut claim = match LaunchRecord::open(
@@ -717,8 +932,17 @@ impl CardBoard {
                 run.launch_key = Some(key.clone());
                 self.store(&run)?;
             }
-            session.client.accept(&run.card).await?;
-            session.client.launch(&run.card, &key).await?;
+            if !run.execution.accepted {
+                session.client.accept(&run.card).await?;
+                run.execution.accepted = true;
+                self.store(&run)?;
+            }
+            if !vessel.still(session) || !self.allowed(&run) { return Err(MISSING.into()); }
+            if run.card.task == Some(true) {
+                run.writer(session)?.launch_worker(&run.card, &key).await?;
+            } else {
+                session.client.launch(&run.card, &key).await?;
+            }
             if let Some(claim) = claim.as_mut() {
                 claim.consume()?;
             }
@@ -734,23 +958,36 @@ impl CardBoard {
             Kind::Work => format!("bridge-{}", run.card.work_id),
             Kind::Review => format!("bridge-review-{}-{}", run.card.work_id, &run.base[..8]),
         };
-        let (path, worktree_id, terminal) = match desk.orca.find_worktree(&run.repo, &name, &run.base).await {
-            Some(path) => (path, None, None),
+        let name = if run.execution.round > 1 { format!("{name}-r{}", run.execution.round) } else { name };
+        let start_at = run.execution.round_base.clone().unwrap_or_else(|| run.base.clone());
+        let (path, worktree_id, terminal) = match desk.orca.find_worktree(&run.repo, &name, &start_at).await? {
+            Some(path) if run.execution.dispatched => (path, None, None),
+            Some(_) => return Err("同名工作树不属于本次启动，未接管".into()),
+            None if run.execution.dispatched => {
+                return Err("Orca 启动结果未确认，未找到原工作树，未再次启动".into());
+            }
             None => {
+                if !vessel.still(session) || !self.allowed(&run) { return Err(MISSING.into()); }
                 let text = match run.kind {
-                    Kind::Work => prompt(&run.card),
+                    Kind::Work => {
+                        let mut text = prompt(&run.card);
+                        if !run.execution.paths.is_empty() {
+                            text.push_str(&format!("\n本卡是同级子任务，只能改这些相对路径下的文件。\n- {}\n", run.execution.paths.join("\n- ")));
+                        }
+                        text
+                    }
                     Kind::Review => review_prompt(&run),
                 };
-                let launched = desk
-                    .orca
-                    .launch(&AgentLaunch {
-                        repo: &run.repo,
-                        name: &name,
-                        base: &run.base,
-                        agent: &run.agent,
-                        prompt: &text,
-                    })
-                    .await?;
+                let repo = run.repo.clone();
+                let agent = run.agent.clone();
+                let launched = desk.orca.launch(&AgentLaunch {
+                    repo: &repo, name: &name, base: &start_at, agent: &agent, prompt: &text,
+                }, || {
+                    // 预检拒绝可重试。真正发出创建请求前先持久化，中途重启只查回原工作树。
+                    if !vessel.still(session) || !self.allowed(&run) { return Err(MISSING.into()); }
+                    run.execution.dispatched = true;
+                    self.store(&run)
+                }).await?;
                 (launched.path, launched.worktree_id, launched.terminal)
             }
         };
@@ -774,8 +1011,8 @@ impl CardBoard {
             .runs
             .lock()
             .values()
-            .filter(|run| watched(run.phase))
-            .map(|run| run.card.work_id.clone())
+            .filter(|run| watched(run.phase) && !run.execution.paused && self.allowed(run))
+            .map(|run| run.key().to_owned())
             .collect();
         if live.is_empty() {
             return false;
@@ -789,10 +1026,11 @@ impl CardBoard {
             let Ok(_lane) = self.lane(&work) else { continue };
             let Some(run) = self.get(&work) else { continue };
             // 等 Orca 回话的这几秒里，这张卡可能已经交回、合并了：只看还在干活的（真机 P1-6）。
-            if !watched(run.phase) {
+            if run.execution.paused || !watched(run.phase) {
                 continue;
             }
-            let before = (run.phase, run.note.clone(), run.session.clone());
+            if !vessel.still(&session) { break; }
+            let before = (run.phase, run.note.clone(), run.session.clone(), run.execution.permission, run.misses > 0);
             let after = match run.phase {
                 // 额度用完时不起新的智能体，等它恢复。
                 Phase::Starting if run.retry_at <= now() && self.exhausted(&run.agent).is_none() => {
@@ -805,15 +1043,17 @@ impl CardBoard {
                     Err(_) => self.unseen(run, ORCA_DOWN),
                 },
             };
+            if after.misses == 0 && after.worktree.is_some() && watched(after.phase)
+                && !self.keys.lock().contains_key(after.key()) { self.arm(&after); }
             // 你答过、还没送的话：它停着就送过去。
-            let after = if undelivered(&after) && idle(after.phase) {
+            let after = if after.misses == 0 && !after.execution.permission && undelivered(&after) && idle(after.phase) {
                 self.deliver(desk, after).await
             } else {
                 after
             };
             // 额度恢复的时间到了：替你让它接着做。
-            let after = if resume_due(&after) { self.resume(desk, after).await } else { after };
-            changed |= before != (after.phase, after.note.clone(), after.session.clone());
+            let after = if after.misses == 0 && !after.execution.permission && !open_question(&after) && resume_due(&after) { self.resume(desk, after).await } else { after };
+            changed |= before != (after.phase, after.note.clone(), after.session.clone(), after.execution.permission, after.misses > 0);
         }
         changed
     }
@@ -825,7 +1065,7 @@ impl CardBoard {
         session: &Arc<Session>,
         run: Run,
     ) -> Run {
-        let work = run.card.work_id.clone();
+        let work = run.key().to_owned();
         let fallback = run.clone();
         match self.launch(vessel, desk, session, run).await {
             Ok(run) => run,
@@ -845,8 +1085,12 @@ impl CardBoard {
     }
 
     /// 停在额度上。已经在等额度的照旧；刚撞上的记下几点恢复、几点自动接着做，提醒一次。
-    fn hold(&self, run: &mut Run, limit: quota::Limit, now: i64) -> (Phase, Option<String>) {
-        if run.phase == Phase::Waiting && run.quota.is_some() {
+    fn hold(&self, run: &mut Run, limit: quota::Limit, now: i64, usage: Option<Usage>) -> (Phase, Option<String>) {
+        if run.phase == Phase::Waiting && run.quota.as_ref().is_some_and(|hold| {
+            let added_slot_reset = limit.slot_reset && hold.until.is_none();
+            let lost_slot_reset = hold.slot_reset && usage.is_some_and(|sample| !sample.exhausted);
+            !added_slot_reset && !lost_slot_reset
+        }) {
             return (run.phase, run.note.clone());
         }
         let hold = quota::hold(run.quota.as_ref(), limit, now);
@@ -905,8 +1149,10 @@ impl CardBoard {
 
     /// 这一轮没看到它的智能体：在做、等你的卡记一次，连着 6 次转「出错」。
     fn unseen(&self, mut run: Run, why: &str) -> Run {
+        run.execution.permission = false;
         if matches!(run.phase, Phase::Working | Phase::Waiting) {
             run.misses = run.misses.saturating_add(1);
+            run.note = Some(why.into());
             if run.misses >= MISS_LIMIT {
                 run.phase = Phase::Broken;
                 run.note = Some(why.into());
@@ -921,12 +1167,25 @@ impl CardBoard {
         let Some(path) = run.worktree.clone() else {
             return run;
         };
-        let Some(row) = orca::agent_for(rows, run.worktree_id.as_deref(), &path) else {
-            return self.unseen(run, "Orca 里找不到这张卡的智能体");
+        let row = match orca::original_agent(rows, run.worktree_id.as_deref(), &path,
+            run.session.as_deref(), run.terminal.as_deref()) {
+            Ok(row) => row,
+            Err(why) => {
+                self.keys.lock().remove(run.key());
+                return self.unseen(run, why);
+            }
         };
+        run.worktree_id = Some(row.worktree_id.clone());
+        run.execution.confirmed_at = Some(now());
+        run.execution.permission = matches!(row.state.as_str(), "blocked" | "permission");
         run.misses = 0;
+        let usage = if run.agent == "codex" {
+            self.codex_quota.sample(&row.worktree_id, row.orca_session_id.as_deref())
+        } else {
+            None
+        };
         // 它说额度快用完了：提醒一次（同一个 5 小时里只提醒一次）。
-        if row.preview.as_deref().is_some_and(quota::near) {
+        if row.preview.as_deref().is_some_and(quota::near) || usage.is_some_and(|sample| sample.near) {
             self.notice(
                 format!("{}:near:{}", run.agent, now() / (5 * 3600)),
                 format!("{} 额度快用完了：它说用了 90% 以上", quota::agent_name(&run.agent)),
@@ -966,15 +1225,18 @@ impl CardBoard {
             let now = now();
             let limit = if matches!(state, "blocked" | "waiting" | "done") {
                 row.preview.as_deref().and_then(|text| quota::limit(text, now))
+                    .map(|limit| quota::with_slot_reset(limit, usage.and_then(|value| value.recovery), now))
             } else {
                 None
             };
+            if limit.is_some() { run.execution.permission = false; }
             match (state, limit) {
                 // 刚发过话，列表里还是上一轮的画面（停手，或还是那句额度用完）：当它在做。
                 ("done", _) | (_, Some(_)) if !fresh => (Phase::Working, None),
                 // 停在额度上：照它说的几点恢复，到时候自动接着做（参考项目第 9 节）。
-                (_, Some(limit)) => self.hold(&mut run, limit, now),
-                ("blocked" | "waiting", None) => (Phase::Waiting, Some("它在 Orca 里等你".into())),
+                (_, Some(limit)) => self.hold(&mut run, limit, now, usage),
+                ("blocked" | "permission", None) => (Phase::Waiting, Some("运行许可只能在原 Orca 会话处理".into())),
+                ("waiting", None) => (Phase::Waiting, Some("它在 Orca 里等你".into())),
                 // 它问了你还没答（或答了还没送到）：停下是在等你，不去验收。
                 ("done", None) if awaiting(&run) => (Phase::Waiting, Some(awaiting_note(&run))),
                 // 审查卡：交了报告就等你定；没交就停了，去 Orca 看一眼。不跑验收。
@@ -1012,10 +1274,10 @@ impl CardBoard {
             .lock()
             .values()
             .filter(|run| {
-                run.phase == Phase::Verifying
-                    || (run.phase == Phase::Returning && run.retry_at <= now())
+                !run.execution.paused && (run.phase == Phase::Verifying
+                    || (run.phase == Phase::Returning && run.retry_at <= now()))
             })
-            .map(|run| run.card.work_id.clone())
+            .map(|run| run.key().to_owned())
             .collect();
         let mut changed = false;
         for work in due {
@@ -1075,7 +1337,7 @@ impl CardBoard {
                 ));
             }
             None => {
-                let rebased = session.client.pod_rebase(&run.card.project_id, &run.card.work_id).await?;
+                let rebased = run.writer(session)?.pod_rebase(&run.card.project_id, &run.card.work_id).await?;
                 let base = rebased["base_sha"]
                     .as_str()
                     .filter(|sha| git::sha(sha))
@@ -1102,7 +1364,7 @@ impl CardBoard {
                 }
                 run.phase = Phase::Verifying;
                 run.resume = true;
-                run.note = Some("主线前进了：新主线已经合进来，重新验收，过了接着交回".into());
+                run.note = Some("主线前进了：新主线已经合进来，重新验收后请确认新版".into());
             }
         }
         run.step = None;
@@ -1114,21 +1376,18 @@ impl CardBoard {
     }
 
     async fn check(&self, mut run: Run) -> Run {
-        // 在新主线上重验的：过了接着交回，不用你再点一次（交回你已经点过了）。
         let resume = std::mem::take(&mut run.resume);
+        run.approval = None;
+        run.include_merge = false;
+        run.merge_approval = None;
+        run.receipt = false;
+        run.step = None;
         match verify_run(&run).await {
             Ok(checked) => {
-                run.phase = match (checked.passed, resume) {
-                    (true, true) => {
-                        run.step = Some(Step::Push);
-                        run.tries = 0;
-                        run.retry_at = 0;
-                        Phase::Returning
-                    }
-                    (true, false) => Phase::Ready,
-                    (false, _) => Phase::Failed,
-                };
-                run.note = (resume && !checked.passed).then(|| "新主线合进来以后验收没过".into());
+                run.phase = if checked.passed { Phase::Ready } else { Phase::Failed };
+                run.note = resume.then(|| if checked.passed {
+                    "基线已更新，新版验收通过，请重新确认交回".into()
+                } else { "新主线合进来以后验收没过".into() });
                 run.checked = Some(checked);
             }
             Err((phase, error)) => {
@@ -1160,15 +1419,20 @@ impl CardBoard {
     }
 
     /// 交回：点一次就走，后面每一步都记进度，断了从断点接着走。
-    pub async fn hand_back(&self, vessel: &Vessel, work: &str) -> Result<CardView, String> {
+    pub async fn hand_back(
+        &self, vessel: &Vessel, work: &str, pin: &ReturnPin, include_merge: bool,
+    ) -> Result<CardView, String> {
         let session = vessel.session()?;
         let _lane = self.lane(work)?;
         let mut run = self.get(work).ok_or(MISSING)?;
         if run.kind == Kind::Review {
             return Err("审查卡交的是审查：点「通过」或「要改」".into());
         }
+        if run.pin().as_ref() != Some(pin) {
+            return Err("提交、基线或验收已变化，请核对新版后再交回".into());
+        }
         match run.phase {
-            Phase::Returning => {}
+            Phase::Returning if run.approval.as_ref() == Some(pin) && run.include_merge == include_merge => {}
             Phase::Ready => {
                 let checked = run
                     .checked
@@ -1183,6 +1447,16 @@ impl CardBoard {
                     self.store(&run)?;
                     return Err("验收后又有改动，已重新验收".into());
                 }
+                if run.card.task == Some(true) {
+                    let row = session.client.find_card(&run.card.project_id, &run.card.work_id).await?;
+                    if row.card.help != run.card || !vessel.still(&session) { return Err("原卡已变化".into()); }
+                    if row.children.iter().any(|c| c.required && c.phase != "returned") {
+                        return Err("仍有必需子任务未交回，请查看子任务进度".into());
+                    }
+                }
+                run.approval = Some(pin.clone());
+                run.include_merge = include_merge;
+                run.receipt = false;
                 run.phase = Phase::Returning;
                 run.step = Some(Step::Push);
                 run.tries = 0;
@@ -1206,18 +1480,32 @@ impl CardBoard {
         session: &Arc<Session>,
         mut run: Run,
     ) -> Result<Run, String> {
-        if let Err(error) = self.steps(vessel, session, &mut run).await {
-            run.tries = run.tries.saturating_add(1);
-            run.note = Some(error.clone());
-            run.retry_at = now() + RETRY_SECS;
-            if run.tries >= RETRY_LIMIT {
-                run.phase = Phase::Broken;
+        match self.steps(vessel, session, &mut run).await {
+            Ok(()) => Ok(run),
+            Err(StepError::Rework(error)) => {
+                run.phase = Phase::Failed;
+                run.checked = None;
+                run.step = None;
+                run.resume = false;
+                run.tries = 0;
+                run.retry_at = 0;
+                run.note = Some(error.clone());
+                run.updated_at = now();
+                self.store(&run)?;
+                Err(error)
             }
-            run.updated_at = now();
-            self.store(&run)?;
-            return Err(error);
+            Err(StepError::Retryable(error)) => {
+                run.tries = run.tries.saturating_add(1);
+                run.note = Some(error.clone());
+                run.retry_at = now() + RETRY_SECS;
+                if run.tries >= RETRY_LIMIT {
+                    run.phase = Phase::Broken;
+                }
+                run.updated_at = now();
+                self.store(&run)?;
+                Err(error)
+            }
         }
-        Ok(run)
     }
 
     async fn steps(
@@ -1225,31 +1513,47 @@ impl CardBoard {
         vessel: &Vessel,
         session: &Arc<Session>,
         run: &mut Run,
-    ) -> Result<(), String> {
+    ) -> Result<(), StepError> {
         let checked = run
             .checked
             .clone()
             .filter(|checked| checked.passed)
-            .ok_or("还没有通过的验收")?;
-        let path = run.worktree.clone().ok_or(MISSING)?;
+            .ok_or_else(|| StepError::Retryable("还没有通过的验收".into()))?;
+        let path = run
+            .worktree
+            .clone()
+            .ok_or_else(|| StepError::Retryable(MISSING.into()))?;
         let card = run.card.clone();
         if !session.kernel_card(&card) {
-            return Err("这张卡不在舰艇任务板上".into());
+            return Err(StepError::Retryable("这张卡不在舰艇任务板上".into()));
         }
+        let client = run.writer(session)?;
         let commit = checked.commit.clone();
+        let pin = run.pin().filter(|pin| run.approval.as_ref() == Some(pin))
+            .ok_or_else(|| StepError::Rework("这版还没有确认，请重新验收并确认交回".into()))?;
         while let Some(step) = run.step {
             if !vessel.still(session) {
-                return Err("舰艇连接已变更，稍后接着交回".into());
+                return Err(StepError::Retryable("舰艇连接已变更，稍后接着交回".into()));
+            }
+            let locked = locked_task(session, &card).await?;
+            let task = pin.bind(&locked, &card, step)?;
+            if !vessel.still(session) || !self.allowed(run) {
+                return Err("项目授权或登录已变化，请刷新后核对".into());
             }
             let next = match step {
                 Step::Push => {
-                    push(&path, &commit, &card.branch).await?;
+                    pow::require_head(&path, &pin.head_sha).await.map_err(StepError::Rework)?;
+                    push(&path, &run.base, &commit, &card.branch)
+                        .await
+                        .map_err(|err| match err {
+                            PushError::Blocked(msg) => StepError::Rework(msg),
+                            PushError::Transient(msg) => StepError::Retryable(msg),
+                        })?;
                     Some(Step::Handback)
                 }
+                Step::Handback if task.head_sha == commit && task.commit => Some(Step::Test),
                 Step::Handback => {
-                    session
-                        .client
-                        .pod_evidence(
+                    client.pod_evidence(
                             &card.project_id,
                             &PodEvidence::Handback {
                                 work_id: card.work_id.clone(),
@@ -1259,14 +1563,10 @@ impl CardBoard {
                         .await?;
                     Some(Step::Test)
                 }
+                Step::Test if task.test && task.output_sha256 == pin.output_sha256 => Some(Step::Return),
                 Step::Test => {
-                    let locked = locked_task(session, &card).await?;
-                    let digest = locked
-                        .command_sha256
-                        .ok_or("任务板没有给出验收命令的摘要")?;
-                    session
-                        .client
-                        .pod_evidence(
+                    let digest = pin.command_sha256.clone();
+                    client.pod_evidence(
                             &card.project_id,
                             &PodEvidence::Test {
                                 work_id: card.work_id.clone(),
@@ -1280,12 +1580,11 @@ impl CardBoard {
                     Some(Step::Return)
                 }
                 Step::Return => {
-                    // 帮忙卡的回执只交一次：主线前进后重验再交回时，舰艇只认第一份。
+                    // 只有本次基线、提交和测试全部相符才认回执。
                     if !run.receipt {
-                        // 标准档、严格档：审查过了才交回帮忙卡（舰艇交回帮忙卡时要验收全部过）。先停在「已交回」，
-                        // 审查过了舰桥接着交回，审查要改就退回来（`review::settle`）。
-                        let locked = locked_task(session, &card).await?;
-                        if let Some(task) = locked.task.as_ref().filter(|task| review::waits(task)) {
+                        if review::waits(task) {
+                            // 审查会增加新证据，合并需另行核对。
+                            run.include_merge = false;
                             let reviewers = task.reviewers.join("、");
                             run.phase = Phase::Returned;
                             run.note = Some(format!("等 {reviewers} 审查"));
@@ -1294,9 +1593,7 @@ impl CardBoard {
                             self.store(run)?;
                             return Ok(());
                         }
-                        session
-                            .client
-                            .submit_pow(
+                        client.submit_locked(
                                 &card,
                                 &HelpProof {
                                     base_sha: run.base.clone(),
@@ -1306,45 +1603,38 @@ impl CardBoard {
                                     review: "pass".into(),
                                     summary: "本机锁定测试通过".into(),
                                 },
+                                &pin.command_sha256, &pin.output_sha256,
                             )
                             .await?;
                         run.receipt = true;
                     }
-                    Some(Step::Merge)
+                    if run.include_merge && task.ready && task.reviewers.is_empty()
+                        && matches!(locked.access.as_str(), "merge" | "owner")
+                    {
+                        run.merge_approval = Some(wire::MergePin::for_task(task)?);
+                        Some(Step::Merge)
+                    } else {
+                        run.phase = Phase::Returned;
+                        None
+                    }
                 }
                 Step::Merge => {
-                    // 走到合并，回执一定交过了（旧版舰桥留下的卡没有这个记号）。
-                    run.receipt = true;
-                    let locked = locked_task(session, &card).await?;
-                    let can_merge = matches!(locked.access.as_str(), "merge" | "owner");
-                    // 标准档、严格档：审查过了才合并（第 4 步）。先停在「已交回」，审查过了你能合就接着合，
-                    // 不能合就等出卡人或有合并权限的人；审查要改就退回来。
-                    if let Some(task) = locked.task.as_ref().filter(|task| review::waits(task)) {
-                        let reviewers = task.reviewers.join("、");
-                        run.phase = Phase::Returned;
-                        run.note = Some(format!("等 {reviewers} 审查"));
-                        run.awaiting = Some(reviewers);
-                        run.step = can_merge.then_some(Step::Merge);
-                        run.updated_at = now();
-                        self.store(run)?;
-                        return Ok(());
+                    if !run.receipt || !run.include_merge {
+                        return Err("缺少当前版本的回执或合并确认".into());
                     }
-                    if can_merge {
-                        let merge = PodMerge {
-                            work_id: card.work_id.clone(),
-                            head_sha: commit.clone(),
-                        };
-                        if let Err(error) = session.client.pod_merge(&card.project_id, &merge).await
-                            && !merged_on_board(session, &card).await
-                        {
+                    let approval = run.merge_approval.as_ref().filter(|pin| pin.matches(task));
+                    if let Some(merge) = approval.filter(|_| matches!(locked.access.as_str(), "merge" | "owner")
+                        && task.ready && task.reviewers.is_empty()) {
+                        if !task.merged && let Err(error) = session.client.merge_pinned(&card.project_id, merge).await {
                             // 几张卡一起交回时，前一张合进去主线就往前走了：把新主线合进来、本机重验，
-                            // 过了接着交回（真机 P1-5，用户 12-04 定）。
+                            // 新版必须重新确认。
                             if let Some(main) = main_moved(&path, &locked).await {
                                 return self
                                     .catch_up(session, run, &path, &locked.default_ref, &main)
-                                    .await;
+                                    .await
+                                    .map_err(StepError::Retryable);
                             }
-                            return Err(error);
+                            return Err(StepError::Retryable(error));
                         }
                         run.phase = Phase::Merged;
                     } else {
@@ -1354,6 +1644,9 @@ impl CardBoard {
                 }
             };
             run.step = next;
+            // 只计同一步连续失败。上一份回执核实后，下一步有独立的重试次数。
+            run.tries = 0;
+            run.retry_at = 0;
             run.note = None;
             run.updated_at = now();
             self.store(run)?;
@@ -1394,6 +1687,16 @@ impl CardBoard {
     async fn say(&self, desk: &Desk, mut run: Run, text: String) -> Result<Run, String> {
         if run.session.is_none() && run.terminal.is_none() {
             return Err("还没在 Orca 里找到它，去 Orca 里跟它说".into());
+        }
+        if run.execution.permission { return Err("运行许可须在原会话处理，未发送任何文字".into()); }
+        if !run.scope.is_empty() {
+            let rows = desk.orca.agents(desk.state_dir()).await?;
+            let path = run.worktree.as_deref().ok_or("原工作树已失联")?;
+            let row = orca::original_agent(&rows, run.worktree_id.as_deref(), path,
+                run.session.as_deref(), run.terminal.as_deref())?;
+            if matches!(row.state.as_str(), "blocked" | "permission") || !self.allowed(&run) {
+                return Err("会话在等运行许可或授权已变化，未发送答复".into());
+            }
         }
         // 能按会话发，Orca 会排在这一轮之后送；只能敲终端时，要等它停手。
         let chat = run.session.is_some() && desk.orca.can_chat(desk.state_dir()).await;
@@ -1466,6 +1769,17 @@ impl CardBoard {
 fn view(run: &Run) -> CardView {
     let (attention, advice, risk, reason) = judge(run);
     CardView {
+        base_sha: run.base.clone(),
+        device: run.execution.device.clone(),
+        round: run.execution.round,
+        paused: run.execution.paused,
+        accepted: run.execution.accepted,
+        launched: run.launched,
+        observed_at: run.execution.confirmed_at,
+        missing: run.misses > 0,
+        permission: run.execution.permission,
+        scope: run.scope.clone(),
+        run_id: run.run_id.clone(),
         project: run.card.project_id.clone(),
         work_id: run.card.work_id.clone(),
         goal: run.card.goal.clone(),
@@ -1474,13 +1788,21 @@ fn view(run: &Run) -> CardView {
         agent: run.agent.clone(),
         phase: run.phase,
         step: run.step,
+        pin: run.pin(),
+        receipt: run.receipt && run.approval.is_some() && run.approval == run.pin(),
+        include_merge: run.include_merge,
         attention,
         advice,
         risk,
         reason,
         note: run.note.clone(),
         worktree: run.worktree.clone(),
-        checked: run.checked.clone(),
+        checked: run.checked.clone().map(|mut result| {
+            // 交付物可只授权存在状态，不把文件名从另一条桌面路径带出去。
+            result.files.retain(|file| !file.path.starts_with(".bridge/artifacts/"));
+            result.test_config.retain(|path| !path.starts_with(".bridge/artifacts/"));
+            result
+        }),
         said: run.said.clone(),
         progress: run.progress.clone(),
         summary: run.summary.clone(),
@@ -1496,12 +1818,18 @@ fn view(run: &Run) -> CardView {
 
 /// 关注态、推荐动作、风险和一句理由。
 fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>) {
+    if run.execution.paused { return (Attention::Quiet, None, None, run.note.clone()); }
     let unknown = run
         .said
         .as_ref()
         .is_some_and(|said| said.delivery == Delivery::Unknown);
     match run.phase {
         Phase::Broken => (Attention::Error, Some(Advice::Retry), None, run.note.clone()),
+        _ if run.misses > 0 => (Attention::Error, Some(Advice::OpenOrca), None, run.note.clone()),
+        _ if run.execution.permission => (Attention::You, Some(Advice::OpenOrca), None,
+            Some("运行许可须在原会话处理，文字答复不会授权".into())),
+        _ if run.asks.iter().filter_map(|a| a.reply.as_ref()).any(|r| !r.sent && r.delivery.is_some()) =>
+            (Attention::You, Some(Advice::OpenOrca), None, Some("答复送达未确认，请到原会话核对".into())),
         // 它问了你还没答：主按钮在「它问你」那张金卡上。
         Phase::Waiting if open_question(run) => {
             (Attention::You, None, None, Some(awaiting_note(run)))
@@ -1515,6 +1843,10 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
         // 审查卡：报告写好了，照它的建议推荐，你看过再定。
         Phase::Ready if run.kind == Kind::Review => {
             let review = run.review.as_ref();
+            if review.is_none_or(|review| review.evidence.is_none()) {
+                return (Attention::You, Some(Advice::Nudge), Some(Risk::Safe),
+                    Some("请让智能体补交绑定 SHA 的审查报告".into()));
+            }
             let pass = review.and_then(|review| review.verdict) == Some(Verdict::Pass);
             let note = if review.is_some_and(|review| review.refused) {
                 "舰艇没收这份报告：可以只交结论".to_owned()
@@ -1637,14 +1969,19 @@ fn resume_due(run: &Run) -> bool {
         && run.quota.as_ref().and_then(|hold| hold.resume_at).is_some_and(|at| at <= now())
 }
 
-fn suite_of(criteria: &[String]) -> Option<Suite> {
-    let argv: Vec<&str> = criteria.iter().map(String::as_str).collect();
-    match argv.as_slice() {
-        ["cargo", "test", "--locked"] => Some(Suite::Cargo),
-        ["npm", "test"] => Some(Suite::Npm),
-        ["python3", "-B", "-m", "unittest", "discover"] => Some(Suite::Python),
-        _ => None,
+fn command_hash(check: CardCheck) -> String {
+    let bytes = serde_json::to_vec(check.argv()).expect("static argument list");
+    hex::encode(ring::digest::digest(&ring::digest::SHA256, &bytes))
+}
+
+fn validate_criteria(criteria: &[String], digest: Option<&str>) -> Result<CardCheck, String> {
+    let check = CardCheck::parse(criteria).ok_or("本机舰桥不支持这张卡的验收命令，请核对验收方式和版本")?;
+    if let Some(expected) = digest {
+        if command_hash(check) != expected {
+            return Err("卡片的验收命令与任务板锁定的摘要不符，请重新核对".into());
+        }
     }
+    Ok(check)
 }
 
 /// 改了它，验收命令本身就可能变了。
@@ -1668,12 +2005,7 @@ async fn verify_run(run: &Run) -> Result<Checked, (Phase, String)> {
         .worktree
         .clone()
         .ok_or((Phase::Broken, "这张卡还没有工作树".to_owned()))?;
-    let suite = suite_of(&run.card.criteria).ok_or_else(|| {
-        (
-            Phase::Broken,
-            format!("这张卡的验收命令舰桥还不会跑：{}", run.card.criteria.join(" ")),
-        )
-    })?;
+    let suite = validate_criteria(&run.card.criteria, None).map_err(|error| (Phase::Broken, error))?;
     commit_all(&path, &run.card.goal)
         .await
         .map_err(|error| (Phase::Failed, error))?;
@@ -1683,7 +2015,7 @@ async fn verify_run(run: &Run) -> Result<Checked, (Phase, String)> {
     if head == run.base {
         return Err((Phase::Waiting, "它停了，没有改动".into()));
     }
-    let (proof, output) = pow::verify(&path, &run.card.work_id, &run.base, &[], suite)
+    let (proof, output) = pow::verify(&path, &run.card.work_id, &run.base, &run.execution.paths, suite)
         .await
         .map_err(|error| (Phase::Failed, error))?;
     let files = pow::diff_files(&path, &run.base, &proof.commit)
@@ -1759,22 +2091,91 @@ async fn moved(path: &Path, commit: &str) -> bool {
     pow::require_head(path, commit).await.is_err()
 }
 
-async fn push(path: &Path, commit: &str, branch: &str) -> Result<(), String> {
-    if !git::sha(commit) || !wire::branch(branch) || !branch.starts_with("handback/") {
-        return Err("交回分支无效".into());
+#[derive(Debug, PartialEq, Eq)]
+enum PushError {
+    Blocked(String),
+    Transient(String),
+}
+
+enum StepError {
+    Rework(String),
+    Retryable(String),
+}
+
+impl From<String> for StepError {
+    fn from(message: String) -> Self {
+        Self::Retryable(message)
     }
+}
+
+impl From<&str> for StepError {
+    fn from(message: &str) -> Self {
+        Self::Retryable(message.to_owned())
+    }
+}
+
+async fn scan_push_objects(path: &Path, base: &str, commit: &str) -> Result<(), String> {
+    if !git::sha(base)
+        || !git::sha(commit)
+        || base == commit
+        || !git::ancestor(path, base, commit).await
+    {
+        return Err("无法完整审查待推送 Git 对象，已拒绝推送".into());
+    }
+    // 始终扫描 commit 全部可达历史（不按本地基线排除），彻底消除与远端状态漂移的 TOCTOU 窗口。
+    crate::bundle_handover::verify_sensitive_history(path, commit, None)
+        .await
+        .map_err(|err| {
+            if err.contains("历史含凭证或私有路径") {
+                "待推送历史含敏感路径或凭证文件，已拒绝推送".to_owned()
+            } else {
+                "无法完整审查待推送 Git 对象，已拒绝推送".to_owned()
+            }
+        })?;
+    crate::bundle_handover::secrets::scan(path, commit, None)
+        .await
+        .map_err(|err| {
+            if err.contains("疑似凭证") {
+                "待推送历史正文含疑似凭证，已拒绝推送".to_owned()
+            } else {
+                "无法完整审查待推送 Git 对象，已拒绝推送".to_owned()
+            }
+        })?
+        .record("handback-push");
+    Ok(())
+}
+
+async fn push(path: &Path, base: &str, commit: &str, branch: &str) -> Result<(), PushError> {
+    if !git::sha(base)
+        || !git::sha(commit)
+        || !wire::branch(branch)
+        || !branch.starts_with("handback/")
+    {
+        return Err(PushError::Blocked("交回分支无效".into()));
+    }
+    scan_push_objects(path, base, commit)
+        .await
+        .map_err(PushError::Blocked)?;
     let target = format!("{commit}:refs/heads/{branch}");
     let (status, output) = capture_tail(
         git::command(path)
             .env("GIT_ALLOW_PROTOCOL", "ssh:https:file")
-            .args(["push", "--quiet", "--no-verify", "origin", target.as_str()]),
+            .args([
+                "push",
+                "--quiet",
+                "--no-verify",
+                "--no-follow-tags",
+                "--recurse-submodules=no",
+                "origin",
+                target.as_str(),
+            ]),
         Duration::from_secs(120),
         16 * 1024,
     )
     .await
-    .map_err(|_| "推送交回分支超时")?;
+    .map_err(|_| PushError::Transient("推送交回分支超时".into()))?;
     if !status.success() {
-        return Err(push_failure(&output));
+        return Err(PushError::Transient(push_failure(&output)));
     }
     Ok(())
 }
@@ -1810,7 +2211,7 @@ fn push_failure(output: &[u8]) -> String {
 }
 
 async fn locked_task(session: &Session, help: &Help) -> Result<Locked, String> {
-    let pod = session.client.pod(Some(&help.project_id)).await?;
+    let pod = session.client.task_for_work(&help.project_id, &help.work_id).await?;
     let task = pod["tasks"]
         .as_array()
         .and_then(|tasks| tasks.iter().find(|task| task["work_id"] == help.work_id.as_str()))
@@ -1820,12 +2221,11 @@ async fn locked_task(session: &Session, help: &Help) -> Result<Locked, String> {
         .filter(|sha| git::sha(sha))
         .ok_or("舰艇没有给出这张卡锁定的基线，请先升级舰艇")?
         .to_owned();
+    let digest = task.pointer("/acceptance/command_sha256").and_then(Value::as_str);
+    validate_criteria(&help.criteria, digest)?;
     Ok(Locked {
         base,
-        command_sha256: task
-            .pointer("/acceptance/command_sha256")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        command_sha256: digest.map(str::to_owned),
         default_ref: pod
             .pointer("/project/default_ref")
             .and_then(Value::as_str)
@@ -1896,18 +2296,6 @@ async fn merge_main(path: &Path, main: &str) -> Result<Option<Vec<String>>, Stri
     Ok(Some(conflicts))
 }
 
-async fn merged_on_board(session: &Session, card: &Help) -> bool {
-    session
-        .client
-        .cards(&card.project_id)
-        .await
-        .is_ok_and(|board| {
-            board
-                .iter()
-                .any(|row| row.card.help.work_id == card.work_id && row.stage == "merged")
-        })
-}
-
 fn tail_of(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_owned();
@@ -1931,10 +2319,10 @@ fn trim(runs: &mut BTreeMap<String, Run>) -> Vec<Run> {
             .values()
             .filter(|run| {
                 matches!(run.phase, Phase::Merged | Phase::Returned | Phase::Broken)
-                    && !run.asks.iter().any(Ask::open)
+                    && !run.asks.iter().any(Ask::open) && !run.unsettled_notes()
             })
             .min_by_key(|run| run.updated_at)
-            .map(|run| run.card.work_id.clone())
+            .map(|run| run.key().to_owned())
         else {
             break;
         };
@@ -1953,7 +2341,7 @@ fn load(file: &Path) -> BTreeMap<String, Run> {
         Some(
             runs.into_iter()
                 .filter(|(work, run)| {
-                    *work == run.card.work_id
+                    *work == run.key()
                         && run.card.validate()
                         && git::sha(&run.base)
                         && orca::CARD_AGENTS.contains(&run.agent.as_str())
@@ -1968,14 +2356,25 @@ fn save(file: &Path, runs: &BTreeMap<String, Run>) -> Result<(), String> {
     let parent = file.parent().ok_or("卡的记录目录无效")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| "卡的记录不可创建")?;
     serde_json::to_writer(&mut temp, runs).map_err(|_| "卡的记录不可编码")?;
+    if temp.as_file().metadata().map_err(|_| "无法核对卡的记录大小")?.len() > FILE_LIMIT {
+        return Err("本机卡记录已达上限，原记录完整保留".into());
+    }
     temp.as_file().sync_all().map_err(|_| "卡的记录无法同步")?;
     temp.persist(file).map_err(|_| "卡的记录不可保存")?;
     Ok(())
 }
 
+mod identity;
+mod transfer;
+mod children;
+mod inspection;
 mod knowledge;
 mod quota;
+mod handover;
 mod review;
+mod notes;
+
+pub use handover::HotHandover;
 mod tidy;
 mod tools;
 
