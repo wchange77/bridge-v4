@@ -4548,3 +4548,793 @@ async fn r20_regressions_import_dim_guard_untagged_mixed_model_filter_and_zero_r
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn r21_regressions_persisted_model_dim_across_retries_and_intra_file_mixed_dim() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    // -------------------------------------------------------------------------
+    // Part A (r21 #4): Model-level persisted dimensionality (`kb_model_dims`)
+    // survives overwriting the LAST tagged document with NULL vectors on a
+    // wrong-dim glitch, so consecutive retries NEVER adopt the wrong dim as
+    // a new baseline, and service restoration cleanly indexes & searches 3D!
+    // -------------------------------------------------------------------------
+    {
+        let glitch_4d = Arc::new(AtomicBool::new(false));
+        let glitch_srv = glitch_4d.clone();
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| {
+                let g = glitch_srv.clone();
+                async move {
+                    let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                    let emb = if g.load(Ordering::SeqCst) {
+                        json!([0.5, 0.5, 0.5, 0.5])
+                    } else {
+                        json!([0.8, 0.2, 0.0])
+                    };
+                    let data: Vec<Value> = (0..count)
+                        .map(|i| json!({"index": i, "embedding": emb}))
+                        .collect();
+                    (StatusCode::OK, AxumJson(json!({"data": data})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let app_d = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r21-persist-dim-v1")
+                .unwrap(),
+        );
+        app_d.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+
+        // 1) Initial healthy 3D single-document import establishes dim=3 in `kb_model_dims`.
+        app_d
+            .index_with_embeddings("alpha", "docs/only.md", "# 唯一文档\n\n初始三维正文。\n")
+            .await
+            .unwrap();
+        {
+            let db = app_d.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1);
+        }
+
+        // 2) Server glitches to 4D -> overwrite the ONLY doc: drops 4D (now 0 non-null vectors
+        //    in `kb_sections`), arms backoff, while `kb_model_dims` retains dim=3!
+        glitch_4d.store(true, Ordering::SeqCst);
+        app_d
+            .index_with_embeddings("alpha", "docs/only.md", "# 唯一文档\n\n错维重试一。\n")
+            .await
+            .unwrap();
+        {
+            let db = app_d.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "first 4D glitch must drop 4D vector");
+        }
+        assert!(app_d.embed_cooldown_remaining().is_some());
+
+        // 3) Consecutive retry while server STILL returns 4D (even with 0 non-null vectors in
+        //    `kb_sections`!): MUST STILL reject 4D using persisted `kb_model_dims`!
+        app_d.note_embed_success();
+        app_d
+            .index_with_embeddings("alpha", "docs/only.md", "# 唯一文档\n\n错维重试二。\n")
+            .await
+            .unwrap();
+        {
+            let db = app_d.0.database.lock().unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                count, 0,
+                "consecutive 4D retry MUST NOT poison model dim baseline to 4D"
+            );
+        }
+        assert!(
+            app_d.embed_cooldown_remaining().is_some(),
+            "consecutive 4D retry must re-arm global backoff"
+        );
+
+        // 4) Service returns to healthy 3D -> import & semantic query succeed cleanly!
+        glitch_4d.store(false, Ordering::SeqCst);
+        app_d.note_embed_success();
+        app_d
+            .index_with_embeddings("alpha", "docs/only.md", "# 唯一文档\n\n恢复三维正常正文。\n")
+            .await
+            .unwrap();
+        let q = app_d.search_kb("alpha", "零交集纯向量探针", 5, None).await.unwrap();
+        assert_eq!(
+            q["mode"], "hybrid",
+            "healthy 3D query must succeed after service returns to 3D"
+        );
+        assert_eq!(q["hits"].as_array().unwrap().len(), 1);
+        server.abort();
+    }
+
+    // -------------------------------------------------------------------------
+    // Part B (r21 #5): `page_vectors` propagates intra-file mixed dimensions as
+    // an explicit `Failed { dim_conflict: true }` so `index_repository` rejects
+    // ALL files' vectors & skip stamps AND triggers backoff (covering both
+    // intra-file mixed dim and simultaneous cross-file conflict)!
+    // -------------------------------------------------------------------------
+    {
+        let multi_chunk_idx = Arc::new(AtomicUsize::new(0));
+        let multi_idx_srv = multi_chunk_idx.clone();
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| {
+                let idx = multi_idx_srv.clone();
+                async move {
+                    let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                    let first = inputs.first().and_then(Value::as_str).unwrap_or_default();
+                    let use_4d = if first.contains("多批文件段") {
+                        // Chunk 0 (16 sections) returns 3D; Chunk 1 (4 sections) returns 4D -> intra-file mixed!
+                        idx.fetch_add(1, Ordering::SeqCst) > 0
+                    } else if first.contains("跨文件四维") {
+                        true
+                    } else {
+                        false
+                    };
+                    let emb = if use_4d {
+                        json!([0.5, 0.5, 0.5, 0.5])
+                    } else {
+                        json!([0.8, 0.2, 0.0])
+                    };
+                    let data: Vec<Value> = (0..inputs.len())
+                        .map(|i| json!({"index": i, "embedding": emb}))
+                        .collect();
+                    (StatusCode::OK, AxumJson(json!({"data": data})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        // Case B1: Intra-file mixed dim (multi.md: 20 sections, chunk0=3D, chunk1=4D) alongside
+        // clean 3D file (clean.md) -> MUST reject ALL files' vectors & skip stamps + arm backoff!
+        let app_intra = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r21-intra-v1")
+                .unwrap(),
+        );
+        app_intra.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+        let root1 = std::env::temp_dir().join(format!(
+            "vessel-kb-r21-intra-{}-{}",
+            std::process::id(),
+            crate::now_sql()
+        ));
+        let _g1 = Export(root1.clone());
+        let guides1 = root1.join("docs/knowledge");
+        fs::create_dir_all(&guides1).unwrap();
+        let mut multi_md = String::new();
+        for i in 0..20 {
+            multi_md.push_str(&format!("# 多批文件段 {i}\n段落内容 {i}。\n\n"));
+        }
+        fs::write(guides1.join("a_multi.md"), &multi_md).unwrap();
+        fs::write(guides1.join("b_clean.md"), "# 单批干净文件\n\n三维正文。\n").unwrap();
+        assert_eq!(
+            app_intra
+                .index_repository("alpha", "alpha-repo", &root1)
+                .await
+                .unwrap(),
+            2
+        );
+        {
+            let db = app_intra.0.database.lock().unwrap();
+            let vecs: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let stamps: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_import_stamps WHERE project_id='alpha' AND stamp NOT LIKE ':%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                vecs, 0,
+                "intra-file mixed dim must reject vectors across ALL files in index_repository"
+            );
+            assert_eq!(
+                stamps, 0,
+                "intra-file mixed dim must drop skip stamps across ALL files"
+            );
+        }
+        assert!(
+            app_intra.embed_cooldown_remaining().is_some(),
+            "intra-file mixed dim must trigger global backoff"
+        );
+
+        // Case B2: Simultaneous intra-file mixed dim + cross-file 3D vs 4D conflict!
+        multi_chunk_idx.store(0, Ordering::SeqCst);
+        let app_both = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r21-both-v1")
+                .unwrap(),
+        );
+        app_both.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+        let root2 = std::env::temp_dir().join(format!(
+            "vessel-kb-r21-both-{}-{}",
+            std::process::id(),
+            crate::now_sql()
+        ));
+        let _g2 = Export(root2.clone());
+        let guides2 = root2.join("docs/knowledge");
+        fs::create_dir_all(&guides2).unwrap();
+        fs::write(guides2.join("a_multi.md"), &multi_md).unwrap();
+        fs::write(guides2.join("b_3d.md"), "# 跨文件三维\n\n三维。\n").unwrap();
+        fs::write(guides2.join("c_4d.md"), "# 跨文件四维\n\n四维。\n").unwrap();
+        assert_eq!(
+            app_both
+                .index_repository("alpha", "alpha-repo", &root2)
+                .await
+                .unwrap(),
+            3
+        );
+        {
+            let db = app_both.0.database.lock().unwrap();
+            let vecs: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(vecs, 0);
+        }
+        assert!(app_both.embed_cooldown_remaining().is_some());
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn r24_regressions_follow_midbatch_policy_and_single_doc_mixed_dim_preserve() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+    use tokio::sync::Notify;
+    use crate::Privacy;
+
+    // -------------------------------------------------------------------------
+    // Part A (r24 #4): `follow_repository` / `replace_followed` re-checks BOTH
+    // repo authorization (`public_engineering`) AND current `import_policy`
+    // (privacy + foreign project labels) BEFORE EVERY embedding batch; when
+    // labels change mid-flight, the stale batch is aborted without sending
+    // newly-forbidden sections to `/v1/embeddings` and automatically re-synced!
+    // -------------------------------------------------------------------------
+    {
+        struct MutableAccess {
+            public_ok: Arc<AtomicBool>,
+            foreign_labels: Arc<Mutex<Vec<String>>>,
+        }
+        impl crate::EmbeddedAccess for MutableAccess {
+            fn authenticate(&self, _headers: &axum::http::HeaderMap) -> crate::Result<crate::Identity> {
+                Ok(crate::Identity::Member("alice".into()))
+            }
+            fn project(&self, project: &str) -> Option<crate::Project> {
+                (project == "alpha").then(|| crate::Project {
+                    public_engineering: self.public_ok.load(Ordering::SeqCst),
+                    repos: vec!["alpha-repo".into()],
+                    aliases: vec![],
+                    allow_deepseek: false,
+                })
+            }
+            fn permits(&self, member: &str, project: &str, _perm: crate::Permission) -> bool {
+                member == "alice" && project == "alpha"
+            }
+            fn projects(&self) -> Vec<String> {
+                vec!["alpha".into()]
+            }
+            fn members(&self, project: &str) -> Vec<String> {
+                if project == "alpha" {
+                    vec!["alice".into()]
+                } else {
+                    vec![]
+                }
+            }
+            fn other_project_labels(&self, _project: Option<&str>) -> crate::Result<Vec<String>> {
+                Ok(self.foreign_labels.lock().unwrap().clone())
+            }
+        }
+        struct RepoSrc {
+            docs: Vec<(String, String)>,
+        }
+        impl super::KnowledgeSource for RepoSrc {
+            fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+                (project == "alpha").then(|| ("alpha-repo".into(), Some("tree-r24".into())))
+            }
+            fn knowledge_documents(
+                &self,
+                _project: &str,
+                _tree: &str,
+            ) -> crate::Result<Vec<(String, String)>> {
+                Ok(self.docs.clone())
+            }
+        }
+
+        let batch1_entered = Arc::new(Notify::new());
+        let batch1_release = Arc::new(Notify::new());
+        let pause_first = Arc::new(AtomicBool::new(true));
+        let sent_inputs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let embed_calls = Arc::new(AtomicUsize::new(0));
+
+        let b1_ent = batch1_entered.clone();
+        let b1_rel = batch1_release.clone();
+        let p_first = pause_first.clone();
+        let s_in = sent_inputs.clone();
+        let e_cnt = embed_calls.clone();
+
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| {
+                let b1_ent = b1_ent.clone();
+                let b1_rel = b1_rel.clone();
+                let p_first = p_first.clone();
+                let s_in = s_in.clone();
+                let e_cnt = e_cnt.clone();
+                async move {
+                    let inputs: Vec<String> = body["input"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    e_cnt.fetch_add(1, Ordering::SeqCst);
+                    s_in.lock().unwrap().extend(inputs.iter().cloned());
+                    if p_first.swap(false, Ordering::SeqCst) {
+                        b1_ent.notify_one();
+                        b1_rel.notified().await;
+                    }
+                    let data: Vec<Value> = (0..inputs.len())
+                        .map(|i| json!({"index": i, "embedding": [0.8, 0.2, 0.0]}))
+                        .collect();
+                    (StatusCode::OK, AxumJson(json!({"data": data})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        // Subtest A1: Foreign project label `gamma-secret` added during batch 1 ->
+        // batch 2 (which mentions `gamma-secret`) MUST NOT be sent to `/v1/embeddings`,
+        // and `follow_repository` automatically resyncs under the new policy (keeping only safe doc)!
+        let mut safe_doc = String::new();
+        for i in 0..16 {
+            safe_doc.push_str(&format!("# 安全章节 {i}\n\n完全合规的公开正文 {i}。\n\n"));
+        }
+        let cross_doc = "# 跨项目提及\n\n这里提到了 gamma-secret 的细节。\n".to_owned();
+        let public_ok = Arc::new(AtomicBool::new(true));
+        let foreign_labels = Arc::new(Mutex::new(Vec::<String>::new()));
+        let app_a1 = App::with_embedded_outbound(
+            Database::memory().unwrap(),
+            Arc::new(MutableAccess {
+                public_ok: public_ok.clone(),
+                foreign_labels: foreign_labels.clone(),
+            }),
+            Privacy::new(vec![]),
+            vec![],
+            None,
+            Outbound::default()
+                .with_embeddings(&endpoint, "r24-follow-policy-v1")
+                .unwrap(),
+        )
+        .unwrap()
+        .with_knowledge_source(Arc::new(RepoSrc {
+            docs: vec![
+                ("01_safe.md".into(), safe_doc.clone()),
+                ("02_cross.md".into(), cross_doc),
+            ],
+        }))
+        .unwrap();
+
+        let app_task = app_a1.clone();
+        let handle = tokio::spawn(async move {
+            app_task.follow_repository("alpha").await;
+        });
+        tokio::time::timeout(Duration::from_secs(5), batch1_entered.notified())
+            .await
+            .expect("batch 1 must enter /v1/embeddings");
+        foreign_labels.lock().unwrap().push("gamma-secret".into());
+        batch1_release.notify_one();
+        handle.await.unwrap();
+
+        {
+            let sent = sent_inputs.lock().unwrap();
+            assert!(
+                !sent.is_empty(),
+                "safe batch 1 should have been sent"
+            );
+            assert!(
+                sent.iter().all(|s| !s.contains("gamma-secret")),
+                "newly forbidden foreign-project content MUST NEVER reach /v1/embeddings: {sent:?}"
+            );
+        }
+        {
+            let db = app_a1.0.database.lock().unwrap();
+            let safe_cnt: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/01_safe.md'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let cross_cnt: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/02_cross.md'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(safe_cnt, 16, "auto-resync under new policy must index safe doc");
+            assert_eq!(cross_cnt, 0, "auto-resync under new policy must exclude newly forbidden doc");
+        }
+
+        // Subtest A2: Project exits `public_engineering` during batch 1 ->
+        // batch 2 of same 20-section file MUST NOT be sent to `/v1/embeddings`, and DB stays empty!
+        sent_inputs.lock().unwrap().clear();
+        embed_calls.store(0, Ordering::SeqCst);
+        pause_first.store(true, Ordering::SeqCst);
+        let mut doc20 = String::new();
+        for i in 0..20 {
+            doc20.push_str(&format!("# 退出公开验证节 {i}\n\n第 {i} 节正文。\n\n"));
+        }
+        let pub_a2 = Arc::new(AtomicBool::new(true));
+        let app_a2 = App::with_embedded_outbound(
+            Database::memory().unwrap(),
+            Arc::new(MutableAccess {
+                public_ok: pub_a2.clone(),
+                foreign_labels: Arc::new(Mutex::new(Vec::new())),
+            }),
+            Privacy::new(vec![]),
+            vec![],
+            None,
+            Outbound::default()
+                .with_embeddings(&endpoint, "r24-follow-pub-v1")
+                .unwrap(),
+        )
+        .unwrap()
+        .with_knowledge_source(Arc::new(RepoSrc {
+            docs: vec![("01_multi.md".into(), doc20)],
+        }))
+        .unwrap();
+
+        let app_task2 = app_a2.clone();
+        let handle2 = tokio::spawn(async move {
+            app_task2.follow_repository("alpha").await;
+        });
+        tokio::time::timeout(Duration::from_secs(5), batch1_entered.notified())
+            .await
+            .expect("Subtest A2 batch 1 must enter /v1/embeddings");
+        pub_a2.store(false, Ordering::SeqCst);
+        batch1_release.notify_one();
+        handle2.await.unwrap();
+
+        assert_eq!(
+            embed_calls.load(Ordering::SeqCst),
+            1,
+            "batch 2 MUST NEVER be sent after project exits public_engineering"
+        );
+        {
+            let db = app_a2.0.database.lock().unwrap();
+            let cnt: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(cnt, 0, "aborted non-public follow must commit ZERO sections");
+        }
+        server.abort();
+    }
+
+    // -------------------------------------------------------------------------
+    // Part B (r24 #5): Re-importing an existing vector-bearing document via
+    // `index_with_embeddings` when `/v1/embeddings` returns mixed dimensions
+    // across chunks MUST return `Err(Error::Invalid)`, arm backoff, AND preserve
+    // all existing vectors and semantic search hits intact!
+    // -------------------------------------------------------------------------
+    {
+        let mixed_mode = Arc::new(AtomicBool::new(false));
+        let chunk_idx = Arc::new(AtomicUsize::new(0));
+        let m_srv = mixed_mode.clone();
+        let c_srv = chunk_idx.clone();
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| {
+                let m = m_srv.clone();
+                let c = c_srv.clone();
+                async move {
+                    let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                    let use_4d = m.load(Ordering::SeqCst) && c.fetch_add(1, Ordering::SeqCst) > 0;
+                    let emb = if use_4d {
+                        json!([0.5, 0.5, 0.5, 0.5])
+                    } else {
+                        json!([0.9, 0.1, 0.0])
+                    };
+                    let data: Vec<Value> = (0..count)
+                        .map(|i| json!({"index": i, "embedding": emb}))
+                        .collect();
+                    (StatusCode::OK, AxumJson(json!({"data": data})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let app_b = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r24-single-mixed-v1")
+                .unwrap(),
+        );
+        app_b.set_embed_retry_override_for_test(Some(Duration::from_secs(60)));
+
+        let mut v1_doc = String::new();
+        for i in 0..20 {
+            v1_doc.push_str(&format!("# 原版章节 {i}\n\n保留原版三维语义索引正文 {i}。\n\n"));
+        }
+        app_b
+            .index_with_embeddings("alpha", "docs/guide.md", &v1_doc)
+            .await
+            .unwrap();
+        {
+            let db = app_b.0.database.lock().unwrap();
+            let vec_cnt: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND path='docs/guide.md' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(vec_cnt, 20);
+        }
+
+        // Re-import SAME doc under intra-file mixed dim (chunk 0 = 3D, chunk 1 = 4D).
+        mixed_mode.store(true, Ordering::SeqCst);
+        chunk_idx.store(0, Ordering::SeqCst);
+        let mut v2_doc = String::new();
+        for i in 0..20 {
+            v2_doc.push_str(&format!("# 混维新版 {i}\n\n混维失败新版正文 {i}。\n\n"));
+        }
+        let err = app_b
+            .index_with_embeddings("alpha", "docs/guide.md", &v2_doc)
+            .await
+            .expect_err("intra-file mixed dim must fail explicitly instead of wiping vectors");
+        assert_eq!(err, Error::Invalid);
+        assert!(
+            app_b.embed_cooldown_remaining().is_some(),
+            "intra-file mixed dim must arm global backoff"
+        );
+
+        // Verify ALL 20 original 3D vectors and original text survived untouched!
+        {
+            let db = app_b.0.database.lock().unwrap();
+            let (vec_cnt, orig_cnt): (i64, i64) = db
+                .query_row(
+                    "SELECT COUNT(*) FILTER (WHERE vector IS NOT NULL),
+                            COUNT(*) FILTER (WHERE body LIKE '%保留原版三维语义索引正文%')
+                     FROM kb_sections WHERE project_id='alpha' AND path='docs/guide.md'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(vec_cnt, 20, "original 3D vectors must remain intact on mixed-dim error");
+            assert_eq!(orig_cnt, 20, "original document content must remain intact on mixed-dim error");
+        }
+
+        // Verify hybrid semantic search STILL hits the preserved original document!
+        mixed_mode.store(false, Ordering::SeqCst);
+        app_b.note_embed_success();
+        let q = app_b.search_kb("alpha", "纯语义零词面探针", 5, None).await.unwrap();
+        assert_eq!(q["mode"], "hybrid");
+        assert!(
+            !q["hits"].as_array().unwrap().is_empty(),
+            "preserved 3D vectors must continue serving semantic search hits"
+        );
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn r26_regression_search_rechecks_query_privacy_after_follow_before_embed() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::Duration;
+    use tokio::sync::Notify;
+    use crate::Privacy;
+
+    struct MutableAccess {
+        foreign_labels: Arc<Mutex<Vec<String>>>,
+    }
+    impl crate::EmbeddedAccess for MutableAccess {
+        fn authenticate(&self, _headers: &axum::http::HeaderMap) -> crate::Result<crate::Identity> {
+            Ok(crate::Identity::Member("alice".into()))
+        }
+        fn project(&self, project: &str) -> Option<crate::Project> {
+            (project == "alpha").then(|| crate::Project {
+                public_engineering: true,
+                repos: vec!["alpha-repo".into()],
+                aliases: vec![],
+                allow_deepseek: false,
+            })
+        }
+        fn permits(&self, member: &str, project: &str, _perm: crate::Permission) -> bool {
+            member == "alice" && project == "alpha"
+        }
+        fn projects(&self) -> Vec<String> {
+            vec!["alpha".into()]
+        }
+        fn members(&self, project: &str) -> Vec<String> {
+            if project == "alpha" {
+                vec!["alice".into()]
+            } else {
+                vec![]
+            }
+        }
+        fn other_project_labels(&self, _project: Option<&str>) -> crate::Result<Vec<String>> {
+            Ok(self.foreign_labels.lock().unwrap().clone())
+        }
+    }
+    struct OneDocSrc;
+    impl super::KnowledgeSource for OneDocSrc {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            (project == "alpha").then(|| ("alpha-repo".into(), Some("tree-r26".into())))
+        }
+        fn knowledge_documents(
+            &self,
+            _project: &str,
+            _tree: &str,
+        ) -> crate::Result<Vec<(String, String)>> {
+            Ok(vec![(
+                "01_doc.md".into(),
+                "# 公开指南\n\n普通公开说明正文。\n".into(),
+            )])
+        }
+    }
+
+    let follow_entered = Arc::new(Notify::new());
+    let follow_release = Arc::new(Notify::new());
+    let pause_first = Arc::new(AtomicBool::new(true));
+    let sent_inputs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let f_ent = follow_entered.clone();
+    let f_rel = follow_release.clone();
+    let p_first = pause_first.clone();
+    let s_in = sent_inputs.clone();
+
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let f_ent = f_ent.clone();
+            let f_rel = f_rel.clone();
+            let p_first = p_first.clone();
+            let s_in = s_in.clone();
+            async move {
+                let inputs: Vec<String> = body["input"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                s_in.lock().unwrap().extend(inputs.iter().cloned());
+                if p_first.swap(false, Ordering::SeqCst) {
+                    f_ent.notify_one();
+                    f_rel.notified().await;
+                }
+                let data: Vec<Value> = (0..inputs.len())
+                    .map(|i| json!({"index": i, "embedding": [0.9, 0.1, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let foreign_labels = Arc::new(Mutex::new(Vec::<String>::new()));
+    let app = App::with_embedded_outbound(
+        Database::memory().unwrap(),
+        Arc::new(MutableAccess {
+            foreign_labels: foreign_labels.clone(),
+        }),
+        Privacy::new(vec![]),
+        vec![],
+        None,
+        Outbound::default()
+            .with_embeddings(&endpoint, "r26-query-recheck-v1")
+            .unwrap(),
+    )
+    .unwrap()
+    .with_knowledge_source(Arc::new(OneDocSrc))
+    .unwrap();
+
+    let query_text = "排查 gamma-r26 内部架构问题";
+    let app_q = app.clone();
+    let handle = tokio::spawn(async move { app_q.search_kb("alpha", query_text, 5, None).await });
+
+    // Wait until `follow_repository` is inside `/v1/embeddings` for `01_doc.md`.
+    tokio::time::timeout(Duration::from_secs(5), follow_entered.notified())
+        .await
+        .expect("follow_repository must enter /v1/embeddings");
+
+    // Register newly restricted foreign project label `gamma-r26` mid-follow!
+    foreign_labels.lock().unwrap().push("gamma-r26".into());
+    follow_release.notify_one();
+
+    let res = handle.await.unwrap();
+    assert_eq!(
+        res.unwrap_err(),
+        Error::Forbidden,
+        "search_kb MUST reject query after follow when newly added foreign label matches"
+    );
+    {
+        let sent = sent_inputs.lock().unwrap();
+        assert!(
+            sent.iter().all(|s| !s.contains("gamma-r26")),
+            "restricted query text MUST NEVER be sent to /v1/embeddings after follow: {sent:?}"
+        );
+    }
+    server.abort();
+}
