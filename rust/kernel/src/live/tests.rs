@@ -26,7 +26,8 @@ impl Env for Tape {
         assert_eq!(host, "hub1");
         assert_eq!(tool, "kit-pulse");
         assert_eq!(args, &["--interval", "5"]);
-        Ok(vec!["python3".into(), "-u".into(), self.script.as_ref().unwrap().display().to_string()])
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        Ok(vec![python.into(), "-u".into(), self.script.as_ref().unwrap().display().to_string()])
     }
     fn call(&self, host: &str, tool: &str, args: &[String], timeout: u64) -> Result<Value, CallErr> {
         self.calls.lock().unwrap().push(json!([host, tool, args, timeout]));
@@ -161,11 +162,18 @@ fn ops_same_as_python() {
         fs::write(p, body.as_str().unwrap()).unwrap();
     }
     fs::create_dir_all(proc.join("11/fd")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(log, proc.join("11/fd/1")).unwrap();
     for (i, offset) in [0.0, 5.0, 66.0].into_iter().enumerate() {
         tape.set_time(number(&c["t0"]) + offset);
         if i == 1 { fs::write(proc.join("12/io"), "rchar: 3\nwchar: 70\n").unwrap(); }
-        assert_eq!(live.tasks_at(&proc), c["result"]["steps"][i], "ops step {i}");
+        let mut expected = c["result"]["steps"][i].clone();
+        // 非 Unix 上没有 /proc 的时钟基准，仍校验响应并确认不误报进程。
+        if cfg!(windows) {
+            assert_eq!(crate::platform::clk_tck(),None);
+            expected["tasks"] = json!([]);
+        }
+        assert_eq!(live.tasks_at(&proc), expected, "ops step {i}");
     }
     fs::remove_dir_all(home).unwrap();
 }
@@ -317,7 +325,23 @@ else:
     let pid: i32 = fs::read_to_string(p.join("started")).unwrap().parse().unwrap();
     timeout(Duration::from_secs(2), mgr.stop()).await.expect("退出时应收回子进程");
     assert_eq!(live.snapshot()["nodes"]["hub1"]["state"], "idle");
+    #[cfg(unix)]
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::{CloseHandle, STILL_ACTIVE}, System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, GetExitCodeProcess}};
+        // SAFETY: pid 来自本次模拟采集子进程，成功打开的查询句柄只关闭一次。
+        unsafe {
+            let child = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid as u32);
+            if !child.is_null() {
+                let mut code = 0;
+                let ok = GetExitCodeProcess(child,&mut code);
+                CloseHandle(child);
+                assert_ne!(ok,0);
+                assert_ne!(code, STILL_ACTIVE as u32);
+            }
+        }
+    }
     fs::remove_dir_all(p).unwrap();
 }
 
@@ -327,7 +351,10 @@ async fn silent_pulse_has_a_deadline_before_its_first_sample() {
     let spec = json!({"t0": 1700000400.25, "name": "pulse", "hosts": ["hub1"], "routes": {"hub1": "local"}});
     let (live, _) = make(true, &p, &spec, None);
     let (_keep, mut stop) = watch::channel(false);
+    #[cfg(unix)]
     let args = vec!["/bin/sleep".into(), "5".into()];
+    #[cfg(windows)]
+    let args = vec!["python".into(), "-c".into(), "import time; time.sleep(5)".into()];
     let mut backoff = 2;
     let result = timeout(Duration::from_secs(1),
         live.read_pulse("hub1", &args, &mut stop, &mut backoff, Some(Duration::from_millis(40)))).await;

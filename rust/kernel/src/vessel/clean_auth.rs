@@ -705,7 +705,8 @@ mod tests {
         fs::write(&source, b"fixture").unwrap();
         let file_hash = blake2b(b"fixture");
         let path = source.to_str().unwrap();
-        let roots = vec![root.to_str().unwrap()];
+        let signed_root = canonical(root.to_str().unwrap()).unwrap();
+        let roots = vec![signed_root.as_str()];
         let plan = json!({"action":"trash","items":[{"path":path}]});
         assert_eq!(request(&db, device, &plan, 100), Err(Error::Denied));
         assert_eq!(grant_status(&db, device).unwrap()["enabled"], false);

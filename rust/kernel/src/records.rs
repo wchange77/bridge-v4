@@ -536,7 +536,11 @@ mod tests {
         for repo in case["repos"].as_array().unwrap() {
             fs::create_dir_all(git.join(format!("{}.git", repo.as_str().unwrap()))).unwrap();
         }
-        std::os::unix::fs::symlink(git.join("alpha.git"), git.join(format!("{}.git", case["dup"].as_str().unwrap()))).unwrap();
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as symlink;
+        symlink(git.join("alpha.git"), git.join(format!("{}.git", case["dup"].as_str().unwrap()))).unwrap();
         for (rel, body) in case["files"].as_object().unwrap() {
             let path = base.join(rel);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -552,9 +556,15 @@ mod tests {
             assert_eq!(json!(chunks(a[0].as_str().unwrap(), a[1].as_str().unwrap(), a[2].as_str().unwrap(), a[3].clone(), a[4].as_str().unwrap())), row["want"]);
         }
 
-        let zone = std::process::Command::new("date").arg("+%Z%z").output().unwrap();
-        assert!(zone.status.success());
-        let same_zone = case["tz"].as_str() == Some(std::str::from_utf8(&zone.stdout).unwrap().trim());
+        // Windows 没有 Unix date，使用与非同一时区相同的时间归一化比较。
+        #[cfg(windows)]
+        let same_zone = false;
+        #[cfg(unix)]
+        let same_zone = {
+            let zone = std::process::Command::new("date").arg("+%Z%z").output().unwrap();
+            assert!(zone.status.success());
+            case["tz"].as_str() == Some(std::str::from_utf8(&zone.stdout).unwrap().trim())
+        };
         let mut tape = Tape { git: &case["git"], vis: false, llm: Mutex::new(vec![]) };
         let mut records = None;
         let feedback = kit.join("inventory/feedback.json");

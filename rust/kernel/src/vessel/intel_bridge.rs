@@ -1735,9 +1735,12 @@ mod tests {
 
         let alice_bm = concat!("bm_", "bot_e2e_alice_token_0123456789abcdef0123");
         let exp = sign::now() as f64 + 3600.0;
+        #[cfg(unix)]
         let write_private = |path: &Path, body: &str| {
             crate::platform::publish_private(path, body.as_bytes(), true)
         };
+        #[cfg(windows)]
+        use crate::members::store::write_private;
         let members_json = json!({
             "version": 1,
             "members": { "alice": {"name": "Alice", "role": "owner", "status": "active"} },

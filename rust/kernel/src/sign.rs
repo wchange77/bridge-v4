@@ -40,10 +40,16 @@ pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// 随机字节（读 /dev/urandom；只在 Linux 上跑，ADR-013）。
+/// 从当前系统的安全随机源取字节，失败时禁止回退到可预测的值。
 pub fn random(n: usize) -> Vec<u8> {
-    use std::io::Read;
     let mut buf = vec![0u8; n];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).expect("读不了 /dev/urandom");
+    getrandom::getrandom(&mut buf).expect("系统安全随机源不可用");
     buf
+}
+
+#[test]
+fn os_random_bytes_have_requested_length_and_change() {
+    assert!(random(0).is_empty());
+    let a = random(32);
+    assert!(a.len() == 32 && a != random(32));
 }

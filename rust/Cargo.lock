@@ -111,6 +111,7 @@ dependencies = [
  "bytes",
  "fancy-regex",
  "flate2",
+ "getrandom",
  "hmac",
  "http",
  "http-body",

@@ -2,8 +2,9 @@ use std::{fs, path::PathBuf};
 #[cfg(unix)]
 use std::time::Duration;
 
+use rusqlite::Connection;
 #[cfg(unix)]
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 
 use super::*;
 use crate::{config::Config, sign, vessel::clean_auth};
@@ -1571,20 +1572,29 @@ async fn r18_member_write_receipts_skip_gzip_and_succeed_under_saturated_egress_
     .await
     .expect("weekly upload 201 receipt must not block on saturated large-scan quota")
     .unwrap();
-    assert_eq!(up_resp.status(), 201, "weekly upload must return 201 under saturated quota");
-    assert!(
-        up_resp.headers().get("content-encoding").is_none(),
-        "weekly upload 201 receipt must stay plaintext"
-    );
-    let up_body = up_resp.into_body().collect().await.unwrap().to_bytes();
-    let up_json: Value = serde_json::from_slice(&up_body).unwrap();
-    assert_eq!(up_json["ok"], true);
-    let saved_rel = up_json["path"].as_str().unwrap();
-    let saved_abs = root.join("shared").join("alpha").join(saved_rel);
-    assert_eq!(fs::read(&saved_abs).unwrap(), up_bytes);
-    let weekly_dir = saved_abs.parent().unwrap();
-    let written_count = fs::read_dir(weekly_dir).unwrap().count();
-    assert_eq!(written_count, 1, "exactly one weekly attachment file must be written on disk");
+    // files::Upload 只在 Linux 开放。其他平台必须拒绝且不能有落盘副作用。
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert_eq!(up_resp.status(), 503);
+        assert!(!root.join("shared/alpha/weekly").exists());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(up_resp.status(), 201, "weekly upload must return 201 under saturated quota");
+        assert!(
+            up_resp.headers().get("content-encoding").is_none(),
+            "weekly upload 201 receipt must stay plaintext"
+        );
+        let up_body = up_resp.into_body().collect().await.unwrap().to_bytes();
+        let up_json: Value = serde_json::from_slice(&up_body).unwrap();
+        assert_eq!(up_json["ok"], true);
+        let saved_rel = up_json["path"].as_str().unwrap();
+        let saved_abs = root.join("shared").join("alpha").join(saved_rel);
+        assert_eq!(fs::read(&saved_abs).unwrap(), up_bytes);
+        let weekly_dir = saved_abs.parent().unwrap();
+        let written_count = fs::read_dir(weekly_dir).unwrap().count();
+        assert_eq!(written_count, 1, "exactly one weekly attachment file must be written on disk");
+    }
 
     // Release the slot and confirm GET /api/members still uses gzip normally when gzip_min=0.
     release_slot.notify_one();
@@ -3143,8 +3153,8 @@ async fn r23_regressions_member_decisions_filtered_redacted_quota_reauth_and_egr
     let resp_wk_dyn = client.request(req_wk_dyn).await.unwrap();
     assert_eq!(
         resp_wk_dyn.status(),
-        403,
-        "weekly_upload hitting dynamic cookie must reject with 403 BEFORE commit (not 503)"
+        if cfg!(target_os = "linux") { 403 } else { 503 },
+        "weekly_upload must reject before commit (Linux policy denial or unavailable platform)"
     );
     let weekly_dir = root.join("shared/alpha/weekly");
     let count_files_recursive = |dir: &PathBuf| -> usize {
@@ -3206,8 +3216,8 @@ async fn r23_regressions_member_decisions_filtered_redacted_quota_reauth_and_egr
     let resp_sh_dyn = client.request(req_sh_dyn).await.unwrap();
     assert_eq!(
         resp_sh_dyn.status(),
-        403,
-        "shared_files PUT hitting dynamic cookie must reject with 403 BEFORE commit"
+        if cfg!(target_os = "linux") { 403 } else { 503 },
+        "shared_files PUT must reject before commit (Linux policy denial or unavailable platform)"
     );
     assert!(
         !root.join("shared/alpha").join(&dyn_shared).exists(),

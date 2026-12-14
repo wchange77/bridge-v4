@@ -68,6 +68,7 @@ impl Remote {
 
 #[cfg(test)]
 mod tests {
+    const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
     use super::*;
     use crate::config::Config;
     use crate::kitcall::KitCall;
@@ -100,7 +101,7 @@ else:
         fs::create_dir_all(&state).unwrap();
         let f = state.join("memory_projects.json");
         fs::write(&f, spec["initial"].to_string()).unwrap();
-        let rc = Remote::new(KitCall::new(&cfg, kit.clone(), "python3", "hub1"), state.clone());
+        let rc = Remote::new(KitCall::new(&cfg, kit.clone(), PYTHON, "hub1"), state.clone());
         let decode = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         let calls_path = kit.join("calls.jsonl");
         let mut previous = spec["initial"].clone();
@@ -148,7 +149,7 @@ else:
             assert_eq!(hist.lines().count(), calls, "step {i} call count");
         }
         cfg.raw.insert("live_hosts".into(), json!({"hub1":"off"}));
-        let off = Remote::new(KitCall::new(&cfg, kit, "python3", "hub1"), state);
+        let off = Remote::new(KitCall::new(&cfg, kit, PYTHON, "hub1"), state);
         let error = off.memory_add(json!({"project": "name:demo", "text":"样例"}).as_object().unwrap(), "192.0.2.4", &decode);
         assert!(matches!(error, Err(Fail::Value(e)) if e.contains("没有接入")));
         fs::remove_dir_all(base).unwrap();
@@ -158,7 +159,7 @@ else:
     fn concurrent_writes_keep_every_count() {
         let base = std::env::temp_dir().join(format!("bridge-memory-{}", crate::sign::hex(&crate::sign::random(8))));
         let cfg = Config { app: base.clone(), raw: Map::new() };
-        let remote = Remote::new(KitCall::new(&cfg, base.clone(), "python3", "hub1"), base.clone());
+        let remote = Remote::new(KitCall::new(&cfg, base.clone(), PYTHON, "hub1"), base.clone());
         let ready = std::sync::Barrier::new(12);
         std::thread::scope(|s| {
             for id in 0..12 {

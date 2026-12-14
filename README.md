@@ -56,7 +56,7 @@
 2. 去 https://github.com/wchange77/bridge-v4/releases/latest 下载对应安装包和 SHA256SUMS：
    - 必须先核对 SHA256SUMS 校验通过再安装。
    - 桌面端：Windows 选 Bridge_*_x64_en-US.msi（或 -setup.exe），macOS 选 Bridge_*_aarch64.dmg，Linux 选 Bridge_*_amd64.deb。
-   - 服务端（如果我要搭舰艇）：选对应平台的 bridge-vessel-*.tar.gz / .zip（或带我用仓库里的 docker-compose.yml 启动）。
+   - 服务端（如果我要搭舰艇）请按局域网部署文档选包。Windows 上首次建站用 WSL 2 和 Linux x86_64 包，或使用 Linux 容器。
 
 3. 如果我要搭「舰艇」服务端：
    - 解压后先问我状态目录放在哪、局域网 IP 是多少，再跑 `./install-vessel.sh --state <目录> --lan-ip <IP>` 初始化并启动。
@@ -136,6 +136,8 @@
 | Linux（x64） | `Bridge_*_amd64.deb` |
 | 舰艇服务端（Linux / macOS / Windows） | `bridge-vessel-*.tar.gz` / `bridge-vessel-*.zip` |
 | 同伴运行素材，供源码构建使用 | `Bridge-companion-assets.zip`。桌面安装包已内置，无需重复下载 |
+
+只使用 Windows 桌面端，下载 MSI 或 EXE 任选一个即可。在 Windows 上新建舰艇需要 Unix 文件权限。按[部署说明](docs/LAN-DEPLOYMENT.md)在 WSL 2 中解压 Linux x86_64 服务端包，或使用 Linux 容器。Windows 服务端 ZIP 同附 PowerShell 启动脚本。共享文件和周报附件上传需要 Linux 服务端。
 
 更多文档：[桌面快速开始与 MCP](docs/QUICKSTART.md) · [局域网服务端部署](docs/LAN-DEPLOYMENT.md) · [架构说明](docs/ARCHITECTURE.md) · [安全边界](SECURITY.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [MIT 协议](LICENSE)
 

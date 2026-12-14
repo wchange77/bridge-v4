@@ -364,6 +364,7 @@ fn status_matches_generator_and_project_scope_uses_the_same_rules_as_serve() {
 
 #[test]
 fn git_cases_match_python() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     let f = crate::members::registry::tests::fixture();
@@ -381,10 +382,13 @@ fn git_cases_match_python() {
         }
     }
     let mut files = (*reg.data().unwrap()).clone();
-    let rows = key_lines(&files, state.to_str().unwrap(), root, "/fixture/bin/bridge").unwrap();
+    // 调用方生成的是 Unix 门卫命令。宿主的临时盘符不应出现在命令中。
+    let arg = if cfg!(windows) { "/fixture/state" } else { state.to_str().unwrap() };
+    let rows = key_lines(&files, arg, root, "/fixture/bin/bridge").unwrap();
     assert_eq!(rows.len(), 1);
     let out = state.join("authorized_keys");
     write_keys(&out, &rows, false).unwrap();
+    #[cfg(unix)]
     assert_eq!(out.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     assert!(std::fs::read_to_string(&out).unwrap().contains("git-gate serve --member alice --key"));
     std::fs::write(&out, "someone else's file").unwrap();

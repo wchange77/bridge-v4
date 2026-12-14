@@ -345,7 +345,9 @@ mod tests {
         let base = tmp.join(format!("tmp{}", crate::sign::hex(&crate::sign::random(4))));
         std::fs::create_dir_all(&base).unwrap();
         let base = std::fs::canonicalize(&base).unwrap();
-        let d = base.to_string_lossy().into_owned();
+        // 路径作为 JSON 字符串的一部分替换，Windows 反斜线也要转义。
+        let path_json = serde_json::to_string(&base).unwrap();
+        let d = path_json[1..path_json.len()-1].to_owned();
         std::fs::write(base.join("k.env"), case["keyfile"].as_str().unwrap()).unwrap();
         type Q = Arc<Mutex<Vec<Value>>>;
         let (replies, got): (Q, Q) = Default::default();
@@ -372,7 +374,13 @@ mod tests {
                 _ => lm.web(&c, a["q"].as_str().unwrap(), 120.0, &who, None).map(|(x, n)| json!([x, n])),
             }.unwrap_or_else(err);
             let gotv = json!({"ret": ret, "got": got.lock().unwrap()[g0..].to_vec()});
-            assert_eq!(unfix(&gotv), case["ops"][i]["want"], "第 {i} 次调用 {}", call[0]);
+            let mut actual = unfix(&gotv);
+            // 夹具录自 Linux。只将系统明确返回的连接拒绝映射到夹具的同类错误。
+            if cfg!(windows) && actual["ret"]["err"] == "URLError" &&
+                actual["ret"]["msg"].as_str().is_some_and(|msg| msg.starts_with("<urlopen error [Errno 10061] ")) {
+                actual["ret"]["msg"] = json!("<urlopen error [Errno 111] Connection refused>");
+            }
+            assert_eq!(actual, case["ops"][i]["want"], "第 {i} 次调用 {}", call[0]);
         }
         let usage: Vec<Value> = std::fs::read_to_string(base.join("usage.jsonl")).unwrap().lines().map(|l| {
             let mut v: Value = serde_json::from_str(l).unwrap();
