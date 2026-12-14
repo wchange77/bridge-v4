@@ -1,0 +1,19 @@
+.home-transfer {
+  color: inherit;
+  background: Canvas;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding: 24px;
+  border-radius: 16px;
+  width: min(470px, calc(100vw - 40px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.home-transfer::backdrop { background: rgb(16 20 28 / .34) }
+.home-transfer h3 { margin: 0 }
+.home-transfer p { margin: 8px 0 }
+.home-transfer label { display: flex; align-items: start; gap: 8px }
+.home-transfer input[type=checkbox] { width: 16px; height: 16px; flex-shrink: 0 }
+.transfer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px }
