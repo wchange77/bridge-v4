@@ -69,11 +69,11 @@ fn decide(reg: &Registry, who: &str, original: &str, root: &str, ip: &str, key: 
     if lv == Level::Read && action == "push" { return Err(deny("只读，不能推")); }
     if !key.is_empty() {
         let k = list(&m["keys"]).iter().find(|k| k["id"] == key).ok_or_else(|| deny("这把钥匙已经去掉了"))?;
-        match &k["project"] {
-            Value::Null => {}
-            Value::String(scope) if scope.is_empty() || low(scope) == low(project) => {}
-            Value::String(scope) => return Err(deny(&format!("笼钥匙 {key} 只给 {scope}"))),
-            _ => return Err(deny("笼钥匙的项目范围无效")),
+        if !key_covers(k, project) {
+            if let Some(scope) = k["project"].as_str() {
+                return Err(deny(&format!("笼钥匙 {key} 只给 {scope}")));
+            }
+            return Err(deny("笼钥匙的项目范围无效"));
         }
     }
     let repo = repo_of(&d, project);
@@ -91,23 +91,95 @@ fn key_id(id: &str) -> bool {
     id.len() == 12 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn eligible_member(id: &str, member: &Value) -> bool {
+    valid_id(id) && member["status"] == "active" && matches!(member["role"].as_str(), Some("owner" | "member"))
+}
+
+fn generated_key(key: &Value) -> Option<(&str, &str)> {
+    let text = key["key"].as_str()?;
+    let id = key["id"].as_str()?;
+    (valid_key(text) && key_id(id)).then_some((id, text))
+}
+
+fn key_covers(key: &Value, project: &str) -> bool {
+    match &key["project"] {
+        Value::Null => true,
+        Value::String(scope) => scope.is_empty() || low(scope) == low(project),
+        _ => false,
+    }
+}
+
+/// 只计算本人登记中能进生成器、且允许访问这个项目的条目。此数字不代表 SSH 已生效。
+pub(crate) fn project_key_count(data: &Value, id: &str, project: &str) -> usize {
+    let member = &data["members"][id];
+    if !eligible_member(id, member) || level(data, id, project).is_none() || !repo_name(repo_of(data, project)) {
+        return 0;
+    }
+    list(&member["keys"]).iter().filter(|key| generated_key(key).is_some() && key_covers(key, project)).count()
+}
+
+#[derive(Default, serde::Serialize)]
+struct Counts {
+    members: usize,
+    active_members: usize,
+    registered: usize,
+    disabled: usize,
+    invalid: usize,
+    usable: usize,
+    project_only: usize,
+}
+
+/// 生成与诊断走同一次筛选。disabled、invalid、usable 互斥，均按登记条数计。
+fn visit_keys(data: &Value, mut emit: impl FnMut(&str, &str, &str)) -> Counts {
+    let mut members: Vec<_> = map(&data["members"]).collect();
+    members.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut counts = Counts { members: members.len(), ..Counts::default() };
+    for (id, member) in members {
+        let keys = list(&member["keys"]);
+        counts.registered += keys.len();
+        if !eligible_member(id, member) {
+            counts.disabled += keys.len();
+            continue;
+        }
+        counts.active_members += 1;
+        for key in keys {
+            let Some((kid, text)) = generated_key(key) else {
+                counts.invalid += 1;
+                continue;
+            };
+            counts.usable += 1;
+            if key["project"].as_str().is_some_and(|scope| !scope.is_empty()) {
+                counts.project_only += 1;
+            }
+            emit(id, kid, text);
+        }
+    }
+    counts
+}
+
+fn status(args: &[String]) -> Result<Counts> {
+    let [flag, state] = args else { return Err(invalid("用 git-gate status --state DIR")); };
+    if flag != "--state" || state.is_empty() { return Err(invalid("用 git-gate status --state DIR")); }
+    let path = Path::new(state);
+    // 常规初始化会把缺失的成员表视为新空表。诊断必须区分走错目录与已登记零条。
+    let unavailable = || invalid("无法读取有效的成员表");
+    let file = path.join("members/members.json");
+    if !std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+        return Err(unavailable());
+    }
+    let data = Registry::new(path, 12.0, 30.0).data().map_err(|_| unavailable())?;
+    Ok(visit_keys(&data, |_, _, _| {}))
+}
+
 fn key_lines(d: &Value, state: &str, root: &str, exe: &str) -> Result<Vec<String>> {
     for path in [state, root, exe] {
         if !safe_argument(path) { return Err(invalid(format!("路径里不能有空格、引号这类字符：{path}"))); }
     }
-    let mut members: Vec<_> = map(&d["members"]).collect();
-    members.sort_by(|(a, _), (b, _)| a.cmp(b));
     let mut out = Vec::new();
-    for (id, m) in members {
-        if !valid_id(id) || m["status"] != "active" || !matches!(m["role"].as_str(), Some("owner" | "member")) { continue; }
-        for key in list(&m["keys"]) {
-            let k = key["key"].as_str().unwrap_or("");
-            let kid = key["id"].as_str().unwrap_or("");
-            if !valid_key(k) || !key_id(kid) { continue; }
-            let cmd = format!("{exe} git-gate serve --member {id} --key {kid} --state {state} --git-root {root}");
-            out.push(format!("command=\"{cmd}\",{OPTS} {k} {id}-{kid}"));
-        }
-    }
+    visit_keys(d, |id, kid, text| {
+        let cmd = format!("{exe} git-gate serve --member {id} --key {kid} --state {state} --git-root {root}");
+        out.push(format!("command=\"{cmd}\",{OPTS} {text} {id}-{kid}"));
+    });
     Ok(out)
 }
 
@@ -168,9 +240,13 @@ impl Args {
 }
 
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    let (action, rest) = args.split_first().ok_or_else(|| invalid("用 serve 或 keys"))?;
+    let (action, rest) = args.split_first().ok_or_else(|| invalid("用 serve、keys 或 status"))?;
+    if action == "status" {
+        println!("{}", serde_json::json!(status(rest)?));
+        return Ok(());
+    }
     if matches!(action.as_str(), "-h" | "--help") {
-        println!("bridge git-gate serve --member ID --key ID --state DIR --git-root DIR [--dry-run]\nbridge git-gate keys --state DIR --git-root DIR --out FILE [--gate BRIDGE] [--force]");
+        println!("bridge git-gate serve --member ID --key ID --state DIR --git-root DIR [--dry-run]\nbridge git-gate keys --state DIR --git-root DIR --out FILE [--gate BRIDGE] [--force]\nbridge git-gate status --state DIR");
         return Ok(());
     }
     let a = Args::get(rest)?;
@@ -207,7 +283,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             if a.dry { println!("{} {}", access.op, shquote(&access.path)); }
             else { return receive::pull(&access); }
         }
-        _ => return Err(invalid("用 serve 或 keys")),
+        _ => return Err(invalid("用 serve、keys 或 status")),
     }
     Ok(())
 }
@@ -248,6 +324,42 @@ pub(crate) fn prompt_password(prompt: &str) -> io::Result<String> {
     io::stdin().read_line(&mut pw)?;
     pw.truncate(pw.trim_end_matches(['\r', '\n']).len());
     Ok(pw)
+}
+
+#[test]
+fn status_matches_generator_and_project_scope_uses_the_same_rules_as_serve() {
+    use serde_json::json;
+    let public = format!("ssh-ed25519 {} example", "A".repeat(68));
+    let valid = json!({"id":"012345abcdef","key":public});
+    let data = json!({
+        "projects":{"alpha":{"repo":"app"},"beta":{},"bad":{"repo":"bad.git"}},
+        "members":{
+            "alice":{"role":"owner","status":"active","keys":[
+                valid, {"id":"012345abcdea","key":public,"project":"ALPHA"},
+                {"id":"012345abcdeb","key":public,"project":"beta"},
+                {"id":"012345abcdec","key":public,"project":false},
+                {"id":"012345ABCDEF","key":public},{"id":"012345abcded","key":"malformed"}
+            ]},
+            "bob":{"role":"member","status":"active","keys":[]},
+            "guest":{"role":"guest","status":"active","keys":[valid]},
+            "off":{"role":"member","status":"disabled","keys":[valid]},
+            "bad id":{"role":"member","status":"active","keys":[valid]}
+        },
+        "grants":{"guest":{"alpha":"ro"}}
+    });
+    let counts = visit_keys(&data, |_, _, _| {});
+    let generated = key_lines(&data, "/sample/state", "/sample/git", "/sample/bridge").unwrap();
+    assert_eq!(counts.usable, generated.len());
+    assert_eq!(counts.registered, counts.disabled + counts.invalid + counts.usable);
+    assert_eq!(json!(counts), json!({"members":5,"active_members":2,"registered":9,
+        "disabled":3,"invalid":2,"usable":4,"project_only":2}));
+    // 生成器保留旧行格式，实际访问时项目范围还要匹配，损坏的范围不能放行。
+    assert_eq!(project_key_count(&data, "alice", "alpha"), 2);
+    assert_eq!(project_key_count(&data, "alice", "beta"), 2);
+    assert_eq!(project_key_count(&data, "alice", "bad"), 0);
+    for id in ["bob", "guest", "off", "bad id", "absent"] {
+        assert_eq!(project_key_count(&data, id, "alpha"), 0);
+    }
 }
 
 #[test]

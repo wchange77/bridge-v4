@@ -3,12 +3,11 @@
 // 不在 core/shell.js 的 PAGES 里：app.js 的 loadUi() 看到 /api/ui 带 members 且是管理员时才动态载入这一页。
 // 接口：GET /api/members、/api/members/audit?n=&member=；POST /api/members/add|status|grant|token|token/revoke|key|key/remove|password（X-Bridge，只有管理员）。
 import { html } from "../core/dom.js";
-import { get, post } from "../core/api.js";
 import { ago } from "../core/text.js";
 import { part, empty, table, action, pill, twoClick } from "../core/ui.js";
 import { copyBtn } from "../core/fmt.js";
 
-const S = { res: null, audit: null, busy: false, saving: false, note: null, who: "", gm: "", gp: "", km: "", kp: "", kv: "", nid: "", nname: "", nrole: "member" };
+const S = { res: null, audit: null, auditWho: "", auditBusy: false, auditErr: "", busy: false, saving: false, refreshSeq: 0, auditSeq: 0, note: null, who: "", gm: "", gp: "", km: "", kp: "", keyStatus: "", receipt: null, stale: false, nid: "", nname: "", nrole: "member" };
 const ACT = { login: "登录", "login-fail": "登录没成", logout: "退出", view: "看了", post: "改了", deny: "被拒", pull: "拉了", push: "推了", add: "加了成员",
   grant: "给了项目", revoke: "收回项目", disable: "停用", enable: "恢复", token: "发令牌", "token-revoke": "收回令牌", key: "加钥匙", "key-remove": "去掉钥匙",
   password: "改密码", project: "登记项目", "project-remove": "去掉项目" };
@@ -20,30 +19,214 @@ function newPassword() {   // 发给成员的初始密码：16 个不易看错�
   return Array.from(a, (x) => "abcdefghjkmnpqrstuvwxyz23456789"[x % 31]).join("").replace(/(.{4})(?!$)/g, "$1-");
 }
 
-async function load(c, force) {
-  if (S.busy || (S.res && !force)) return;
-  S.busy = true; c.rerender();
-  try {
-    const [r, a] = await Promise.all([get("/api/members"), get("/api/members/audit?n=200" + (S.who ? "&member=" + encodeURIComponent(S.who) : ""))]);
-    S.res = r; S.audit = a;
-  } catch (e) { S.res = { ok: false, error: "读取失败：" + e.message }; }
-  S.busy = false; c.rerender();
+export function applyMembersRefresh(prev, next, reqSeq, latestSeq) {
+  if (Number.isInteger(reqSeq) && Number.isInteger(latestSeq) && reqSeq < latestSeq) {
+    return { res: prev, ok: false, stale: true };
+  }
+  if (next && next.ok !== false && Array.isArray(next.members)) {
+    return { res: next, ok: true };
+  }
+  return { res: prev, ok: false, error: next?.error || "刷新成员表失败" };
 }
 
-async function act(c, url, body, done) {   // 写操作：成功后用回来的成员表换掉旧的，再取一次审计
+export function applyAuditRefresh(prev, next, who, reqSeq, latestSeq) {
+  if (Number.isInteger(reqSeq) && Number.isInteger(latestSeq) && reqSeq < latestSeq) {
+    return { ...prev, ok: false, stale: true };
+  }
+  if (next && next.ok !== false && Array.isArray(next.rows)) {
+    return { audit: next, auditWho: who, auditBusy: false, auditErr: "", ok: true };
+  }
+  const sameWho = prev?.auditWho === who;
+  return {
+    audit: sameWho ? (prev?.audit ?? null) : null,
+    auditWho: who,
+    auditBusy: false,
+    auditErr: next?.error || "读取失败",
+    ok: false,
+  };
+}
+
+// 通用 get/post 不保留 HTTP 状态。403 必须撤掉旧名单，503 则保留上次结果并明确标旧。
+async function memberRequest(url, body) {
+  const res = await fetch(url, body ? {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Bridge": "1" }, body: JSON.stringify(body),
+  } : { cache: "no-store" });
+  if (res.status === 401) location.reload();
+  if (res.status === 401 || res.status === 403) return { denied: true };
+  const data = await res.json();
+  if (res.status >= 400) return { ok: false, error: data?.error };
+  return data;
+}
+
+function denied(c) {
+  ++S.refreshSeq; ++S.auditSeq;
+  S.res = { ok: false, error: "没有成员管理权限，请用管理员账号重新登录。" };
+  S.audit = S.note = S.receipt = null;
+  S.who = S.auditWho = S.km = S.kp = S.keyStatus = S.gm = S.gp = S.nid = S.nname = "";
+  S.saving = S.busy = S.auditBusy = false;
+  S.auditErr = "没有成员管理权限";
+  c.rerender();
+}
+
+async function readAudit(c) {
+  const who = S.who, seq = ++S.auditSeq;
+  if (S.auditWho !== who) S.audit = null;
+  S.auditWho = who;
+  S.auditBusy = true;
+  S.auditErr = "";
+  c.rerender();
+  const rows = await memberRequest("/api/members/audit?n=200" + (who ? "&member=" + encodeURIComponent(who) : ""))
+    .catch((e) => ({ ok: false, error: e?.message || "请重试" }));
+  if (seq !== S.auditSeq) return;
+  if (rows?.denied) return denied(c);
+  const next = applyAuditRefresh(S, rows, who, seq, S.auditSeq);
+  S.audit = next.audit; S.auditBusy = false; S.auditErr = next.auditErr;
+  if (!keyDraft()) c.rerender();
+}
+
+async function readMembers(c) {
+  const reqSeq = ++S.refreshSeq;
+  S.busy = true;
+  const data = await memberRequest("/api/members").catch(() => null);
+  const next = applyMembersRefresh(S.res, data, reqSeq, S.refreshSeq);
+  if (next.stale) return;
+  if (data?.denied) return denied(c);
+  if (next.ok && S.stale) S.keyStatus = "";
+  S.stale = !next.ok;
+  S.busy = false;
+  if (next.ok) S.res = next.res;
+  else if (!Array.isArray(S.res?.members)) S.res = { ok: false, error: next.error };
+  else window.toast?.("成员表读取失败，暂时显示上次结果");
+  c.rerender();
+}
+
+function load(c, force) {
+  if (S.saving || (!force && S.busy)) return;
+  return Promise.allSettled([readMembers(c), readAudit(c)]);
+}
+
+async function act(c, url, body, done) {
   if (S.saving) return;
-  S.saving = true; c.rerender();
-  try {
-    const j = await post(url, body);
-    S.res = { ...S.res, ...j };
-    done?.(j);
-    get("/api/members/audit?n=200" + (S.who ? "&member=" + encodeURIComponent(S.who) : "")).then((a) => { S.audit = a; c.rerender(); }).catch(() => {});
-  } catch (e) { window.toast?.("没做成：" + e.message); }
-  S.saving = false; c.rerender();
+  S.saving = "member"; c.rerender();
+  const seq = S.refreshSeq;
+  const result = await memberRequest(url, body).catch(() => null);
+  if (seq !== S.refreshSeq) return;
+  if (result?.denied) return denied(c);
+  S.saving = false;
+  if (!result?.ok) {
+    window.toast?.("没做成：" + (result?.error || "请重试"));
+    return c.rerender();
+  }
+  done?.(result);
+  if (url === "/api/members/key/remove" && S.receipt?.id === body.id) S.receipt = null;
+  load(c, true);
+}
+
+const canAddKey = (m) => m?.status === "active" && (m.role === "owner" || m.role === "member");
+const scopes = (m, r) => m?.role === "owner" ? (r.projects || []).map((p) => p.name) : Object.keys(m?.grants || {});
+const keyDraft = () => !!globalThis.document?.querySelector?.('[data-mb-field="kv"]')?.value.trim();
+
+async function addKey(c, input) {
+  const member = S.km, project = S.kp;
+  if (S.saving || S.busy || S.stale || !member || !input || input.disabled) return;
+  const key = input.value.trim();
+  input.value = "";
+  S.receipt = null;
+  if (!/^(ssh-|ecdsa-|sk-)/.test(key) || key.includes("PRIVATE KEY")) {
+    S.keyStatus = "未提交。请粘贴一整行 SSH 公钥，切勿粘贴私钥。";
+    return c.rerender();
+  }
+
+  // 登记接口也能为停用成员写记录。发送前重查成员与授权，之后只按回执编号复核。
+  const seq = ++S.refreshSeq;
+  S.saving = "key";
+  S.keyStatus = "正在核对成员和授权…";
+  c.rerender();
+  const fresh = await memberRequest("/api/members").catch(() => null);
+  if (seq !== S.refreshSeq) return;
+  if (fresh?.denied) return denied(c);
+  const next = applyMembersRefresh(S.res, fresh);
+  S.res = next.res;
+  S.stale = !next.ok;
+  const m = S.res.members.find((x) => x.id === member);
+  if (!next.ok || !canAddKey(m) || (project && !scopes(m, S.res).includes(project))) {
+    S.saving = false;
+    S.keyStatus = !next.ok ? "未提交。成员读取失败，请重新读取。" : "未提交。成员状态或授权已变化，请重新选择。";
+    return c.rerender();
+  }
+
+  S.keyStatus = "正在提交登记…";
+  c.rerender();
+  const result = await memberRequest("/api/members/key", { member, project, key }).catch(() => null);
+  if (seq !== S.refreshSeq) return;
+  if (result?.denied) return denied(c);
+  S.saving = false;
+  if (result?.ok === true) {
+    S.receipt = { member, project, id: result.id };
+    S.keyStatus = "";
+  } else {
+    S.keyStatus = result?.ok === false ? "登记请求失败。请检查公钥格式、是否重复和项目授权。" : "未收到登记回执。请核对成员的钥匙清单，避免重复提交。";
+  }
+  load(c, true);
 }
 
 const role = (m) => pill(m.role === "owner" ? "run" : m.role === "guest" ? "idle" : "ok", m.role_name || m.role);
 const state = (m) => (m.status === "active" ? pill("ok", "在用") : pill("crit", "停用"));
+
+function keyCount(m) {
+  if (!Array.isArray(m.keys)) return "登记数未知";
+  return `${S.stale || S.busy ? "上次读取" : "已登记"} ${m.keys.length} 把`;
+}
+
+function keyFeedback(m) {
+  if (S.keyStatus && S.saving) return S.keyStatus;
+  const rec = S.receipt;
+  if (S.busy) return rec ? "已提交，正在重新读取登记记录…" : "正在重新读取成员…";
+  if (S.stale) return rec ? "已提交，但重新读取失败。请先重新读取，避免重复提交。" : S.keyStatus || "读取失败。请先重新读取成员。";
+  if (rec && rec.member === S.km && rec.project === S.kp) {
+    if (typeof rec.id !== "string" || !/^[a-f0-9]{12}$/.test(rec.id)) return "已提交，但回执缺少有效编号。请核对成员的钥匙清单。";
+    const found = Array.isArray(m?.keys) && m.keys.some((k) => k.id === rec.id && (k.project || "") === rec.project);
+    if (found && !canAddKey(m)) return "已查到登记，但该成员不能使用 Git。";
+    if (found && rec.project && !scopes(m, S.res).includes(rec.project)) return "已查到登记，但该成员已失去项目授权。";
+    if (found) return `服务端已确认登记 ${rec.id}。`;
+    return "已提交，重新读取时未在该成员和项目范围内查到这把钥匙。请先核对，避免重复提交。";
+  }
+  if (S.keyStatus) return S.keyStatus;
+  if (!S.km) return "请先选择已启用的成员。";
+  if (!canAddKey(m)) return "该成员已停用或不可用，请重新选择。";
+  if (S.kp && !scopes(m, S.res).includes(S.kp)) return "项目授权已变化，请重新选择。";
+  return "请只粘贴一行 SSH 公钥，切勿粘贴私钥。";
+}
+
+function keyPanel(r, opt) {
+  const m = r.members.find((x) => x.id === S.km);
+  const projects = scopes(m, r);
+  const blocked = S.busy || S.saving || S.stale;
+  const invalidProject = S.kp && !projects.includes(S.kp);
+  const disabled = blocked || !canAddKey(m) || invalidProject;
+  const options = r.members.filter(canAddKey);
+  return part("git 钥匙", { note: "登记后请等管理员刷新 Git 门卫，再请成员在生成这把公钥的设备上试拉已授权仓库。",
+    more: html`<p>登记数量按成员统计。登记钥匙不会增加项目授权。</p><p>员工电脑上的项目笼只选对应项目。</p>` }, html`
+    <div class="filters">
+      <select data-mb-field="km" aria-label="谁的钥匙"${blocked ? " disabled" : ""}>
+        ${opt("", "选择启用成员", S.km)}
+        ${S.km && !canAddKey(m) ? html`<option selected disabled value="${S.km}">${S.km}（不可用）</option>` : ""}
+        ${options.map((x) => opt(x.id, `${x.name}（${x.id}）`, S.km))}
+      </select>
+      <select data-mb-field="kp" aria-label="钥匙能用在哪些项目"${blocked || !canAddKey(m) ? " disabled" : ""}>
+        ${opt("", "授权的项目都能用", S.kp)}
+        ${invalidProject ? html`<option selected disabled value="${S.kp}">${S.kp}（不可用）</option>` : ""}
+        ${projects.map((p) => opt(p, `只给 ${p}（笼钥匙）`, S.kp))}
+      </select>
+      ${m ? html`<span data-mb-key-owner><b>${m.name}（${m.id}）</b> · ${state(m)} · ${keyCount(m)}</span>` : ""}
+    </div>
+    <div class="filters">
+      <input data-mb-field="kv" type="text" placeholder="ssh-ed25519 AAAA… 备注" autocomplete="off" autocapitalize="off" aria-label="ssh 公钥" aria-describedby="mb-key-status" spellcheck="false"${disabled ? " disabled" : ""}>
+      ${action({ label: "加钥匙", kind: "primary", data: { "mb-key": "1" }, disabled: true })}
+    </div>
+    <div id="mb-key-status" role="status" aria-live="polite">${keyFeedback(m)}</div>`,
+    action({ label: "重新读取", data: { "mb-key-refresh": "1" }, disabled: S.busy || S.saving }));
+}
 
 function memberRows(r) {
   const lv = r.levels || {};
@@ -52,8 +235,8 @@ function memberRows(r) {
       : Object.keys(m.grants || {}).length ? html`<div class="chips">${Object.entries(m.grants).map(([p, l]) => html`<span class="chip">${p} · ${lv[l] || l}
         <button type="button" class="link" data-mb-revoke="${m.id}|${p}" title="收回这个项目" aria-label="收回 ${p}">×</button></span>`)}</div>`
         : html`<span class="muted small">还没有</span>`;
-    const keys = (m.keys || []).length ? html`<div class="chips">${m.keys.map((k) => html`<span class="chip mono" title="${k.type} ${k.comment || ""}">${k.id}${k.project ? ` · 只给 ${k.project}` : ""}
-      <button type="button" class="link" data-mb-key-remove="${m.id}|${k.id}" title="去掉这把钥匙" aria-label="去掉钥匙 ${k.id}">×</button></span>`)}</div>` : html`<span class="muted small">—</span>`;
+    const keys = html`<div>${keyCount(m)}${m.status !== "active" ? " · 停用" : ""}</div>${Array.isArray(m.keys) && m.keys.length ? html`<div class="chips">${m.keys.map((k) => html`<span class="chip mono" title="${k.type} ${k.comment || ""}">${k.id}${k.project ? ` · 只给 ${k.project}` : ""}
+      <button type="button" class="link" data-mb-key-remove="${m.id}|${k.id}" title="去掉这把钥匙" aria-label="去掉钥匙 ${k.id}">×</button></span>`)}</div>` : ""}`;
     const off = m.status === "active", k = "toggle:" + m.id;
     const acts = [action({ label: "重设密码", kind: "quiet", data: { "mb-reset": m.id } }),
       m.role !== "guest" && off ? action({ label: "发令牌", kind: "quiet", data: { "mb-token": m.id } }) : "",
@@ -65,12 +248,28 @@ function memberRows(r) {
 
 function render() {
   const r = S.res;
-  if (!r) return empty(S.busy ? "正在读取成员…" : "还没有读取。");
-  if (r.ok === false) return part("成员", "", empty(r.error));
-  const people = (r.members || []).filter((m) => m.role !== "owner" && m.status === "active");
-  const opt = (v, t, cur) => html`<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`;
   const note = S.note ? part("只显示这一次", "记下来交给本人，关掉就看不到了。", html`<div class="filters"><b>${S.note.what}</b><span class="mono">${S.note.text}</span>${copyBtn(S.note.text)}
     ${action({ label: "我记下了", data: { "mb-note-ok": "1" } })}</div>`) : "";
+  const opt = (v, t, cur) => html`<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`;
+  const membersList = Array.isArray(r?.members) ? r.members : [];
+  const auditMatch = S.audit && S.auditWho === S.who;
+  const rows = auditMatch ? (S.audit.rows || []) : [];
+  const auditMeta = S.auditBusy ? "正在读取…" : S.auditErr ? "读取失败" : `最近 ${rows.length} 条`;
+  const auditBody = S.auditBusy
+    ? empty("正在读取审计记录…")
+    : S.auditErr
+      ? empty(S.auditErr.startsWith("读取失败") ? S.auditErr : `读取失败：${S.auditErr}`)
+      : rows.length
+        ? table({ cols: [{ th: "时间" }, { th: "谁" }, { th: "做了什么" }, { th: "什么", wide: true }, { th: "地址" }],
+          rows: rows.map((x) => [ago(x.t), x.who, x.ok === false ? pill("crit", ACT[x.act] || x.act) : ACT[x.act] || x.act, html`<span class="mono small">${x.what || "—"}</span>`, html`<span class="mono small">${x.ip || "—"}</span>`]) })
+        : empty("还没有记录。");
+  const extraWho = S.who && !membersList.some((m) => m.id === S.who) ? opt(S.who, S.who, S.who) : "";
+  const audit = part("审计", "谁什么时候看了、拉了、被拒了什么。", html`<div class="filters"><select data-mb-who aria-label="只看谁">${opt("", "所有人", S.who)}${extraWho}${membersList.map((m) => opt(m.id, m.name, S.who))}</select>
+    <span class="muted small">${auditMeta}</span></div>
+    ${auditBody}`);
+  if (!r) return html`${note}${part("成员", "", empty(S.busy ? "正在读取成员…" : "还没有读取。"))}${audit}`;
+  if (r.ok === false) return html`${note}${part("成员", "", empty(r.error || "读取失败"))}${audit}`;
+  const people = (r.members || []).filter((m) => m.role !== "owner" && m.status === "active");
   const list = part("成员", { note: "谁能进公司舰桥、能看哪些项目。", more: html`<p>停用会马上踢下线，令牌一起作废。</p><p>管理员看得到全部项目。</p><p>访客只能看，不能改、不能用 git。</p>` },
     (r.members || []).length ? table({ cols: [{ th: "成员" }, { th: "角色" }, { th: "状态" }, { th: "能看的项目", wide: true }, { th: "git 钥匙" }, { th: "", act: true }], rows: memberRows(r) })
       : empty("还没有成员。"));
@@ -86,38 +285,59 @@ function render() {
     <input data-mb-field="nname" type="text" placeholder="名字" value="${S.nname}" aria-label="名字">
     <select data-mb-field="nrole" aria-label="角色">${Object.entries(r.roles || {}).map(([k, t]) => opt(k, t, S.nrole))}</select>
     ${action({ label: "加上", kind: "primary", data: { "mb-add": "1" }, disabled: S.saving })}</div>`);
-  const kpm = (r.members || []).find((m) => m.id === S.km);
-  const gitp = part("git 钥匙", "贴一行 ssh 公钥，只能拉授权的仓。员工电脑上的项目笼用「只给一个项目」的钥匙。", html`<div class="filters">
-    <select data-mb-field="km" aria-label="谁的钥匙">${opt("", "选一个人", S.km)}${(r.members || []).filter((m) => m.role !== "guest" && m.status === "active").map((m) => opt(m.id, `${m.name}（${m.id}）`, S.km))}</select>
-    <select data-mb-field="kp" aria-label="钥匙能用在哪些项目">${opt("", "授权的项目都能用", S.kp)}${(kpm?.role === "owner" ? (r.projects || []).map((p) => p.name) : Object.keys(kpm?.grants || {})).map((p) => opt(p, `只给 ${p}（笼钥匙）`, S.kp))}</select>
-    <input data-mb-field="kv" type="text" placeholder="ssh-ed25519 AAAA… 备注" value="${S.kv}" aria-label="ssh 公钥" spellcheck="false">
-    ${action({ label: "加钥匙", data: { "mb-key": "1" }, disabled: S.saving })}</div>`);
+  const gitp = keyPanel(r, opt);
   const tokens = part("令牌", "给 agent 用；停用成员时一起作废。", (r.tokens || []).length
     ? table({ cols: [{ th: "成员" }, { th: "用途" }, { th: "发出" }, { th: "过期" }, { th: "", act: true }],
       rows: r.tokens.map((t) => [t.member, t.label || "—", ago(t.created), new Date(t.exp * 1000).toLocaleDateString("zh-CN"), action({ label: "收回", kind: "quiet", data: { "mb-token-revoke": t.id } })]) })
     : empty("没有在用的令牌。"));
-  const rows = S.audit?.rows || [];
-  const audit = part("审计", "谁什么时候看了、拉了、被拒了什么。", html`<div class="filters"><select data-mb-who aria-label="只看谁">${opt("", "所有人", S.who)}${(r.members || []).map((m) => opt(m.id, m.name, S.who))}</select>
-    <span class="muted small">最近 ${rows.length} 条</span></div>
-    ${rows.length ? table({ cols: [{ th: "时间" }, { th: "谁" }, { th: "做了什么" }, { th: "什么", wide: true }, { th: "地址" }],
-      rows: rows.map((x) => [ago(x.t), x.who, x.ok === false ? pill("crit", ACT[x.act] || x.act) : ACT[x.act] || x.act, html`<span class="mono small">${x.what || "—"}</span>`, html`<span class="mono small">${x.ip || "—"}</span>`]) })
-      : empty("还没有记录。")}`);
   return html`${note}${list}${grant}${add}${gitp}${tokens}${audit}`;
 }
 
 function mount(root, c) {
   ctx = c;
-  root.addEventListener("input", (e) => { const f = e.target.dataset?.mbField; if (c.active() && f) S[f] = e.target.value; });   // 边填边记，不重画（免得丢焦点）
+  function leave() {
+    const input = root.querySelector('[data-mb-field="kv"]');
+    if (input) input.value = "";
+    S.km = S.kp = S.keyStatus = "";
+    S.receipt = null;
+    if (S.saving === "member") return;   // 其余写操作仍按原流程交付一次性密码或令牌
+    // 旧页的核对结果不能触发一次新提交，也不能在再次进入时先显示旧名单。
+    ++S.refreshSeq; ++S.auditSeq;
+    S.saving = S.busy = S.auditBusy = false;
+    S.res = S.audit = null;
+    S.who = S.auditWho = S.auditErr = "";
+    root.getElementById?.("view-members")?.replaceChildren();
+  }
+  root.addEventListener("bridge:tab", () => { if (!c.active()) leave(); });
+  globalThis.addEventListener?.("pagehide", leave);
+  globalThis.addEventListener?.("pageshow", (e) => { if (e.persisted && c.active()) load(c, true); });
+  root.addEventListener("input", (e) => {
+    const t = e.target, f = t.dataset?.mbField;
+    if (!c.active() || !f) return;
+    // 公钥只留在当前输入框，既不放进 S，也不回填到 HTML 或请求失败的信息里。
+    if (f === "km" || f === "kp") return;
+    if (f !== "kv") { S[f] = t.value; return; }
+    S.keyStatus = "";
+    S.receipt = null;
+    const ready = !t.disabled && !!t.value.trim();
+    root.querySelector("[data-mb-key]").disabled = !ready;
+    root.querySelector("#mb-key-status").textContent = ready ? "尚未提交。切换成员或项目会清空输入。" : "请粘贴一行 SSH 公钥。";
+  });
   root.addEventListener("change", (e) => {
     if (!c.active()) return;
-    const t = e.target;
-    if (t.dataset?.mbField) S[t.dataset.mbField] = t.value;
-    if (t.dataset?.mbField === "km") { S.kp = ""; c.rerender(); }   // 换了人：「只给哪个项目」的选项跟着换成他的授权
-    if ("mbWho" in (t.dataset || {})) { S.who = t.value; get("/api/members/audit?n=200" + (S.who ? "&member=" + encodeURIComponent(S.who) : "")).then((a) => { S.audit = a; c.rerender(); }).catch(() => {}); }
+    const t = e.target, f = t.dataset?.mbField;
+    if (f && f !== "kv") S[f] = t.value;
+    if (f === "km" || f === "kp") {
+      if (f === "km") S.kp = "";
+      S.keyStatus = "";
+      S.receipt = null;
+      c.rerender();
+    }
+    if ("mbWho" in (t.dataset || {})) { S.who = t.value; readAudit(c); }
   });
   root.addEventListener("click", (e) => {
     if (!c.active()) return;
-    const b = e.target.closest?.("[data-mb-grant],[data-mb-revoke],[data-mb-add],[data-mb-reset],[data-mb-token],[data-mb-token-revoke],[data-mb-toggle],[data-mb-key],[data-mb-key-remove],[data-mb-note-ok]");
+    const b = e.target.closest?.("[data-mb-grant],[data-mb-revoke],[data-mb-add],[data-mb-reset],[data-mb-token],[data-mb-token-revoke],[data-mb-toggle],[data-mb-key],[data-mb-key-refresh],[data-mb-key-remove],[data-mb-note-ok]");
     if (!b) return;
     const d = b.dataset;
     if (d.mbNoteOk) { S.note = null; return c.rerender(); }
@@ -139,14 +359,12 @@ function mount(root, c) {
       two.clear();
       return act(c, "/api/members/status", { member: d.mbToggle, active: d.mbOn === "1" }, () => window.toast?.(d.mbOn === "1" ? "恢复了（要重新登录）" : "停用了，已踢下线"));
     }
-    if (d.mbKey) {
-      if (!S.km || !S.kv.trim()) { window.toast?.("先选人、贴公钥"); return; }
-      return act(c, "/api/members/key", { member: S.km, key: S.kv.trim(), project: S.kp }, () => { S.kv = ""; S.kp = ""; window.toast?.("钥匙加上了：重新生成 authorized_keys 才生效"); });
-    }
+    if (d.mbKeyRefresh) { S.keyStatus = ""; return load(c, true); }
+    if (d.mbKey) return addKey(c, root.querySelector('[data-mb-field="kv"]'));
     if (d.mbKeyRemove) { const [member, id] = d.mbKeyRemove.split("|"); return act(c, "/api/members/key/remove", { member, id }, () => window.toast?.("钥匙去掉了，马上不能用（authorized_keys 下次生成时清掉这一行）")); }
   });
 }
 
-function hold() { return !!(S.nid || S.nname || S.kv); }   // 正填着：自动刷新先别重画
+function hold() { return !!(S.nid || S.nname || keyDraft()); }   // 正填着：自动刷新先别重画
 
 export default { id: "members", load, render, mount, hold };

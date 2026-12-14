@@ -266,17 +266,24 @@ const tabEn = (t) => t.en;
 const groupTabs = (g) => TABS.filter((t) => groupOf(t.id) === g);
 function groupLast(g) { const l = NAV.last[g]; return groupTabs(g).some((t) => t.id === l) ? l : groupTabs(g)[0]?.id; }
 function keepPages(pages) {   // 只留清单里的页（成员模式的授权、阶段 2 起插件开关都走这里）：页签、组、手机底栏跟着少
-  for (let i = TABS.length - 1; i >= 0; i--) if (!pages.includes(TABS[i].id)) { delete VIEWS[TABS[i].id]; TABS.splice(i, 1); }
+  for (let i = TABS.length - 1; i >= 0; i--) if (!pages.includes(TABS[i].id)) {
+    const id = TABS[i].id;
+    const view = $("#view-" + id);
+    if (view) view.hidden = true;
+    delete VIEWS[id];
+    TABS.splice(i, 1);
+  }
   for (let i = GROUPS.length - 1; i >= 0; i--) if (!TABS.some((t) => groupOf(t.id) === GROUPS[i].id)) GROUPS.splice(i, 1);
   for (const list of [PHONE_GROUPS, PHONE_TABS]) for (let i = list.length - 1; i >= 0; i--) if (!GROUPS.some((g) => g.id === list[i]) && !TABS.some((t) => t.id === list[i])) list.splice(i, 1);
   if (!VIEWS[state.tab]) state.tab = TABS[0]?.id;
 }
 const PLUGINS = { on: null };   // 开着的插件（GET /api/plugins）；拿不到（原版、成员模式）= 全开
 function membersMode(m) {   // 公司舰桥（members_enabled，见 members.py）：/api/ui 带 members 才走这里。非管理员只留它能用的页；管理员多一页「成员」（动态载入，不在 PAGES 里）
-  if (Array.isArray(m.pages)) keepPages(m.pages);
-  if (m.role === "owner" && !TABS.some((t) => t.id === "members")) {
+  // 舰艇通常只返回项目页。先登记机主入口，再筛选分组和处理直达链接。
+  const owner = m.role === "owner";
+  if (owner && !TABS.some((t) => t.id === "members")) {
     TABS.push({ id: "members", name: "成员", group: "keep", en: "Members", sub: "谁能看哪些项目" });
-    TAB_GROUP.members = "settings";
+    TAB_GROUP.members = m.pages?.includes("projects") && !m.pages.includes("settings") ? "projects" : "settings";
     VIEWS.members = () => `<div class="empty">正在载入这一页…</div>`;
     if (!$("#view-members")) {
       const s = document.createElement("section");
@@ -284,6 +291,10 @@ function membersMode(m) {   // 公司舰桥（members_enabled，见 members.py�
       $("main").appendChild(s);
     }
     import("./views/members.js").then((x) => window.BridgeShell.use("members", x.default)).catch((e) => console.error("成员页没载入：", e));
+  }
+  if (Array.isArray(m.pages)) keepPages(owner ? [...m.pages, "members"] : m.pages.filter((id) => id !== "members"));
+  if (owner && (tabFromHash(location.hash) === "members" || (!location.hash && /^\/members\/?$/.test(location.pathname)))) {
+    state.tab = "members";
   }
   if (!VIEWS[state.tab]) state.tab = TABS[0]?.id;
 }
@@ -609,7 +620,7 @@ async function load(force) {
   }
 }
 
-const REFRESH = ["clean", "tasks", "settings", "env", "curate", "flow", "feedback", "monitor", "jamie", "proxy", "net", "roles", "memory", "radar", "nodes", "space", "overview"];   // 刷新按钮也让这几页强制重取自己的数
+const REFRESH = ["clean", "tasks", "settings", "env", "curate", "flow", "feedback", "monitor", "jamie", "proxy", "net", "roles", "memory", "radar", "nodes", "space", "overview", "members"];   // 刷新按钮也让这几页强制重取自己的数
 $("#refresh").addEventListener("click", () => {
   load(true);
   if (REFRESH.includes(state.tab)) OWN_DATA[state.tab]?.(true); else if (state.tab === "roadmap") OWN_DATA.roadmap?.();
