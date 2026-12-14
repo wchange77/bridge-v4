@@ -989,7 +989,7 @@ mod tests {
         let writer = pair.master.take_writer().unwrap();
         let mut child = pair
             .slave
-            .spawn_command(CommandBuilder::new("/bin/true"))
+            .spawn_command(CommandBuilder::new("/usr/bin/true"))
             .unwrap();
         let tree = ProcessTree::new(child.as_ref()).unwrap();
         let initial_check = initial_done.clone();

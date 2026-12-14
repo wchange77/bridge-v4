@@ -29,7 +29,11 @@ pub(crate) async fn capture_input(
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command.spawn().map_err(|_| "本机工具启动失败")?;
+    #[cfg(unix)]
+    let mut group = ChildGroup(child.id().map(|pid| pid as libc::pid_t));
     let stdout = child.stdout.take().ok_or("本机工具未打开输出流")?;
     let stdin = child.stdin.take();
     let work = async {
@@ -50,10 +54,7 @@ pub(crate) async fn capture_input(
     let result = tokio::time::timeout(timeout, work)
         .await
         .unwrap_or_else(|_| Err("本机工具已超时".into()));
-    if result.is_err() {
-        // Reap failed captures here. kill_on_drop also covers caller cancellation.
-        let _ = child.kill().await;
-    }
+    finish_capture(&mut child, #[cfg(unix)] &mut group, result.is_err()).await;
     result
 }
 
@@ -70,7 +71,11 @@ pub(crate) async fn capture_tail(
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command.spawn().map_err(|_| "本机工具启动失败")?;
+    #[cfg(unix)]
+    let mut group = ChildGroup(child.id().map(|pid| pid as libc::pid_t));
     let stdout = child.stdout.take().ok_or("本机工具未打开输出流")?;
     let stderr = child.stderr.take().ok_or("本机工具未打开输出流")?;
     let work = async {
@@ -87,10 +92,43 @@ pub(crate) async fn capture_tail(
     let result = tokio::time::timeout(timeout, work)
         .await
         .unwrap_or_else(|_| Err("本机工具已超时".into()));
-    if result.is_err() {
-        let _ = child.kill().await;
-    }
+    finish_capture(&mut child, #[cfg(unix)] &mut group, result.is_err()).await;
     result
+}
+
+async fn finish_capture(
+    child: &mut tokio::process::Child,
+    #[cfg(unix)] group: &mut ChildGroup,
+    failed: bool,
+) {
+    if failed {
+        #[cfg(unix)]
+        group.kill();
+        let _ = child.kill().await;
+    } else {
+        #[cfg(unix)]
+        { group.0 = None; }
+    }
+}
+
+#[cfg(unix)]
+struct ChildGroup(Option<libc::pid_t>);
+
+#[cfg(unix)]
+impl ChildGroup {
+    fn kill(&mut self) {
+        if let Some(pid) = self.0.take() {
+            // The child started in a fresh process group whose ID is its positive PID.
+            unsafe { libc::kill(-pid, libc::SIGKILL); }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ChildGroup {
+    fn drop(&mut self) {
+        self.kill();
+    }
 }
 
 async fn read_tail(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, String> {
@@ -131,6 +169,29 @@ async fn read_limited(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Ve
 #[cfg(all(test, unix))]
 mod tail_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn capture_rejects_overflow_and_reaps_timed_out_group() {
+        let mut large = Command::new("sh");
+        large.args(["-c", "printf 12345"]);
+        assert_eq!(
+            capture(&mut large, Duration::from_secs(2), 4).await.unwrap_err(),
+            "本机工具输出超过上限"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut slow = Command::new("sh");
+        slow.current_dir(dir.path()).args([
+            "-c", "(sleep 0.6; touch escaped) & touch started; wait",
+        ]);
+        assert_eq!(
+            capture(&mut slow, Duration::from_millis(250), 16).await.unwrap_err(),
+            "本机工具已超时"
+        );
+        assert!(dir.path().join("started").exists());
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        assert!(!dir.path().join("escaped").exists());
+    }
 
     #[tokio::test]
     async fn test_runs_keep_stderr_and_only_the_last_bytes() {

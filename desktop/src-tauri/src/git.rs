@@ -192,6 +192,17 @@ pub fn scope(path: &str) -> bool {
         && !private_path(Path::new(path))
 }
 
+pub(crate) fn private_project_marker(part: &str) -> bool {
+    const RESTRICTED_NAMES: &[&str] = &[
+        "git-priv",
+        "私仓",
+    ];
+    RESTRICTED_NAMES.iter().any(|name| part.contains(name))
+        || part.contains("■■")
+        || part.contains("台下")
+        || part.contains("私有仓")
+}
+
 pub fn private_path(path: &Path) -> bool {
     let components: Vec<_> = path.components().collect();
     // On macOS, /var and /tmp are OS symlinks whose canonical targets live under
@@ -212,10 +223,7 @@ pub fn private_path(path: &Path) -> bool {
     components[start..].iter().any(|component| {
         let part = component.as_os_str().to_string_lossy().to_ascii_lowercase();
         part.starts_with(".env")
-            || part.contains("■■")
-            || part.contains("台下")
-            || part.contains("私有仓")
-            || part.contains("私仓")
+            || private_project_marker(&part)
             || [
                 ".ssh",
                 ".gemini",
@@ -224,7 +232,6 @@ pub fn private_path(path: &Path) -> bool {
                 ".codex",
                 ".aws",
                 ".gnupg",
-                "git-priv",
                 "private",
                 "credentials",
                 ".credentials.json",

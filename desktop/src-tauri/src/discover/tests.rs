@@ -78,6 +78,13 @@ fn handles_detached_head_and_worktree_git_file_and_repo_cap() {
     }
     let capped = discover_repos_from_roots(&[many.path().to_path_buf()]);
     assert_eq!(capped.len(), MAX_DISCOVERED_REPOS);
+
+    // A registered checkout must survive a full default scan and appear only once.
+    let selected = [many.path().join("repo-47"), many.path().join("repo-47")];
+    let priority = discover_with_defaults(Some(&selected), vec![many.path().to_path_buf()]);
+    assert_eq!(priority.len(), MAX_DISCOVERED_REPOS);
+    assert_eq!(priority.iter().filter(|r| r.name == "repo-47").count(), 1);
+    assert!(!priority.iter().any(|r| r.name == "repo-39"));
 }
 
 #[test]

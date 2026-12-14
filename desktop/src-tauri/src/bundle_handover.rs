@@ -1,4 +1,4 @@
-mod secrets;
+pub(crate) mod secrets;
 
 use crate::{git, process::capture, vessel_client::private_marker};
 use ring::digest::{SHA256, digest};
@@ -501,7 +501,7 @@ impl Handover {
     }
 }
 
-async fn verify_sensitive_history(
+pub(crate) async fn verify_sensitive_history(
     repo: &Path,
     head: &str,
     old: Option<&str>,
@@ -523,10 +523,12 @@ async fn verify_sensitive_history(
         16 * 1024 * 1024,
     )
     .await?;
-    if names
-        .split_terminator('\0')
-        .any(|path| git::private_path(Path::new(path.trim_start_matches('\n'))))
-    {
+    if names.split_terminator('\0').any(|raw| {
+        let trimmed = raw.trim_start_matches('\n');
+        !trimmed.is_empty()
+            && (git::private_path(Path::new(trimmed))
+                || secrets::contains_credential(trimmed.as_bytes()))
+    }) {
         return Err("历史含凭证或私有路径，拒绝制作 bundle".into());
     }
     Ok(())

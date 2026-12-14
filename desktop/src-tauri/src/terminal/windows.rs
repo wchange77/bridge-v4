@@ -223,6 +223,10 @@ impl Launch {
                 && units[1] <= 127
                 && (units[1] as u8).is_ascii_alphabetic()
                 && units[2] == b':' as u16;
+            // cmd.exe can leave shell-local entries such as =ExitCode in the environment.
+            if !drive_var && units.first() == Some(&(b'=' as u16)) {
+                continue;
+            }
             if units.is_empty()
                 || units.contains(&0)
                 || (!drive_var && units.contains(&(b'=' as u16)))

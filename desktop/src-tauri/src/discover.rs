@@ -52,7 +52,7 @@ pub struct HostDiscovery {
     pub repos: Vec<DiscoveredRepo>,
 }
 
-fn user_home() -> Option<PathBuf> {
+pub(crate) fn user_home() -> Option<PathBuf> {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(key)
         .filter(|value| !value.is_empty())
@@ -345,7 +345,18 @@ pub fn read_git_head_branch(repo_dir: &Path) -> Option<String> {
     Some("main".to_owned())
 }
 
-fn has_regular_marker(repo_dir: &Path, name: &str) -> bool {
+pub(crate) fn actual_directory(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    meta.is_dir()
+}
+
+pub(crate) fn has_regular_marker(repo_dir: &Path, name: &str) -> bool {
     repo_dir
         .join(name)
         .symlink_metadata()
@@ -453,7 +464,15 @@ pub fn discover_repos_from_roots(roots: &[PathBuf]) -> Vec<DiscoveredRepo> {
 }
 
 pub fn discover_repos(extra_roots: Option<&[PathBuf]>) -> Vec<DiscoveredRepo> {
-    let mut roots = default_workspace_roots();
+    discover_with_defaults(extra_roots, default_workspace_roots())
+}
+
+fn discover_with_defaults(
+    extra_roots: Option<&[PathBuf]>,
+    defaults: Vec<PathBuf>,
+) -> Vec<DiscoveredRepo> {
+    // 已登记和明确指定的仓库优先，避免默认目录先耗尽本机列表的名额。
+    let mut roots = Vec::new();
     if let Some(extras) = extra_roots {
         for raw in extras.iter().take(MAX_EXTRA_ROOTS) {
             if !raw.is_absolute() || has_private_segment(raw) {
@@ -464,6 +483,7 @@ pub fn discover_repos(extra_roots: Option<&[PathBuf]>) -> Vec<DiscoveredRepo> {
             }
         }
     }
+    roots.extend(defaults);
     discover_repos_from_roots(&roots)
 }
 

@@ -1,4 +1,8 @@
+#[path = "../../tests/support/windows_stress.rs"]
+mod stress;
+
 use super::*;
+use stress::{assert_handle_count_returns_to, in_isolated_test, process_handle_count};
 use std::{
     fs,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -10,7 +14,7 @@ use windows_sys::Win32::{
     System::{
         JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject},
         Threading::{
-            GetCurrentProcess, GetProcessHandleCount, OpenProcess, PROCESS_NAME_WIN32,
+            GetCurrentProcess, OpenProcess, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
             WaitForSingleObject,
         },
@@ -34,123 +38,6 @@ fn wait_until<T>(description: &str, mut check: impl FnMut() -> Option<T>) -> T {
 fn wait_for_process(handle: &OwnedHandle, timeout_ms: u32) -> u32 {
     // SAFETY: Each test handle was opened with PROCESS_SYNCHRONIZE and is still live.
     unsafe { WaitForSingleObject(handle.as_raw_handle(), timeout_ms) }
-}
-
-fn process_handle_count() -> u32 {
-    let mut count = 0;
-    // SAFETY: The current process pseudo-handle is always valid and needs no close.
-    // count points to a writable DWORD.
-    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
-    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
-    count
-}
-
-fn assert_handle_count_returns_to(expected: u32) {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let current = process_handle_count();
-        if current == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "handle count never returned to {expected}, last sample {current}"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn in_isolated_test(name: &str, timeout: Duration) -> bool {
-    const MARKER: &str = "BRIDGE_DESKTOP_ISOLATED_WIN_TEST";
-    if std::env::var(MARKER).as_deref() == Ok(name) {
-        return true;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let mut child = std::process::Command::new(exe)
-        .args(["--exact", name, "--nocapture"])
-        .env(MARKER, name)
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "{name} child exited with {status}");
-            return false;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("{name} exceeded {timeout:?}");
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-#[test]
-fn file_and_process_handles_return_to_baseline_after_500_cycles() {
-    if !in_isolated_test(
-        concat!(
-            module_path!(),
-            "::file_and_process_handles_return_to_baseline_after_500_cycles"
-        )
-        .strip_prefix("bridge_v4_desktop::")
-        .unwrap(),
-        Duration::from_secs(180),
-    ) {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let fixture = dir.path().join("invalid-image.exe");
-    fs::write(&fixture, b"fixture bytes").unwrap();
-    let (tx, rx) = mpsc::channel();
-    let terminals = Terminals::new(move |state| {
-        if state.state == AgentState::Exited {
-            let _ = tx.send(state);
-        }
-    });
-    let cycle = |round: usize| {
-        let file = fs::File::open(&fixture).unwrap();
-        let copy = file.try_clone().unwrap();
-        assert_eq!(copy.metadata().unwrap().len(), 13);
-
-        let mut invalid = CommandBuilder::new(&fixture);
-        invalid.cwd(dir.path());
-        assert!(terminals.open(invalid).is_err());
-
-        let stop = round % 2 == 1;
-        let mut command = CommandBuilder::new("cmd.exe");
-        command.cwd(dir.path());
-        command.args(["/d", "/c", if stop { "pause" } else { "exit" }]);
-        let id = terminals.open(command).unwrap();
-        if stop {
-            terminals.stop(Some(id)).unwrap();
-        }
-        let state = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert_eq!(state.id, id);
-        assert!(
-            state.exit_code.is_some(),
-            "cycle {round} lost the process result"
-        );
-    };
-    for round in 0..8 {
-        cycle(round);
-    }
-    thread::sleep(Duration::from_millis(100));
-    let before = process_handle_count();
-    for round in 0..500 {
-        cycle(round);
-        if round % 25 == 24 {
-            assert_handle_count_returns_to(before);
-        }
-    }
-    // Observe the same settled count across multiple samples, with no further work.
-    for _ in 0..5 {
-        thread::sleep(Duration::from_millis(20));
-        assert_eq!(process_handle_count(), before);
-    }
-    eprintln!(
-        "win32-handle-stress cycles=500 handles_before={before} handles_after={before} delta=0"
-    );
 }
 
 fn contains(bytes: &[u8], text: &str) -> bool {

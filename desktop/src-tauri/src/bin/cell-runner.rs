@@ -862,12 +862,16 @@ leaf.once('spawn', () => {
         "HTTP lease blackhole did not stop the runner"
     );
     assert!(String::from_utf8_lossy(&outcome.stderr).contains("看守已失联并停止 Claude"));
+    // Windows may signal a descendant's exit just after the runner exits.
+    let reap_by = (lost_at + egress::LEASE).min(Instant::now() + Duration::from_millis(250));
     for (pid, handle) in pids.into_iter().zip(handles) {
+        let remaining = reap_by.saturating_duration_since(Instant::now());
         // SAFETY: Each fixture synchronization handle remains open while checking its signal.
-        let status = unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) };
+        let status =
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), remaining.as_millis() as u32) };
         assert_eq!(
             status, WAIT_OBJECT_0,
-            "leased PID {pid} survived runner exit"
+            "leased PID {pid} did not terminate before the deadline"
         );
     }
     drop(keyboard);
