@@ -1234,6 +1234,9 @@ impl CardBoard {
             };
             if limit.is_some() { run.execution.permission = false; }
             match (state, limit) {
+                // 未收下的消息不是开工信号。旧停手画面既不能清掉提醒，也不能触发验收。
+                ("done", _) | (_, Some(_)) if run.said.as_ref().is_some_and(|s|
+                    reported <= s.at && !matches!(s.delivery, Delivery::Sent { .. })) => (Phase::Waiting, run.note.clone()),
                 // 刚发过话，列表里还是上一轮的画面（停手，或还是那句额度用完）：当它在做。
                 ("done", _) | (_, Some(_)) if !fresh => (Phase::Working, None),
                 // 停在额度上：照它说的几点恢复，到时候自动接着做（参考项目第 9 节）。

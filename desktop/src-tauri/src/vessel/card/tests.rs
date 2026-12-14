@@ -706,6 +706,10 @@ async fn attempted_reply_is_not_resent_and_cannot_block_new_work_or_handback() {
         assert!(replies_text(&answered).is_empty());
         assert_eq!(judge(&answered).1,Some(Advice::OpenOrca));
         std::fs::write(tree.join("choice.txt"), "blue").unwrap();
+        answered.note = Some("核对回复".into());
+        let prior = board.observe(answered.clone(), &[row(&tree,"done",now()-5,None)]).await;
+        assert_eq!((prior.phase,prior.note.as_deref()),(Phase::Waiting,Some("核对回复")));
+        assert!(idle(prior.phase) && replies_text(&prior).is_empty());
         let stopped = board.observe(answered, &[row(&tree, "done", now()+5, None)]).await;
         assert_eq!(stopped.phase,Phase::Verifying);
         assert!(!undelivered(&stopped));
