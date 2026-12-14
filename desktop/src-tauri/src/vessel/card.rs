@@ -1408,10 +1408,15 @@ impl CardBoard {
         if run.kind == Kind::Review {
             return Err("审查卡不跑验收".into());
         }
-        if run.worktree.is_none() || !matches!(run.phase, Phase::Waiting | Phase::Ready | Phase::Failed) {
+        if run.phase == Phase::Returned && run.worktree.is_some() && view(&run).receipt {
+            run.include_merge = false;
+            run.phase = Phase::Returning;
+            run.step = Some(Step::Return);
+        } else if run.worktree.is_some() && matches!(run.phase, Phase::Waiting | Phase::Ready | Phase::Failed) {
+            run.phase = Phase::Verifying;
+        } else {
             return Err("这张卡现在不能验收".into());
         }
-        run.phase = Phase::Verifying;
         run.note = None;
         run.updated_at = now();
         self.store(&run)?;
@@ -1544,8 +1549,9 @@ impl CardBoard {
                 && matches!(locked.access.as_str(), "merge" | "owner");
             let approved = run.merge_approval.as_ref().filter(|pin| pin.matches(task));
             // 主线在交回前、两步之间或重连前都可能前进。旧确认不能用于新基线。
-            if can_merge && !task.ready && !task.merged
-                && (step == Step::Return || (step == Step::Merge && run.receipt && approved.is_some()))
+            if !task.ready && !task.merged
+                && ((step == Step::Return && (run.receipt || task.reviewers.is_empty()))
+                    || (step == Step::Merge && can_merge && run.receipt && approved.is_some()))
                 && let Some(main) = main_moved(&path, &locked).await
                 && main != commit
             {

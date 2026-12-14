@@ -913,6 +913,7 @@ function drawerActs(card: CardView): Sheet['acts'] {
   if (card.advice === 'hand_back' && card.pin && card.risk === 'safe')
     acts.push({ act: 'hand_back_merge', label: '交回并尝试合并本版', primary: false });
   if (card.worktree && ['waiting', 'ready', 'failed'].includes(card.phase)) acts.push({ act: 'verify', label: '重新验收', primary: false });
+  if (card.worktree && card.phase === 'returned' && card.receipt) acts.push({ act: 'verify', label: '跟进主线并重验', primary: false });
   if (isDone(card)) acts.push({ act: 'web', label: '在舰艇里看', primary: false });
   else if (card.advice !== 'open_orca' && card.phase !== 'starting') acts.push({ act: 'open_orca', label: '在 Orca 里打开', primary: false });
   return acts;

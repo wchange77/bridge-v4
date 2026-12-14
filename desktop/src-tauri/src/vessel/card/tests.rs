@@ -2606,6 +2606,13 @@ async fn reconnect_resumes_all_five_steps_without_reposting_or_accepting_another
     git(root, &["push", "-q", "origin", &format!("{next}:refs/heads/main")]);
     pod.lock().task["merged"] = json!(false);
     pod.lock().task["next"] = json!(next);
+    let mut separate = pending.clone();
+    separate.phase = Phase::Returned;
+    separate.step = None;
+    separate.include_merge = false;
+    board.store(&separate).unwrap();
+    let retry = board.verify(WORK).unwrap();
+    assert_eq!((retry.step, retry.include_merge), (Some(Step::Return), false));
     let pending = board.advance(&vessel, &session, pending).await.unwrap();
     assert_eq!((pending.phase, pending.step, pending.receipt), (Phase::Verifying, None, false));
     assert_eq!(pending.base, next);
