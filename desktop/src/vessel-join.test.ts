@@ -113,7 +113,8 @@ test('rejects mixed-in tokens, private keys, local paths and unexpected keys wit
 test('validates public project mappings and enforces the native project count limit', () => {
   const projects = Array.from({ length: VESSEL_PROJECT_LIMIT }, (_, index) => ({ project_id: 'proj-' + index, repo: 'demo' }));
   assert.equal(parse({ projects }).projects.length, VESSEL_PROJECT_LIMIT);
-  assert.throws(() => parse({ projects: [...projects, { project_id: 'extra', repo: 'demo' }] }), /最多登记/);
+  assert.deepEqual(parse({ projects: [...projects, { project_id: 'extra', repo: 'demo' }] }).projects, projects);
+  assert.throws(() => parse({ projects: [...projects, projects[0]] }), /重复/);
   assert.throws(() => parse({ projects: [draft.projects[0], { project_id: 'demo', repo: 'other' }] }), /重复/);
   for (const project_id of [null, '', '../escape', 'demo..other', 'private-demo', 'a'.repeat(81)]) {
     assert.throws(() => parse({ projects: [{ project_id, repo: 'demo' }] }), /有效的公开项目/);

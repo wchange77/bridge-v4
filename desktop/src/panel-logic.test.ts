@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ReviewDraft, handoverPreview, filterReview, groupCalls, callRisk, exportCalls, latencyRank, egressHealth } from './panel-logic.ts';
+import { ReviewDraft, handoverLines, handoverPreview, filterReview, groupCalls, callRisk, exportCalls, latencyRank, egressHealth } from './panel-logic.ts';
 import { createRecallExpander } from './inc-panels.ts';
 import type { AuditEvent, HandoverAnnotation } from './workbench.ts';
 
@@ -42,6 +42,11 @@ test('local preview follows Rust line and insertion ordering and surfaces overla
   ]),{ text:'<header>\none\nafter\nafter2\nthree', issue:'' });
   assert.equal(handoverPreview('',[]).text,'');
   assert.equal(handoverPreview('one\r',[]).text,'one\r');
+  // 渲染与批注校验共用这一口径：末尾换行不多出一行可点的空行
+  assert.deepEqual(handoverLines('a\nb\n'),['a','b']);
+  assert.deepEqual(handoverLines(block),['one','two','three']);
+  assert.deepEqual(handoverLines(''),[]);
+  assert.deepEqual(handoverLines('a\n\nb'),['a','','b']);
   assert.match(handoverPreview(block,[ann('1','strike',1,2),ann('2','strike',2,3)]).issue,/重叠.*L2/);
   for (const bad of [ann('1','strike',0),ann('2','strike',1,4),ann('3','insert',1,2,'extra'),
     ann('4','insert',0),ann('5','strike',1.5),ann('6','strike',2,1),ann('7','strike',-1)]) {

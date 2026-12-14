@@ -1,7 +1,7 @@
 import { matchDiscoveredRepo, type DiscoveredRepo } from './desk.ts';
 import { isValidWorkId, auditSurfaceLabel, formatAuditTime, type AuditEvent, type HandoverAnnotation } from './workbench.ts';
 
-export const JOIN_CONFIG_LIMIT = 24_576;
+export const JOIN_CONFIG_LIMIT = 65_536;
 export const VESSEL_PROJECT_LIMIT = 16;
 const JOIN_SCHEMA = 'bridge-vessel-join-v1';
 const JOIN_FIELDS = ['schema', 'vessel_url', 'intel_url', 'clean_signing_key', 'local_llm_url', 'local_llm_model', 'projects'];
@@ -182,13 +182,12 @@ export function canUseNativeDiffModel(url: string | null) {
   catch { return false; }
 }
 
-function projectSlug(value: string) {
-  return /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(value) && !value.includes('..') && !PRIVATE_REF.test(value);
+function projectSlug(value: string, limit = 80) {
+  return value.length <= limit && /^[a-z0-9][a-z0-9._-]*$/i.test(value) && !value.includes('..') && !PRIVATE_REF.test(value);
 }
 
 function parseVesselProjects(value: unknown): VesselProjectRef[] {
   if (!Array.isArray(value)) throw new Error('项目列表 projects 须为 JSON 数组。');
-  if (value.length > VESSEL_PROJECT_LIMIT) throw new Error(`最多登记 ${VESSEL_PROJECT_LIMIT} 个公开项目。`);
   const ids = new Set<string>();
   return value.map((entry) => {
     const row = joinRecord(entry, ['project_id', 'repo'], '项目条目');
@@ -197,15 +196,14 @@ function parseVesselProjects(value: unknown): VesselProjectRef[] {
     if (!project_id || !projectSlug(project_id)) throw new Error('请填写有效的公开项目 ID。');
     if (!repo) throw new Error('请填写仓库标识（仓库名或 owner/repo）。');
     const parts = repo.split('/');
-    if (parts.length > 2 || !parts.every(projectSlug)) throw new Error('请填写有效的公开仓库标识（仓库名或 owner/repo）。');
+    if (parts.length > 2 || !parts.every(part => projectSlug(part, parts.length === 1 ? 100 : 80))) throw new Error('请填写有效的公开仓库标识（仓库名或 owner/repo）。');
     if (ids.has(project_id)) throw new Error('项目列表含重复的项目 ID。');
     ids.add(project_id);
     return { project_id, repo };
-  });
+  }).slice(0, VESSEL_PROJECT_LIMIT);
 }
 
 export function parseVesselJoinConfig(raw: string) {
-  // shortcut: 24 KiB 足以容纳 16 个项目，入舰协议扩充时再调整。
   if (raw.length > JOIN_CONFIG_LIMIT) throw new Error('入舰配置过长，请检查是否粘贴了其他内容。');
   if (CREDENTIAL.test(raw)) throw new Error('入舰配置含疑似个人令牌或私钥。请向管理员索取不含凭证的配置。');
   let parsed: unknown;
@@ -251,6 +249,7 @@ export function draftProjects(projects: readonly ProjectDraft[]): ProjectDraft[]
 /** 连接舰艇的请求：公开的几项和入舰配置走同一套校验，两种令牌只查格式。 */
 export function vesselConnectRequest(draft: ConnectDraft): ConnectRequest {
   const projects = draftProjects(draft.projects);
+  if (projects.length > VESSEL_PROJECT_LIMIT) throw new Error(`最多登记 ${VESSEL_PROJECT_LIMIT} 个公开项目。`);
   const config = parseVesselJoinConfig(JSON.stringify({
     schema: JOIN_SCHEMA, vessel_url: draft.endpoint,
     intel_url: draft.intel, clean_signing_key: draft.cleanKey,
@@ -371,10 +370,16 @@ export class ReviewDraft {
   }
 }
 
-export function handoverPreview(source: string, annotations: readonly HandoverAnnotation[]) {
-  if (source.length > 65536) return { text:null, issue:'正文超出后端支持的 64 KiB 上限。' };
+/** 交接单正文按后端（Rust `str::lines`）的口径分行：末尾换行不多算一行，空正文为 0 行。渲染、批注校验和预览共用。 */
+export function handoverLines(source: string): string[] {
   const lines = source.split(/\r?\n/);
   if (source === '' || source.endsWith('\n')) lines.pop();
+  return lines;
+}
+
+export function handoverPreview(source: string, annotations: readonly HandoverAnnotation[]) {
+  if (source.length > 65536) return { text:null, issue:'正文超出后端支持的 64 KiB 上限。' };
+  const lines = handoverLines(source);
   const inserts = new Map<number, string[]>();
   const cuts: [number, number][] = [];
   const invalid = { text:null, issue:'已接受的动作超出正文范围，无法预览。' };
