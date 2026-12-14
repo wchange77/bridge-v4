@@ -3577,3 +3577,974 @@ async fn r16_regressions_slow_query_no_backoff_and_backfill_dim_consistency_and_
     );
     mixed_server.abort();
 }
+
+#[tokio::test]
+async fn r18_regression_wrong_dim_query_vector_does_not_clear_backfill_backoff() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    struct StaticSource(Mutex<BTreeMap<String, (String, String, Vec<(String, String)>)>>);
+    impl KnowledgeSource for StaticSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            let map = self.0.lock().unwrap();
+            map.get(project)
+                .map(|(repo, tree, _)| (repo.clone(), Some(tree.clone())))
+        }
+        fn knowledge_documents(&self, project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            let map = self.0.lock().unwrap();
+            Ok(map
+                .get(project)
+                .map(|(_, _, docs)| docs.clone())
+                .unwrap_or_default())
+        }
+    }
+
+    let wrong_dim = Arc::new(AtomicBool::new(false));
+    let pause_query_once = Arc::new(AtomicBool::new(false));
+    let query_in_flight = Arc::new(Notify::new());
+    let release_query = Arc::new(Notify::new());
+
+    let wrong_dim_srv = wrong_dim.clone();
+    let pause_srv = pause_query_once.clone();
+    let in_flight_srv = query_in_flight.clone();
+    let release_srv = release_query.clone();
+
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let wrong = wrong_dim_srv.clone();
+            let pause = pause_srv.clone();
+            let in_flight = in_flight_srv.clone();
+            let release = release_srv.clone();
+            async move {
+                let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                let is_single_query = inputs.len() == 1
+                    && inputs[0]
+                        .as_str()
+                        .is_some_and(|s| s.contains("错维查询验证"));
+                if is_single_query && pause.swap(false, Ordering::SeqCst) {
+                    in_flight.notify_one();
+                    release.notified().await;
+                }
+                let use_4d = wrong.load(Ordering::SeqCst);
+                let data: Vec<Value> = (0..inputs.len())
+                    .map(|i| {
+                        let emb = if use_4d {
+                            json!([0.5, 0.5, 0.5, 0.5]) // wrong 4D!
+                        } else {
+                            json!([0.8, 0.2, 0.0]) // committed 3D!
+                        };
+                        json!({"index": i, "embedding": emb})
+                    })
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let mut initial = BTreeMap::new();
+    initial.insert(
+        "alpha".into(),
+        (
+            "alpha-repo".into(),
+            "tree-r18-v1".into(),
+            vec![(
+                "doc1.md".into(),
+                "# 错维查询验证\n\n已入库三维向量段落内容。\n".into(),
+            )],
+        ),
+    );
+    let src = Arc::new(StaticSource(Mutex::new(initial)));
+    let app = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "r18-dim-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src.clone())
+    .unwrap();
+
+    // 1) Commit valid 3D vectors for `alpha` under model `r18-dim-v1`.
+    let res_ok = app.search_kb("alpha", "错维查询验证", 5, None).await.unwrap();
+    assert_eq!(res_ok["mode"], "hybrid");
+    assert!(app.embed_cooldown_remaining().is_none());
+
+    // 2) Add a second document that needs background vector backfill, and switch the embedding
+    //    service to return wrong 4D vectors.
+    {
+        let mut map = src.0.lock().unwrap();
+        map.insert(
+            "alpha".into(),
+            (
+                "alpha-repo".into(),
+                "tree-r18-v2".into(),
+                vec![
+                    (
+                        "doc1.md".into(),
+                        "# 错维查询验证\n\n已入库三维向量段落内容。\n".into(),
+                    ),
+                    (
+                        "doc2.md".into(),
+                        "# 第二篇待补\n\n待后台补建向量的新文档段落。\n".into(),
+                    ),
+                ],
+            ),
+        );
+    }
+    let policy = app.import_policy("alpha").unwrap();
+    let key_v2 = format!("tree-r18-v2:{policy}");
+    wrong_dim.store(true, Ordering::SeqCst);
+    // Replace followed tree while wrong-dim is active so `doc2.md` stays NULL vector (`:pending_vec`).
+    app.replace_followed(
+        "alpha",
+        "alpha-repo",
+        vec![
+            (
+                "doc1.md".into(),
+                "# 错维查询验证\n\n已入库三维向量段落内容。\n".into(),
+            ),
+            (
+                "doc2.md".into(),
+                "# 第二篇待补\n\n待后台补建向量的新文档段落。\n".into(),
+            ),
+        ],
+        &policy,
+        &key_v2,
+        None,
+    )
+    .await
+    .unwrap();
+    // Clear backoff so the foreground query can enter `/v1/embeddings` BEFORE concurrent backfill fails.
+    app.note_embed_success();
+    app.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+    pause_query_once.store(true, Ordering::SeqCst);
+
+    // 3) Interleave: start foreground `search_kb` so its 4D request is in flight, then run
+    //    background `backfill_one_followed_batch` which receives 4D and sets a 60s global backoff,
+    //    then let `search_kb`'s 4D response return!
+    let app_q = app.clone();
+    let q_task = tokio::spawn(async move {
+        app_q.search_kb("alpha", "错维查询验证", 5, None).await.unwrap()
+    });
+    query_in_flight.notified().await;
+
+    let step = app
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key_v2)
+        .await
+        .unwrap();
+    assert!(
+        matches!(step, super::follow::BackfillStep::RetryableFail),
+        "backfill must reject 4D mismatch against committed 3D model vectors"
+    );
+    assert!(
+        app.embed_cooldown_remaining().is_some(),
+        "backfill dimension mismatch must activate global backoff"
+    );
+
+    // Unblock the in-flight wrong-dim query response.
+    release_query.notify_one();
+    let res_bad = q_task.await.unwrap();
+    assert_eq!(
+        res_bad["mode"], "fts5",
+        "wrong-dimension query vector must fall back to lexical fts5"
+    );
+    assert!(
+        app.embed_cooldown_remaining().is_some(),
+        "wrong-dimension query response MUST NOT clear global backoff set by concurrent backfill"
+    );
+
+    // 4) Standalone wrong-dim query (starting from cleared backoff) must ALSO enter global backoff!
+    app.note_embed_success();
+    let res_bad2 = app.search_kb("alpha", "错维查询验证", 5, None).await.unwrap();
+    assert_eq!(res_bad2["mode"], "fts5");
+    assert!(
+        app.embed_cooldown_remaining().is_some(),
+        "standalone wrong-dimension query response must record embed failure and enter backoff"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn r19_regressions_untagged_legacy_dim_check_and_deferred_replace_embed_success() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    // Part A (r19 #2):
+    // 1) When a project ONLY has untagged legacy/manual 3D vectors (`index_markdown`, no model tag),
+    //    a wrong-dim 4D query response MUST still be rejected before `note_fg_query_embed_success`
+    //    and MUST NOT clear global backoff set by concurrent backfill!
+    // 2) Server-generated `index_with_embeddings` MUST persist `model_tag` in `kb_tree_terms`!
+    let return_4d = Arc::new(AtomicBool::new(false));
+    let pause_query = Arc::new(AtomicBool::new(false));
+    let query_entered = Arc::new(Notify::new());
+    let query_release = Arc::new(Notify::new());
+
+    let return_4d_srv = return_4d.clone();
+    let pause_srv = pause_query.clone();
+    let entered_srv = query_entered.clone();
+    let release_srv = query_release.clone();
+
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let use_4d = return_4d_srv.clone();
+            let pause = pause_srv.clone();
+            let entered = entered_srv.clone();
+            let release = release_srv.clone();
+            async move {
+                let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                let is_query = inputs.len() == 1
+                    && inputs[0].as_str().is_some_and(|s| s.contains("未标记旧向量"));
+                if is_query && pause.swap(false, Ordering::SeqCst) {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+                let data: Vec<Value> = (0..inputs.len())
+                    .map(|i| {
+                        let emb = if use_4d.load(Ordering::SeqCst) {
+                            json!([0.5, 0.5, 0.5, 0.5])
+                        } else {
+                            json!([0.8, 0.2, 0.0])
+                        };
+                        json!({"index": i, "embedding": emb})
+                    })
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let app_a = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "r19-untagged-v1")
+            .unwrap(),
+    );
+    // Seed ONLY untagged 3D vector via manual `index_markdown` (0 model tags in kb_tree_terms!).
+    app_a
+        .index_markdown(
+            "alpha",
+            "docs/legacy.md",
+            "# 未标记旧向量\n\n仅含未标记三维向量的旧文档正文。\n",
+            &[vec![0.8, 0.2, 0.0]],
+        )
+        .unwrap();
+    app_a.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+    return_4d.store(true, Ordering::SeqCst);
+    pause_query.store(true, Ordering::SeqCst);
+
+    let app_q = app_a.clone();
+    let q_task = tokio::spawn(async move {
+        app_q.search_kb("alpha", "未标记旧向量", 5, None).await.unwrap()
+    });
+    query_entered.notified().await;
+    // Simulate concurrent backfill setting global backoff while the 4D query is in flight.
+    app_a.note_embed_failure();
+    assert!(app_a.embed_cooldown_remaining().is_some());
+    query_release.notify_one();
+
+    let res = q_task.await.unwrap();
+    assert_eq!(res["mode"], "fts5", "4D query against untagged 3D vectors must fall back to fts5");
+    assert!(
+        app_a.embed_cooldown_remaining().is_some(),
+        "4D query against untagged 3D vectors MUST NOT clear global backoff"
+    );
+
+    // Also confirm `index_with_embeddings` saves `model_tag` into `kb_tree_terms`!
+    return_4d.store(false, Ordering::SeqCst);
+    app_a.note_embed_success();
+    app_a
+        .index_with_embeddings(
+            "beta",
+            "docs/manual_embed.md",
+            "# 服务端生成\n\n服务端嵌入导入文档正文。\n",
+        )
+        .await
+        .unwrap();
+    let tag = super::embedding_model_tag(app_a.0.outbound.embedding_source()).unwrap();
+    {
+        let db = app_a.0.database.lock().unwrap();
+        let tagged_count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM kb_tree_terms WHERE project_id='beta' AND term=?1",
+                [tag.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tagged_count, 1, "index_with_embeddings must persist model_tag");
+    }
+    server.abort();
+
+    // Part B (r19 #3): `replace_followed` MUST NOT call `note_embed_success()` BEFORE final
+    // transaction commit + committed-dimension check!
+    // When `beta` computes 4D vectors (on an initially empty DB) while `alpha` concurrently
+    // commits 3D vectors first and an embed failure sets 60s global backoff, `beta` MUST NEVER
+    // wake/clear backoff before its tx sees the 3D mismatch and drops its 4D vectors!
+    let beta_computed = Arc::new(Notify::new());
+    let beta_continue = Arc::new(Notify::new());
+    let beta_computed_srv = beta_computed.clone();
+    let beta_continue_srv = beta_continue.clone();
+    let race_router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let computed = beta_computed_srv.clone();
+            let cont = beta_continue_srv.clone();
+            async move {
+                let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                let is_beta = inputs
+                    .first()
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.contains("项目乙并发首录"));
+                if is_beta {
+                    computed.notify_one();
+                    cont.notified().await;
+                }
+                let data: Vec<Value> = (0..inputs.len())
+                    .map(|i| {
+                        let emb = if is_beta {
+                            json!([0.5, 0.5, 0.5, 0.5]) // 4D for beta
+                        } else {
+                            json!([0.8, 0.2, 0.0]) // 3D for alpha
+                        };
+                        json!({"index": i, "embedding": emb})
+                    })
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let race_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let race_addr = race_listener.local_addr().unwrap();
+    let race_endpoint = format!("http://{race_addr}/v1/embeddings");
+    let race_server = tokio::spawn(async move {
+        let _ = axum::serve(race_listener, race_router).await;
+    });
+
+    let app_b = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&race_endpoint, "r19-race-v1")
+            .unwrap(),
+    );
+    app_b.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+    let pol_a = app_b.import_policy("alpha").unwrap();
+    let pol_b = app_b.import_policy("beta").unwrap();
+    let key_a = format!("tree-a:{pol_a}");
+    let key_b = format!("tree-b:{pol_b}");
+
+    // Start `beta` first while DB has 0 vectors (`expected_dim = None`).
+    let app_beta = app_b.clone();
+    let key_b_cl = key_b.clone();
+    let pol_b_cl = pol_b.clone();
+    let beta_task = tokio::spawn(async move {
+        app_beta
+            .replace_followed(
+                "beta",
+                "beta-repo",
+                vec![("b.md".into(), "# 项目乙并发首录\n\n测试并发首录维度竞态。\n".into())],
+                &pol_b_cl,
+                &key_b_cl,
+                None,
+            )
+            .await
+            .unwrap()
+    });
+    beta_computed.notified().await;
+
+    // While `beta` is paused in `/v1/embeddings`, `alpha` commits 3D vectors first, then a
+    // failure activates 60s global backoff!
+    let alpha_pending = app_b
+        .replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("a.md".into(), "# 项目甲先提交\n\n确立三维向量维度。\n".into())],
+            &pol_a,
+            &key_a,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(!alpha_pending, "alpha 3D commit must complete with all vectors");
+
+    // Register a waiter on `kb_backfill_wake` + set 60s global backoff BEFORE unblocking `beta`!
+    app_b.note_embed_failure();
+    let wake_observed = Arc::new(AtomicBool::new(false));
+    let wake_obs_bg = wake_observed.clone();
+    let wake_notify = app_b.0.kb_backfill_wake.clone();
+    let watcher = tokio::spawn(async move {
+        wake_notify.notified().await;
+        wake_obs_bg.store(true, Ordering::SeqCst);
+    });
+    tokio::task::yield_now().await;
+
+    // Unblock `beta`: its 4D batch returns, MUST NOT call `note_embed_success()` pre-commit,
+    // enters Immediate tx, sees `alpha`'s committed 3D, drops 4D (`:pending_vec`), and keeps backoff!
+    beta_continue.notify_one();
+    let beta_pending = beta_task.await.unwrap();
+    tokio::task::yield_now().await;
+    watcher.abort();
+
+    assert!(beta_pending, "beta 4D mismatch must drop vectors and return pending=true");
+    assert!(
+        !wake_observed.load(Ordering::SeqCst),
+        "beta MUST NOT wake sleeping backfill workers before final tx commit + dim verification"
+    );
+    assert!(
+        app_b.embed_cooldown_remaining().is_some(),
+        "beta 4D mismatch MUST keep global backoff active"
+    );
+    race_server.abort();
+}
+
+#[tokio::test]
+async fn r20_regressions_import_dim_guard_untagged_mixed_model_filter_and_zero_row_backfill() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    // -------------------------------------------------------------------------
+    // Part A (r20 #1): `index_with_embeddings` & `index_repository` enforce
+    // same-model dimensionality inside the `Immediate` write tx AND across all
+    // pending files of a repository import!
+    // -------------------------------------------------------------------------
+    {
+        let beta_entered = Arc::new(Notify::new());
+        let beta_release = Arc::new(Notify::new());
+        let beta_entered_srv = beta_entered.clone();
+        let beta_release_srv = beta_release.clone();
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| {
+                let entered = beta_entered_srv.clone();
+                let release = beta_release_srv.clone();
+                async move {
+                    let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                    let first = inputs
+                        .first()
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let is_beta_race = first.contains("并发单文档乙");
+                    if is_beta_race {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                    let use_4d = is_beta_race
+                        || first.contains("混维文件二")
+                        || first.contains("整仓全四维");
+                    let data: Vec<Value> = (0..inputs.len())
+                        .map(|i| {
+                            let emb = if use_4d {
+                                json!([0.5, 0.5, 0.5, 0.5])
+                            } else {
+                                json!([0.8, 0.2, 0.0])
+                            };
+                            json!({"index": i, "embedding": emb})
+                        })
+                        .collect();
+                    (StatusCode::OK, AxumJson(json!({"data": data})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        // A1: concurrent `index_with_embeddings` — `beta` starts on empty DB (computes 4D)
+        // while `alpha` commits 3D first; `beta`'s Immediate tx must reject 4D, store NULL
+        // vector with 0 model tags, and trigger global backoff!
+        let app_a = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r20-dim-v1")
+                .unwrap(),
+        );
+        app_a.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+        let app_beta = app_a.clone();
+        let beta_task = tokio::spawn(async move {
+            app_beta
+                .index_with_embeddings("beta", "docs/b.md", "# 并发单文档乙\n\n四维并发正文。\n")
+                .await
+                .unwrap();
+        });
+        beta_entered.notified().await;
+        app_a
+            .index_with_embeddings("alpha", "docs/a.md", "# 先行单文档甲\n\n确立三维维度。\n")
+            .await
+            .unwrap();
+        beta_release.notify_one();
+        beta_task.await.unwrap();
+        {
+            let db = app_a.0.database.lock().unwrap();
+            let beta_vecs: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='beta' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let beta_tags: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_tree_terms WHERE project_id='beta' AND term LIKE ?1",
+                    [format!("{EMBED_MODEL_TAG_PREFIX}%")],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(beta_vecs, 0, "concurrent wrong-dim single-doc import must store NULL vector");
+            assert_eq!(beta_tags, 0, "concurrent wrong-dim single-doc import must write 0 model tags");
+        }
+        assert!(
+            app_a.embed_cooldown_remaining().is_some(),
+            "single-doc tx dim mismatch must trigger global backoff"
+        );
+
+        // A2: cross-file mixed-dim `index_repository` on fresh DB — `a.md` gets 3D and `b.md`
+        // gets 4D in the same import; MUST reject BOTH files' vectors and clear file stamps!
+        let app_mix = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r20-mix-v1")
+                .unwrap(),
+        );
+        app_mix.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+        let mix_root = std::env::temp_dir().join(format!(
+            "vessel-kb-r20-mix-{}-{}",
+            std::process::id(),
+            crate::now_sql()
+        ));
+        let _mix_guard = Export(mix_root.clone());
+        let mix_guides = mix_root.join("docs/knowledge");
+        fs::create_dir_all(&mix_guides).unwrap();
+        fs::write(mix_guides.join("a.md"), "# 混维文件一\n\n三维文档。\n").unwrap();
+        fs::write(mix_guides.join("b.md"), "# 混维文件二\n\n四维文档。\n").unwrap();
+        assert_eq!(
+            app_mix
+                .index_repository("alpha", "alpha-repo", &mix_root)
+                .await
+                .unwrap(),
+            2
+        );
+        {
+            let db = app_mix.0.database.lock().unwrap();
+            let non_null: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let real_stamps: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_import_stamps WHERE project_id='alpha' AND stamp NOT LIKE ':%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(non_null, 0, "cross-file mixed-dim index_repository must commit 0 vectors");
+            assert_eq!(real_stamps, 0, "cross-file mixed-dim index_repository must drop skip stamps");
+        }
+        assert!(
+            app_mix.embed_cooldown_remaining().is_some(),
+            "cross-file mixed-dim index_repository must trigger global backoff"
+        );
+
+        // A3: uniform 4D `index_repository` on `beta` against already-committed 3D in `alpha`
+        // under the same model tag -> tx rejects ALL 4D vectors!
+        app_a.note_embed_success();
+        let uni_root = std::env::temp_dir().join(format!(
+            "vessel-kb-r20-uni4d-{}-{}",
+            std::process::id(),
+            crate::now_sql()
+        ));
+        let _uni_guard = Export(uni_root.clone());
+        let uni_guides = uni_root.join("docs/knowledge");
+        fs::create_dir_all(&uni_guides).unwrap();
+        fs::write(uni_guides.join("c.md"), "# 整仓全四维\n\n四维整仓导入。\n").unwrap();
+        assert_eq!(
+            app_a
+                .index_repository("beta", "beta-repo", &uni_root)
+                .await
+                .unwrap(),
+            1
+        );
+        {
+            let db = app_a.0.database.lock().unwrap();
+            let beta_vecs: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='beta' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(beta_vecs, 0, "index_repository uniform 4D vs committed 3D must drop all vectors");
+        }
+        assert!(
+            app_a.embed_cooldown_remaining().is_some(),
+            "index_repository tx dim mismatch must trigger global backoff"
+        );
+        server.abort();
+    }
+
+    // -------------------------------------------------------------------------
+    // Part B (r20 #2): Untagged manual vectors with mixed dimensions (3D doc first,
+    // 4D doc second) MUST NOT reject a healthy 4D query or trigger global backoff!
+    // And when only untagged 3D exists with an active backoff, backoff stays intact.
+    // -------------------------------------------------------------------------
+    {
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [0.0, 1.0, 0.0, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let app_u = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r20-untagged-mix-v1")
+                .unwrap(),
+        );
+        app_u.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+        // Alphabetically FIRST doc is untagged 3D; SECOND doc is untagged 4D.
+        app_u
+            .index_markdown(
+                "alpha",
+                "docs/a_first_3d.md",
+                "# 首条三维\n\n旧三维手工文档。\n",
+                &[vec![1.0, 0.0, 0.0]],
+            )
+            .unwrap();
+        app_u
+            .index_markdown(
+                "alpha",
+                "docs/b_second_4d.md",
+                "# 次条四维\n\n有效四维手工文档。\n",
+                &[vec![0.0, 1.0, 0.0, 0.0]],
+            )
+            .unwrap();
+
+        let res = app_u
+            .search_kb("alpha", "无词法交集探针", 5, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            res["mode"], "hybrid",
+            "healthy 4D query must match compatible 4D untagged doc despite earlier 3D untagged doc"
+        );
+        let hits = res["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["path"], "docs/b_second_4d.md");
+        assert!(
+            app_u.embed_cooldown_remaining().is_none(),
+            "healthy 4D query against mixed untagged docs MUST NOT arm global backoff"
+        );
+
+        // With ONLY untagged 3D vectors and active backoff, backoff must remain untouched.
+        app_u
+            .index_markdown(
+                "beta",
+                "docs/only_3d.md",
+                "# 仅三维\n\n三维正文。\n",
+                &[vec![1.0, 0.0, 0.0]],
+            )
+            .unwrap();
+        app_u.note_embed_failure();
+        let res_beta = app_u.search_kb("beta", "仅三维", 5, None).await.unwrap();
+        assert_eq!(res_beta["mode"], "fts5");
+        assert!(
+            app_u.embed_cooldown_remaining().is_some(),
+            "untagged-only project search MUST keep existing global backoff state unchanged"
+        );
+        server.abort();
+    }
+
+    // -------------------------------------------------------------------------
+    // Part C (r20 #4): Same-dimension model switch MUST exclude vectors tagged
+    // with another model in `semantic_ranks` while preserving current-model and
+    // untagged legacy vectors!
+    // -------------------------------------------------------------------------
+    {
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| async move {
+                let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                let first = inputs.first().and_then(Value::as_str).unwrap_or_default();
+                // Model A indexes `old_model.md` along [1,0,0]; Model B indexes `new_model.md`
+                // along [0,1,0]; Model B query uses [1,0,0] (cosine 1.0 with old_model.md!).
+                let vec_val = if first.contains("新模型文档") {
+                    json!([0.0, 1.0, 0.0])
+                } else {
+                    json!([1.0, 0.0, 0.0])
+                };
+                let data: Vec<Value> = (0..inputs.len())
+                    .map(|i| json!({"index": i, "embedding": vec_val}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let db_dir = std::env::temp_dir().join(format!(
+            "vessel-kb-r20-model-switch-{}-{}",
+            std::process::id(),
+            crate::now_sql()
+        ));
+        let _db_guard = Export(db_dir.clone());
+        fs::create_dir_all(&db_dir).unwrap();
+        let db_path = db_dir.join("kb.sqlite");
+
+        // Index old doc under Model A (3D: [1,0,0]).
+        let app_m1 = app_with_outbound(
+            Database::open(&db_path).unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "same-dim-model-A")
+                .unwrap(),
+        );
+        app_m1
+            .index_with_embeddings(
+                "alpha",
+                "docs/old_model.md",
+                "# 旧模型文档\n\n旧模型语义正文。\n",
+            )
+            .await
+            .unwrap();
+        drop(app_m1);
+
+        // Switch to Model B (same dimension 3D!) on the SAME database.
+        let app_m2 = app_with_outbound(
+            Database::open(&db_path).unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "same-dim-model-B")
+                .unwrap(),
+        );
+        // Before any Model B doc exists, Model B query [1,0,0] MUST exclude Model A's [1,0,0]!
+        let only_old = app_m2
+            .search_kb("alpha", "零交集纯向量探针", 5, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            only_old["mode"], "fts5",
+            "same-dim Model B query MUST NOT score Model A vectors"
+        );
+        assert!(only_old["hits"].as_array().unwrap().is_empty());
+
+        // Index a Model B doc ([0,1,0]) and search with lexical hit on `new_model.md` +
+        // query vector [1,0,0]: `old_model.md` (cosine 1.0 under Model A) MUST NOT appear!
+        app_m2
+            .index_with_embeddings(
+                "alpha",
+                "docs/new_model.md",
+                "# 新模型文档\n\n唯一锚点词。\n",
+            )
+            .await
+            .unwrap();
+        let with_new = app_m2
+            .search_kb("alpha", "唯一锚点词", 5, None)
+            .await
+            .unwrap();
+        let paths: Vec<&str> = with_new["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            vec!["docs/new_model.md"],
+            "Model A's same-dim vector MUST NOT crowd out or inject into Model B results"
+        );
+
+        // Untagged manual 3D doc STILL participates in Model B semantic ranking.
+        app_m2
+            .index_markdown(
+                "alpha",
+                "docs/legacy_untagged.md",
+                "# 未标记文档\n\n历史手动导入正文。\n",
+                &[vec![1.0, 0.0, 0.0]],
+            )
+            .unwrap();
+        let with_legacy = app_m2
+            .search_kb("alpha", "零交集纯向量探针", 5, None)
+            .await
+            .unwrap();
+        assert_eq!(with_legacy["mode"], "hybrid");
+        let legacy_paths: Vec<&str> = with_legacy["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["path"].as_str().unwrap())
+            .collect();
+        assert!(
+            legacy_paths.contains(&"docs/legacy_untagged.md"),
+            "untagged legacy 3D vector must remain searchable"
+        );
+        assert!(
+            !legacy_paths.contains(&"docs/old_model.md"),
+            "other-model 3D vector must remain excluded even alongside untagged vectors"
+        );
+        server.abort();
+    }
+
+    // -------------------------------------------------------------------------
+    // Part D (r20 #5): When a concurrent manual import replaces EVERY section
+    // in a backfill batch while `/v1/embeddings` is in flight (`updated_rows == 0`),
+    // `backfill_one_followed_batch` MUST NOT clear global backoff or wake workers!
+    // -------------------------------------------------------------------------
+    {
+        let bf_entered = Arc::new(Notify::new());
+        let bf_release = Arc::new(Notify::new());
+        let pause_bf = Arc::new(AtomicBool::new(false));
+        let call_num = Arc::new(AtomicUsize::new(0));
+        let bf_entered_srv = bf_entered.clone();
+        let bf_release_srv = bf_release.clone();
+        let pause_bf_srv = pause_bf.clone();
+        let call_num_srv = call_num.clone();
+
+        let router = Router::new().route(
+            "/v1/embeddings",
+            post(move |AxumJson(body): AxumJson<Value>| {
+                let entered = bf_entered_srv.clone();
+                let release = bf_release_srv.clone();
+                let pause = pause_bf_srv.clone();
+                let calls = call_num_srv.clone();
+                async move {
+                    let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    if n == 1 && !pause.load(Ordering::SeqCst) {
+                        // Seed step: let batch 2 exceed fg deadline so 16 rows remain NULL.
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    } else if pause.load(Ordering::SeqCst) {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                    let data: Vec<Value> = (0..count)
+                        .map(|i| json!({"index": i, "embedding": [0.8, 0.2, 0.0]}))
+                        .collect();
+                    (StatusCode::OK, AxumJson(json!({"data": data})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = format!("http://{addr}/v1/embeddings");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let app_bf = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "r20-zero-row-v1")
+                .unwrap(),
+        );
+        app_bf.set_embed_retry_override_for_test(Some(std::time::Duration::from_secs(60)));
+        let policy = app_bf.import_policy("alpha").unwrap();
+        let key1 = format!("tree-r20-zero:{policy}");
+        let mut doc32 = String::new();
+        for i in 0..32 {
+            doc32.push_str(&format!("# ZeroRowSec {i}\nContent {i} quartz.\n\n"));
+        }
+        let pending = app_bf
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("shared.md".into(), doc32)],
+                &policy,
+                &key1,
+                Some(Instant::now() + std::time::Duration::from_millis(250)),
+            )
+            .await
+            .unwrap();
+        assert!(pending, "seed must leave batch 2 NULL");
+
+        // Launch backfill and pause inside `/v1/embeddings`.
+        pause_bf.store(true, Ordering::SeqCst);
+        let app_bg = app_bf.clone();
+        let key_bg = key1.clone();
+        let bf_task = tokio::spawn(async move {
+            app_bg
+                .backfill_one_followed_batch("alpha", "alpha-repo", &key_bg)
+                .await
+                .unwrap()
+        });
+        bf_entered.notified().await;
+
+        // Concurrently replace the ENTIRE document via manual import (new section IDs!)
+        // and arm 60s global backoff + wake watcher BEFORE unblocking backfill!
+        app_bf
+            .index_markdown(
+                "alpha",
+                "alpha-repo/docs/knowledge/shared.md",
+                "# 手动替换整篇\n\n全新内容与新主键。\n",
+                &[vec![0.8, 0.2, 0.0]],
+            )
+            .unwrap();
+        app_bf.note_embed_failure();
+        let wake_observed = Arc::new(AtomicBool::new(false));
+        let wake_obs_bg = wake_observed.clone();
+        let wake_notify = app_bf.0.kb_backfill_wake.clone();
+        let watcher = tokio::spawn(async move {
+            wake_notify.notified().await;
+            wake_obs_bg.store(true, Ordering::SeqCst);
+        });
+        tokio::task::yield_now().await;
+
+        bf_release.notify_one();
+        let step = bf_task.await.unwrap();
+        tokio::task::yield_now().await;
+        watcher.abort();
+
+        assert_eq!(step, super::follow::BackfillStep::Finished);
+        assert!(
+            app_bf.embed_cooldown_remaining().is_some(),
+            "0-row conditional backfill commit MUST NOT clear global backoff"
+        );
+        assert!(
+            !wake_observed.load(Ordering::SeqCst),
+            "0-row conditional backfill commit MUST NOT wake other sleeping backfill tasks"
+        );
+        server.abort();
+    }
+}
