@@ -1465,3 +1465,1000 @@ async fn kb_backfill_does_not_block_foreground_tree_update_and_commits_each_batc
 
     server_b.abort();
 }
+
+#[tokio::test]
+async fn kb_follow_merges_midflight_backfill_vectors_in_tx_and_caps_late_batch_by_remaining_budget() {
+    use axum::{Json as AxumJson, Router, routing::post};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+    use tokio::sync::Notify;
+
+    // Part A (r6 #4): batch 1 takes ~300ms (leaves ~100ms of 400ms foreground budget);
+    // batch 2 starts right before the cutoff and takes ~320ms (< 500ms per-batch timeout, but > 100ms
+    // remaining!). Foreground MUST cap batch 2 to the remaining budget so foreground sync returns
+    // promptly (~400ms, never 620–850ms), WITHOUT triggering embed cooldown backoff!
+    let mut doc48 = String::new();
+    for i in 0..48 {
+        doc48.push_str(&format!("# LateSec {i}\nBody {i} topaz.\n\n"));
+    }
+    struct StaticDocSource(String);
+    impl KnowledgeSource for StaticDocSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            (project == "alpha").then(|| ("alpha-repo".into(), Some("tree-late-cap".into())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(vec![("late.md".into(), self.0.clone())])
+        }
+    }
+    let call_idx = Arc::new(AtomicUsize::new(0));
+    let call_idx_srv = call_idx.clone();
+    let router_cap = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let idx_ref = call_idx_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                if count == 16 {
+                    let n = idx_ref.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    } else if n == 1 {
+                        tokio::time::sleep(Duration::from_millis(320)).await;
+                    }
+                }
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [1.0, 0.0, 0.0]}))
+                    .collect();
+                AxumJson(json!({"data": data}))
+            }
+        }),
+    );
+    let listener_cap = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_cap = listener_cap.local_addr().unwrap();
+    let endpoint_cap = format!("http://{addr_cap}/v1/embeddings");
+    let server_cap = tokio::spawn(async move {
+        let _ = axum::serve(listener_cap, router_cap).await;
+    });
+
+    let app_cap = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint_cap, "late-cap-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(Arc::new(StaticDocSource(doc48)))
+    .unwrap();
+
+    let t0 = Instant::now();
+    app_cap.follow_repository("alpha").await;
+    let follow_elapsed = t0.elapsed();
+    assert!(
+        follow_elapsed < Duration::from_millis(550),
+        "batch started near 400ms cutoff must be capped by remaining budget, took {follow_elapsed:?}"
+    );
+    assert!(
+        !app_cap.embed_cooling_down(),
+        "remaining-budget cutoff must hand off to background without triggering embed backoff"
+    );
+    // Wait briefly for background backfill to embed all 48 sections.
+    let mut done_48 = false;
+    for _ in 0..80 {
+        let count: i64 = {
+            let db = app_cap.0.database.lock().unwrap();
+            db.query_row(
+                "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/late.md' AND vector IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        if count == 48 {
+            done_48 = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(done_48, "background backfill must finish remaining sections after budget handoff");
+    server_cap.abort();
+
+    // Part B (r6 #1): background backfill commits batch 2 (sections 16..31) RIGHT BETWEEN
+    // foreground `replace_followed`'s pre-embed read and its `Immediate` commit tx!
+    // Foreground MUST re-read & merge matching vectors inside the tx so ZERO newly committed
+    // batch-2 vectors are lost!
+    let mut doc32 = String::new();
+    for i in 0..32 {
+        doc32.push_str(&format!("# SharedSec {i}\nStable content {i} amber.\n\n"));
+    }
+    let mut doc33 = doc32.clone();
+    doc33.push_str("# SharedSec 32\nBrand new section 32 cobalt.\n\n");
+
+    let fg_embed_entered = Arc::new(Notify::new());
+    let fg_embed_release = Arc::new(Notify::new());
+    let phase = Arc::new(AtomicUsize::new(0));
+    let entered_srv = fg_embed_entered.clone();
+    let release_srv = fg_embed_release.clone();
+    let phase_srv = phase.clone();
+
+    let router_merge = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let entered = entered_srv.clone();
+            let release = release_srv.clone();
+            let ph = phase_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let mode = ph.load(Ordering::SeqCst);
+                let vec_val = match mode {
+                    0 => {
+                        // Tree-1 initial seed: embed batch 1 (16), stall batch 2 past budget.
+                        if count == 16 && ph.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                            vec![1.0, 0.0, 0.0]
+                        } else {
+                            tokio::time::sleep(Duration::from_millis(600)).await;
+                            vec![1.0, 0.0, 0.0]
+                        }
+                    }
+                    1 => {
+                        tokio::time::sleep(Duration::from_millis(600)).await;
+                        vec![1.0, 0.0, 0.0]
+                    }
+                    2 => {
+                        // Tree-2 foreground embed: pause AFTER foreground's pre-embed read, wait
+                        // until background backfill commits batch 2, then time out on fg budget!
+                        entered.notify_one();
+                        let _ = tokio::time::timeout(Duration::from_secs(2), release.notified()).await;
+                        tokio::time::sleep(Duration::from_millis(450)).await;
+                        vec![0.0, 0.0, 1.0]
+                    }
+                    3 => {
+                        // Deterministic background backfill of tree-1 batch 2: distinct vector!
+                        vec![0.25, 0.75, 0.0]
+                    }
+                    _ => vec![0.0, 0.0, 1.0],
+                };
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": vec_val}))
+                    .collect();
+                AxumJson(json!({"data": data}))
+            }
+        }),
+    );
+    let listener_m = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_m = listener_m.local_addr().unwrap();
+    let endpoint_m = format!("http://{addr_m}/v1/embeddings");
+    let server_m = tokio::spawn(async move {
+        let _ = axum::serve(listener_m, router_merge).await;
+    });
+
+    let app_m = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint_m, "merge-embed-v1")
+            .unwrap(),
+    );
+    let policy = app_m.import_policy("alpha").unwrap();
+    let key1 = format!("tree-1:{policy}");
+    let key2 = format!("tree-2:{policy}");
+
+    // Step 1: seed tree-1 with batch 1 embedded (16) and batch 2 NULL (16), `:pending_vec` set.
+    let pending1 = app_m
+        .replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("shared.md".into(), doc32)],
+            &policy,
+            &key1,
+            Some(Instant::now() + Duration::from_millis(250)),
+        )
+        .await
+        .unwrap();
+    assert!(pending1, "tree-1 must leave batch 2 pending");
+    let seeded_non_null: i64 = {
+        let db = app_m.0.database.lock().unwrap();
+        db.query_row(
+            "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/shared.md' AND vector IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(seeded_non_null, 16);
+
+    // Step 2: start foreground tree-2 sync; once it passes pre-embed read and enters HTTP embed,
+    // deterministically run tree-1's background backfill batch 2 to commit sections 16..31!
+    phase.store(2, Ordering::SeqCst);
+    let app_fg = app_m.clone();
+    let policy_fg = policy.clone();
+    let key2_fg = key2.clone();
+    let fg_task = tokio::spawn(async move {
+        app_fg
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("shared.md".into(), doc33)],
+                &policy_fg,
+                &key2_fg,
+                Some(Instant::now() + Duration::from_millis(350)),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), fg_embed_entered.notified())
+        .await
+        .expect("foreground tree-2 must enter embed call after pre-embed read");
+
+    // Switch mock embedder to mode 3 and commit batch 2 via `backfill_one_followed_batch`!
+    phase.store(3, Ordering::SeqCst);
+    let step = app_m
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key1)
+        .await
+        .unwrap();
+    assert_eq!(step, super::follow::BackfillStep::Finished);
+
+    // Release foreground tree-2 (whose in-flight embed times out on fg budget so its local
+    // `section_vectors[16..32]` are STILL `None`, relying on tx-internal merge!).
+    fg_embed_release.notify_one();
+    let pending2 = fg_task.await.unwrap().unwrap();
+    assert!(pending2, "only new section 32 should remain pending");
+
+    // Verify ALL 32 existing sections (16 from batch 1 + 16 freshly backfilled batch 2) survived!
+    let (total_non_null, merged_b2_count): (i64, i64) = {
+        let db = app_m.0.database.lock().unwrap();
+        let all: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/shared.md' AND vector IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let b2: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/shared.md' AND vector='[0.25,0.75,0.0]'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (all, b2)
+    };
+    assert_eq!(total_non_null, 32, "batch 1 + mid-flight backfilled batch 2 must all survive");
+    assert_eq!(
+        merged_b2_count, 16,
+        "all 16 vectors committed by background backfill between pre-read and tx commit must be merged and preserved"
+    );
+
+    server_m.abort();
+}
+
+#[tokio::test]
+async fn kb_backfill_handoff_resumes_new_tree_when_switched_while_old_worker_exiting() {
+    use axum::{Json as AxumJson, Router, routing::post};
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::sync::Notify;
+
+    let doc_t1 = (0..20)
+        .map(|i| format!("## T1Sec{i:02}\n\n旧树内容第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let doc_t2 = (0..20)
+        .map(|i| format!("## T2Sec{i:02}\n\n新树独有内容第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    struct SwitchSource {
+        state: Mutex<(String, Vec<(String, String)>)>,
+        on_first_read: Notify,
+        release_first_read: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        reads: AtomicUsize,
+    }
+    impl KnowledgeSource for SwitchSource {
+        fn knowledge_tree(&self, _project: &str) -> Option<(String, Option<String>)> {
+            let idx = self.reads.fetch_add(1, Ordering::SeqCst);
+            let tree = self.state.lock().unwrap().0.clone();
+            if idx == 0 {
+                // Worker reads `tree-1`, then pauses BEFORE returning so foreground switches to `tree-2`!
+                self.on_first_read.notify_one();
+                if let Some(rx) = self.release_first_read.lock().unwrap().take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(3));
+                }
+            }
+            Some(("alpha-repo".into(), Some(tree)))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(self.state.lock().unwrap().1.clone())
+        }
+    }
+
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(|AxumJson(body): AxumJson<Value>| async move {
+            let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+            let data: Vec<Value> = (0..count)
+                .map(|i| json!({"index": i, "embedding": [0.5, 0.5, 0.0]}))
+                .collect();
+            AxumJson(json!({"data": data}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let (rel_tx, rel_rx) = std::sync::mpsc::channel::<()>();
+    let source = Arc::new(SwitchSource {
+        state: Mutex::new(("tree-1".into(), vec![("g.md".into(), doc_t1.clone())])),
+        on_first_read: Notify::new(),
+        release_first_read: std::sync::Mutex::new(Some(rel_rx)),
+        reads: AtomicUsize::new(0),
+    });
+
+    let app = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "handoff-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(source.clone())
+    .unwrap();
+    let policy = app.import_policy("alpha").unwrap();
+    let key1 = format!("tree-1:{policy}");
+    let key2 = format!("tree-2:{policy}");
+
+    // Seed tree-1 with pending vectors (immediate deadline forces lexical-only pending seed).
+    assert!(
+        app.replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("g.md".into(), doc_t1)],
+            &policy,
+            &key1,
+            Some(Instant::now()),
+        )
+        .await
+        .unwrap()
+    );
+
+    // 1. Spawn worker 1 on tree-1; wait until it has read `tree-1` and paused inside `knowledge_tree`.
+    app.spawn_kb_backfill("alpha", source.clone());
+    tokio::time::timeout(Duration::from_secs(2), source.on_first_read.notified())
+        .await
+        .expect("worker 1 must enter knowledge_tree for tree-1");
+
+    // 2. While worker 1 holds the backfill slot with old `key1`, foreground switches to `tree-2`
+    //    (leaving pending vectors) and calls `spawn_kb_backfill` (atomically recording rerun=true!).
+    *source.state.lock().unwrap() = ("tree-2".into(), vec![("g.md".into(), doc_t2.clone())]);
+    assert!(
+        app.replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("g.md".into(), doc_t2)],
+            &policy,
+            &key2,
+            Some(Instant::now()),
+        )
+        .await
+        .unwrap()
+    );
+    app.spawn_kb_backfill("alpha", source.clone());
+
+    // 3. Release worker 1: it sees `followed == key2 != key1`, breaks inner loop, observes
+    //    `rerun == true`, and IMMEDIATELY backfills ALL 20 `tree-2` vectors with NO second query!
+    let _ = rel_tx.send(());
+
+    let done = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let tree = app.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key2.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("worker handoff must finish tree-2 vectors automatically without another query");
+    assert!(done);
+    server.abort();
+}
+
+#[tokio::test]
+async fn kb_backfill_preserves_new_tree_rerun_across_old_batch_failure_cooldown() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::sync::Notify;
+
+    let doc_t1 = (0..20)
+        .map(|i| format!("## OldSec{i:02}\n\n旧树内容第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let doc_t2 = (0..20)
+        .map(|i| format!("## NewSec{i:02}\n\n新树内容第 {i:02} 节。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    struct InterleavedSource {
+        state: Mutex<(String, Vec<(String, String)>)>,
+    }
+    impl KnowledgeSource for InterleavedSource {
+        fn knowledge_tree(&self, _project: &str) -> Option<(String, Option<String>)> {
+            Some(("alpha-repo".into(), Some(self.state.lock().unwrap().0.clone())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(self.state.lock().unwrap().1.clone())
+        }
+    }
+
+    let old_batch_entered = Arc::new(Notify::new());
+    let old_batch_release = Arc::new(Notify::new());
+    let embed_mode = Arc::new(AtomicUsize::new(0));
+    let entered_srv = old_batch_entered.clone();
+    let release_srv = old_batch_release.clone();
+    let mode_srv = embed_mode.clone();
+
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let entered = entered_srv.clone();
+            let release = release_srv.clone();
+            let mode = mode_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                if mode.load(Ordering::SeqCst) == 0 {
+                    // First call (old tree-1 batch): pause until foreground switches to tree-2 and
+                    // registers `rerun = true`, then fail with 503 to trigger embed cooldown!
+                    entered.notify_one();
+                    let _ = tokio::time::timeout(Duration::from_secs(3), release.notified()).await;
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        AxumJson(json!({"error": "transient outage"})),
+                    );
+                }
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [0.25, 0.75, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let source = Arc::new(InterleavedSource {
+        state: Mutex::new(("tree-1".into(), vec![("g.md".into(), doc_t1.clone())])),
+    });
+    let app = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "cooldown-rerun-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(source.clone())
+    .unwrap();
+    // Use a short deterministic cooldown (120ms) so the test exercises real `note_embed_failure`
+    // + `embed_cooldown_remaining` sleep + auto-resume without waiting 5 seconds.
+    app.set_embed_retry_override_for_test(Some(Duration::from_millis(120)));
+
+    let policy = app.import_policy("alpha").unwrap();
+    let key1 = format!("tree-1:{policy}");
+    let key2 = format!("tree-2:{policy}");
+
+    assert!(
+        app.replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("g.md".into(), doc_t1)],
+            &policy,
+            &key1,
+            Some(Instant::now()),
+        )
+        .await
+        .unwrap()
+    );
+
+    // 1. Start worker on tree-1 and wait until its batch is inside the failing embed HTTP call.
+    app.spawn_kb_backfill("alpha", source.clone());
+    tokio::time::timeout(Duration::from_secs(2), old_batch_entered.notified())
+        .await
+        .expect("old tree-1 backfill batch must enter embed endpoint");
+
+    // 2. While tree-1 batch is in-flight, foreground switches repo to tree-2 (pending_vec) and
+    //    registers `rerun = true` on the active worker slot.
+    *source.state.lock().unwrap() = ("tree-2".into(), vec![("g.md".into(), doc_t2.clone())]);
+    assert!(
+        app.replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![("g.md".into(), doc_t2)],
+            &policy,
+            &key2,
+            Some(Instant::now()),
+        )
+        .await
+        .unwrap()
+    );
+    app.spawn_kb_backfill("alpha", source.clone());
+
+    // 3. Release tree-1 batch so it returns 503 and enters cooldown, THEN recover embed service!
+    //    Worker MUST retain `rerun = true` across cooldown and automatically backfill ALL 20
+    //    tree-2 vectors once cooldown expires — with ZERO additional foreground queries!
+    old_batch_release.notify_one();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        app.embed_cooling_down(),
+        "old tree-1 batch failure must enter embed cooldown"
+    );
+    embed_mode.store(1, Ordering::SeqCst);
+
+    let done = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let tree = app.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key2.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("new tree-2 rerun must survive old-batch cooldown and auto-backfill after cooldown expires");
+    assert!(done);
+    server.abort();
+}
+
+#[tokio::test]
+async fn kb_backfill_recovers_after_old_worker_exited_before_new_tree_and_upgrades_legacy_null_vectors() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    let doc_t1 = "## OldDoc\n\n旧树段落内容 alpha。\n".to_owned();
+    let doc_t2 = (0..20)
+        .map(|i| format!("## FreshT2Sec{i:02}\n\n新树段落 {i:02} 冷却后自动补齐。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    struct SwitchSource {
+        state: Mutex<(String, Vec<(String, String)>)>,
+    }
+    impl KnowledgeSource for SwitchSource {
+        fn knowledge_tree(&self, _project: &str) -> Option<(String, Option<String>)> {
+            Some(("alpha-repo".into(), Some(self.state.lock().unwrap().0.clone())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(self.state.lock().unwrap().1.clone())
+        }
+    }
+
+    let embed_mode = Arc::new(AtomicUsize::new(0));
+    let mode_srv = embed_mode.clone();
+    let router = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let mode = mode_srv.clone();
+            async move {
+                if mode.load(Ordering::SeqCst) == 0 {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        AxumJson(json!({"error": "embed down"})),
+                    );
+                }
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let data: Vec<Value> = (0..count)
+                    .map(|i| json!({"index": i, "embedding": [0.6, 0.4, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    // Part A (r11 #3): old backfill worker fails, enters cooldown, and EXITS releasing the slot
+    // BEFORE `follow_repository` persists `tree-2:pending_vec` during cooldown. `follow_repository`
+    // MUST atomically start a cooldown-waiting backfill task that auto-embeds all 20 `tree-2`
+    // sections once cooldown expires — WITHOUT any second query!
+    let src_a = Arc::new(SwitchSource {
+        state: Mutex::new(("tree-1".into(), vec![("old.md".into(), doc_t1.clone())])),
+    });
+    let app_a = app_with_outbound(
+        Database::memory().unwrap(),
+        Outbound::default()
+            .with_embeddings(&endpoint, "cooldown-exit-v1")
+            .unwrap(),
+    )
+    .with_knowledge_source(src_a.clone())
+    .unwrap();
+    app_a.set_embed_retry_override_for_test(Some(Duration::from_millis(120)));
+
+    let policy_a = app_a.import_policy("alpha").unwrap();
+    let key1_a = format!("tree-1:{policy_a}");
+    let key2_a = format!("tree-2:{policy_a}");
+    assert!(
+        app_a
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("old.md".into(), doc_t1.clone())],
+                &policy_a,
+                &key1_a,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap()
+    );
+    // Start old worker -> it fails immediately on 503, enters cooldown, and EXITS releasing slot!
+    app_a.spawn_kb_backfill("alpha", src_a.clone());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let slot_free = app_a.0.kb_backfill_state.lock().unwrap().is_empty();
+            if app_a.embed_cooling_down() && slot_free {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("old worker must fail into cooldown and release slot before new tree lands");
+
+    // Now foreground switches to `tree-2` via `follow_repository` DURING cooldown while slot is FREE!
+    *src_a.state.lock().unwrap() = ("tree-2".into(), vec![("fresh.md".into(), doc_t2.clone())]);
+    app_a.follow_repository("alpha").await;
+    // Recover embedding service BEFORE cooldown expires; NO second query is issued!
+    embed_mode.store(1, Ordering::SeqCst);
+
+    let done_a = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let tree = app_a.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_a.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key2_a.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("new tree persisted during cooldown after old worker exit must auto-backfill without a second query");
+    assert!(done_a);
+
+    // Part B (r11 #4): legacy DB upgraded with embeddings enabled where `kb_git_sources.tree`
+    // lacks `:pending_vec`, `kb_import_stamps.stamp` is a non-placeholder legacy `git:...` stamp,
+    // and `kb_sections.vector IS NULL`:
+    //   1. Same-tree query detects NULL vectors, marks `:pending_vec`, and backfills all vectors!
+    //   2. Switched-tree query with an UNCHANGED legacy NULL-vector file MUST NOT skip it via stamp!
+    let make_legacy_app = |tree_name: &str, docs: Vec<(String, String)>| {
+        let src = Arc::new(SwitchSource {
+            state: Mutex::new((tree_name.to_owned(), docs.clone())),
+        });
+        let app = app_with_outbound(
+            Database::memory().unwrap(),
+            Outbound::default()
+                .with_embeddings(&endpoint, "legacy-upgrade-v1")
+                .unwrap(),
+        )
+        .with_knowledge_source(src.clone())
+        .unwrap();
+        let policy = app.import_policy("alpha").unwrap();
+        let key = format!("{tree_name}:{policy}");
+        (app, src, policy, key)
+    };
+
+    // B1: Same-tree upgrade backfill
+    let legacy_doc = "## LegacySec\n\n旧版故障落盘留下的空向量段落。\n".to_owned();
+    let (app_b1, _src_b1, policy_b1, key_b1) =
+        make_legacy_app("tree-legacy-1", vec![("legacy.md".into(), legacy_doc.clone())]);
+    {
+        // Seed legacy state: sections inserted with NULL vector, legacy non-`:` stamp, tree WITHOUT `:pending_vec`!
+        let _ = app_b1
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("legacy.md".into(), legacy_doc.clone())],
+                &policy_b1,
+                &key_b1,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap();
+        let legacy_stamp = format!("git:{policy_b1}:{}", crate::acl::digest(&legacy_doc));
+        let db = app_b1.0.database.lock().unwrap();
+        db.execute(
+            "UPDATE kb_sections SET vector = NULL WHERE project_id='alpha'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO kb_import_stamps(project_id, path, stamp, sections) VALUES ('alpha', 'alpha-repo/docs/knowledge/legacy.md', ?1, 1)",
+            params![legacy_stamp],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE kb_git_sources SET tree=?1 WHERE project_id='alpha' AND repo='alpha-repo'",
+            params![key_b1],
+        )
+        .unwrap();
+    }
+    app_b1.follow_repository("alpha").await;
+    let done_b1 = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let tree = app_b1.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_b1.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key_b1.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("same-tree query must detect legacy NULL vectors and backfill them");
+    assert!(done_b1);
+
+    // B2: Switched-tree upgrade backfill where unchanged legacy file had matching `git:...` stamp!
+    let (app_b2, src_b2, policy_b2, key_b2_old) =
+        make_legacy_app("tree-legacy-old", vec![("legacy.md".into(), legacy_doc.clone())]);
+    {
+        let _ = app_b2
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("legacy.md".into(), legacy_doc.clone())],
+                &policy_b2,
+                &key_b2_old,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap();
+        let legacy_stamp = format!("git:{policy_b2}:{}", crate::acl::digest(&legacy_doc));
+        let db = app_b2.0.database.lock().unwrap();
+        db.execute(
+            "UPDATE kb_sections SET vector = NULL WHERE project_id='alpha'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO kb_import_stamps(project_id, path, stamp, sections) VALUES ('alpha', 'alpha-repo/docs/knowledge/legacy.md', ?1, 1)",
+            params![legacy_stamp],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE kb_git_sources SET tree=?1 WHERE project_id='alpha' AND repo='alpha-repo'",
+            params![key_b2_old],
+        )
+        .unwrap();
+    }
+    // Switch tree to `tree-legacy-new` adding `extra.md` while `legacy.md` is byte-identical!
+    *src_b2.state.lock().unwrap() = (
+        "tree-legacy-new".into(),
+        vec![
+            ("legacy.md".into(), legacy_doc.clone()),
+            ("extra.md".into(), "## Extra\n\n新增文件。\n".into()),
+        ],
+    );
+    app_b2.follow_repository("alpha").await;
+    let null_after_switch: i64 = {
+        let db = app_b2.0.database.lock().unwrap();
+        db.query_row(
+            "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        null_after_switch, 0,
+        "switched tree must NOT skip unchanged legacy file whose vector IS NULL"
+    );
+
+    // Part C (r12 #4): same-tree read on a legacy DB DURING embed cooldown MUST schedule cooldown
+    // waiter via `spawn_kb_backfill` so vectors backfill automatically once cooldown ends with NO
+    // second query!
+    embed_mode.store(0, Ordering::SeqCst);
+    let (app_c, _src_c, policy_c, key_c) =
+        make_legacy_app("tree-legacy-cd", vec![("legacy_cd.md".into(), legacy_doc.clone())]);
+    {
+        let _ = app_c
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("legacy_cd.md".into(), legacy_doc.clone())],
+                &policy_c,
+                &key_c,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap();
+        let legacy_stamp = format!("git:{policy_c}:{}", crate::acl::digest(&legacy_doc));
+        let db = app_c.0.database.lock().unwrap();
+        db.execute(
+            "UPDATE kb_sections SET vector = NULL WHERE project_id='alpha'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO kb_import_stamps(project_id, path, stamp, sections) VALUES ('alpha', 'alpha-repo/docs/knowledge/legacy_cd.md', ?1, 1)",
+            params![legacy_stamp],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE kb_git_sources SET tree=?1 WHERE project_id='alpha' AND repo='alpha-repo'",
+            params![key_c],
+        )
+        .unwrap();
+    }
+    // Put `app_c` into active embed cooldown BEFORE the first same-tree `follow_repository` call!
+    app_c.set_embed_retry_override_for_test(Some(Duration::from_millis(180)));
+    app_c.note_embed_failure();
+    assert!(app_c.embed_cooling_down());
+    // Issue ONE same-tree read during cooldown, then bring embedding service back up (NO 2nd read!).
+    app_c.follow_repository("alpha").await;
+    embed_mode.store(1, Ordering::SeqCst);
+    let done_c = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let tree = app_c.followed("alpha", "alpha-repo").unwrap();
+            let null_vecs: i64 = {
+                let db = app_c.0.database.lock().unwrap();
+                db.query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE project_id='alpha' AND vector IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            if tree.as_deref() == Some(key_c.as_str()) && null_vecs == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("same-tree legacy read during cooldown must auto-backfill after cooldown with no 2nd query");
+    assert!(done_c);
+
+    // Part D (r12 #5): pure vector backfill on a legacy `git:...` stamped document MUST preserve
+    // its `git:...` stamp inside the same tx so an interleaved foreground tree switch NEVER fails
+    // with false `Error::Conflict`!
+    let legacy_doc_20 = (0..20)
+        .map(|i| format!("## LegSec{i:02}\n\n旧库混合章节第 {i:02} 段。\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (app_d, _src_d, policy_d, key_d_old) =
+        make_legacy_app("tree-d-old", vec![("legacy_d.md".into(), legacy_doc_20.clone())]);
+    let key_d_new = format!("tree-d-new:{policy_d}");
+    let legacy_stamp_d = format!("git:{policy_d}:{}", crate::acl::digest(&legacy_doc_20));
+    {
+        let _ = app_d
+            .replace_followed(
+                "alpha",
+                "alpha-repo",
+                vec![("legacy_d.md".into(), legacy_doc_20.clone())],
+                &policy_d,
+                &key_d_old,
+                Some(Instant::now()),
+            )
+            .await
+            .unwrap();
+        let db = app_d.0.database.lock().unwrap();
+        db.execute(
+            "UPDATE kb_sections SET vector = NULL WHERE project_id='alpha'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO kb_import_stamps(project_id, path, stamp, sections) VALUES ('alpha', 'alpha-repo/docs/knowledge/legacy_d.md', ?1, 20)",
+            params![legacy_stamp_d],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE kb_git_sources SET tree=?1 WHERE project_id='alpha' AND repo='alpha-repo'",
+            params![format!("{key_d_old}:pending_vec")],
+        )
+        .unwrap();
+    }
+    // Run ONE background backfill batch (fills 16 of 20 sections, triggering `kb_import_update`!).
+    let step = app_d
+        .backfill_one_followed_batch("alpha", "alpha-repo", &key_d_old)
+        .await
+        .unwrap();
+    assert!(matches!(step, super::follow::BackfillStep::Continue));
+    // Verify legacy `git:...` stamp survived intact in `kb_import_stamps`!
+    let stamp_after_batch: Option<String> = {
+        let db = app_d.0.database.lock().unwrap();
+        db.query_row(
+            "SELECT stamp FROM kb_import_stamps WHERE project_id='alpha' AND path='alpha-repo/docs/knowledge/legacy_d.md'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    assert_eq!(
+        stamp_after_batch.as_deref(),
+        Some(legacy_stamp_d.as_str()),
+        "pure vector backfill must preserve existing legacy git: stamp"
+    );
+    // Interleaved foreground tree switch touching `legacy_d.md` MUST succeed with ZERO Conflict!
+    let switch_res = app_d
+        .replace_followed(
+            "alpha",
+            "alpha-repo",
+            vec![
+                ("legacy_d.md".into(), format!("{legacy_doc_20}\n## LegSec20\n\n追加段落。\n")),
+            ],
+            &policy_d,
+            &key_d_new,
+            Some(Instant::now() + Duration::from_secs(2)),
+        )
+        .await;
+    assert!(
+        switch_res.is_ok(),
+        "foreground tree switch after legacy backfill must not hit false Conflict: {switch_res:?}"
+    );
+    let followed_after_switch = app_d.followed("alpha", "alpha-repo").unwrap();
+    let followed_base = followed_after_switch
+        .as_deref()
+        .map(|s| s.strip_suffix(":pending_vec").unwrap_or(s));
+    assert_eq!(followed_base, Some(key_d_new.as_str()));
+
+    server.abort();
+}
