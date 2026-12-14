@@ -1019,7 +1019,7 @@ impl CardBoard {
         let Ok(session) = vessel.session() else {
             return false;
         };
-        let rows = desk.orca.agents(desk.state_dir()).await;
+        let mut rows = desk.orca.agents(desk.state_dir()).await;
         let mut changed = false;
         for work in live {
             let Ok(_lane) = self.lane(&work) else { continue };
@@ -1036,8 +1036,12 @@ impl CardBoard {
                     self.retry_launch(vessel, desk, &session, run).await
                 }
                 Phase::Starting => continue,
-                _ => match &rows {
-                    Ok(rows) => self.observe(run, rows).await,
+                _ => match &mut rows {
+                    Ok(rows) => {
+                        desk.orca.verify_terminal(desk.state_dir(), rows, run.worktree_id.as_deref(), run.worktree.as_deref(), run.terminal.as_deref()).await;
+                        if !vessel.still(&session) || !self.allowed(&run) { continue; }
+                        self.observe(run, rows).await
+                    }
                     // Orca 关了或连不上，也算没看到，连着 6 次就转「出错」（真机 P2-9）。
                     Err(_) => self.unseen(run, ORCA_DOWN),
                 },
@@ -1699,8 +1703,9 @@ impl CardBoard {
         }
         if run.execution.permission { return Err("运行许可须在原会话处理，未发送任何文字".into()); }
         if !run.scope.is_empty() {
-            let rows = desk.orca.agents(desk.state_dir()).await?;
+            let mut rows = desk.orca.agents(desk.state_dir()).await?;
             let path = run.worktree.as_deref().ok_or("原工作树已失联")?;
+            desk.orca.verify_terminal(desk.state_dir(), &mut rows, run.worktree_id.as_deref(), run.worktree.as_deref(), run.terminal.as_deref()).await;
             let row = orca::original_agent(&rows, run.worktree_id.as_deref(), path,
                 run.session.as_deref(), run.terminal.as_deref())?;
             if matches!(row.state.as_str(), "blocked" | "permission") || !self.allowed(&run) {
@@ -1837,7 +1842,7 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
         _ if run.misses > 0 => (Attention::Error, Some(Advice::OpenOrca), None, run.note.clone()),
         _ if run.execution.permission => (Attention::You, Some(Advice::OpenOrca), None,
             Some("运行许可须在原会话处理，文字答复不会授权".into())),
-        _ if run.asks.iter().filter_map(|a| a.reply.as_ref()).any(|r| !r.sent && r.delivery.is_some()) =>
+        Phase::Working | Phase::Waiting if run.asks.iter().filter_map(|a| a.reply.as_ref()).any(|r| !r.sent && r.delivery.is_some()) =>
             (Attention::You, Some(Advice::OpenOrca), None, Some("答复送达未确认，请到原会话核对".into())),
         // 它问了你还没答：主按钮在「它问你」那张金卡上。
         Phase::Waiting if open_question(run) => {
@@ -1911,7 +1916,7 @@ fn judge(run: &Run) -> (Attention, Option<Advice>, Option<Risk>, Option<String>)
             Some(Risk::Safe),
             Some(run.note.clone().unwrap_or_else(|| "它在 Orca 里等你".into())),
         ),
-        _ if unknown => (
+        Phase::Working if unknown => (
             Attention::You,
             Some(Advice::OpenOrca),
             Some(Risk::Safe),

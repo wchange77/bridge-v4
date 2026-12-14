@@ -39,7 +39,7 @@ export interface Ask { id: number; what: AskWhat; at: number; reply: Reply | nul
 /** 它经「取知识」读过的一篇文档或一个 Skill。 */
 export interface Used { kind: 'doc' | 'skill'; path: string; title: string; at: number }
 /** 卡停在额度上（智能体自己说的）：几点恢复、几点舰桥让它接着做、自动接着做了几次。时间都是秒。 */
-export interface Hold { until: number | null; resume_at: number | null; tries: number; resumed_at: number; line: string }
+export interface Hold { slot_reset?: boolean; until: number | null; resume_at: number | null; tries: number; resumed_at: number; line: string }
 export interface ReturnPin {
   base_sha: string; head_sha: string; command_sha256: string; output_sha256: string; checked_at: number;
 }
@@ -255,7 +255,7 @@ export function clock(at: number, now: number): string {
 /** 这个智能体的额度用完了、几点恢复：有卡停在额度上、说了恢复时间、还没到。和舰桥后端拦新卡是一个算法。 */
 export function exhausted(cards: readonly CardView[], agent: string, now: number): number | null {
   const until = cards
-    .filter((card) => card.agent === agent && card.phase === 'waiting')
+    .filter((card) => card.agent === agent && card.phase === 'waiting' && !card.paused && !card.missing && !card.quota?.slot_reset)
     .map((card) => card.quota?.until ?? 0)
     .filter((at) => at > now);
   return until.length ? Math.max(...until) : null;
@@ -263,7 +263,7 @@ export function exhausted(cards: readonly CardView[], agent: string, now: number
 
 /** 本机页「额度」那一行：只说智能体自己说过的，哪个用完了、几点恢复、停着的卡怎么办。 */
 export function quotaText(cards: readonly CardView[], now: number): string {
-  const held = cards.filter((card) => card.phase === 'waiting' && card.quota && !card.missing && !card.permission);
+  const held = cards.filter((card) => card.phase === 'waiting' && card.quota && !card.paused && !card.missing && !card.permission);
   if (!held.length && cards.some(card => card.missing)) return '原会话失联，当前额度未知';
   if (!held.length) return '智能体没说用完';
   return [...new Set(held.map((card) => card.agent))].sort().map((agent) => {

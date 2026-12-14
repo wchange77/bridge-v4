@@ -197,6 +197,7 @@ impl CardBoard {
             }
         }
         self.refuse_when_spent(agent)?;
+        desk.orca.card_ready(desk.state_dir(), agent).await?;
         let repo = git::project_root(&path).await?;
         let head = fetch_base(&repo, &card.branch).await?;
         if head != task.head_sha {
@@ -360,7 +361,7 @@ impl CardBoard {
             .runs
             .lock()
             .values()
-            .filter(|run| run.kind == Kind::Work && run.phase == Phase::Returned)
+            .filter(|run| run.kind == Kind::Work && run.phase == Phase::Returned && !run.execution.paused)
             .map(|run| (run.card.project_id.clone(), run.key().to_owned()))
             .collect();
         let mut changed = false;

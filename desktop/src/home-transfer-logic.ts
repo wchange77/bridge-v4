@@ -25,6 +25,7 @@ export function moves({ state: s, local_id, local_sha, paused, child }: Executio
     ? ['release', 'cancel'] : ['cancel'];
   if (!s.can_write) return [];
   if (paused) return ['resume'];
-  if (local_sha && local_sha !== s.head_sha) return ['publish'];
-  return child ? ['fail'] : [];
+  const unpublished = local_sha && local_sha !== s.head_sha;
+  if (child) return unpublished ? ['fail','publish'] : ['fail'];
+  return unpublished ? ['publish'] : [];
 }

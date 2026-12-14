@@ -398,6 +398,7 @@ pub struct AgentRow {
     pub orca_session_id: Option<String>,
     /// 终端句柄，或对话的会话地址。
     pub address: Option<String>,
+    pub live_terminals: Option<u64>,
     /// Orca 看到的最后一段输出。
     pub preview: Option<String>,
     /// 毫秒。
@@ -550,6 +551,17 @@ impl Orca {
             Err(_) => self.call(dir, &["worktree", "ps", "--json"]).await?,
         };
         parse_ps(&value)
+    }
+
+    /// 终端模式有时只给工作树摘要。只查本卡已经记录的句柄，绝不按活跃程度换人。
+    pub(crate) async fn verify_terminal(
+        &self, dir: &Path, rows: &mut [AgentRow], tree: Option<&str>, path: Option<&Path>, handle: Option<&str>,
+    ) {
+        let (Some(path), Some(handle)) = (path, handle) else { return };
+        let Some(row) = missing_address(rows, tree, path) else { return };
+        if let Ok(reply) = self.call(dir, &["terminal", "show", "--terminal", handle, "--json"]).await {
+            bind_terminal(row, handle, &reply);
+        }
     }
 
     /// 发一句话：Orca 能按会话发就按会话发，不然敲进它的终端。终端型要等它停手再发，由调用方把关。
@@ -871,6 +883,7 @@ fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
             state: String::new(),
             orca_session_id: None,
             address: None,
+            live_terminals: row.get("liveTerminalCount").and_then(Value::as_u64),
             preview: text(row, "preview"),
             updated_at,
         };
@@ -900,7 +913,7 @@ fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
             } else {
                 updated_at
             };
-            agents.push(AgentRow { state: state.into(), updated_at, ..base });
+            agents.push(AgentRow { state: state.into(), address: launched_terminal(row), updated_at, ..base });
             continue;
         }
         for agent in listed {
@@ -910,12 +923,34 @@ fn parse_ps_at(value: &Value, now_ms: f64) -> Result<Vec<AgentRow>, String> {
             agents.push(AgentRow {
                 state,
                 orca_session_id: text(agent, "orcaSessionId"),
-                address: text(agent, "address"),
+                address: text(agent, "address").or_else(|| launched_terminal(agent)),
                 ..base.clone()
             });
         }
     }
     Ok(agents)
+}
+
+fn missing_address<'a>(rows: &'a mut [AgentRow], tree: Option<&str>, path: &Path) -> Option<&'a mut AgentRow> {
+    let mut same = rows.iter_mut().filter(|r| match tree {
+        Some(id) => r.worktree_id == id,
+        None => r.path.as_deref().is_some_and(|p| Path::new(p) == path),
+    });
+    let row = same.next()?;
+    if same.next().is_some() || row.address.is_some() || row.live_terminals.is_some_and(|n| n != 1) {
+        return None;
+    }
+    Some(row)
+}
+
+fn bind_terminal(row: &mut AgentRow, handle: &str, reply: &Value) {
+    let t = &result_of(reply)["terminal"];
+    if t["handle"] == handle && t["worktreeId"] == row.worktree_id
+        && t["connected"] == true && t["writable"] == true && t["orphaned"] != true
+        && row.path.as_deref().is_some_and(|path| t["worktreePath"].as_str().is_some_and(|p| Path::new(p) == Path::new(path)))
+    {
+        row.address = Some(handle.to_owned());
+    }
 }
 
 /// 不按活动程度猜会话。路径、会话、终端三项只要已记录就必须相符。
@@ -1238,11 +1273,39 @@ mod tests {
         ]}));
         assert!(check_card_caps(&caps).is_ok());
         let row = AgentRow { worktree_id: "a".into(), path: Some("/foo".into()), state: "done".into(),
-            orca_session_id: Some("s1".into()), address: Some("term-1".into()), preview: None, updated_at: 0. };
+            orca_session_id: Some("s1".into()), address: Some("term-1".into()), live_terminals: Some(1), preview: None, updated_at: 0. };
         let rows = [row];
         assert!(original_agent(&rows, Some("a"), Path::new("/wrong"), Some("s1"), None).is_err());
         assert!(original_agent(&rows, Some("a"), Path::new("/foo"), Some("other"), None).is_err());
         assert!(original_agent(&rows, Some("a"), Path::new("/foo"), Some("orca_session_id:s1"), Some("term-1")).is_ok());
+    }
+
+    #[test]
+    fn terminal_only_ps_requires_live_proof_of_the_original_handle() {
+        use serde_json::json;
+        let ps = json!({"worktrees":[{"worktreeId":"t","path":"/w","status":"active",
+            "liveTerminalCount":1,"agents":[],"lastOutputAt":9000}]});
+        let mut rows = parse_ps_at(&ps,10000.).unwrap();
+        let terminal = json!({"handle":"term-1","connected":true,"writable":true,"worktreeId":"t","worktreePath":"/w"});
+        let bound = |rows:&[AgentRow]| original_agent(rows,Some("t"),Path::new("/w"),None,Some("term-1")).is_ok();
+        assert!(!bound(&rows));
+        assert!(missing_address(&mut rows,None,Path::new("/w")).is_some());
+        assert!(missing_address(&mut rows,None,Path::new("/different")).is_none());
+        for (key,value) in [("handle",json!("term-2")),("connected",json!(false)),("writable",json!(false)),
+                            ("worktreeId",json!("other")),("worktreePath",json!("/other")),("orphaned",json!(true))] {
+            let mut other=terminal.clone(); other[key]=value;
+            bind_terminal(missing_address(&mut rows,Some("t"),Path::new("/w")).unwrap(),"term-1",&json!({"terminal":other}));
+            assert!(!bound(&rows));
+        }
+        let mut ambiguous = [rows[0].clone(),rows[0].clone()];
+        assert!(missing_address(&mut ambiguous,Some("t"),Path::new("/w")).is_none());
+        rows[0].live_terminals=Some(2);
+        assert!(missing_address(&mut rows,Some("t"),Path::new("/w")).is_none());
+        rows[0].live_terminals=Some(1);
+        bind_terminal(missing_address(&mut rows,Some("t"),Path::new("/w")).unwrap(),"term-1",&json!({"result":{"terminal":terminal}}));
+        assert!(bound(&rows));
+        assert!(missing_address(&mut rows,Some("t"),Path::new("/w")).is_none());
+        assert!(original_agent(&rows,Some("t"),Path::new("/w"),Some("s2"),Some("term-1")).is_err());
     }
 
     #[test]

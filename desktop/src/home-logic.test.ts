@@ -175,6 +175,9 @@ test('the quota: cards stopped on it, when it comes back, and what the local pag
   assert.equal(exhausted(all, 'codex', until), null);
   assert.equal(exhausted(all, 'claude', morning), null);
   assert.equal(exhausted([resumed], 'codex', morning), null);
+  assert.equal(exhausted([{...handed,paused:true},{...handed,missing:true},
+    {...handed,quota:{...handed.quota!,slot_reset:true}}], 'codex', morning),null);
+  assert.equal(quotaText([{ ...handed, paused:true }],morning),'智能体没说用完');
 
   assert.equal(quotaText([], morning), '智能体没说用完');
   assert.equal(quotaText([resumed], morning), '智能体没说用完');

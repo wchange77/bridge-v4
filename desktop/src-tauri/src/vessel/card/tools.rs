@@ -538,11 +538,11 @@ pub(super) fn open_question(run: &Run) -> bool {
         .any(|ask| ask.open() && ask.question().is_some())
 }
 
-/// 有你答了、还没送到它那里的话。
+/// 只等尚未尝试的答复。送达不明或被拒后由机主核对，不能重投或阻塞新版验收。
 pub(super) fn undelivered(run: &Run) -> bool {
     run.asks
         .iter()
-        .any(|ask| ask.question().is_some() && ask.reply.as_ref().is_some_and(|reply| !reply.sent))
+        .any(|ask| ask.question().is_some() && ask.reply.as_ref().is_some_and(|reply| !reply.sent && reply.delivery.is_none()))
 }
 
 /// 它停下是在等你：问了没答，或答了还没送到。

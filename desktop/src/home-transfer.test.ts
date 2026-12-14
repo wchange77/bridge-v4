@@ -34,6 +34,9 @@ test('原机停写后只准撤回未领取的交接，版本变化需要重新�
   assert.ok(needsStop('publish') && needsStop('release') && needsStop('fail'));
   e.paused = false; e.child = true;
   assert.deepEqual(moves(e), ['fail']);
+  e.local_sha = 'failed-unpublished';
+  assert.deepEqual(moves(e), ['fail','publish']);
+  assert.deepEqual(moves({...e,child:false}), ['publish']);
   e.state.phase = 'failed'; e.paused = true;
   assert.deepEqual(moves(e), ['retry']);
 });

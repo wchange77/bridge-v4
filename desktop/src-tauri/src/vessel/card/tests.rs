@@ -100,6 +100,7 @@ pub(super) fn row(path: &Path, state: &str, seconds: i64, said: Option<&str>) ->
         state: state.into(),
         orca_session_id: Some("s-2".into()),
         address: Some("term-9".into()),
+        live_terminals: Some(1),
         preview: said.map(str::to_owned),
         updated_at: (seconds * 1000) as f64,
     }
@@ -692,6 +693,30 @@ async fn approvals_and_answers_are_separate_and_only_the_original_session_can_re
     assert!(gone.misses > 0 && gone.quota.is_none());
     assert_eq!(view(&gone).notification_keys().len(), 1);
     assert_eq!(board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap_err(), ToolError::Unknown);
+}
+
+#[tokio::test]
+async fn attempted_reply_is_not_resent_and_cannot_block_new_work_or_handback() {
+    for delivery in [Delivery::Unknown, Delivery::Refused] {
+        let (_repo, _state, tree, board) = armed(&local(9));
+        board.tool(WORK, &token(&tree), &tree, "ask_owner", json!({"question":"界面用哪种颜色？"})).await.unwrap();
+        let mut answered = board.reply(WORK,1,"蓝色").unwrap();
+        answered.asks[0].reply.as_mut().unwrap().delivery = Some(delivery.clone());
+        answered.said = Some(Said { text:"蓝色".into(), at:now(), delivery });
+        assert!(replies_text(&answered).is_empty());
+        assert_eq!(judge(&answered).1,Some(Advice::OpenOrca));
+        std::fs::write(tree.join("choice.txt"), "blue").unwrap();
+        let stopped = board.observe(answered, &[row(&tree, "done", now()+5, None)]).await;
+        assert_eq!(stopped.phase,Phase::Verifying);
+        assert!(!undelivered(&stopped));
+        let mut checked = board.check(stopped).await;
+        assert_eq!(checked.phase,Phase::Ready,"{:?}",checked.note);
+        assert_eq!(judge(&checked).1,Some(Advice::HandBack));
+        for phase in [Phase::Returned, Phase::Merged] {
+            checked.phase = phase;
+            assert_eq!(judge(&checked).1,None);
+        }
+    }
 }
 
 #[tokio::test]

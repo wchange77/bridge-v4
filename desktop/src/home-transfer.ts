@@ -44,6 +44,7 @@ export function setupTransfer(current: (id: Target) => boolean, refresh: () => P
       if (s.phase === 'active' && s.owner_device !== s.device)
         add('先拉取指定提交，再等待原机确认停写。接手时只启动新一轮，旧许可不会转移。');
       const allowed = moves(snapshot);
+      if (allowed.includes('fail')) add('报失败会保留本机工作树。重试从舰艇提交开始，不会推送本机改动。');
       const check = node('input');
       check.type = 'checkbox';
       if (allowed.some(needsStop)) {

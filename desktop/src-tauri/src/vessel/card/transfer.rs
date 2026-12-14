@@ -185,7 +185,8 @@ impl CardBoard {
         }
         let tree = tree.ok_or("未找到原工作树，未变更执行权")?;
         let commit = local_sha.as_deref().ok_or(MOVED)?;
-        pow::require_head(&tree, commit).await?;
+        // 报失败只停写并保留旧工作树，不推送、丢弃或重置本机尚未完成的改动。
+        if action != "fail" { pow::require_head(&tree, commit).await?; }
         if action == "resume" {
             if client.execution(&help, None).await? != state || !vessel.still(&session) { return Err(MOVED.into()); }
             run.execution.paused = false;
@@ -201,7 +202,7 @@ impl CardBoard {
             if client.execution(&help, None).await?.head_sha != commit { return Err(MOVED.into()); }
             return Ok(Value::Null);
         }
-        if commit != head { return Err("请先把当前提交存入交接分支，再由新机申请接手".into()); }
+        if action != "fail" && commit != head { return Err("请先把当前提交存入交接分支，再由新机申请接手".into()); }
         let mut body = json!({"action":action,"round":round,"head_sha":head,"stopped":true});
         if action == "release" {
             body["transfer_id"] = json!(state.transfer_id);
@@ -216,7 +217,7 @@ impl CardBoard {
         run.note = Some("本机已停写，请核对执行设备和轮次".into());
         self.store(&run)?;
         self.keys.lock().remove(run.key());
-        pow::require_head(&tree, head).await?;
+        if action != "fail" { pow::require_head(&tree, head).await?; }
         if !vessel.still(&session) { return Err(MOVED.into()); }
         let ok = client.execution(&help, Some(body)).await?;
         if ok.round != round || ok.can_write || ok.phase != (if action=="fail" { "failed" } else { "released" })
