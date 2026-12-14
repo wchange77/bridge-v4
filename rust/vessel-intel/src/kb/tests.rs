@@ -367,8 +367,9 @@ async fn concurrent_follow_re_reads_tree_inside_lock_without_overwriting_newer_i
     });
     let app = app(Database::memory().unwrap()).with_knowledge_source(repo.clone()).unwrap();
 
-    // 占住 kb_follow 锁：模拟另一个并发请求正在把更新的 t2 写进索引。
-    let hold = app.0.kb_follow.lock().await;
+    // 占住项目 kb_follow 锁：模拟另一个并发请求正在把更新的 t2 写进索引。
+    let alpha_lock = app.kb_follow_lock("alpha");
+    let hold = alpha_lock.lock().await;
     let waiter = {
         let app = app.clone();
         tokio::spawn(async move {
@@ -395,4 +396,1072 @@ async fn concurrent_follow_re_reads_tree_inside_lock_without_overwriting_newer_i
         .query_row("SELECT tree FROM kb_git_sources WHERE project_id='alpha' AND repo='alpha-repo'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(recorded, key_t2);
+}
+
+#[tokio::test]
+async fn hybrid_code_tokenizer_matches_camel_acronym_separators_and_mixed_cjk() {
+    let app = app(Database::memory().unwrap());
+    app.index_markdown("alpha", "camel.md", "# BundleHandover\nHandles incremental pack sync.", &[]).unwrap();
+    app.index_markdown("alpha", "acronym.md", "# HTTPSServer\nServes TLS transport.", &[]).unwrap();
+    app.index_markdown("alpha", "snake.md", "# bundle_handover\nSnake case module.", &[]).unwrap();
+    app.index_markdown("alpha", "kebab.md", "# bundle-handover\nKebab case module.", &[]).unwrap();
+    app.index_markdown("alpha", "mixed.md", "# 排查BundleHandover超时\n中文和驼峰混排文档。", &[]).unwrap();
+
+    // Unit-level tokenization checks (preserve simple word exactness + split code tokens).
+    assert_eq!(terms("Legacy topic"), vec!["legacy", "topic"]);
+    let bh = terms("BundleHandover");
+    assert!(bh.contains(&"bundlehandover".to_owned()) && bh.contains(&"bundle".to_owned()) && bh.contains(&"handover".to_owned()));
+    let hs = terms("HTTPSServer");
+    assert!(hs.contains(&"httpsserver".to_owned()) && hs.contains(&"https".to_owned()) && hs.contains(&"server".to_owned()));
+    let sn = terms("bundle_handover");
+    assert!(sn.contains(&"bundle_handover".to_owned()) && sn.contains(&"bundlehandover".to_owned()) && sn.contains(&"bundle".to_owned()) && sn.contains(&"handover".to_owned()));
+
+    // "handover" hits BundleHandover, bundle_handover, bundle-handover, and mixed CJK/camel doc.
+    let res = app.search_kb("alpha", "handover", 10, None).await.unwrap();
+    let hit_paths: Vec<&str> = res["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["path"].as_str().unwrap())
+        .collect();
+    assert!(hit_paths.contains(&"camel.md"), "missing camel.md: {hit_paths:?}");
+    assert!(hit_paths.contains(&"snake.md"), "missing snake.md: {hit_paths:?}");
+    assert!(hit_paths.contains(&"kebab.md"), "missing kebab.md: {hit_paths:?}");
+    assert!(hit_paths.contains(&"mixed.md"), "missing mixed.md: {hit_paths:?}");
+
+    // "https" and "server" both hit HTTPSServer.
+    let https_hits = app.search_kb("alpha", "https", 5, None).await.unwrap();
+    assert_eq!(https_hits["hits"][0]["path"], "acronym.md");
+    let server_hits = app.search_kb("alpha", "server", 5, None).await.unwrap();
+    assert_eq!(server_hits["hits"][0]["path"], "acronym.md");
+
+    // "bundlehandover" hits snake_case, kebab-case, and PascalCase alike.
+    let flat_hits = app.search_kb("alpha", "bundlehandover", 10, None).await.unwrap();
+    let flat_paths: Vec<&str> = flat_hits["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["path"].as_str().unwrap())
+        .collect();
+    assert!(flat_paths.contains(&"camel.md"));
+    assert!(flat_paths.contains(&"snake.md"));
+    assert!(flat_paths.contains(&"kebab.md"));
+
+    // Mixed CJK + CamelCase query hits mixed.md.
+    let mixed_hits = app.search_kb("alpha", "排查 handover 超时", 5, None).await.unwrap();
+    assert_eq!(mixed_hits["hits"][0]["path"], "mixed.md");
+}
+
+#[tokio::test]
+async fn long_queries_over_four_terms_use_or_recall_and_block_fts5_injection() {
+    let app = app(Database::memory().unwrap());
+    let long_filler = "neutral filler words ".repeat(40);
+
+    // Boundary test for <= 4 terms (AND first when filling limit) vs > 4 terms (direct OR):
+    // 1. <= 4 terms ("canary rollback telemetry quota", limit = 1):
+    //    exact_4.md matches all 4 terms once in a long body (so AND fills limit = 1).
+    //    dense_3.md repeats 3 terms in heading + body (much higher BM25 under OR, lacks "quota").
+    //    Extra docs containing "quota" keep "quota" IDF low so under OR dense_3.md would outrank exact_4.md.
+    app.index_markdown(
+        "alpha",
+        "exact_4.md",
+        &format!("# Notes\n{long_filler} canary rollback telemetry quota"),
+        &[],
+    )
+    .unwrap();
+    app.index_markdown(
+        "alpha",
+        "dense_3.md",
+        "# canary rollback telemetry\ncanary rollback telemetry canary rollback telemetry",
+        &[],
+    )
+    .unwrap();
+    for i in 0..4 {
+        app.index_markdown("alpha", &format!("quota_bg_{i}.md"), "# Misc\nquota", &[])
+            .unwrap();
+    }
+    // Sanity check: for 3-term query (no "quota"), dense_3.md outranks exact_4.md by BM25.
+    let three_res = app
+        .search_kb("alpha", "canary rollback telemetry", 1, None)
+        .await
+        .unwrap();
+    assert_eq!(three_res["hits"][0]["path"], "dense_3.md");
+    // At exact 4-term boundary (<= 4) with limit = 1: AND fills limit with exact_4.md and excludes dense_3.md!
+    let four_res = app
+        .search_kb("alpha", "canary rollback telemetry quota", 1, None)
+        .await
+        .unwrap();
+    let four_paths: Vec<&str> = four_res["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(four_paths, vec!["exact_4.md"]);
+
+    // 2. > 4 terms ("amber cedar flint quartz maple", limit = 1):
+    //    exact_5.md matches all 5 terms (so AND WOULD fill limit = 1 if AND ran!).
+    //    dense_4.md repeats 4 terms in heading + body (lacks "maple"), and background "maple" docs
+    //    keep "maple" IDF low so under direct OR dense_4.md beats exact_5.md!
+    app.index_markdown(
+        "alpha",
+        "exact_5.md",
+        &format!("# Notes\n{long_filler} amber cedar flint quartz maple"),
+        &[],
+    )
+    .unwrap();
+    app.index_markdown(
+        "alpha",
+        "dense_4.md",
+        "# amber cedar flint quartz\namber cedar flint quartz amber cedar flint quartz",
+        &[],
+    )
+    .unwrap();
+    for i in 0..4 {
+        app.index_markdown("alpha", &format!("maple_bg_{i}.md"), "# Misc\nmaple", &[])
+            .unwrap();
+    }
+    // At 5 terms (> 4) with limit = 1: skips AND straight to OR, so dense_4.md wins hits[0]!
+    let five_res = app
+        .search_kb("alpha", "amber cedar flint quartz maple", 1, None)
+        .await
+        .unwrap();
+    let five_paths: Vec<&str> = five_res["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(five_paths, vec!["dense_4.md"]);
+
+    // With limit = 2, OR recalls both dense_4.md and exact_5.md.
+    let five_both = app
+        .search_kb("alpha", "amber cedar flint quartz maple", 2, None)
+        .await
+        .unwrap();
+    let both_paths: Vec<&str> = five_both["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(both_paths, vec!["dense_4.md", "exact_5.md"]);
+
+    // FTS5 special operators & syntax characters must never raise SQL/FTS errors.
+    for tricky in [
+        "\"canary\" * NEAR/3 (OR NOT) rollback",
+        "NOT (canary OR rollback) * \"unclosed",
+        "title:canary^2 NEAR(rollback, 5)",
+        "\"\"\"((()))*** NEAR OR NOT AND canary",
+    ] {
+        let out = app.search_kb("alpha", tricky, 5, None).await.unwrap();
+        assert!(out["hits"].as_array().is_some(), "query failed: {tricky}");
+    }
+}
+
+#[tokio::test]
+async fn legacy_kb_upgrade_and_downgrade_write_rebuild_fts_and_tree_while_preserving_vectors() {
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    use rusqlite::{Connection, params};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use tokio::net::TcpListener;
+
+    // Exclusive unique temp dir (never deletes a pre-existing directory before create_dir).
+    static NONCE: AtomicUsize = AtomicUsize::new(1);
+    let unique = format!(
+        "bridge-kb-upgrade-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+        NONCE.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = std::env::temp_dir().join(unique);
+    std::fs::create_dir(&tmp).unwrap();
+    let _cleanup = Export(tmp.clone());
+    let db_path = tmp.join("legacy.db");
+
+    // 1. Seed a legacy pre-v2 database directly: kb_sections stores BundleHandover WITH a valid
+    //    embedding vector, while kb_fts and kb_tree_terms only hold legacy unsplit "bundlehandover".
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(include_str!("../schema.sql")).unwrap();
+        conn.execute(
+            "INSERT INTO kb_sections(id,project_id,path,ordinal,trail,body,vector) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                1i64,
+                "alpha",
+                "legacy.md",
+                0i64,
+                r#"["BundleHandover"]"#,
+                "Tracks BundleHandover state transitions.",
+                "[0.6,0.8]"
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO kb_fts(rowid,headings,body,scope) VALUES (?1,?2,?3,?4)",
+            params![
+                1i64,
+                "legacy md bundlehandover",
+                "tracks bundlehandover state transitions",
+                crate::acl::digest("alpha")
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO kb_tree_terms(section_id,project_id,term,weight) VALUES (1,'alpha','',0),(1,'alpha','bundlehandover',3)",
+            [],
+        )
+        .unwrap();
+    }
+
+    // 2. First v2 upgrade rebuilds BOTH kb_fts and kb_tree_terms AND preserves stored vector!
+    {
+        let upgraded = app(Database::open(&db_path).unwrap());
+        let fts_hits = upgraded.search_kb("alpha", "handover", 5, None).await.unwrap();
+        assert_eq!(fts_hits["hits"][0]["path"], "legacy.md");
+        let tree_hits = upgraded.page_tree("alpha", "handover", 5, None).unwrap();
+        assert_eq!(tree_hits["hits"][0]["path"], "legacy.md");
+        let stored_vec: Option<String> = upgraded
+            .0
+            .database
+            .lock()
+            .unwrap()
+            .query_row("SELECT vector FROM kb_sections WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored_vec.as_deref(), Some("[0.6,0.8]"));
+    }
+
+    // 3. Simulate a temporary downgrade to an older v1 binary that writes a new document
+    //    (inserting only `term=''` without the per-section v2 sentinel).
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "INSERT INTO kb_sections(id,project_id,path,ordinal,trail,body,vector) VALUES (?1,?2,?3,?4,?5,?6,NULL)",
+            params![
+                2i64,
+                "alpha",
+                "downgrade_doc.md",
+                0i64,
+                r#"["ReviewBaseline"]"#,
+                "Added while downgraded: ReviewBaseline engine."
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO kb_fts(rowid,headings,body,scope) VALUES (?1,?2,?3,?4)",
+            params![
+                2i64,
+                "downgrade doc md reviewbaseline",
+                "added while downgraded reviewbaseline engine",
+                crate::acl::digest("alpha")
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO kb_tree_terms(section_id,project_id,term,weight) VALUES (2,'alpha','',0),(2,'alpha','reviewbaseline',3)",
+            [],
+        )
+        .unwrap();
+    }
+
+    // 4. Re-upgrading to v2 detects the missing per-section sentinel on id=2 and rebuilds BOTH indexes.
+    {
+        let reupgraded = app(Database::open(&db_path).unwrap());
+        let fts_hits = reupgraded.search_kb("alpha", "baseline", 5, None).await.unwrap();
+        assert_eq!(fts_hits["hits"][0]["path"], "downgrade_doc.md");
+        let tree_hits = reupgraded.page_tree("alpha", "baseline", 5, None).unwrap();
+        assert_eq!(tree_hits["hits"][0]["path"], "downgrade_doc.md");
+    }
+
+    // 5. Git follow + embedding outage test: unchanged followed doc keeps vectors, and a new doc
+    //    followed while embeddings are offline is retried & embedded once embeddings come back!
+    let online = Arc::new(AtomicBool::new(true));
+    let embed_calls = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1/embeddings", listener.local_addr().unwrap());
+    let mock = Router::new().route(
+        "/v1/embeddings",
+        post({
+            let (online, embed_calls) = (online.clone(), embed_calls.clone());
+            move || {
+                let (online, embed_calls) = (online.clone(), embed_calls.clone());
+                async move {
+                    embed_calls.fetch_add(1, Ordering::Relaxed);
+                    if !online.load(Ordering::Relaxed) {
+                        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "offline"})));
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({"data": [{"index": 0, "embedding": [0.25, 0.75]}]})),
+                    )
+                }
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let repo = Arc::new(Repo {
+        state: std::sync::Mutex::new(None),
+        reads: AtomicUsize::new(0),
+    });
+    repo.set(
+        "alpha-repo",
+        Some("tree-1"),
+        &[("stable.md", "# StableGuide\nAlways embedded.")],
+    );
+    let follow_db = tmp.join("follow.db");
+    let outbound = Outbound::default().with_embeddings(&endpoint, "fixture").unwrap();
+    let follow_app = app_with_outbound(Database::open(&follow_db).unwrap(), outbound)
+        .with_knowledge_source(repo.clone())
+        .unwrap();
+
+    // Initial follow while online populates embedding vector for stable.md.
+    let _ = follow_app.search_kb("alpha", "stable", 5, None).await.unwrap();
+    let vec_before: Option<String> = follow_app
+        .0
+        .database
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/stable.md'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(vec_before.is_some());
+
+    // Embedding endpoint goes offline while a second file arrives in tree-2.
+    online.store(false, Ordering::Relaxed);
+    repo.set(
+        "alpha-repo",
+        Some("tree-2"),
+        &[
+            ("stable.md", "# StableGuide\nAlways embedded."),
+            ("added.md", "# AddedGuide\nArrived during outage."),
+        ],
+    );
+    let _ = follow_app.search_kb("alpha", "added", 5, None).await.unwrap();
+    let (stable_vec, added_vec_offline): (Option<String>, Option<String>) = {
+        let db = follow_app.0.database.lock().unwrap();
+        let s = db
+            .query_row(
+                "SELECT vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/stable.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let a = db
+            .query_row(
+                "SELECT vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/added.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (s, a)
+    };
+    assert_eq!(stable_vec, vec_before, "unchanged doc must keep its stored vector");
+    assert!(added_vec_offline.is_none());
+
+    // Embedding endpoint comes back online and backoff expires: tree-2 carries `:pending_vec`,
+    // so next search triggers background backfill of added.md's vector without blocking foreground!
+    online.store(true, Ordering::Relaxed);
+    follow_app.reset_embed_backoff();
+    let _ = follow_app.search_kb("alpha", "added", 5, None).await.unwrap();
+    let mut added_vec_online: Option<String> = None;
+    for _ in 0..80 {
+        added_vec_online = follow_app
+            .0
+            .database
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/added.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if added_vec_online.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(added_vec_online.is_some(), "vector must be backfilled once endpoint is back");
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn kb_follow_old_to_offline_new_to_old_revert_resyncs_and_per_section_model_reuse_is_exact() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    static DIR_SEQ: AtomicUsize = AtomicUsize::new(1);
+    let tmp = std::env::temp_dir().join(format!(
+        "vessel-kb-r4-revert-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+        DIR_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&tmp).unwrap();
+    let _guard = Export(tmp.clone());
+    let db_path = tmp.join("revert.db");
+
+    struct SwitchSource {
+        state: Mutex<(String, Option<String>, Vec<(String, String)>)>,
+    }
+    impl KnowledgeSource for SwitchSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            let guard = self.state.lock().unwrap();
+            (project == "alpha").then(|| (guard.0.clone(), guard.1.clone()))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(self.state.lock().unwrap().2.clone())
+        }
+    }
+
+    let online = Arc::new(AtomicBool::new(true));
+    let online_srv = online.clone();
+    let embed_app = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<serde_json::Value>| {
+            let online = online_srv.clone();
+            async move {
+                if !online.load(Ordering::Relaxed) {
+                    return (StatusCode::SERVICE_UNAVAILABLE, AxumJson(json!({"error":"offline"})));
+                }
+                let inputs = body["input"].as_array().cloned().unwrap_or_default();
+                let data: Vec<_> = inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, val)| {
+                        let s = val.as_str().unwrap_or("");
+                        let tag = (s.len() as f32) / 100.0;
+                        json!({"index": i, "embedding": [1.0, tag, 0.25]})
+                    })
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, embed_app).await;
+    });
+
+    let src = Arc::new(SwitchSource {
+        state: Mutex::new((
+            "alpha-repo".into(),
+            Some("tree-1".into()),
+            vec![
+                (
+                    "keep.md".into(),
+                    "# Top\nIntro.\n\n## SubA\nBody one.\n\n## SubB\nBody two.\n".into(),
+                ),
+                ("old_only.md".into(), "# OldDoc\nOriginal tree-1 content.".into()),
+            ],
+        )),
+    });
+    let out_v1 = Outbound::default().with_embeddings(&endpoint, "model-v1").unwrap();
+    let app_v1 = app_with_outbound(Database::open(&db_path).unwrap(), out_v1)
+        .with_knowledge_source(src.clone())
+        .unwrap();
+
+    // 1. Sync tree-1 online: both docs indexed + embedded with model-v1.
+    let _ = app_v1.search_kb("alpha", "Original", 5, None).await.unwrap();
+    let old_keep_vecs: Vec<(String, Option<String>)> = {
+        let conn = app_v1.0.database.lock().unwrap();
+        let mut st = conn
+            .prepare("SELECT trail, vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/keep.md' ORDER BY ordinal")
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(old_keep_vecs.len(), 3);
+    assert!(old_keep_vecs.iter().all(|(_, v)| v.is_some()));
+
+    // 2. Embedding goes offline. Switch to tree-2:
+    //    - old_only.md is DELETED
+    //    - new_only.md is ADDED
+    //    - keep.md changes sibling heading ## SubA -> ## SubARenamed (same body) while # Top & ## SubB stay untouched!
+    online.store(false, Ordering::Relaxed);
+    *src.state.lock().unwrap() = (
+        "alpha-repo".into(),
+        Some("tree-2".into()),
+        vec![
+            (
+                "keep.md".into(),
+                "# Top\nIntro.\n\n## SubARenamed\nBody one.\n\n## SubB\nBody two.\n".into(),
+            ),
+            ("new_only.md".into(), "# NewDoc\nTemporary tree-2 content.".into()),
+        ],
+    );
+    let _ = app_v1.search_kb("alpha", "Temporary", 5, None).await.unwrap();
+
+    let keep_after_t2: Vec<Option<String>> = {
+        let conn = app_v1.0.database.lock().unwrap();
+        let mut st = conn
+            .prepare("SELECT vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/keep.md' ORDER BY ordinal")
+            .unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(keep_after_t2.len(), 3);
+    assert_eq!(
+        keep_after_t2[0], old_keep_vecs[0].1,
+        "unchanged top section MUST preserve its valid vector"
+    );
+    assert!(
+        keep_after_t2[1].is_none(),
+        "renamed heading section MUST NOT reuse stale vector"
+    );
+    assert_eq!(
+        keep_after_t2[2], old_keep_vecs[2].1,
+        "unchanged sibling section MUST preserve its valid vector"
+    );
+    assert!(paths(&app_v1).contains(&"alpha-repo/docs/knowledge/new_only.md".to_owned()));
+    assert!(!paths(&app_v1).contains(&"alpha-repo/docs/knowledge/old_only.md".to_owned()));
+
+    // 3. Revert repo BACK to tree-1 while STILL offline!
+    *src.state.lock().unwrap() = (
+        "alpha-repo".into(),
+        Some("tree-1".into()),
+        vec![
+            ("keep.md".into(), "# AlphaHead\nBody one.\n\n## BetaHead\nBody two.\n".into()),
+            ("old_only.md".into(), "# OldDoc\nOriginal tree-1 content.".into()),
+        ],
+    );
+    let hits = app_v1.search_kb("alpha", "Original", 5, None).await.unwrap();
+    assert!(
+        !hits["hits"].as_array().unwrap().is_empty(),
+        "restored old_only.md must be searchable"
+    );
+    let after_revert = paths(&app_v1);
+    assert!(after_revert.contains(&"alpha-repo/docs/knowledge/old_only.md".to_owned()));
+    assert!(
+        !after_revert.contains(&"alpha-repo/docs/knowledge/new_only.md".to_owned()),
+        "withdrawn tree-2 doc must be removed after reverting to tree-1"
+    );
+    drop(app_v1);
+
+    // 4. Switch embedding model (model-v1 -> model-v2) while offline: old model-v1 vectors MUST NOT
+    //    be reused under model-v2 even for identical section text!
+    let out_v2 = Outbound::default().with_embeddings(&endpoint, "model-v2").unwrap();
+    let app_v2 = app_with_outbound(Database::open(&db_path).unwrap(), out_v2)
+        .with_knowledge_source(src.clone())
+        .unwrap();
+    let _ = app_v2.search_kb("alpha", "Body", 5, None).await.unwrap();
+    let v2_vecs: Vec<Option<String>> = {
+        let conn = app_v2.0.database.lock().unwrap();
+        let mut st = conn
+            .prepare("SELECT vector FROM kb_sections WHERE path='alpha-repo/docs/knowledge/keep.md' ORDER BY ordinal")
+            .unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert!(
+        v2_vecs.iter().all(Option::is_none),
+        "model switch must NEVER reuse vectors computed by a different embedding model"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn kb_follow_embedding_outage_uses_per_project_locks_and_backoff_without_blocking_other_projects() {
+    use axum::{Json as AxumJson, Router, routing::post};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    struct MultiProjectSource;
+    impl KnowledgeSource for MultiProjectSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            match project {
+                "alpha" => Some(("alpha-repo".into(), Some("tree-alpha-slow".into()))),
+                "beta" => Some(("beta-repo".into(), Some("tree-beta-fast".into()))),
+                _ => None,
+            }
+        }
+        fn knowledge_documents(&self, project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            if project == "alpha" {
+                Ok(vec![
+                    ("d1.md".into(), "# Alpha1\nAlpha first doc.".into()),
+                    ("d2.md".into(), "# Alpha2\nAlpha second doc.".into()),
+                    ("d3.md".into(), "# Alpha3\nAlpha third doc.".into()),
+                ])
+            } else {
+                Ok(vec![("b1.md".into(), "# Beta1\nBeta keyword zenith.".into())])
+            }
+        }
+    }
+
+    let slow_embed = Router::new().route(
+        "/v1/embeddings",
+        post(|| async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            AxumJson(json!({"data": []}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, slow_embed).await;
+    });
+
+    let outbound = Outbound::default().with_embeddings(&endpoint, "slow-embed").unwrap();
+    let app = app_with_outbound(Database::memory().unwrap(), outbound)
+        .with_knowledge_source(Arc::new(MultiProjectSource))
+        .unwrap();
+
+    let started = Instant::now();
+    let (alpha_res, beta_res) = tokio::join!(
+        app.search_kb("alpha", "third", 5, None),
+        app.search_kb("beta", "zenith", 5, None),
+    );
+    let first_elapsed = started.elapsed();
+    assert!(!alpha_res.unwrap()["hits"].as_array().unwrap().is_empty());
+    assert!(!beta_res.unwrap()["hits"].as_array().unwrap().is_empty());
+    assert!(
+        first_elapsed < Duration::from_millis(1800),
+        "outage sync took too long ({first_elapsed:?}); backoff/per-project lock failed"
+    );
+
+    let t2 = Instant::now();
+    let again = app.search_kb("alpha", "first", 5, None).await.unwrap();
+    assert!(!again["hits"].as_array().unwrap().is_empty());
+    assert!(
+        t2.elapsed() < Duration::from_millis(200),
+        "subsequent query during backoff stalled: {:?}",
+        t2.elapsed()
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn kb_follow_multibatch_foreground_budget_preserves_progress_and_backfills_without_backoff() {
+    use axum::{Json as AxumJson, Router, routing::post};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    // Build one document with 48 sections (3 batches of 16) where each embedding batch takes ~220ms
+    // (total ~660ms > 500ms old whole-doc timeout & > 400ms foreground budget, while each batch < 500ms).
+    let mut big_md = String::new();
+    for i in 0..48 {
+        big_md.push_str(&format!("# Section {i}\nDetailed engineering notes for section {i} quartz.\n\n"));
+    }
+
+    struct LargeDocSource(String);
+    impl KnowledgeSource for LargeDocSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            (project == "alpha").then(|| ("alpha-repo".into(), Some("tree-big-48".into())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(vec![("big.md".into(), self.0.clone())])
+        }
+    }
+
+    let embed_batches_seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let batches_srv = embed_batches_seen.clone();
+    let slow_ok_embed = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let seen = batches_srv.clone();
+            async move {
+                let inputs: Vec<String> = body["input"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let count = inputs.len();
+                seen.lock().unwrap().push(inputs);
+                tokio::time::sleep(Duration::from_millis(220)).await;
+                let data: Vec<Value> = (0..count)
+                    .map(|idx| json!({"index": idx, "embedding": [1.0, 0.0, 0.0]}))
+                    .collect();
+                AxumJson(json!({"data": data}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}/v1/embeddings");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, slow_ok_embed).await;
+    });
+
+    let outbound = Outbound::default()
+        .with_embeddings(&endpoint, "batch-embed-v1")
+        .unwrap();
+    let app = app_with_outbound(Database::memory().unwrap(), outbound)
+        .with_knowledge_source(Arc::new(LargeDocSource(big_md)))
+        .unwrap();
+
+    let started = Instant::now();
+    let hits = app.search_kb("alpha", "quartz", 5, None).await.unwrap();
+    let fg_elapsed = started.elapsed();
+    assert!(!hits["hits"].as_array().unwrap().is_empty());
+    assert!(
+        fg_elapsed < Duration::from_millis(750),
+        "foreground search exceeded remaining-budget cap: {fg_elapsed:?}"
+    );
+    // Foreground cutoff MUST NOT falsely trigger global embedding cooldown backoff!
+    assert!(
+        !app.embed_cooling_down(),
+        "foreground batch handoff must not trigger embed failure backoff"
+    );
+
+    // Wait briefly for background backfill to finish remaining batches.
+    let mut embedded_count = 0i64;
+    let mut stored_tree = String::new();
+    for _ in 0..80 {
+        {
+            let db = app.0.database.lock().unwrap();
+            embedded_count = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/big.md' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            stored_tree = db
+                .query_row(
+                    "SELECT tree FROM kb_git_sources WHERE project_id='alpha' AND repo='alpha-repo'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        }
+        if embedded_count == 48 && !stored_tree.ends_with(":pending_vec") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+
+    assert_eq!(embedded_count, 48, "all 48 sections must converge to embedded vectors");
+    assert!(
+        !stored_tree.ends_with(":pending_vec"),
+        "pending_vec marker must clear once backfill finishes: {stored_tree}"
+    );
+    assert!(!app.embed_cooling_down());
+    // Completed foreground batch 1 (containing Section 0) must be persisted and NEVER re-embedded
+    // by background backfill!
+    let section0_calls = embed_batches_seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|batch| batch.len() > 1 && batch.iter().any(|s| s.contains("Section 0\n")))
+        .count();
+    assert_eq!(
+        section0_calls, 1,
+        "completed foreground batch 1 must be retained and never re-embedded"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn kb_backfill_does_not_block_foreground_tree_update_and_commits_each_batch_durably() {
+    use axum::{Json as AxumJson, Router, http::StatusCode, routing::post};
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+    use tokio::sync::Notify;
+
+    let mut big_md = String::new();
+    for i in 0..48 {
+        big_md.push_str(&format!(
+            "# BatchSec {i}\nDurable per-batch backfill note {i} emerald.\n\n"
+        ));
+    }
+    let tree2_md = "# TreeTwo\nFresh tree-2 arrival keyword sapphire.\n".to_owned();
+
+    // Part A (r5 #5): while background backfill is running slow batches on `tree-1`, switching the
+    // repo default branch to `tree-2` MUST let foreground `search_kb` index & return `tree-2`
+    // immediately without blocking on `tree-1` backfill or being clobbered by `tree-1`!
+    struct SwitchableSource {
+        state: Mutex<(String, Vec<(String, String)>)>,
+    }
+    impl KnowledgeSource for SwitchableSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            let st = self.state.lock().unwrap();
+            (project == "alpha").then(|| ("alpha-repo".into(), Some(st.0.clone())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(self.state.lock().unwrap().1.clone())
+        }
+    }
+
+    let bg_batch_entered = Arc::new(Notify::new());
+    let bg_batch_release = Arc::new(Notify::new());
+    let doc_calls = Arc::new(AtomicUsize::new(0));
+    let entered_srv = bg_batch_entered.clone();
+    let release_srv = bg_batch_release.clone();
+    let calls_srv = doc_calls.clone();
+
+    let router_a = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let entered = entered_srv.clone();
+            let release = release_srv.clone();
+            let calls = calls_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                if count == 16 {
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        // Foreground batch 1 takes ~420ms so foreground hits 400ms budget and hands off!
+                        tokio::time::sleep(Duration::from_millis(420)).await;
+                    } else if n == 1 {
+                        // Background batch 2 pauses inside HTTP while foreground switches to tree-2!
+                        entered.notify_one();
+                        let _ = tokio::time::timeout(Duration::from_millis(350), release.notified())
+                            .await;
+                    }
+                }
+                let data: Vec<Value> = (0..count)
+                    .map(|idx| json!({"index": idx, "embedding": [1.0, 0.0, 0.0]}))
+                    .collect();
+                AxumJson(json!({"data": data}))
+            }
+        }),
+    );
+    let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_a = listener_a.local_addr().unwrap();
+    let endpoint_a = format!("http://{addr_a}/v1/embeddings");
+    let server_a = tokio::spawn(async move {
+        let _ = axum::serve(listener_a, router_a).await;
+    });
+
+    let src_a = Arc::new(SwitchableSource {
+        state: Mutex::new(("tree-1".into(), vec![("big.md".into(), big_md.clone())])),
+    });
+    let out_a = Outbound::default()
+        .with_embeddings(&endpoint_a, "switch-embed-v1")
+        .unwrap();
+    let app_a = app_with_outbound(Database::memory().unwrap(), out_a)
+        .with_knowledge_source(src_a.clone())
+        .unwrap();
+
+    // First query on tree-1 finishes batch 1 foreground and starts background backfill on batch 2.
+    let _ = app_a.search_kb("alpha", "emerald", 5, None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), bg_batch_entered.notified())
+        .await
+        .expect("background backfill must enter batch 2");
+
+    // Advance default branch to tree-2 while tree-1 backfill is mid-flight!
+    *src_a.state.lock().unwrap() = ("tree-2".into(), vec![("fresh.md".into(), tree2_md)]);
+    let t_fg = Instant::now();
+    let hits_t2 = app_a.search_kb("alpha", "sapphire", 5, None).await.unwrap();
+    let fg_elapsed = t_fg.elapsed();
+    assert!(
+        !hits_t2["hits"].as_array().unwrap().is_empty(),
+        "foreground query must immediately index and return tree-2 hits"
+    );
+    assert!(
+        fg_elapsed < Duration::from_millis(300),
+        "foreground tree-2 sync must NOT block behind background tree-1 backfill: {fg_elapsed:?}"
+    );
+    // Release old tree-1 batch and confirm tree-2 state is never clobbered!
+    bg_batch_release.notify_one();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let stored_tree_after: String = {
+        let db = app_a.0.database.lock().unwrap();
+        db.query_row(
+            "SELECT tree FROM kb_git_sources WHERE project_id='alpha' AND repo='alpha-repo'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert!(
+        stored_tree_after.starts_with("tree-2:"),
+        "tree-1 backfill must not clobber tree-2: {stored_tree_after}"
+    );
+    server_a.abort();
+
+    // Part B (r5 #6): file-backed SQLite durable per-batch commit!
+    // Foreground completes 0 batches (offline -> 48 NULLs, `:pending_vec` persisted).
+    // Then backend succeeds on background batch 1 (16), FAILS on batch 2 -> reopen a FRESH `App`
+    // on the same SQLite file -> batch 1's 16 vectors are ALREADY persisted on disk and resumed
+    // backfill ONLY embeds the remaining 32 sections (`[16, 16]`)!
+    static DURABLE_SEQ: AtomicUsize = AtomicUsize::new(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "bridge-kb-durable-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+        DURABLE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&tmp).unwrap();
+    let _tmp_guard = Export(tmp.clone());
+    let db_path = tmp.join("kb-durable-backfill.db");
+    let fail_on_call = Arc::new(AtomicUsize::new(0));
+    let recorded_doc_batches = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let fail_srv = fail_on_call.clone();
+    let rec_srv = recorded_doc_batches.clone();
+
+    let router_b = Router::new().route(
+        "/v1/embeddings",
+        post(move |AxumJson(body): AxumJson<Value>| {
+            let fail = fail_srv.clone();
+            let rec = rec_srv.clone();
+            async move {
+                let count = body["input"].as_array().map(|a| a.len()).unwrap_or(0);
+                let mode = fail.load(Ordering::SeqCst);
+                if mode == 0 {
+                    // Initial outage: fail all embedding calls so lexical-only `:pending_vec` lands.
+                    return (StatusCode::SERVICE_UNAVAILABLE, AxumJson(json!({"error": "down"})));
+                }
+                if count > 1 {
+                    rec.lock().unwrap().push(count);
+                    if mode == 1 {
+                        // Allow batch 1 (16) to succeed, then switch mode to 2 so batch 2 fails!
+                        fail.store(2, Ordering::SeqCst);
+                    } else if mode == 2 {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            AxumJson(json!({"error": "mid-backfill outage"})),
+                        );
+                    }
+                }
+                let data: Vec<Value> = (0..count)
+                    .map(|idx| json!({"index": idx, "embedding": [0.0, 1.0, 0.0]}))
+                    .collect();
+                (StatusCode::OK, AxumJson(json!({"data": data})))
+            }
+        }),
+    );
+    let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_b = listener_b.local_addr().unwrap();
+    let endpoint_b = format!("http://{addr_b}/v1/embeddings");
+    let server_b = tokio::spawn(async move {
+        let _ = axum::serve(listener_b, router_b).await;
+    });
+
+    struct StaticBigSource(String);
+    impl KnowledgeSource for StaticBigSource {
+        fn knowledge_tree(&self, project: &str) -> Option<(String, Option<String>)> {
+            (project == "alpha").then(|| ("alpha-repo".into(), Some("tree-durable-48".into())))
+        }
+        fn knowledge_documents(&self, _project: &str, _tree: &str) -> Result<Vec<(String, String)>> {
+            Ok(vec![("big.md".into(), self.0.clone())])
+        }
+    }
+    let src_b = Arc::new(StaticBigSource(big_md));
+
+    // Step 1: initial query while embedding is down -> 48 lexical rows + `:pending_vec` persisted.
+    let out_b1 = Outbound::default()
+        .with_embeddings(&endpoint_b, "durable-embed-v1")
+        .unwrap();
+    let app_b1 = app_with_outbound(Database::open(&db_path).unwrap(), out_b1)
+        .with_knowledge_source(src_b.clone())
+        .unwrap();
+    let _ = app_b1.search_kb("alpha", "emerald", 5, None).await.unwrap();
+    assert!(app_b1.embed_cooling_down());
+
+    // Step 2: allow batch 1 to succeed and batch 2 to fail; reset backoff and trigger backfill.
+    fail_on_call.store(1, Ordering::SeqCst);
+    app_b1.reset_embed_backoff();
+    let _ = app_b1.search_kb("alpha", "emerald", 5, None).await.unwrap();
+    for _ in 0..50 {
+        if app_b1.embed_cooling_down() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(app_b1.embed_cooling_down(), "batch 2 failure must stop backfill");
+    drop(app_b1);
+
+    // Step 3: reopen a brand-new `App` from disk and verify batch 1 (16 vectors) survived on disk!
+    let out_b2 = Outbound::default()
+        .with_embeddings(&endpoint_b, "durable-embed-v1")
+        .unwrap();
+    let app_b2 = app_with_outbound(Database::open(&db_path).unwrap(), out_b2)
+        .with_knowledge_source(src_b.clone())
+        .unwrap();
+    let survived_count: i64 = {
+        let db = app_b2.0.database.lock().unwrap();
+        db.query_row(
+            "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/big.md' AND vector IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        survived_count, 16,
+        "batch 1's 16 vectors must be durably committed before batch 2 failed"
+    );
+
+    // Clear recorded batches and let embedding succeed for remaining 32 sections.
+    recorded_doc_batches.lock().unwrap().clear();
+    fail_on_call.store(3, Ordering::SeqCst);
+    let _ = app_b2.search_kb("alpha", "emerald", 5, None).await.unwrap();
+    let mut final_count = 0i64;
+    let mut final_tree = String::new();
+    for _ in 0..80 {
+        {
+            let db = app_b2.0.database.lock().unwrap();
+            final_count = db
+                .query_row(
+                    "SELECT COUNT(*) FROM kb_sections WHERE path='alpha-repo/docs/knowledge/big.md' AND vector IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            final_tree = db
+                .query_row(
+                    "SELECT tree FROM kb_git_sources WHERE project_id='alpha' AND repo='alpha-repo'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        }
+        if final_count == 48 && !final_tree.ends_with(":pending_vec") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(final_count, 48);
+    assert!(!final_tree.ends_with(":pending_vec"));
+    assert_eq!(
+        *recorded_doc_batches.lock().unwrap(),
+        vec![16, 16],
+        "resumed backfill after restart must only embed the remaining 32 sections"
+    );
+
+    server_b.abort();
 }
