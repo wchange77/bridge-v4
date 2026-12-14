@@ -17,7 +17,7 @@ PACKAGES = {
     "agents/bridge-gemini": ENGINE,
     "agents/bridge-claude": PANEL + ["node/worker.cjs", "node/resolve.cjs"],
     "history/bridge-history": ["ui/history.html"],
-    "vessel/bridge-vessel": PANEL + ["node/worker.cjs", "node/vessel.cjs"],
+    "vessel/bridge-vessel": PANEL + ["node/worker.cjs", "node/vessel.cjs", "manual/workspace/MANUAL.md"],
 }
 
 

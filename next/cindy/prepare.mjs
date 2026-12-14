@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '3e89db93f0de7f7400e54e945eeb07fbd4836e9a';
-const expectedTree = 'd736f16d2185922fd713f0a8fd919819ccd803f4';
+const expectedTree = 'b5f48c95ec75ba035e79fc053b7c4b05e0b9fa2e';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy');

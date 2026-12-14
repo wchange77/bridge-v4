@@ -1,22 +1,22 @@
 分组	功能	验证层级	结果和条件	声明位置
-IM 机器人	Discord	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L105
 IM 机器人	Discord 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L209
 IM 机器人	IM 机器人	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L6
 IM 机器人	Lark	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L170
-IM 机器人	Telegram	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L65
 IM 机器人	Telegram 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L240
-IM 机器人	X	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L123
-IM 机器人	crush IM 机器人	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L55
 IM 机器人	个人微信	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L134
 IM 机器人	企业微信智能机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L143
 IM 机器人	官方	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L45
 IM 机器人	插件	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L249
+IM 机器人	旧版托管 · Discord	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L105
+IM 机器人	旧版托管 · IM 机器人	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L55
+IM 机器人	旧版托管 · Telegram	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L65
+IM 机器人	旧版托管 · X	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L123
+IM 机器人	旧版托管 · 设为工作电脑	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L94
+IM 机器人	旧版托管 · 飞书 / Lark	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L76
 IM 机器人	服务器频道	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L217
 IM 机器人	群聊	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L178
-IM 机器人	设为工作电脑	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L94
 IM 机器人	钉钉机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L201
 IM 机器人	项目与模型	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L37
-IM 机器人	飞书 / Lark	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L76
 IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L157
 个性化	Claude Code	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L82
 个性化	Codex	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L91
@@ -63,8 +63,8 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 外观	代码字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L241
 外观	代码字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L251
 外观	侧边栏与面板	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L63
-外观	内容宽度	待验证	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L81
-外观	切换时机	待验证	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L111
+外观	内容宽度	交互实测	点击对话布局的宽屏选项，控件已切换。	AppearanceSection.settings-search.ts L81
+外观	切换时机	交互实测	从手动切到定时，观察到自动换图，再切回手动。	AppearanceSection.settings-search.ts L111
 外观	列表样式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L295
 外观	制作主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L190
 外观	回复动效	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L308
@@ -73,7 +73,7 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 外观	外观	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L48
 外观	字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L56
 外观	对话布局	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L70
-外观	播放顺序	待验证	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L99
+外观	播放顺序	交互实测	从随机改为顺序，逐张切换并核对 16 张真实背景路径。	AppearanceSection.settings-search.ts L99
 外观	文字渐显	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L316
 外观	显示模式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L158
 外观	本地主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L213
@@ -84,9 +84,9 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 外观	终端字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L271
 外观	置顶样式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L281
 外观	自定义壁纸	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L132
-外观	间隔（分钟）	待验证	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L124
+外观	间隔（分钟）	交互实测	将间隔改为 1 分钟，验证持久设置值和实际换图。	AppearanceSection.settings-search.ts L124
 外观	面板布局	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AdditionalSettings.settings-search.ts L91
-存储空间	worktree 回收	待验证	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	WorktreeRecycleCard.settings-search.ts L29
+存储空间	worktree 回收	页面实测	工作树回收区显示清理开关、保留天数和扫描入口。未开启自动清理或删除工作树。	WorktreeRecycleCard.settings-search.ts L29
 存储空间	worktree 空间	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	WorktreeRecycleCard.settings-search.ts L4
 存储空间	不再提醒	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L94
 存储空间	任务导出位置	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L21
@@ -107,7 +107,7 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 存储空间	闲置天数	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L21
 工具	内置工具	界面可见	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	BuiltinToolsSection.settings-search.ts L12
 工具	工具	界面可见	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	BuiltinToolsSection.settings-search.ts L5
-工具	疑似重复的 MCP 连接	待验证	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	McpDuplicateNotice.settings-search.ts L6
+工具	疑似重复的 MCP 连接	组件实测	模拟重复的 MCP 连接，覆盖重叠分组、保存、错误和不可读文件。未改动正式连接。	McpDuplicateNotice.settings-search.ts L6
 帮助	Linux 安装与更新	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L56
 帮助	crush 反馈交流群	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L46
 帮助	工作方法	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L20
@@ -115,7 +115,7 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 帮助	快速开始	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L12
 帮助	提问技巧	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L29
 帮助	直接提问	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L38
-插件	插件	界面可见	当前条件下未做独立操作验证。	SettingsCatalogPanel.settings-search.ts L5
+插件	插件	四机实测	已在四机核对插件包，按用途分组。另在隔离宿主逐个停用、重载、启用和卸载，并以临时仓库验证市场自动更新及安装确认。	SettingsCatalogPanel.settings-search.ts L5
 智能路由	Codex 智能调配	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	SubagentModelSection.settings-search.ts L4
 智能路由	Subagent	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L38
 智能路由	伙伴的模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L50
@@ -123,45 +123,45 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 智能路由	备选 2	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L144
 智能路由	智能路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L4
 智能路由	路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L13
-智能路由	辅助模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationDetails.settings-search.ts L117
+智能路由	辅助模型	交互实测	选择已连接的本机测试模型，实际请求通过后保存，再次访问仍显示已选模型。	PersonalizationDetails.settings-search.ts L117
 智能路由	辅助模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L45
-智能路由	首选	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L128
+智能路由	首选	交互实测	通过首选选择器选中 Pi 兼容供应商，验证测试请求和选项保存。	PersonalizationDetails.settings-search.ts L128
 模型供应商	上下文上限	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L112
 模型供应商	从本地应用导入	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L17
-模型供应商	使用 OpenAI 兼容视频接口（/v1/videos）	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L157
-模型供应商	引擎支持	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L103
-模型供应商	报价	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L70
+模型供应商	使用 OpenAI 兼容视频接口（/v1/videos）	页面实测	在高级连接设置定位到 /v1/videos。未发起视频生成请求。	ProvidersSection.settings-search.ts L157
+模型供应商	引擎支持	交互实测	在测试模型上关闭再开启 Claude Code；Pi 实际发起本机推理。仅证明开关和本机链路。	ProvidersSection.settings-search.ts L103
+模型供应商	报价	交互实测	使用合成数据填写成对的输入和输出参考价，重启后读回。	ProvidersSection.settings-search.ts L70
 模型供应商	插件提供的供应商	页面实测	实际打开 Gemini CLI 插件详情。调用模型仍取决于本机工具认证。	ProvidersSection.settings-search.ts L139
-模型供应商	模型供应商	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L129
+模型供应商	模型供应商	交互实测	在隔离实例添加本机服务，连接 Pi 引擎与离线千问，验证生成回复和用量。另用测试服务验证重启后续聊。	ProvidersSection.settings-search.ts L129
 模型供应商	添加供应商	页面实测	打开添加供应商弹窗，检查本机及自托管来源。没有提交密钥。	ProvidersSection.settings-search.ts L172
-模型供应商	编辑连接设置	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L5
-模型供应商	自动压缩	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L121
+模型供应商	编辑连接设置	交互实测	打开已配置的本机连接，选择 Pi 进行连接测试，收到流式响应。	ProvidersSection.settings-search.ts L5
+模型供应商	自动压缩	交互实测	将测试模型的阈值从 90% 改为 89%，重启后读回。未用长对话触发压缩。	ProvidersSection.settings-search.ts L121
 模型供应商	订阅账号	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L35
 模型供应商	远程与分享	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ProvidersSection.settings-search.ts L88
-用量历史	用量历史	页面实测	可选本机时间范围。隔离账户无真实计量记录，独立网页与终端调用不纳入统计。	usage/UsageHistorySection.settings-search.ts L5
+用量历史	用量历史	交互实测	离线千问两轮推理后，核对本机用量按模型和 Pi 引擎分别显示。独立网页与终端调用不纳入统计。	usage/UsageHistorySection.settings-search.ts L5
 系统悬浮组件	事件音效	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L76
 系统悬浮组件	在灵动岛显示任务	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L31
 系统悬浮组件	显示任务胶囊	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L20
 系统悬浮组件	显示位置	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L51
-系统悬浮组件	灵动岛	待验证	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L13
+系统悬浮组件	灵动岛	有条件	仅 macOS 提供入口。组件测试通过，Linux 实测会返回通用设置。未在 Mac 上操作悬浮窗。	AgentIslandSection.settings-search.ts L13
 系统悬浮组件	角色	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L61
 系统悬浮组件	轻提醒	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L41
 自动操作	ADB	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L44
 自动操作	Android 自动化	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L35
-自动操作	屏幕录制	待验证	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L70
+自动操作	屏幕录制	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L70
 自动操作	浏览器自动化目标	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	AdditionalSettings.settings-search.ts L66
-自动操作	系统授权	待验证	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L52
+自动操作	系统授权	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L52
 自动操作	自动操作	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L5
 自动操作	自动操作浏览器	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L12
 自动操作	自动操作电脑	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L26
-自动操作	键鼠控制	待验证	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L61
+自动操作	键鼠控制	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L61
 计费	用量和计费	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	BillingSettings.settings-search.ts L5
-语音	ASR API Key	待验证	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L353
-语音	ASR 模型	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L343
-语音	WebSocket 地址	待验证	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L333
+语音	ASR API Key	交互实测	隔离环境用一次性测试凭据完成保存和本机握手。未使用个人凭据。	VoiceInputSection.settings-search.ts L353
+语音	ASR 模型	交互实测	在隔离实例保存测试模型 ID，验证连接请求传递了选择的模型。	VoiceInputSection.settings-search.ts L343
+语音	WebSocket 地址	交互实测	本机回环地址保存并连接成功。非本机明文地址被拒绝。	VoiceInputSection.settings-search.ts L333
 语音	交互提示音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L179
-语音	实时协议	待验证	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L313
-语音	实时语音模型	待验证	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L32
+语音	实时协议	交互实测	在本机测试服务分别验证 OpenAI 与 Qwen 的连接握手。未发送音频。	VoiceInputSection.settings-search.ts L313
+语音	实时语音模型	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L32
 语音	开场白问候	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L92
 语音	快捷键	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L257
 语音	快速启动语音输入	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L209
@@ -171,7 +171,7 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 语音	用量	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L201
 语音	离线语音识别	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L218
 语音	管理模型供应商（BYOK）	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L101
-语音	自定义模型	待验证	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L56
+语音	自定义模型	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L56
 语音	自定义词典	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L157
 语音	识别我的声音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L233
 语音	识别模型	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L298
@@ -183,7 +183,7 @@ IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚
 语音	语音输入时静音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L169
 语音	麦克风	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L129
 语音	默认对话方式	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L19
-语音	默认音色	待验证	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L74
+语音	默认音色	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L74
 远程连接	SSH 远程主机	交互实测	已显示 SSH 入口，四台设备使用原有操作系统授权互联。没有配置密码或改变主机信任。	RemoteControlSection.settings-search.ts L114
 远程连接	云主机	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	CloudInstancesSection.settings-search.ts L7
 远程连接	云主机	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L38

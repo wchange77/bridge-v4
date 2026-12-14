@@ -19,6 +19,7 @@ const body = {
 const request = { id: 1, jsonrpc: "2.0", method: "vessel/check", params: {} };
 test("no model tools or broad inherited environment", () => {
   assert.equal(manifest.tools, undefined);
+  assert.deepEqual(manifest.manual.items.map(item=>item.name), ["workspace"]);
   assert.equal(manifest.node.inheritEnv, undefined);
   assert.equal(manifest.launch, "on-demand");
 });

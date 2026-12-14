@@ -78,6 +78,46 @@ class CatalogTest(unittest.TestCase):
         self.commit()
         self.assertEqual(catalog.catalog(self.root)['skipped'],1)
 
+    def test_revision_probe_and_later_commit(self):
+        old=catalog.catalog(self.root)
+        rev=old['revision']
+        self.assertEqual(catalog.catalog(self.root,known=rev),{'revision':rev,'unchanged':True})
+        (self.plugin/'main.js').write_text('temporary change')
+        self.assertTrue(catalog.catalog(self.root,known=rev)['unchanged'])
+        self.commit()
+        changed=catalog.catalog(self.root,known=rev)
+        self.assertNotEqual(changed['revision'],rev)
+        self.assertNotEqual(changed['items'][0]['digest'],old['items'][0]['digest'])
+
+    def test_malformed_rows_do_not_hide_good_packages(self):
+        self.entries([None,42,{'name':[]},{'name':None},self.entry])
+        self.commit()
+        result=catalog.catalog(self.root)
+        self.assertEqual(result['skipped'],4)
+        self.assertEqual([i['id'] for i in result['items']],['crush-demo'])
+
+    def test_malformed_manifest_does_not_hide_good_packages(self):
+        bad=self.root/'plugins/crush-broken'
+        bad.mkdir()
+        (bad/'main.js').write_text('')
+        self.entries([{'name':'crush-broken','source':'plugins/crush-broken'},self.entry])
+        for value in [[], {**self.manifest,'id':'crush-broken','tools':[{}]},
+                      {**self.manifest,'id':'crush-broken','tools':[{'name':'same'},{'name':'same'}]},
+                      {**self.manifest,'id':'crush-broken','name':'crush'}]:
+            (bad/'ghost.json').write_text(json.dumps(value))
+            self.commit()
+            result=catalog.catalog(self.root)
+            self.assertEqual(result['skipped'],1)
+            self.assertEqual([i['id'] for i in result['items']],['crush-demo'])
+
+    def test_searchable_tool_names_match_the_archive(self):
+        self.manifest['tools']=[{'name':'read_doc'},{'name':'display_item'}]
+        (self.plugin/'ghost.json').write_text(json.dumps(self.manifest))
+        self.commit()
+        row=catalog.catalog(self.root)['items'][0]
+        self.assertEqual(row['toolNames'],['read_doc','display_item'])
+        self.assertEqual(row['tools'],2)
+
 
 if __name__=='__main__':
     unittest.main()

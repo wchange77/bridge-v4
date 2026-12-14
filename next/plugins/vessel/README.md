@@ -10,9 +10,10 @@
 - 工作区请求返回有效授权范围内的项目、仓库与访问级别。协作成员只按选定项目加载。面板没有修改权限、派卡或运行远程命令的入口。
 - 启用时，舰桥每 30 秒通过随附的连接组件更新在线状态，读取授权总数。舰艇在内存中保存 95 秒的设备在线记录，限同一成员查看。停用后停止续期。独立安装到其他兼容宿主时，可手动查询，自动在线状态需要舰桥宿主配合。
 - 工作区接口缺失时，仅使用服务端的身份与授权项目接口，不推断访问级别。项目列表和凭据不写入健康摘要。项目名、地址和设备标识不会进入公开验证记录。
+- 助手按需读取[工作区短手册](bridge-vessel/manual/workspace/MANUAL.md)。在聊天中使用 `list_machines` 时，主进程检查本人会话和已批准的舰艇插件，返回本机资源概况和已授权的在线设备别名。它不读取共享任务内容，不执行 SSH 命令。停用或断开后仍可查看本机状态。
 
 ## 开发
 
-使用 [Cindy 插件入口](bridge-vessel/ghost.json) 和 [Node 连接组件](bridge-vessel/node/vessel.cjs)。工作区接口实现见 [workspace.rs](../../../rust/kernel/src/vessel/workspace.rs)。主进程只在启用舰艇插件时使用随应用构建的固定摘要组件。更新组件须重新打包应用。
+使用 [crush 插件入口](bridge-vessel/ghost.json) 和 [Node 连接组件](bridge-vessel/node/vessel.cjs)。工作区接口实现见 [workspace.rs](../../../rust/kernel/src/vessel/workspace.rs)。主进程只在启用舰艇插件时使用随应用构建的固定摘要组件。更新组件须重新打包应用。
 
 在本目录执行 `node --test tests/*.test.cjs`。浏览器夹具使用合成数据，执行 `node tests/browser.cjs`。

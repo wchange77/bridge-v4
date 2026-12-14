@@ -24,18 +24,26 @@ NODE_OPTIONS=--max-old-space-size=14336 node next/cindy/compile.cjs
 | `linux-shell/` | 全新 Linux Electron 发行包，将主文件改名为 bridge-vessel |
 | `win-shell/` | 全新 Windows Electron 发行包，将主文件改名为 crush-bridge.exe |
 | `mac-shell/舰桥.app/` | 全新 macOS Electron.app 改名后的目录 |
+| `pi-archives/` | 固定版本的 Pi 官方压缩包和 `Pi-LICENSE`，保留原包文件名 |
 
-使用全新的构建目录。脚本提取依赖后丢弃原应用的编译代码，使用个人版编译结果生成 app.asar。更换平台依赖版本时请在新的构建目录重新组装。
+Pi 的来源和摘要取自固定源码中的 `tools/pi/latest.json`。本轮使用 [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0) 的 `pi-linux-x64.tar.gz`、`pi-windows-x64.zip` 或 `pi-darwin-arm64.tar.gz`。把对应的[许可文件](https://github.com/earendil-works/pi/blob/v1.9.0/LICENSE)原样保存为 `Pi-LICENSE`。组装时会验证大小与摘要。首启时若没有可用引擎，桌面将再次校验、解包并核对可执行文件版本，已有的可用版本保留。本机模型的权重不随应用分发。
+
+使用全新的构建目录。脚本提取依赖后丢弃原应用的编译代码，使用个人版编译结果生成 app.asar。固定配置随 app.asar 分发。更换平台依赖版本时请在新的构建目录重新组装。
 
 ```sh
 node next/cindy/bundle.cjs linux
+node next/cindy/verify.cjs linux
 bash next/cindy/linux.sh
 node next/cindy/bundle.cjs win
+node next/cindy/verify.cjs win
 node next/cindy/bundle.cjs mac
 python3 next/cindy/macos.py
+node next/cindy/verify.cjs mac
 ```
 
 Linux 输出在 `next/.work/ship/`。Windows 产物是完整的 win-shell 目录，保留 resources 与可执行文件的相对位置。Mac 构建目录仍使用舰桥.app，部署前改名为 `crush · 舰桥.app` 并在本机完成代码签名和验证。上述步骤不会部署或重启在线服务。
+
+`verify.cjs` 只读检查组装结果，包括内置端点、连接组件、六个插件、Pi 压缩包与许可、头像和 16 张壁纸。它不启动应用，也不访问用户配置。桌面更新后，另行核对实际运行进程、界面就绪状态、启用组件及同一进程的舰艇心跳。系统钥匙串可能会要求本机用户确认新签名。未完成系统授权时，保留原凭据及加密方式，避免把上次运行记录当成当前上线状态。
 
 ## 舰艇
 

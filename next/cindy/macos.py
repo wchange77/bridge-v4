@@ -4,7 +4,7 @@ os.chdir(Path(__file__).resolve().parent.parent/'.work')
 p=Path('build/mac-shell/舰桥.app/Contents')
 f=p/'Info.plist'
 meta=plistlib.loads(f.read_bytes())
-meta.update(CFBundleName='crush',CFBundleDisplayName='crush · 舰桥',CFBundleShortVersionString='0.5.3',CFBundleVersion='0.5.3',CFBundleIdentifier='work.bridge.vessel',CFBundleExecutable='BridgeVessel',CFBundleIconFile='bridge.icns')
+meta.update(CFBundleName='crush',CFBundleDisplayName='crush · 舰桥',CFBundleShortVersionString='0.5.4',CFBundleVersion='0.5.4',CFBundleIdentifier='work.bridge.vessel',CFBundleExecutable='BridgeVessel',CFBundleIconFile='bridge.icns')
 exe=p/'MacOS/Electron'
 if exe.exists():exe.rename(p/'MacOS/BridgeVessel')
 asar=p/'Resources/app.asar'

@@ -31,6 +31,7 @@ def snapshot(root, revision, slug):
         mode, kind, oid, size = metadata.split()
         rel = PurePosixPath(raw.decode()).relative_to(directory)
         if (mode not in (b"100644", b"100755") or kind != b"blob" or
+                any(ord(c)<32 for c in str(rel)) or
                 any(part.startswith(".") or part in ("node_modules", "dist", "__pycache__") for part in rel.parts)
                 or "\\" in str(rel) or ":" in str(rel) or len(str(rel)) > 240 or
                 rel.suffix.lower() in {".pem", ".key", ".sqlite", ".db", ".log", ".exe", ".zip", ".crush", ".cindy"}):
@@ -48,19 +49,31 @@ def snapshot(root, revision, slug):
         if objects.read(1) != b"\n":
             raise ValueError("missing object")
     manifest = json.loads(contents["ghost.json"])
-    if (manifest.get("id") != slug or manifest.get("schemaVersion") != 3 or
+    if (not isinstance(manifest,dict) or manifest.get("id") != slug or manifest.get("schemaVersion") != 3 or
             manifest.get("entry") not in contents or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", manifest.get("version", ""))):
         raise ValueError("identity")
+    tools=manifest.get("tools",[])
+    if not isinstance(tools,list) or len(tools)>256:
+        raise ValueError("tools")
+    names=[tool.get("name") if isinstance(tool,dict) else None for tool in tools]
+    if (any(not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}",name) for name in names)
+            or len(set(names))!=len(names)):
+        raise ValueError("tool identity")
     # Preserve the registry id, source, attribution and permission declarations.
     labels = {}
     for locale, file in {"default":"ghost.json", **manifest.get("locales", {})}.items():
         item = json.loads(contents[file])
+        if not isinstance(item,dict):
+            raise ValueError("locale")
         name = item.get("name")
         if not name and file != "ghost.json":
             continue
-        if not isinstance(name, str) or re.search(r"\bcindy\b", name, flags=re.I):
+        if not isinstance(name, str) or re.search(r"cindy|[\x00-\x1f]", name, flags=re.I):
             raise ValueError("name")
-        item["name"] = "crush · " + re.sub(r"^crush[\s·:—-]*", "", name, flags=re.I).strip()
+        label=re.sub(r"^crush[\s·:—-]*", "", name, flags=re.I).strip()
+        if not label:
+            raise ValueError("empty name")
+        item["name"] = "crush · " + label
         contents[file] = (json.dumps(item,ensure_ascii=False,indent=2)+"\n").encode()
         labels[locale] = item
     zh = labels.get("zh-CN", labels["default"])
@@ -83,12 +96,14 @@ def snapshot(root, revision, slug):
     desc = str(zh.get("description") or manifest.get("description",""))
     return {
         "id":slug, "name":zh["name"][:100], "version":manifest["version"],
-        "summary":desc[:300], "caps":caps, "tools":len(manifest.get("tools",[])),
+        "summary":desc[:300], "caps":caps, "tools":len(names), "toolNames":names,
         "digest":hashlib.sha256(content).hexdigest(), "bytes":len(content),
     }, content
 
-def catalog(root, pick=None, expected=None):
+def catalog(root, pick=None, expected=None, known=None):
     revision=git(root, "rev-parse", "--verify", "refs/heads/main^{commit}").decode().strip()
+    if not pick and known==revision:
+        return {"revision":revision,"unchanged":True}
     raw=git(root, "show", revision+":.agents/plugins/marketplace.json")
     if len(raw)>1048576:
         raise ValueError("catalog too large")
@@ -99,8 +114,8 @@ def catalog(root, pick=None, expected=None):
     accepted=[]
     rejected=0
     for row in rows:
-        slug=row.get("name","")
-        if (not KEY.fullmatch(slug) or slug in seen or slug in BUILTINS or
+        slug=row.get("name","") if isinstance(row,dict) else ""
+        if (not isinstance(slug,str) or not KEY.fullmatch(slug) or slug in seen or slug in BUILTINS or
                 row.get("source") not in ("./plugins/"+slug,"plugins/"+slug)):
             rejected+=1
             continue
@@ -109,7 +124,7 @@ def catalog(root, pick=None, expected=None):
             continue
         try:
             item,content=snapshot(root,revision,slug)
-        except (ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        except (ValueError,KeyError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError):
             rejected+=1
             continue
         if pick:
@@ -129,6 +144,8 @@ def main():
     args=sys.argv[1:]
     if args==["list"]:
         return catalog(root)
+    if len(args)==2 and args[0]=="list" and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}",args[1]):
+        return catalog(root,known=args[1])
     if len(args)==3 and args[0]=="fetch" and KEY.fullmatch(args[1]) and re.fullmatch(r"[a-f0-9]{64}",args[2]):
         return catalog(root,args[1],args[2])
     raise ValueError("arguments")

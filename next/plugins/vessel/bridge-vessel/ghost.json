@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "bridge-vessel",
   "name": "crush · 舰艇",
-  "description": "连接舰艇，查看授权项目、协作成员和设备。启用时更新本机在线状态，不向模型注册工具。",
-  "version": "0.5.2",
+  "description": "局域网和 Tailscale 工作区。查看在线设备、项目权限和共享任务的用法。",
+  "version": "0.5.4",
   "minCindyVersion": "0.1.174",
   "entry": "main.js",
   "launch": "on-demand",
@@ -16,5 +16,10 @@
     "entry": "node/worker.cjs",
     "protocol": "json-rpc-stdio"
   },
-  "releaseNotes": "使用舰艇工作区接口独立连接，按项目查看权限。"
+  "manual": {
+    "items": [
+      {"dir": "manual/workspace", "name": "workspace", "description": "查看设备、连接舰艇、分享或撤回任务。"}
+    ]
+  },
+  "releaseNotes": "助手可以按需读取工作区说明。共享任务仍由用户确认。"
 }

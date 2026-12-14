@@ -30,6 +30,21 @@ const copy = (a, b) =>
 const del = (x) => fs.rmSync(x, { recursive: true, force: true });
 const icon = fs.readFileSync(p.join(source, "apps/desktop/src/renderer/assets/bot-presets/crush.png"));
 async function prepare() {
+  const platformKey = {linux: "linux-x64", win: "win32-x64", mac: "darwin-arm64"}[plat];
+  const manifest = JSON.parse(fs.readFileSync(p.join(source, "tools/pi/latest.json"), "utf8"));
+  const asset = manifest.runtimeAssets[platformKey];
+  const name = p.basename(new URL(asset.url).pathname);
+  const runtime = p.join(out, "bridge-runtime");
+  const copyVerified = (file, digest, size) => {
+    const input = p.resolve("build/pi-archives", file);
+    const content = fs.readFileSync(input);
+    if ((size && content.length !== size) || require("node:crypto").createHash("sha256").update(content).digest("hex") !== digest)
+      throw Error("Pi input verification failed for " + file);
+    fs.mkdirSync(runtime, {recursive: true});
+    fs.writeFileSync(p.join(runtime, file), content);
+  };
+  copyVerified(name, asset.sha256, asset.size);
+  copyVerified("Pi-LICENSE", "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7");
   if (!fs.existsSync(dep)) {
     const file = p.join(platform, "app.asar");
     const orig = JSON.parse(asar.extractFile(file, "package.json"));
@@ -66,7 +81,10 @@ async function prepare() {
     url.hostname = key.toLowerCase() + ".bridge.invalid";
     endpoints[key] = url.href.replace(/\/$/, "");
   }
-  fs.writeFileSync(p.join(out, "bridge-endpoint.json"), JSON.stringify(endpoints));
+  // Ship the immutable local manifest in the same application archive as the
+  // code that reads it. It cannot retain a stale installation's file permissions.
+  fs.writeFileSync(p.join(dep, "bridge-endpoint.json"), JSON.stringify(endpoints));
+  del(p.join(out, "bridge-endpoint.json"));
   copy(
     "../plugins/vessel/bridge-vessel/node/vessel.cjs",
     p.join(out, "bridge-connector.cjs"),
@@ -133,7 +151,7 @@ async function prepare() {
     name: "bridge-vessel",
     productName: "crush",
     description: "crush · 舰桥和舰艇",
-    version: "0.5.3",
+    version: "0.5.4",
     main: ".vite/build/index.js",
     private: true,
   };
@@ -147,6 +165,7 @@ async function prepare() {
   });
   const content = asar.listPackage(p.join(out, "app.asar"));
   for (const name of [
+    "/bridge-endpoint.json",
     "/.vite/build/index.js",
     "/.vite/renderer/main_window/index.html",
     "/node_modules/better-sqlite3/build/Release/better_sqlite3.node",

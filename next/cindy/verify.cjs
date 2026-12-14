@@ -1,0 +1,59 @@
+// Verify an assembled shell without starting it or opening a user profile.
+const assert = require("node:assert/strict");
+const {createHash} = require("node:crypto");
+const fs = require("node:fs");
+const {createRequire} = require("node:module");
+const path = require("node:path");
+const next = path.resolve(__dirname, "..");
+const source = path.resolve(next, ".work/cindy");
+const asar = createRequire(path.join(source, "package.json"))("@electron/asar");
+const digest = data => createHash("sha256").update(data).digest("hex");
+const read = f => fs.readFileSync(f);
+const options = {linux:"linux-x64", mac:"darwin-arm64", win:"win32-x64"};
+const platform = process.argv[2];
+assert(Object.hasOwn(options, platform), "Expected linux, mac or win");
+const resources = path.resolve(next,".work/build",platform+"-shell",platform==="mac"?"舰桥.app/Contents/Resources":"resources");
+const packagePath=path.join(resources,"app.asar");
+const file = name => asar.extractFile(packagePath,name);
+const app = JSON.parse(file("package.json"));
+assert.equal(app.productName,"crush");
+assert.equal(app.version,"0.5.4");
+const local = JSON.parse(file("bridge-endpoint.json"));
+const origins = Object.values(local).filter(x=>typeof x==="string" && /^(?:https?|wss?):/.test(x));
+assert(origins.length>0);
+assert(origins.every(x=>new URL(x).hostname.endsWith(".bridge.invalid")));
+assert(!fs.existsSync(path.join(resources,"bridge-endpoint.json")));
+assert.equal(digest(read(path.join(resources,"bridge-connector.cjs"))),
+  digest(read(path.join(next,"plugins/vessel/bridge-vessel/node/vessel.cjs"))));
+const issued=read(path.join(next,"out/SHA256SUMS")).toString().trim().split(/\r?\n/);
+assert.equal(issued.length,6);
+const dir=path.join(resources,"bridge-plugins");
+const expected=[];
+for (const row of issued) {
+  const [sha,name]=row.split(/\s+/);
+  assert.match(name,/^crush-[a-z]+-[0-9.]+\.crush$/);
+  assert.equal(digest(read(path.join(dir,name))),sha);
+  expected.push(name);
+}
+assert.deepEqual(fs.readdirSync(dir).sort(),expected.sort());
+const manifest=JSON.parse(read(path.join(source,"tools/pi/latest.json")));
+const release=manifest.runtimeAssets[options[platform]];
+const runtime=path.join(resources,"bridge-runtime");
+const archive=read(path.join(runtime,path.basename(new URL(release.url).pathname)));
+assert.equal(archive.length,release.size);
+assert.equal(digest(archive),release.sha256);
+assert.equal(digest(read(path.join(runtime,"Pi-LICENSE"))),"4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7");
+const images=asar.listPackage(packagePath).filter(x=>x.includes("/renderer/main_window/assets/") && /\.(png|webp|jpg)$/.test(x));
+assert(!images.some(v=>/\/(?:cindy[-\w]*|agent-island-cindy|dune-sphere|planet-dawn|night-launch|silent-orbits|dune-dawn|indigo-folds|rose-quartz|ocean-clouds)-/i.test(v)));
+const wallpapers=path.join(next,"assets/wallpapers");
+const scenes=fs.readdirSync(wallpapers).filter(f=>f.endsWith(".png"));
+assert.equal(scenes.length,16);
+function verifyImage(folder,name) {
+  const stem=path.basename(name,".png")+"-";
+  const matches=images.filter(f=>path.basename(f).startsWith(stem));
+  assert.equal(matches.length,1,name);
+  assert.equal(digest(file(matches[0].replace(/^\//,""))),digest(read(path.join(folder,name))),name);
+}
+for (const name of scenes) verifyImage(wallpapers,name);
+verifyImage(path.join(next,"assets"),"crush.png");
+console.log(platform,app.version,"verified",expected.length,"plugins,",scenes.length,"wallpapers, Pi",manifest.version,digest(read(packagePath)).slice(0,12));
