@@ -45,7 +45,8 @@ export function addressRules(line, includeLoopback = false) {
     if (kind === 'loopback' && includeLoopback) rules.add('loopback-ip');
     else if (kind && kind !== 'loopback') rules.add('private-ip');
   };
-  for (const match of line.matchAll(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g)) add(match[0]);
+  // 地址后紧跟句末句点、或作 nip.io 这类主机名前缀时也要认出来；五段及以上的点分数字（版本号）仍然不算。
+  for (const match of line.matchAll(/(?<!\d|\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/g)) add(match[0]);
   for (const match of line.matchAll(/(?<![\w:])(?:[\da-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[\da-f]{0,4})(?![\w:])/gi)) add(match[0]);
   for (const raw of literalUrls(line)) {
     try {
