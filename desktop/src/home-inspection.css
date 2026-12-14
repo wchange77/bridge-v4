@@ -1,0 +1,17 @@
+.home-inspection { min-width: 0; color: var(--h-ink); overflow-wrap: anywhere }
+.home-inspection > summary { cursor: pointer; font-weight: 600; padding: 8px 0 }
+.home-inspection > :not(summary, :empty) { margin-top: 8px }
+.home-inspection > .home-input { width: 100% }
+.home-inspection p { white-space: pre-wrap; margin: 0 }
+.home-inspection article { padding: 8px 0; border-bottom: 1px solid var(--h-line) }
+.home-inspection article p { color: var(--h-ink); margin: 4px 0 }
+.home-diff-list { max-height: 34vh; overflow: auto; border: 1px solid var(--h-line); border-radius: 6px }
+.home-diff-row {
+  display: grid; width: 100%; grid-template-columns: 5ch 5ch minmax(0, 1fr); gap: 6px; padding: 4px 6px;
+  border: 0; background: transparent; text-align: start; color: inherit; font: 12px/1.5 var(--h-mono)
+}
+.home-diff-row span { color: var(--h-muted); text-align: end }
+.home-diff-row code { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2 }
+.home-diff-row[data-sign='+'] code { color: var(--h-green) }
+.home-diff-row[data-sign='−'] code { color: var(--h-red) }
+button.home-diff-row:hover, button.home-diff-row:focus-visible { background: var(--h-sel) }
