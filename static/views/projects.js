@@ -11,31 +11,74 @@ import { part, pill, empty, headNum } from "../core/ui.js";
 import { HOSTS, bytes, copyBtn, commitText } from "../core/fmt.js";
 import { projectGroups, STATUS, suggest } from "../core/projects.js";
 
-const S = { decisions: null, commit: null, err: "", busy: false, me: null, q: "", host: "", only: "all", pfilter: "", bulkArm: false, bulk: [], groups: new Map(), noteTimer: 0, open: new Set() };
+const S = { decisions: null, commit: null, err: "", busy: false, me: null, q: "", host: "", only: "all", pfilter: "", bulkArm: false, bulk: [], groups: new Map(), open: new Set() };
+const drafts = new Map();  // 每个项目保留自己的草稿，直到对应的写入成功。切页和刷新列表也不丢。
+let writes = Promise.resolve();
 const ico = (id) => raw(`<svg class="ic" aria-hidden="true"><use href="#i-${id}"/></svg>`);
 try { S.me = localStorage.getItem("bridge.me") || null; } catch (e) { /* 没有就等 whoami */ }
-const hashId = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
 const decisionOf = (g) => S.decisions?.projects?.[g.key] || {};
 const isIssue = (g) => g.dirty || g.ahead || g.broken || g.empty;
 
 async function load(c, force) {
   if (S.busy || (S.decisions && !force)) return;
+  const before = S.decisions;
   S.busy = true;
   const [dc, who] = await Promise.all([get("/api/decisions").catch((e) => ({ ok: false, error: e.message })), S.me ? null : get("/api/whoami").catch(() => null)]);
   S.busy = false;
-  if (dc?.ok) { S.decisions = dc.decisions || {}; S.commit = dc.commit; S.err = ""; } else S.err = dc?.error || "读不到";
+  if (S.decisions === before) {
+    if (dc?.ok) { S.decisions = dc.decisions || {}; S.commit = dc.commit; S.err = ""; } else S.err = dc?.error || "读不到";
+  }
   if (!S.me && who?.host) S.me = who.host;
   c.rerender();
 }
 
-async function save(c, items, quiet) {
+// 写入返回整张项目表，按提交顺序处理，避免旧快照盖掉另一行刚写好的备注。
+function save(c, items, quiet) {
+  writes = writes.then(() => write(c, items, quiet));
+  return writes;
+}
+
+async function write(c, items, quiet) {
   try {
     const j = await post("/api/decisions", { items });
     S.decisions = j.decisions || {}; S.commit = j.commit;
     document.dispatchEvent(new CustomEvent("bridge:decisions", { detail: { decisions: S.decisions, commit: S.commit } }));
-    if (!quiet) { c.rerender(); window.toast?.(`已保存 ${items.length} 项，15 秒后提交到 agent-kit`); }
+    if (!quiet) {
+      c.rerender();
+      window.toast?.(document.body.dataset.profile === "vessel" ? `已保存 ${items.length} 项` : `已保存 ${items.length} 项，15 秒后提交到 agent-kit`);
+    }
     return true;
   } catch (e) { window.toast?.("没保存成功：" + e.message); return false; }
+}
+
+function noteFeedback(draft) {
+  if (!draft) return "";
+  if (draft.failed) return "保存失败，草稿仍在本页";
+  return draft.saving ? "保存中…" : "待保存";
+}
+
+// 只改这一行的反馈，保存另一项时不打断正在使用的输入法。
+function updateNote(key) {
+  const input = document.getElementById("pj-n-" + encodeURIComponent(key));
+  if (!input) return;
+  const draft = drafts.get(key);
+  const bar = input.closest(".decide");
+  bar.querySelector("[role=status]").textContent = noteFeedback(draft) || "已保存";
+  bar.querySelector("[data-pj-retry]").hidden = !draft?.failed;
+}
+
+async function saveNote(c, key) {
+  const draft = drafts.get(key);
+  if (!draft || draft.saving) return;
+  clearTimeout(draft.timer);
+  draft.saving = true;
+  draft.failed = false;
+  updateNote(key);
+  const ok = await save(c, [draft.item], true);
+  if (drafts.get(key) !== draft) return;  // 发送后又输入过，只能由新草稿自己的结果清除它。
+  if (ok) drafts.delete(key);
+  else { draft.failed = true; draft.saving = false; }
+  updateNote(key);
 }
 
 function vscodeUrl(host, path) {
@@ -44,11 +87,13 @@ function vscodeUrl(host, path) {
 }
 
 function decideBar(g) {   // 状态（再点一下 = 去掉）、优先级、备注（推荐在行上）
-  const dec = decisionOf(g);
-  const btns = Object.entries(STATUS).map(([k, [t]]) => html`<button type="button" data-pj-st="${k}" aria-pressed="${String(dec.status === k)}">${t}</button>`);
+  const dec = decisionOf(g), draft = drafts.get(g.key), id = encodeURIComponent(g.key);
+  const btns = Object.entries(STATUS).map(([k, [t]]) => html`<button type="button" id="pj-st-${id}-${k}" data-pj-st="${k}" aria-pressed="${String(dec.status === k)}">${t}</button>`);
   return html`<div class="decide" data-pj-key="${g.key}" data-pj-name="${g.name}"><span class="seg small">${btns}</span>
-    <select data-pj-prio aria-label="优先级"><option value="">优先级</option>${["P1", "P2", "P3"].map((p) => html`<option${dec.priority === p ? " selected" : ""}>${p}</option>`)}</select>
-    <input id="pj-n-${hashId(g.key)}" data-pj-note type="text" placeholder="备注（比如：等论文投完再归档）" value="${dec.note || ""}" aria-label="备注"></div>`;
+    <select id="pj-prio-${id}" data-pj-prio aria-label="优先级"><option value="">优先级</option>${["P1", "P2", "P3"].map((p) => html`<option${dec.priority === p ? " selected" : ""}>${p}</option>`)}</select>
+    <input id="pj-n-${id}" data-pj-note type="text" placeholder="备注（比如：等论文投完再归档）" value="${draft?.item.note ?? dec.note ?? ""}" aria-label="${g.name} 的备注" aria-describedby="pj-feedback-${id}">
+    <span class="small" role="status" id="pj-feedback-${id}">${noteFeedback(draft)}</span>
+    <button type="button" class="btn sm" data-pj-retry="${g.key}"${draft?.failed ? "" : raw(" hidden")}>重试保存</button></div>`;
 }
 
 function gitRow(c) {   // 公司 git 的仓：只有元数据（默认分支、分支数、最近一次提交、大小）
@@ -88,7 +133,7 @@ function card(g) {   // 一行一个项目；点开（面板一直画着、收�
   const rec = !dec.status ? html`<span class="pj-act"><span class="pj-rec" title="${why}">推荐「${STATUS[sg][0]}」：${why}</span>
     <button type="button" class="btn sm primary" data-pj-st="${sg}">采纳</button></span>` : "";
   return html`<div class="pj-row${open ? " open" : ""}" data-pj-key="${g.key}" data-pj-name="${g.name}" data-node="${hot ? "run" : ""}" data-node-id="p:${g.key}" data-pulse="${g.latest ? g.latest * 1000 : ""}">
-    <button type="button" class="pj-main" data-pj-open="${g.key}" aria-expanded="${String(open)}"><span class="pj-name">${g.name}</span>${tag}${dec.priority ? html`<span class="chip">${dec.priority}</span>` : ""}
+    <button type="button" id="pj-open-${encodeURIComponent(g.key)}" class="pj-main" data-pj-open="${g.key}" aria-expanded="${String(open)}"><span class="pj-name">${g.name}</span>${tag}${dec.priority ? html`<span class="chip">${dec.priority}</span>` : ""}
       <span class="pj-hosts">${hosts}</span>${flags}<span class="pj-when">${ago(g.latest)}</span>${ico("chevron")}</button>${rec}
     <div class="pj-body"${open ? "" : raw(" hidden")}>${decideBar(g)}${copies}${next}<div class="small muted">${git ? "公司 git 上的仓：只看分支、提交时刻、大小，不读代码" : html`${g.copies.length} 处副本 · ${run}`}</div></div></div>`;
 }
@@ -118,8 +163,8 @@ function render(c, d) {
     return true;
   }).sort((a, b) => b.latest - a.latest);
   S.bulk = groups.filter((g) => !decisionOf(g).status);
-  const bulk = S.bulk.length ? html`<button type="button" class="btn sm primary" data-pj-bulk="1">${ico("sparkle")}${S.bulkArm ? `确认：${S.bulk.length} 项按推荐标注` : `全部按推荐（${S.bulk.length}）`}</button>` : "";
-  const tile = (k, icon, tone, n, label) => html`<button type="button" class="ov-tile ${tone}" data-pj-only="${k}" aria-pressed="${String(S.only === k)}"><span class="ov-tile-ic">${ico(icon)}</span><b>${n}</b><span>${label}</span></button>`;
+  const bulk = S.bulk.length ? html`<button type="button" class="btn sm primary" id="pj-bulk" data-pj-bulk="1">${ico("sparkle")}${S.bulkArm ? `确认：${S.bulk.length} 项按推荐标注` : `全部按推荐（${S.bulk.length}）`}</button>` : "";
+  const tile = (k, icon, tone, n, label) => html`<button type="button" class="ov-tile ${tone}" id="pj-only-${k}" data-pj-only="${k}" aria-pressed="${String(S.only === k)}"><span class="ov-tile-ic">${ico(icon)}</span><b>${n}</b><span>${label}</span></button>`;
   return html`<div class="ov-tiles">${tile("all", "projects", "gray", counts.all, "全部项目")}${tile("todo", "decide", counts.todo ? "orange" : "gray", counts.todo, "未定状态")}`
     + html`${tile("issue", "alert", counts.issue ? "orange" : "gray", counts.issue, "有问题")}${tile("multi", "files", "gray", counts.multi, "多处副本")}</div>`
     + part("项目", note, html`<div class="filters"><input id="pj-q" type="search" placeholder="搜项目名或路径" value="${S.q}" aria-label="搜项目名或路径">
@@ -135,8 +180,9 @@ function mount(root, c) {
   root.addEventListener("bridge:decisions", (e) => { S.decisions = e.detail.decisions || {}; S.commit = e.detail.commit; S.err = ""; });   // app.js 每分钟取一次，或者这页自己刚存的
   root.addEventListener("click", (e) => {
     if (!c.active()) return;
-    const b = e.target.closest?.("[data-pj-st],[data-pj-only],[data-pj-bulk],[data-pj-run],[data-pj-open]"); if (!b) return;
+    const b = e.target.closest?.("[data-pj-st],[data-pj-only],[data-pj-bulk],[data-pj-run],[data-pj-open],[data-pj-retry]"); if (!b) return;
     const d = b.dataset;
+    if (d.pjRetry) { b.closest(".decide").querySelector("[data-pj-note]").focus(); return saveNote(c, d.pjRetry); }
     if (d.pjOpen) { S.open.has(d.pjOpen) ? S.open.delete(d.pjOpen) : S.open.add(d.pjOpen); return c.rerender(); }
     if (d.pjSt) {
       const bar = b.closest("[data-pj-key]"), key = bar.dataset.pjKey;
@@ -162,11 +208,17 @@ function mount(root, c) {
   root.addEventListener("input", (e) => {
     if (!c.active()) return;
     const t = e.target;
-    if (t.id === "pj-q") { S.q = t.value; c.rerender(); return; }
+    if (t.id === "pj-q") { S.q = t.value; S.bulkArm = false; c.rerender(); return; }
     if (!t.matches?.("[data-pj-note]")) return;
     const bar = t.closest(".decide"), item = { key: bar.dataset.pjKey, name: bar.dataset.pjName, note: t.value };
-    clearTimeout(S.noteTimer);
-    S.noteTimer = setTimeout(() => save(c, [item], true).then((ok) => ok && window.toast?.("备注已保存")), 900);
+    clearTimeout(drafts.get(item.key)?.timer);
+    drafts.set(item.key, { item, timer: setTimeout(() => saveNote(c, item.key), 900) });
+    updateNote(item.key);
+  });
+  root.addEventListener("focusout", (e) => {
+    if (!e.target.matches?.("[data-pj-note]")) return;
+    const key = e.target.closest(".decide").dataset.pjKey;
+    if (!drafts.get(key)?.failed) void saveNote(c, key);
   });
 }
 

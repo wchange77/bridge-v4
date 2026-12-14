@@ -106,8 +106,8 @@ function icon(id) {
 }
 
 async function getJSON(url) {
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
-  if (response.status === 401) throw new Error("登录已经失效，请刷新页面重新登录");
+  const response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000), cache: "no-store" });
+  if (response.status === 401 || response.status === 403) throw Object.assign(new Error("当前授权不可用"), { status:response.status });
   if (!response.ok) throw new Error(`舰艇暂时没给（${response.status}）`);
   return response.json();
 }
@@ -132,7 +132,7 @@ function section(id, title, count) {
   return node;
 }
 
-function alertRow(alert, onAck) {
+function alertRow(alert, onAck, progress) {
   const line = alertLine(alert);
   const row = el("div", `ov-row fleet-alert${alert.state === "open" ? "" : " fleet-done"}`);
   row.dataset.alert = alert.id;
@@ -144,9 +144,12 @@ function alertRow(alert, onAck) {
   main.append(ic, text);
   const act = el("div", "ov-row-act");
   if (alert.state === "open") {
-    const button = el("button", "btn sm primary", "知道了");
+    const button = el("button", "btn sm primary", progress === "pending" ? "正在记…" : progress === "failed" ? "重新确认" : "知道了");
     button.type = "button";
-    button.addEventListener("click", () => onAck(alert.id, button));
+    button.dataset.focus = "ack-" + alert.id;
+    button.setAttribute("aria-label", [button.textContent, line.where, line.title, line.detail, alert.item].filter(Boolean).join(" · "));
+    button.setAttribute("aria-disabled", String(progress === "pending"));
+    button.addEventListener("click", () => onAck(alert.id));
     act.append(button);
   } else {
     act.append(el("span", "muted", "已知道"));
@@ -155,18 +158,23 @@ function alertRow(alert, onAck) {
   return row;
 }
 
-function diskRow(disk, hub, count) {
+function diskRow(disk, device, count) {
+  const { title, owner } = deviceLabel(device.name, device.hub);
+  const label = diskLabel(disk.mount, device.hub, count);
   const row = el("div", "disk");
   const meter = el("div", `meter${disk.used_pct >= 95 ? " crit" : disk.used_pct >= 90 ? " warn" : ""}`);
   const fill = el("i");
   fill.style.width = `${Math.min(100, Math.max(0, disk.used_pct ?? 0))}%`;
   meter.append(fill);
-  meter.setAttribute("role", "meter");
-  meter.setAttribute("aria-valuemin", "0");
-  meter.setAttribute("aria-valuemax", "100");
-  if (Number.isFinite(disk.used_pct)) meter.setAttribute("aria-valuenow", String(Math.round(disk.used_pct)));
+  if (Number.isFinite(disk.used_pct)) {
+    meter.setAttribute("role", "meter");
+    meter.setAttribute("aria-label", [owner, title, label, "占用"].filter(Boolean).join(" · "));
+    meter.setAttribute("aria-valuemin", "0");
+    meter.setAttribute("aria-valuemax", "100");
+    meter.setAttribute("aria-valuenow", String(Math.round(disk.used_pct)));
+  }
   const used = Number.isFinite(disk.used) && Number.isFinite(disk.total) ? `已用 ${bytes(disk.used)} / 共 ${bytes(disk.total)}` : "量不到";
-  row.append(el("span", null, diskLabel(disk.mount, hub, count)), meter, el("span", "num", `${pct(disk.used_pct)} · ${used}`));
+  row.append(el("span", null, label), meter, el("span", "num", `${pct(disk.used_pct)} · ${used}`));
   return row;
 }
 
@@ -174,7 +182,7 @@ function deviceBody(device, quiet) {
   const disks = device.disks || [];
   const body = el("div", quiet ? "ov-row-b fleet-quiet" : "ov-row-b");
   const list = el("div", "disks");
-  if (disks.length) list.append(...disks.map((disk) => diskRow(disk, device.hub, disks.length)));
+  if (disks.length) list.append(...disks.map((disk) => diskRow(disk, device, disks.length)));
   else list.append(el("p", "muted", "这台没报磁盘。"));
   body.append(list);
   return body;
@@ -189,6 +197,7 @@ function deviceRow(device, open) {
   row.dataset.device = device.name;
   const main = el("button", "ov-row-main");
   main.type = "button";
+  main.dataset.focus = "device-" + device.name;
   main.setAttribute("aria-expanded", String(open));
   const ic = el("span", "ov-row-ic");
   ic.append(icon("server"));
@@ -214,43 +223,79 @@ function toggleRow(row, device, opened) {
 }
 
 export function mountFleet(root, { membersLink } = {}) {
-  const state = { devices: [], alerts: [], opened: new Set(), error: "", busy: false };
+  const state = { devices: [], alerts: [], opened: new Set() };
+  const feeds = {
+    devices: { title: "设备", url: FLEET, ticket: 0 },
+    alerts: { title: "告警", url: ALERTS, ticket: 0 },
+  };
+  const progress = new Map();
+  let expired = false;
 
-  async function ack(id, button) {
-    button.disabled = true;
-    button.textContent = "正在记…";
+  function requestLogin(status = 401) {
+    if (expired) return;
+    expired = true;
+    if (membersLink) membersLink.hidden = true;
+    const login = el("button", "btn", "重新登录");
+    login.onclick = () => { history.replaceState(null, "", "/devices"); location.reload(); };
+    root.replaceChildren(el("h1", null, "设备"), el("p", null, status === 403 ? "当前账号无权访问，请核对登录身份。" : "登录已过期，请重新登录。"), login);
+    login.focus();
+  }
+
+  async function ack(id) {
+    if (expired || progress.get(id) === "pending") return;
+    progress.set(id, "pending");
+    render();
     try {
       const response = await fetch(ACK, { method: "POST", body: JSON.stringify({ id }),
         headers: { "Content-Type": "application/json", "X-Bridge": "1" } });
+      if (response.status === 401 || response.status === 403) return requestLogin(response.status);
       if (!response.ok) throw new Error();
-      await refresh();
+      const result = await response.json();
+      if (!result.ok || result.id !== id || result.state !== "acknowledged") throw new Error();
+      // 已收到确认回执，随后刷新失败也不把这条画回待处理。
+      state.alerts = state.alerts.map(row => row.id === id ? { ...row, state: result.state } : row);
+      progress.delete(id);
+      void read("alerts");
     } catch {
-      button.disabled = false;
-      button.textContent = "没记上，再点一次";
+      progress.set(id, "failed");
     }
+    render();
   }
 
   function render() {
+    if (expired) return;
+    const focus = root.contains(document.activeElement) && document.activeElement.dataset.focus;
     const page = el("div", "fleet");
     const head = el("header", "fleet-head");
+    head.dataset.focus = "freshness";
+    head.tabIndex = -1;
     head.append(el("h1", null, "设备"), el("p", "muted", "成员的电脑和舰艇自己那台每分钟报一次；一刻钟没报到算离线。"));
-    page.append(head);
-    if (state.error && !state.devices.length) {
-      const empty = el("div", "empty");
-      empty.append(el("span", "empty-t", "暂时读不到设备"), el("p", null, state.error));
-      const retry = el("button", "btn", "再试一次");
-      retry.type = "button";
-      retry.addEventListener("click", refresh);
-      empty.append(retry);
-      page.append(empty);
-      root.replaceChildren(page);
-      return;
+    const freshness = el("div", "fleet-freshness");
+    for (const [key, feed] of Object.entries(feeds)) {
+      const note = feed.failed ? "刷新失败" + (feed.at ? "，上次更新 " + feed.at : "")
+        : feed.at ? "更新于 " + feed.at : "读取中…";
+      const line = el("span", feed.failed ? "fleet-stale" : "muted", feed.title + note);
+      if (feed.failed) {
+        const retry = el("button", "btn", feed.retrying ? "重试中…" : "重试" + feed.title);
+        retry.dataset.focus = "retry-" + key;
+        retry.setAttribute("aria-disabled", String(!!feed.retrying));
+        retry.onclick = () => {
+          if (feed.retrying) return;
+          feed.retrying = true;
+          render();
+          void read(key);
+        };
+        line.append(retry);
+      }
+      freshness.append(line);
     }
+    head.append(freshness);
+    page.append(head);
     const sum = summary(state.devices, state.alerts);
     const tiles = el("div", "ov-tiles fleet-tiles");
     tiles.append(
-      tile(sum.open ? "alert" : "check", sum.critical ? "red" : "", String(sum.open), "", "要处理的告警"),
-      tile("server", sum.online < sum.total ? "red" : "", String(sum.online), ` / ${sum.total}`, "在线"),
+      tile(sum.open || !feeds.alerts.at ? "alert" : "check", sum.critical ? "red" : "", feeds.alerts.at ? String(sum.open) : "—", "", "待处理告警"),
+      tile("server", sum.online < sum.total ? "red" : "", feeds.devices.at ? String(sum.online) : "—", feeds.devices.at ? ` / ${sum.total}` : "", "在线"),
       tile("env", sum.fullest?.used_pct >= 95 ? "red" : "", sum.fullest ? pct(sum.fullest.used_pct) : "—", "",
         sum.fullest ? `最满的盘 · ${sum.fullest.where}` : "最满的盘"),
     );
@@ -258,7 +303,7 @@ export function mountFleet(root, { membersLink } = {}) {
     if (state.alerts.length) {
       const part = section("fleet-alerts", "告警", sum.open);
       const list = el("div", "ov-list");
-      list.append(...sortAlerts(state.alerts).map((alert) => alertRow(alert, ack)));
+      list.append(...sortAlerts(state.alerts).map((alert) => alertRow(alert, ack, progress.get(alert.id))));
       part.append(list);
       page.append(part);
     }
@@ -277,28 +322,38 @@ export function mountFleet(root, { membersLink } = {}) {
       empty.append(el("span", "empty-t", "还没有设备报上来"), el("p", null, "成员在舰桥里入舰以后，舰桥会每分钟报一次这台电脑的磁盘。"));
       part.append(empty);
     }
-    page.append(part);
-    if (state.error) page.append(el("p", "muted fleet-stale", `没刷新上：${state.error}。下面是上一次读到的。`));
+    if (feeds.devices.at) page.append(part);
     root.replaceChildren(page);
+    if (focus) {
+      const target = [...page.querySelectorAll("[data-focus]")].find(node => node.dataset.focus === focus);
+      (target || head).focus({ preventScroll:true });
+    }
   }
 
-  async function refresh() {
-    if (state.busy) return;
-    state.busy = true;
+  async function read(key) {
+    if (expired) return;
+    const feed = feeds[key];
+    // 确认告警后会重读，旧轮询不能覆盖新结果。
+    const ticket = ++feed.ticket;
     try {
-      const [fleet, alerts] = await Promise.all([getJSON(FLEET), getJSON(ALERTS)]);
-      state.devices = Array.isArray(fleet.devices) ? fleet.devices : [];
-      state.alerts = Array.isArray(alerts.alerts) ? alerts.alerts : [];
-      state.error = "";
+      const data = await getJSON(feed.url);
+      if (ticket !== feed.ticket || expired) return;
+      if (!Array.isArray(data[key])) throw new Error("列表格式有误");
+      state[key] = data[key];
+      feed.at = new Date().toLocaleTimeString("zh-CN", { hour12:false });
+      feed.failed = false;
     } catch (error) {
-      state.error = error.message || "连不上舰艇";
-    } finally {
-      state.busy = false;
+      if (ticket !== feed.ticket) return;
+      if (error.status === 401 || error.status === 403) return requestLogin(error.status);
+      feed.failed = true;
     }
+    feed.retrying = false;
     render();
   }
 
-  if (membersLink) getJSON("/api/whoami").then((me) => { membersLink.hidden = !me.owner; }).catch(() => {});
+  function refresh() { void read("devices"); void read("alerts"); }
+  if (membersLink) getJSON("/api/whoami").then((me) => { membersLink.hidden = expired || !me.owner; })
+    .catch((error) => { if (error.status === 401 || error.status === 403) requestLogin(error.status); });
   refresh();
   setInterval(() => { if (document.visibilityState === "visible") refresh(); }, EVERY);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });

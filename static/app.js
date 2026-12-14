@@ -4,6 +4,7 @@
 // 新增页签 = static/views/<页>.js 一个模块 + core/shell.js 的 PAGES + 这里的 TABS / TAB_GROUP + index.html 的 <section id="view-…"> + 它所属插件的 plugin.toml 的 pages（rust/kernel/plugins/，阶段 2）。
 "use strict";
 
+const vesselProfile = document.body.dataset.profile === "vessel";
 const state = {
   status: null, tab: "overview", busy: false,
   acks: {}, decisions: { projects: {} }, commit: null, cards: null,
@@ -131,6 +132,7 @@ const flashOpts = (c) => ((c.options || []).some((o) => o.desc)
 const DECIDE = { open: false, drafts: {}, recArm: false };
 try { DECIDE.open = localStorage.getItem("decide-open") === "1"; } catch (e) { /* 存不了就每次收着 */ }
 function renderDecide() {
+  if (vesselProfile) return;
   const bar = $("#decide-bar"), fab = $("#decide-fab");
   if (!bar) return;
   const open = state.cards?.open || [], n = open.length;
@@ -207,9 +209,14 @@ document.addEventListener("bridge:decisions", (e) => {   // 新结构的项目�
 });
 getJSON("/api/whoami").then((j) => {
   $("#logout").hidden = j.auth !== "cookie" && !j.owner;   // 用口令登录过的（不在白名单里的设备，或解锁了私有仓的你）才有"退出登录"
+  $("#m-logout").hidden = !vesselProfile || $("#logout").hidden;
   $("#unlock").hidden = !j.can_unlock || j.owner;   // 仓库可见性：白名单里的地址默认只看公开仓，输口令看全部（没设口令就没有这个入口）
 }).catch(() => {});
-$("#logout").addEventListener("click", () => post("/api/logout", {}).catch(() => {}).then(() => location.reload()));
+for (const button of $$("#logout, #m-logout")) button.addEventListener("click", async () => {
+  button.disabled = true;
+  try { await post("/api/logout", {}); location.reload(); }
+  catch { button.disabled = false; toast("退出失败，请重试"); }
+});
 
 const TABS = [
   // 一行说明：照 shadcn 的 CardDescription，十几个字说这页是什么（11-12 v10.1 缩短；更早的对照见 docs/decisions/2026-11-11-词表.md）
@@ -284,6 +291,7 @@ function membersMode(m) {   // 公司舰桥（members_enabled，见 members.py�
   if (owner && !TABS.some((t) => t.id === "members")) {
     TABS.push({ id: "members", name: "成员", group: "keep", en: "Members", sub: "谁能看哪些项目" });
     TAB_GROUP.members = m.pages?.includes("projects") && !m.pages.includes("settings") ? "projects" : "settings";
+    if (vesselProfile) PHONE_TABS.push("members");
     VIEWS.members = () => `<div class="empty">正在载入这一页…</div>`;
     if (!$("#view-members")) {
       const s = document.createElement("section");
@@ -301,10 +309,14 @@ function membersMode(m) {   // 公司舰桥（members_enabled，见 members.py�
 async function loadUi() {
   try {
     const j = await getJSON("/api/ui");
-    if (j.members) { membersMode(j.members); buildNav(); go(state.tab); }
+    if (j.members) {
+      membersMode(j.members);
+      buildNav();
+      go(state.tab);
+    }
     const on = NAV.local ? NAV.local === "groups" : j.nav_groups !== false;
     if (on !== NAV.groups) { NAV.groups = on; buildNav(); go(state.tab); }
-    if (!j.members) {   // 插件开关（阶段 2）：只出开着的插件的页；成员模式按授权走上面那条
+    if (!j.members && !vesselProfile) {   // 插件开关（阶段 2）：只出开着的插件的页；成员模式按授权走上面那条
       const p = await getJSON("/api/plugins").catch(() => null);
       if (p?.ok && Array.isArray(p.pages)) {
         PLUGINS.on = new Set(p.plugins || []);
@@ -315,7 +327,7 @@ async function loadUi() {
   } catch (e) { /* 取不到就用现在的 */ }
 }
 function syncNav() {   // 换页后：展开当前组、底栏点亮当前组、窄屏顶上一排组内页签
-  if (!NAV.groups) return;
+  if (!NAV.groups || vesselProfile) return;
   const g = groupOf(state.tab), tabs = groupTabs(g), sub = $("#ph-subtabs");
   $$("#nav .nav-g").forEach((x) => { const on = x.dataset.group === g; x.classList.toggle("open", on); x.querySelector(".nav-gh")?.setAttribute("aria-expanded", String(on)); });
   $$("#bnav [data-group-go]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.groupGo === g)));
@@ -324,7 +336,7 @@ function syncNav() {   // 换页后：展开当前组、底栏点亮当前组、
 const icon = (id) => `<svg class="ic" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 function buildNav() {
   document.documentElement.classList.toggle("nav-groups", NAV.groups);
-  if (NAV.groups) return buildNavGroups();
+  if (NAV.groups && !vesselProfile) return buildNavGroups();
   const sub = $("#ph-subtabs"); if (sub) { sub.hidden = true; sub.innerHTML = ""; }
   const btn = (t, extra = "") => `<button type="button" role="tab" data-tab="${t.id}" ${extra}>${icon(t.id)}<span>${t.name}</span>${t.id === "overview" ? `<span class="badge" data-badge hidden></span>` : ""}</button>`;
   $("#nav").innerHTML = [["main", "主要内容"], ["keep", "整理与维护"]].map(([g, label]) =>
@@ -369,13 +381,14 @@ function renderHead() {
   const st = $("#ph-stat"), html = headStat(t.id), nums = (h) => (h.match(/<b[^>]*>[^<]*<\/b>/g) || []).join();
   if (st.dataset.tab === t.id && nums(st.innerHTML) !== nums(html)) { st.classList.remove("tick"); void st.offsetWidth; st.classList.add("tick"); }   // 同一页里数字变了：闪一下
   st.innerHTML = html; st.dataset.tab = t.id;
-  document.title = `${tabName(t)} · 舰桥`;
+  document.title = `${tabName(t)} · ${vesselProfile ? "舰艇" : "舰桥"}`;
 }
 function go(tab) {
   if (!VIEWS[tab]) return;
   window.BridgeShell.ensure?.(tab);   // 进到哪页才载入哪页（core/shell.js）
   const changed = state.tab !== tab;
-  state.tab = tab; history.replaceState(null, "", "#" + (NAV.groups && tab === "overview" ? "today" : tab));
+  state.tab = tab;
+  history.replaceState(null, "", vesselProfile ? `/${tab}${location.search}#${tab}` : "#" + (NAV.groups && tab === "overview" ? "today" : tab));
   if (NAV.groups) { NAV.last[groupOf(tab)] = tab; try { localStorage.setItem("bridge.navlast", JSON.stringify(NAV.last)); } catch (e) { /* 只是记住每组停在哪 */ } }
   closeSheet();
   document.dispatchEvent(new CustomEvent("bridge:tab", { detail: { tab } }));   // 实时页、办公室据此停 / 开自己的刷新
@@ -530,7 +543,7 @@ async function pollTasks() {
   renderLegDots();
   document.dispatchEvent(new CustomEvent("bridge:tasks", { detail: { legs: LEGS.legs, tasks: LEGS.tasks } }));
 }
-setInterval(pollTasks, 10_000);
+if (!vesselProfile) setInterval(pollTasks, 10_000);
 
 const VIEWS = Object.fromEntries(TABS.map((t) => [t.id, () => `<div class="empty">正在载入这一页…</div>`]));   // core/shell.js 载入 static/views/<页>.js 后换成它的 render
 const NEEDS_STATUS = new Set(["overview", "projects", "activity", "backup", "env", "migrate", "radar"]);   // 吃 /api/status 的页：状态还没到时先说一声
@@ -568,9 +581,11 @@ function render() {
     el.hidden = k !== state.tab;
     if (k !== state.tab) continue;
     el.classList.toggle("enter", entered);
-    const focus = document.activeElement?.id; const pos = document.activeElement?.selectionStart;
-    el.innerHTML = NEEDS_STATUS.has(k) && !(s && s.data) ? `<div class="empty">正在从 ubuntu 读取状态，大约需要 5 秒。</div>` : fn(s?.data || {});
-    if (focus && $("#" + focus)) { const i = $("#" + focus); i.focus(); if (pos != null && i.setSelectionRange) i.setSelectionRange(pos, pos); }
+    const active = document.activeElement;
+    const focus = active?.id, start = active?.selectionStart, end = active?.selectionEnd;
+    el.innerHTML = NEEDS_STATUS.has(k) && !(s && s.data) ? `<div class="empty">正在读取状态…</div>` : fn(s?.data || {});
+    const restored = focus && document.getElementById(focus);
+    if (restored) { restored.focus(); if (start != null && restored.setSelectionRange) restored.setSelectionRange(start, end); }
   }
   $$(".tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === state.tab));
   syncNav();
@@ -581,32 +596,39 @@ function render() {
 
 function setSync() {
   // 圆点只表示"和 ubuntu 的连接"：绿 = 正常，黄 = 数据旧了，红 = 连不上。严重告警单独用右边的计数显示，免得把告警看成断线
+  const host = vesselProfile ? "舰艇" : "ubuntu";
   const s = state.status; const dot = $("#sync-dot"); const txt = $("#sync-text"); const cc = $("#crit-count");
   const mirror = () => { $("#m-dot").className = dot.className; $("#m-text").textContent = txt.textContent; };
-  if (state.busy && !s) { dot.className = "dot run"; txt.textContent = "正在连接 ubuntu…"; mirror(); return; }
+  if (state.busy && !s) { dot.className = "dot run"; txt.textContent = "正在连接 " + host + "…"; mirror(); return; }
   if (!s) { dot.className = "dot idle"; txt.textContent = "未连接"; mirror(); return; }
   const crit = (s.data?.alerts || []).filter((a) => a.level === "crit" && !alertHidden(a)).length;
   const age = s.fetched_at ? Date.now() / 1000 - s.fetched_at : Infinity;
-  if (s.netError) { dot.className = "dot crit"; txt.textContent = `连不上 ubuntu（${state.retryIn ? state.retryIn + " 秒后重试" : "重试中"}）`; }
-  else if (!s.ok) { dot.className = "dot warn"; txt.textContent = "ubuntu 取数出错"; }
+  if (s.netError) { dot.className = "dot crit"; txt.textContent = `连不上 ${host}（${state.retryIn ? state.retryIn + " 秒后重试" : "重试中"}）`; }
+  else if (!s.ok) { dot.className = "dot warn"; txt.textContent = host + " 取数出错"; }
   else { dot.className = "dot " + (age > 600 ? "warn" : "ok"); txt.textContent = state.busy ? "正在刷新…" : `已连接 · 更新于 ${ago(s.fetched_at)}`; }
   if (cc) { cc.hidden = !crit; cc.textContent = `${crit} 条严重告警`; }
   const mc = $("#m-crit"); mc.hidden = !crit; mc.textContent = `${crit} 严重`;
   $$("[data-badge]").forEach((x) => { x.hidden = !crit; x.title = crit ? `${crit} 条严重告警` : ""; x.setAttribute("aria-label", x.title); if (x.tagName !== "I") x.textContent = crit; });
   $("#m-dot").className = dot.className; $("#m-text").textContent = txt.textContent;
   const banner = $("#banner"); banner.hidden = s.ok && !s.netError;
-  if (s.netError) banner.textContent = `连不上舰桥服务：${s.error}。先看本机网络是否正常；ubuntu 上可以 systemctl --user status bridge。页面显示的是上一次的数据，每 10 秒自动重试。`;
+  if (vesselProfile && !banner.hidden) banner.textContent = `暂时读不到舰艇状态。${s.data ? "显示上次读到的项目。" : ""}请检查连接后刷新。`;
+  else if (s.netError) banner.textContent = `连不上舰桥服务：${s.error}。先看本机网络是否正常；ubuntu 上可以 systemctl --user status bridge。页面显示的是上一次的数据，每 10 秒自动重试。`;
   else if (!s.ok) banner.textContent = `服务在，但从 ubuntu 取数失败：${s.error}。页面显示的是上一次的数据。`;
-  $("#foot").textContent = $("#m-foot").textContent = `舰桥 ${s.app_version || "?"} · agent-kit ${(s.data?.kit_version || "?").split(" ").slice(0, 2).join(" ")} · 更新于 ${s.data?.generated || "?"}（ubuntu 时钟）`;
+  $("#foot").textContent = $("#m-foot").textContent = vesselProfile ? `舰艇 ${s.app_version || ""}`
+    : `舰桥 ${s.app_version || "?"} · agent-kit ${(s.data?.kit_version || "?").split(" ").slice(0, 2).join(" ")} · 更新于 ${s.data?.generated || "?"}（ubuntu 时钟）`;
 }
 async function load(force) {
   if (state.busy) return;
+  const before = state.decisions;
   state.busy = true; $("#refresh").disabled = true; setSync();
   try {
     const [j, ak, dc] = await Promise.all([getJSON("/api/status?lite=1" + (force ? "&force=1" : "")),   // lite：不带「已定规则」（迁移页自己取），11-12 优化
-      getJSON("/api/acks").catch(() => null), getJSON("/api/decisions").catch(() => null)]);
+      vesselProfile ? null : getJSON("/api/acks").catch(() => null), getJSON("/api/decisions").catch(() => null)]);
     if (ak?.ok) state.acks = ak.acks;
-    if (dc?.ok) { state.decisions = dc.decisions; state.commit = dc.commit; document.dispatchEvent(new CustomEvent("bridge:decisions", { detail: { decisions: dc.decisions, commit: dc.commit } })); }
+    // /api/status 可能晚于本次读取期间的新保存，不能把旧备注再广播回项目页。
+    if (dc?.ok && state.decisions === before) {
+      document.dispatchEvent(new CustomEvent("bridge:decisions", { detail: { decisions: dc.decisions, commit: dc.commit } }));
+    }
     state.status = j.data || !state.status ? j : { ...state.status, ok: j.ok, error: j.error };
     state.retryIn = 0;
   } catch (e) {
@@ -626,6 +648,17 @@ $("#refresh").addEventListener("click", () => {
   if (REFRESH.includes(state.tab)) OWN_DATA[state.tab]?.(true); else if (state.tab === "roadmap") OWN_DATA.roadmap?.();
   if (state.tab === "jamie") loadCards();
 });
+if (vesselProfile) {
+  // 目录返回前只启用 v4 的项目页，避免短暂出现个人舰桥的页面和请求。
+  keepPages(["projects"]);
+  $("#view-overview").hidden = true;
+  for (const h of $$(".brand h1")) {
+    const link = document.createElement("a");
+    link.href = "/";
+    link.textContent = "舰艇";
+    h.replaceChildren(link);
+  }
+}
 const hashTab = tabFromHash(location.hash);   // #projects?project=… 这类带参数的链接（审批卡、手机通知）：页签取 ? 前面；#today = 总览
 if (VIEWS[hashTab]) state.tab = hashTab;
 buildNav();
@@ -633,12 +666,15 @@ loadUi();
 setTheme(document.documentElement.dataset.theme || "");
 if (!matchMedia("(max-width: 720px)").matches) window.Spider?.init();   // 手机屏太小，蜘蛛总会压到正文：窄屏不出
 setMotion(motionOff(), false);
-pollTasks();
+if (!vesselProfile) pollTasks();
 new MutationObserver(tagHosts).observe($("main"), { childList: true, subtree: true });   // live.js / curate.js 自己重画的部分也补上机器色
-render(); load(false); loadCards();
+render(); load(false);
 setInterval(() => { if (state.tab !== "files" && !state.status?.netError) load(false); }, 60_000);
-setInterval(() => { if (state.tab === "overview" && !document.hidden) loadCards(); }, 60_000);
-setInterval(() => { if (state.tab !== "overview" && !document.hidden) loadCards(); }, 30_000);   // 侧栏「待你决定」的数字在每一页都要新
+if (!vesselProfile) {
+  loadCards();
+  setInterval(() => { if (state.tab === "overview" && !document.hidden) loadCards(); }, 60_000);
+  setInterval(() => { if (state.tab !== "overview" && !document.hidden) loadCards(); }, 30_000);
+}
 // 连不上时每 10 秒重试一次（倒计时显示在顶栏），连上后恢复每分钟刷新
 function retrySoon() {
   if (state.retryTimer) return;

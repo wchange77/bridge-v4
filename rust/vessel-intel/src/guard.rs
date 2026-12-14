@@ -371,7 +371,8 @@ fn stays_in_project(current: &ActionContext<'_>) -> bool {
     let handback_or_card = matches!(
         (current.surface, current.action),
         (Surface::GitGate, "git_push") | (Surface::Pod, "merge")
-            | (Surface::Help, "card" | "offer" | "accept" | "launch" | "return" | "review" | "note")
+            | (Surface::Help, "card" | "offer" | "accept" | "launch" | "return" | "review" | "note"
+                | "execution_prepare" | "execution_release" | "execution_claim" | "execution_cancel")
     );
     handback_or_card && !current.project_id.is_empty() && !current.project_id.starts_with('_')
 }
@@ -1689,7 +1690,7 @@ mod tests {
     }
 
     #[test]
-    fn rule2_reads_of_the_same_project_do_not_hold_up_a_card_review_or_progress_note() {
+    fn rule2_same_project_reads_allow_card_review_progress_and_device_transfer() {
         let now = 1_700_000_000;
         let reads = |project: &'static str, n: i64| -> Vec<AuditEvent> {
             (0..n).map(|i| mk_event(now - 10 - i, project, Surface::Mcp, "resources/read:kb", &[], Verdict::Allow, "bytes=400")).collect()
@@ -1709,7 +1710,8 @@ mod tests {
         };
         // Reviewing a card or reporting progress on it after reading its own project's knowledge
         // stays in that project (owner decision 2026-12-04).
-        for action in ["review", "note"] {
+        // Changing the writer on this card transfers no file or message to another project.
+        for action in ["review", "note", "execution_prepare", "execution_release", "execution_claim", "execution_cancel"] {
             assert_eq!(evaluate_trajectory(&reads("alpha", 6), &act(action)).verdict, Verdict::Allow, "{action}");
             // Reading another project first still needs a human.
             let other = evaluate_trajectory(&reads("beta", 5), &act(action));

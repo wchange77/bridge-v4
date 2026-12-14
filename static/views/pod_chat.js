@@ -1,6 +1,6 @@
 const MENTION = /(?:^|[^a-z0-9_@])@bot(?:$|[^a-z0-9_-])/i;
 const RECALL_RE = /\brc-[0-9a-f]{16}\b/g;
-const STATUS = { offered: "待接单", accepted: "进行中", returned: "已验收" };
+const STATUS = { offered: "待接单", accepted: "已接单", returned: "已验收" };
 const WORK_ID = /^wk-\d{8}-\d{4}-[0-9a-f]{4}$/;
 export const CHAT_PAGE_SIZE = 60;
 
@@ -178,6 +178,7 @@ const stylesheet = `
   .cards>.meta { padding:14px 12px; border:1px dashed var(--line-strong); border-radius:10px; text-align:center; }
   .card { overflow-wrap:anywhere; display:grid; gap:7px; padding:12px 13px 13px 15px; background:#1f1a16;
     border:1px solid #d9cebe4d; border-radius:12px; box-shadow:inset 1px 0 0 var(--gold), inset 0 1px 0 #ffffff0a; }
+  .card:focus { outline:2px solid var(--gold); outline-offset:2px; }
   .help-progress { display:grid; gap:8px; padding-block:6px; }
   .help-timeline,.card .proof-lamps { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; list-style:none; padding:0; }
   .help-timeline li,.proof-lamps li { padding:3px 6px; border:1px solid var(--line); border-radius:5px; color:var(--quiet); font-size:11px; }
@@ -639,6 +640,7 @@ export function mountPodChat(host, { projectId, projectTitle = projectId, member
   const pendingBot = new Map();
   const bots = new Set();
   let helpCards = [];
+  let focusWork;
   let thread = 0, cursor = 0, loadId = 0, snapshotId = 0, rendered = "", cardsKey = "";
   let recentThreads = [], olderThreads = [], beforeThread = null, navigationKey = "";
   let shownThread = 0, newestId = 0, unread = 0, stick = false;
@@ -976,6 +978,18 @@ export function mountPodChat(host, { projectId, projectTitle = projectId, member
     }
     where.replaceChildren(...(nodes.length ? nodes : [elt("p", "暂无分配给你或由你发出的金卡。", "meta")]));
     if (focused) nodes.find((card) => card.dataset.workId === focused)?.focus({ preventScroll:true });
+    if (focusWork) focusCard(focusWork);
+  }
+
+  function focusCard(workId) {
+    if (!cardsKey) { focusWork = workId; return; }
+    focusWork = undefined;
+    const card = [...shadow.querySelectorAll('.card')].find(node => node.dataset.workId === workId);
+    if (!card) notes.textContent = '金卡列表已更新，请查看最新状态。';
+    const target = card || $('.queue');
+    target.tabIndex = -1;
+    target.focus({ preventScroll:true });
+    target.scrollIntoView({ block:'center' });
   }
 
   threadSearch.addEventListener("input", renderThreads);
@@ -1065,7 +1079,10 @@ export function mountPodChat(host, { projectId, projectTitle = projectId, member
     criteria.append(elt("summary", "验收条件"), checkList);
     panel.append(renderLifecycle(card), criteria);
     for (const recallId of extractRecallIds(card, card.prompt)) panel.append(recallBox(recallId));
-    if (!canWrite || card.to_member !== memberId) return panel;
+    if (!canWrite || !memberId || card.to_member !== memberId) return panel;
+    if (card.status === "accepted" && !onAcceptLocally) {
+      panel.append(elt("p", "请到桌面舰桥启动任务或查看执行进度。", "meta"));
+    }
     const path = `/help/${encodeURIComponent(card.work_id)}`;
     if (card.status === "offered" || (card.status === "accepted" && onAcceptLocally)) {
       const title = card.status === "accepted" ? "在本机启动" : onAcceptLocally ? "接单并在本机运行" : "接单";
@@ -1101,7 +1118,7 @@ export function mountPodChat(host, { projectId, projectTitle = projectId, member
     // returned 由舰艇在独立验真及发出唯一回执的同一个事务中写入。
     const verified = card.status === "returned";
     const current = verified ? 3 : card.status === "accepted" ? 1 : card.status === "offered" ? 0 : -1;
-    for (const [index, label] of ["待接单", "进行中", "PoW 验真", "唯一回帖"].entries()) {
+    for (const [index, label] of ["待接单", "接单确认", "PoW 验真", "唯一回帖"].entries()) {
       const step = elt("li", label);
       if (index === current) step.setAttribute("aria-current", "step");
       if (index < current) step.dataset.done = "true";
@@ -1425,11 +1442,12 @@ export function mountPodChat(host, { projectId, projectTitle = projectId, member
     }
   })();
   return Object.assign(() => { signal.abort(); shadow.replaceChildren(); }, {
+    focusCard,
     setVisible(on) {
       if (visible === on) return;
       visible = on;
       if (on) { wake?.(); scanBotTopics(); }
-      else { snapshotRead?.abort(); threadRead?.abort(); pollRead?.abort(); filterRead?.abort(); }
+      else { focusWork = undefined; snapshotRead?.abort(); threadRead?.abort(); pollRead?.abort(); filterRead?.abort(); }
     },
   });
 }

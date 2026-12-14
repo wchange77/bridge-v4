@@ -145,7 +145,7 @@ impl Members {
     pub(crate) fn intel_link_device(&self, headers: &http::HeaderMap, member: &str) -> vessel_intel::Result<String> {
         use vessel_intel::Error;
         let (data, sessions) = self.registry.snapshot().map_err(|_| Error::Unavailable)?;
-        self.registry.identify_link(&data, &sessions, bearer(headers).ok_or(Error::Auth)?)
+        self.registry.identify_link(&data, &sessions, bearer(headers).ok_or(Error::Forbidden)?)
             .filter(|(id, _)| *id == member)
             .map(|(_, device)| device.to_owned())
             .ok_or(Error::Forbidden)

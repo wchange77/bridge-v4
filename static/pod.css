@@ -255,7 +255,10 @@ html:has(> .pod-shell) { background: var(--vs-ground); scrollbar-color: var(--vs
 .ov-row-ic.fleet-warn { color: var(--warn); }
 .fleet-done .ov-row-t { color: var(--muted); }
 .fleet-state { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sub); }
-.fleet-stale { margin: 0; font-size: var(--fs-sub); }
+.fleet-freshness { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem 1.25rem; margin-top: .6rem; font-size: var(--fs-sub); font-variant-numeric: tabular-nums; }
+.fleet-stale { color: var(--vs-coral); }
+.fleet-stale button { margin-inline-start: .65rem; }
+.fleet :is(.fleet-stale, .fleet-alert) button { min-height: 2.5rem; }
 .fleet-quiet { animation: none; }   /* 每分钟刷新时已经点开的不再淡入 */
 @media (max-width: 560px) {   /* 手机：三块数字仍排一行，数字在上、说明在下 */
   .fleet-tiles { gap: var(--s2); }

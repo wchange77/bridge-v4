@@ -6,6 +6,12 @@ export const id = 'pod';
 const api = '/api/vessel/pod';
 const prefix = '#pod?';
 const labels = ['概览与周报', '分支与 PoW', '文件与清理', '项目群聊', '智力中枢', '组件与插件'];
+const tabNames = ['overview', 'branches', 'files', 'chat', 'intel', 'plugins'];
+const podHash = (project, index) => prefix + new URLSearchParams({ project, tab: tabNames[index] });
+function tabFromHash(hash) {
+  const tabs = hash.startsWith(prefix) ? new URLSearchParams(hash.slice(prefix.length)).getAll('tab') : [];
+  return tabs.length === 1 ? Math.max(0, tabNames.indexOf(tabs[0])) : 0;
+}
 const levels = { ro: '只读', handback: '可交回', merge: '可合并', owner: '所有者' };
 const number = new Intl.NumberFormat('zh-CN');
 const items = (value) => Array.isArray(value) ? value : [];
@@ -888,37 +894,54 @@ function overview(data, totals, unassigned, ctx, openTab, canWrite) {
   const sha = typeof recent?.head_sha === 'string' ? recent.head_sha : '';
   const commit = fact('最近提交', sha ? sha.slice(0, 12) : '暂无提交');
   if (sha) { commit.classList.add('vs-brief-ref'); commit.title = sha; }
-  const offers = fact('待接单', '正在读取…');
-  const topics = fact('活跃话题', '正在读取…');
+  const incoming = fact('待我接', '正在读取…');
+  const outgoing = fact('等对方接', '正在读取…');
+  const topics = el('span', '', 'vs-muted');
   const updated = recent?.at > 0 && formatTs(recent.at);
   const files = data.files?.status === 'ok' ? `共享文件 ${number.format(data.files.entries)} 项 · ${bytes(data.files.bytes)}` : null;
   const meta = [updated ? `最近提交于 ${updated}` : null,
     project.default_ref ? `默认分支 ${shortRef(project.default_ref)}` : null, files].filter(Boolean);
   const links = el('div', null, 'vs-brief-links');
-  links.append(button('查看分支', () => openTab(1)), button('进入项目群聊', () => openTab(3)));
+  links.append(button('查看分支', () => openTab(1)), button('进入项目群聊', () => openTab(3)), topics);
   if (!ORIGIN_CREDENTIAL.test(ctx.project)) links.append(phoneLink('手机看任务', phoneHash(ctx.project)));
   const feedback = status('正在读取项目活动。', true);
   const retry = button('重试活动', () => { void refreshActivity(); });
   const activity = el('div', null, 'vs-brief-activity');
   activity.append(feedback, retry);
   head.append(facts, links, ...(meta.length ? [el('p', meta.join(' · '), 'vs-muted')] : []), activity);
+  let activityTicket = 0;
   async function refreshActivity() {
+    const ticket = ++activityTicket;
     retry.hidden = true;
     feedback.textContent = '正在读取项目活动。';
     busy(feedback, true);
     const base = '/v1/projects/' + encodeURIComponent(ctx.project);
-    const results = await Promise.allSettled([ctx.request(base + '/help'), ctx.request(base + '/threads')]);
-    if (ctx.signal.aborted) return;
+    const results = await Promise.allSettled([ctx.request(base + '/help?offset=0'), ctx.request(base + '/threads')]);
+    if (ctx.signal.aborted || ticket !== activityTicket) return;
     busy(feedback, false);
-    const [cards, threads] = results.map((row) => row.status === 'fulfilled' && Array.isArray(row.value) ? row.value : null);
-    offers.textContent = cards ? number.format(cards.filter((row) => row?.status === 'offered').length) : '暂不可用';
-    topics.textContent = threads ? number.format(threads.filter((row) => Number.isSafeInteger(row?.id) && row.id > 0).length) : '暂不可用';
+    const page = results[0].value;
+    const cards = Array.isArray(page) ? page : page?.offset === 0 && Array.isArray(page.items) ? page.items : null;
+    const partial = Array.isArray(page) ? page.length >= 100 : page?.complete !== true;
+    const threads = Array.isArray(results[1].value) ? results[1].value : null;
+    for (const [node, key] of [[incoming, 'to_member'], [outgoing, 'from_member']]) {
+      if (!cards || !ctx.memberId) { node.textContent = '暂不可用'; continue; }
+      const rows = cards.filter(row => row?.status === 'offered' && row[key] === ctx.memberId);
+      if (!rows.length) { node.textContent = partial ? '本页暂无' : '0'; continue; }
+      const jump = button(number.format(rows.length) + (partial ? '+ · 查看' : ' · 查看'), () => openTab(3, rows[0].work_id), 'vs-card-count');
+      jump.setAttribute('aria-label', node.previousElementSibling.textContent + ' ' + jump.textContent);
+      node.replaceChildren(jump);
+    }
+    topics.textContent = '活跃话题 ' + (threads ? number.format(threads.filter((row) => Number.isSafeInteger(row?.id) && row.id > 0).length) : '暂不可用');
     topics.title = '项目群聊最近一页，最多 50 个话题';
     if (!cards || !threads) {
       feedback.textContent = readFailure(results.find((row) => row.status === 'rejected')?.reason, '项目活动');
       retry.hidden = false;
     } else {
-      feedback.textContent = threads.length === 50 ? '话题显示最近 50 个，更多请打开项目群聊。' : '';
+      feedback.textContent = [
+        !ctx.memberId && !ctx.readOnly ? '暂时无法确认当前成员，请刷新页面后再查看金卡。'
+          : partial ? '金卡仅统计当前页。' : '',
+        threads.length === 50 ? '话题显示最近 50 个，更多请打开项目群聊。' : '',
+      ].join('');
     }
   }
   void refreshActivity();
@@ -928,6 +951,7 @@ function overview(data, totals, unassigned, ctx, openTab, canWrite) {
   const disposeWeekly = mountPodWeekly(weeklyHost, {
     project: ctx.project,
     request: ctx.request,
+    onUnauthorized: ctx.onUnauthorized,
     guard: weeklyGuard,
     signal: ctx.signal,
     canWrite,
@@ -948,7 +972,6 @@ function overview(data, totals, unassigned, ctx, openTab, canWrite) {
     }
     const archive = block('迁移档案', stat);
     archive.classList.add('vs-overview-archive');
-    archive.append(el('p', '历史缺项：附件记录 #13 未能从旧档案恢复；没有可下载的文件。', 'vs-missing'));
     if (unassigned.length) {
       const untouched = el('details');
       untouched.append(el('summary', `未归属附件 · ${unassigned.length} 项`), list(unassigned, '', (path) => [el('span', path)]));
@@ -956,7 +979,7 @@ function overview(data, totals, unassigned, ctx, openTab, canWrite) {
     }
     grid.append(archive);
   }
-  return { node: grid, dispose: disposeWeekly };
+  return { node: grid, dispose: disposeWeekly, refreshActivity };
 }
 
 const POW_CHECKS = [['commit', '提交祖先链'], ['test', '验收测试'], ['diff_scope', '变更范围'], ['blind_reviews', '跨厂双盲审查']];
@@ -1275,8 +1298,9 @@ const phoneHash = (project, work_id, tab = 'summary') =>
 function phoneRoute(hash) {
   if (!hash.startsWith(prefix)) return null;
   const params = new URLSearchParams(hash.slice(prefix.length));
-  if (!params.has('tab') && !params.has('work_id')) return null;
   const project = projectFromHash(hash), work = params.get('work_id'), tab = params.get('tab');
+  // 项目舱页签也使用 tab。工作号一旦出现，必须走下面的单卡校验。
+  if (!params.has('work_id') && params.getAll('tab').length <= 1 && tab !== 'tasks' && !Object.hasOwn(phoneTabs, tab)) return null;
   const valid = validId(project) && !ORIGIN_CREDENTIAL.test(project) && params.getAll('tab').length === 1 &&
     (tab === 'tasks' ? params.size === 2 : params.size === 3 && Object.hasOwn(phoneTabs, tab) && exactWork(work));
   return { project, work, tab, valid };
@@ -1554,7 +1578,7 @@ async function mountPhone(main, ctx) {
 }
 
 export function mount(root, options = {}) {
-  const request = options.request || requestJSON;
+  const transport = options.request || requestJSON;
   const lifecycle = new AbortController();
   const key = `vessel-pod-${++mountCount}`;
   root.classList.add('vessel-pod');
@@ -1655,12 +1679,76 @@ export function mount(root, options = {}) {
     void mountPhone(main, { ...ctx, route, member, saved, access, canReply, drafts: phoneDrafts, confirmAccess, denied, retry: navigate });
   }
 
+  let activeProject, activate, expired = false;
+
+  function signIn() {
+    const project = projectFromHash(location.hash) || activeProject;
+    // 只保留核验过格式的项目与页签，手机链接还保留原工作号。
+    const route = phoneRoute(location.hash);
+    let hash = '';
+    if (validId(project) && !ORIGIN_PRIVATE_REF.test(project) && !ORIGIN_CREDENTIAL.test(project)) {
+      hash = route?.valid ? phoneHash(project, route.work, route.tab) : podHash(project, tabFromHash(location.hash));
+    }
+    history.replaceState(null, '', '/pod' + hash);
+    location.reload();
+  }
+
+  function onUnauthorized() {
+    if (expired || lifecycle.signal.aborted) return;
+    expired = true;
+    connection.textContent = '登录已过期';
+    connection.dataset.online = 'false';
+    controller?.abort();
+    disposeChat?.();
+    disposeWeekly?.();
+    disposePlugins?.();
+    disposeChat = disposeWeekly = disposePlugins = undefined;
+    clearMobile();
+    draftsByProject.clear();
+    options.onCatalog?.({ owner:false, projects:[] });
+    layout.hidden = true;
+    layout.replaceChildren();
+    const prompt = podState(failed({status:401}));
+    const login = button('重新登录', signIn);
+    prompt.append(login);
+    layout.before(prompt);
+    login.focus();
+  }
+
+  async function request(path, args) {
+    if (expired) throw Object.assign(new Error('HTTP 401'), { status:401 });
+    try { return await transport(path, args); }
+    catch (cause) {
+      if (cause?.status === 401 && !args?.signal?.aborted) onUnauthorized();
+      throw cause;
+    }
+  }
+
+  window.addEventListener('beforeunload', (event) => {
+    if (!disposeWeekly?.hasDraft() && ![...draftsByProject.values()].some(d => d.drafts.size)) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }, { signal:lifecycle.signal });
 
   function navigate() {
-    if (!catalogReady) return;
+    if (!catalogReady || expired) return;
     const route = phoneRoute(location.hash);
-    const project = route ? route.project : (projectFromHash(location.hash) || catalog[0]?.project_id);
+    const hasProject = location.hash.startsWith(prefix) && new URLSearchParams(location.hash.slice(prefix.length)).has('project');
+    const project = route ? route.project : hasProject ? projectFromHash(location.hash) : catalog[0]?.project_id;
+    const index = tabFromHash(location.hash);
+    // 只在桌面项目舱内复用面板。手机工作号链接必须重新核实原卡。
+    if (!route && activate && project === activeProject) {
+      if (index !== tabIndex) activate(index);
+      return;
+    }
+    if (disposeWeekly?.hasDraft() && !window.confirm('周报还没保存。放弃修改并离开？')) {
+      history.replaceState(history.state, '', podHash(activeProject, tabIndex));
+      picker.value = activeProject;
+      return;
+    }
     main.toggleAttribute('data-phone', !!route);
+    activate = undefined;
+    activeProject = project;
     disposeChat?.();
     disposeChat = undefined;
     disposeWeekly?.();
@@ -1672,7 +1760,7 @@ export function mount(root, options = {}) {
     const signal = controller.signal;
     picker.value = project || '';
     for (const [name, link] of entries) {
-      link.href = route ? phoneHash(name) : projectHash(name);
+      link.href = route ? phoneHash(name) : podHash(name, index);
       if (name === project) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
@@ -1685,7 +1773,7 @@ export function mount(root, options = {}) {
         : '暂无已授权项目。请联系舰艇管理员授权。', { retry: initialize }));
       return;
     }
-    const ctx = { project, signal, readOnly: options.readOnly === true,
+    const ctx = { project, signal, memberId, onUnauthorized, readOnly: options.readOnly === true,
       focusTab: !!route?.work && !!main.querySelector('.vs-phone nav a:focus-visible'),
       request: (path, args = {}) => request(path, { ...args, signal: args.signal || signal }) };
     main.replaceChildren(podState('正在加载当前项目。', { loading: true }));
@@ -1693,6 +1781,7 @@ export function mount(root, options = {}) {
     void load(project, { request, signal }).then((data) => {
       if (signal.aborted) return;
       if (data.project?.project_id !== project) throw new Error('Unexpected project');
+      if (data.member_id && memberId && data.member_id !== memberId) return onUnauthorized();
       const title = data.project.title || data.project.name || entries.get(project).textContent;
       const name = el('h1', title);
       const level = el('span', levelLabel(data.project.access), 'vs-pill');
@@ -1702,12 +1791,20 @@ export function mount(root, options = {}) {
       nav.setAttribute('role', 'tablist');
       nav.setAttribute('aria-label', '项目舱板块');
       const canWrite = !ctx.readOnly && Object.hasOwn(levels, data.project.access) && data.project.access !== 'ro';
+      function selectTab(index) {
+        if (expired || signal.aborted) return;
+        location.hash = podHash(project, index);
+        show(index);
+      }
+      let refreshActivity;
       const renderers = [
         (panel) => {
-          const mounted = overview(data, totals, unassigned, ctx, (index) => {
-            show(index);
-            tabs[index].focus();
+          const mounted = overview(data, totals, unassigned, ctx, (index, workId) => {
+            selectTab(index);
+            if (workId) disposeChat?.focusCard(workId);
+            else tabs[index].focus();
           }, canWrite);
+          refreshActivity = mounted.refreshActivity;
           disposeWeekly = mounted.dispose;
           panel.append(mounted.node);
         },
@@ -1748,6 +1845,8 @@ export function mount(root, options = {}) {
         return panel;
       });
       function show(index) {
+        const restoreFocus = nav.contains(document.activeElement) || panels[tabIndex]?.contains(document.activeElement);
+        if (index === 0 && tabIndex !== 0) void refreshActivity?.();
         // 新面板从切换的方向滑入（vessel.css 读 data-from）。
         panels[index].dataset.from = index < tabIndex ? 'left' : 'right';
         tabIndex = index;
@@ -1758,9 +1857,11 @@ export function mount(root, options = {}) {
         });
         if (!panels[index].hasChildNodes()) renderers[index](panels[index]);
         disposeChat?.setVisible(index === 3);
+        for (const [id, link] of entries) link.href = podHash(id, index);
+        if (restoreFocus) tabs[index].focus();
       }
       const tabs = labels.map((label, i) => {
-        const tab = button(label, () => show(i));
+        const tab = button(label, () => selectTab(i));
         tab.id = `${key}-tab-${i}`;
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-controls', panels[i].id);
@@ -1769,14 +1870,15 @@ export function mount(root, options = {}) {
             Home: 0, End: labels.length - 1 }[event.key];
           if (index === undefined) return;
           event.preventDefault();
-          show(index);
+          selectTab(index);
           tabs[index].focus();
         });
         return tab;
       });
       nav.append(...tabs);
       main.replaceChildren(hero, nav, ...panels);
-      show(tabIndex);
+      activate = show;
+      show(index);
     }).catch((cause) => {
       if (!signal.aborted) main.replaceChildren(podState(readFailure(cause, '当前项目'), { retry: navigate }));
     });
@@ -1801,7 +1903,13 @@ export function mount(root, options = {}) {
       catalog = current;
       totals = response.migration_totals;
       unassigned = items(response.unassigned_attachments);
-      const member = response.member_id || options.memberId;
+      let member = response.member_id || options.memberId;
+      if (!member && typeof response.owner === 'boolean' && !options.readOnly) {
+        // 旧目录只有 owner 标志。当前身份不明时不提供接单操作。
+        const me = await request('/api/whoami', { signal:AbortSignal.timeout(4000) }).catch(() => null);
+        if (lifecycle.signal.aborted || expired) return;
+        member = me?.member?.id;
+      }
       if (memberId !== member) draftsByProject.clear();
       phoneMember = response.member_id;
       replySupported = response.can_reply_as_member === true;
@@ -1824,14 +1932,14 @@ export function mount(root, options = {}) {
       catalogReady = true;
       navigate();
     } catch (cause) {
-      if (lifecycle.signal.aborted) return;
+      if (lifecycle.signal.aborted || expired) return;
       connection.textContent = navigator.onLine ? '连接失败' : '离线';
       connection.dataset.online = 'false';
       main.replaceChildren(podState(readFailure(cause, '项目目录'), { retry: initialize }));
     }
   }
   picker.onchange = () => {
-    location.hash = phoneRoute(location.hash) ? phoneHash(picker.value) : projectHash(picker.value);
+    location.hash = phoneRoute(location.hash) ? phoneHash(picker.value) : podHash(picker.value, tabIndex);
   };
   window.addEventListener('hashchange', navigate, { signal: lifecycle.signal });
   void initialize();

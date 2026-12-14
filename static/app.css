@@ -159,6 +159,14 @@ button { font: inherit; color: inherit; }
 .legsum { flex: 1 1 100%; }
 
 .mtop { display: none; }
+/* 舰艇没有个人舰桥的文件搜索、机器任务或旧审批卡。 */
+body[data-profile="vessel"] :is(#gsearch, [form="gsearch"], #decide-fab, #decide-bar, #legdots, .brand .en, #nav .nav-h) { display: none; }
+body[data-profile="vessel"] .brand a { display: inline-flex; align-items: center; min-height: 32px; color: inherit; text-decoration: none; }
+body[data-profile="vessel"] :is(#logout, [data-mb-revoke]) { min-height: 32px; min-width: 32px; }
+body[data-profile="vessel"] #view-members select { max-width: 100%; }
+body[data-profile="vessel"] .bottom-bar { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+body[data-profile="vessel"] .mtop .conn { min-width: 0; }
+#m-logout { flex: none; min-height: 44px; }
 
 /* 换页签的入场：页眉逐行、各分区错开（只在换页签时加 .enter；数据刷新不重放）。默认状态就是可见的 */
 .page-head.enter .eyebrow, .page-head.enter h2, .page-head.enter .ph-sub, .page-head.enter .ph-stat { animation: rise 520ms var(--ease-out) both; }
@@ -349,6 +357,8 @@ mark { padding: 0 1px; background: color-mix(in srgb, var(--hot) 22%, transparen
 .decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .decide select, .decide input { min-height: var(--el-h-sm); padding: 3px 8px; font-size: var(--fs-sub); }   /* 和行里的小号分段控件一样高 */
 .decide input { flex: 1 1 200px; min-width: 0; }
+body[data-profile="vessel"] .decide .seg { flex-wrap: wrap; max-width: 100%; }
+body[data-profile="vessel"] #view-projects :is(.seg button, .copybtn) { min-height: 32px; }
 .copies .chip { white-space: nowrap; }
 
 /* 规则、路线图、文档 */

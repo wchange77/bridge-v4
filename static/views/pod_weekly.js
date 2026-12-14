@@ -312,6 +312,8 @@ export function mountPodWeekly(container, options = {}) {
   const composerForm = el('form', null, 'pod-form-stack');
   composerForm.hidden = true;
   const composerHeading = el('h3', '写周报');
+  let dirty = false;
+  composerForm.addEventListener('input', () => { dirty = true; });
 
   const periodInput = el('input');
   periodInput.name = 'period';
@@ -418,6 +420,7 @@ export function mountPodWeekly(container, options = {}) {
         el('span', att.name),
         el('code', formatBytes(att.size)),
         btn('移除', () => {
+          dirty = true;
           draftAttachments.splice(idx, 1);
           renderAttachmentChips();
         }),
@@ -428,6 +431,7 @@ export function mountPodWeekly(container, options = {}) {
 
   function openComposer(item) {
     if (!canModify()) return;
+    dirty = false;
     composerSession += 1;
     editingId = item ? item.id : null;
     editingSource = item ? item.source : null;
@@ -507,6 +511,7 @@ export function mountPodWeekly(container, options = {}) {
       setStatus(`已上传附件 ${uploaded.name || file.name}（${formatBytes(uploaded.size ?? file.size)}）。`);
     } catch (cause) {
       if (!signal?.aborted && !composerForm.hidden && sessionAtStart === composerSession) {
+        if (cause?.status === 401) options.onUnauthorized?.();
         setStatus(describeError(cause, '上传附件失败，请重试。', { notFoundMsg: '周报组件已关闭或上传目标不可用' }));
       }
     } finally {
@@ -832,8 +837,8 @@ export function mountPodWeekly(container, options = {}) {
     void loadWeekly();
   }
 
-  return () => {
+  return Object.assign(() => {
     ticket += 1;
     composerSession += 1;
-  };
+  }, { hasDraft: () => dirty && !composerForm.hidden });
 }

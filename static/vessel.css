@@ -185,6 +185,7 @@ html, body { overflow-x: clip; }
 .vessel-pod .vs-projects a[aria-current='page'] { background: var(--vs-violet-bg); color: var(--vs-violet-wash); font-weight: 600; border-inline-start-color: var(--vs-active); }
 .vessel-pod .vs-main { min-width: 0; padding: 1.75rem clamp(1.1rem, 3.6vw, 3.5rem) 3rem; }
 .vessel-pod .vs-state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding-block: .75rem; border-block: 1px solid var(--vs-line); }
+.vessel-pod > .vs-state { padding-inline: var(--pod-gutter, 1rem); color: var(--vs-coral); }
 .vessel-pod .vs-heading { display: flex; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; }
 .vessel-pod h1 { min-width: 0; font-size: clamp(1.4rem, 2.4vw, 1.9rem); line-height: 1.2; font-weight: 680; letter-spacing: -.03em; text-wrap: balance; }
 .vessel-pod .vs-pill {
@@ -252,6 +253,7 @@ html, body { overflow-x: clip; }
 .vessel-pod .vs-brief-data { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .vessel-pod .vs-brief-data dd { color: var(--vs-text); font-size: 1rem; }
 .vessel-pod .vs-brief-ref { font-family: var(--vs-mono); overflow-wrap: anywhere; }
+.vessel-pod .vs-card-count { color: var(--vs-violet-hi); font-size: .875rem; padding-inline: .65rem; }
 .vessel-pod .vs-brief-links button { border-color: var(--vs-line); }
 .vessel-pod .vs-join-quick { min-height: 2.75rem; color: var(--vs-cta-text); background: var(--vs-cta-bg); border-color: var(--vs-cta-edge); }
 .vessel-pod .vs-join-quick:hover:not(:disabled) { color: var(--vs-text-hi); background: var(--vs-cta-bg-hover); border-color: var(--vs-violet); }

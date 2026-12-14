@@ -172,6 +172,14 @@ async function addKey(c, input) {
 
 const role = (m) => pill(m.role === "owner" ? "run" : m.role === "guest" ? "idle" : "ok", m.role_name || m.role);
 const state = (m) => (m.status === "active" ? pill("ok", "在用") : pill("crit", "停用"));
+// 与成员注册表的实际权限一致。旧 rw 等同 merge，访客始终只能看。
+function grantLabel(m, level, levels) {
+  if (!level) return "未授权";
+  if (m.role === "guest") return "只读（访客）";
+  if (level === "rw" || level === "merge") return "可合并";
+  if (level === "handback") return "可交回";
+  return level === "ro" ? "只读" : levels?.[level] || level;
+}
 
 function keyCount(m) {
   if (!Array.isArray(m.keys)) return "登记数未知";
@@ -229,10 +237,9 @@ function keyPanel(r, opt) {
 }
 
 function memberRows(r) {
-  const lv = r.levels || {};
   return (r.members || []).map((m) => {
     const grants = m.role === "owner" ? html`<span class="muted small">全部项目</span>`
-      : Object.keys(m.grants || {}).length ? html`<div class="chips">${Object.entries(m.grants).map(([p, l]) => html`<span class="chip">${p} · ${lv[l] || l}
+      : Object.keys(m.grants || {}).length ? html`<div class="chips">${Object.entries(m.grants).map(([p, l]) => html`<span class="chip">${p} · ${grantLabel(m, l, r.levels)}
         <button type="button" class="link" data-mb-revoke="${m.id}|${p}" title="收回这个项目" aria-label="收回 ${p}">×</button></span>`)}</div>`
         : html`<span class="muted small">还没有</span>`;
     const keys = html`<div>${keyCount(m)}${m.status !== "active" ? " · 停用" : ""}</div>${Array.isArray(m.keys) && m.keys.length ? html`<div class="chips">${m.keys.map((k) => html`<span class="chip mono" title="${k.type} ${k.comment || ""}">${k.id}${k.project ? ` · 只给 ${k.project}` : ""}
@@ -270,16 +277,21 @@ function render() {
   if (!r) return html`${note}${part("成员", "", empty(S.busy ? "正在读取成员…" : "还没有读取。"))}${audit}`;
   if (r.ok === false) return html`${note}${part("成员", "", empty(r.error || "读取失败"))}${audit}`;
   const people = (r.members || []).filter((m) => m.role !== "owner" && m.status === "active");
-  const list = part("成员", { note: "谁能进公司舰桥、能看哪些项目。", more: html`<p>停用会马上踢下线，令牌一起作废。</p><p>管理员看得到全部项目。</p><p>访客只能看，不能改、不能用 git。</p>` },
+  const list = part("成员", { note: "查看成员角色、登录状态和项目权限。", more: html`<p>停用会马上踢下线，令牌一起作废。</p><p>管理员看得到全部项目。</p><p>访客只能看，不能改、不能用 git。</p>` },
     (r.members || []).length ? table({ cols: [{ th: "成员" }, { th: "角色" }, { th: "状态" }, { th: "能看的项目", wide: true }, { th: "git 钥匙" }, { th: "", act: true }], rows: memberRows(r) })
       : empty("还没有成员。"));
   const projects = [...(r.projects || []).map((p) => p.name), ...(r.known || [])];
-  const grant = part("给项目", { note: "选人、选项目，点只读或读写。", more: html`<p>只读：能看、能拉代码。</p><p>读写：还能改项目状态、能推代码。</p>` },
+  const person = people.find(m => m.id === S.gm);
+  const ready = person && projects.includes(S.gp);
+  const guest = person?.role === "guest";
+  const grant = part("项目授权", "可交回允许提交自己的工作。可合并还允许把改动合入主分支，原有合并检查仍然生效。",
     people.length && projects.length ? html`<div class="filters">
-      <select data-mb-field="gm" aria-label="给谁">${opt("", "选一个人", S.gm)}${people.map((m) => opt(m.id, `${m.name}（${m.id}）`, S.gm))}</select>
-      <select data-mb-field="gp" aria-label="哪个项目">${opt("", "选一个项目", S.gp)}${projects.map((p) => opt(p, p, S.gp))}</select>
-      ${action({ label: "只读", kind: "primary", data: { "mb-grant": "ro" }, disabled: S.saving })}${action({ label: "读写", data: { "mb-grant": "rw" }, disabled: S.saving })}
-      ${action({ label: "收回", kind: "quiet", data: { "mb-grant": "-" }, disabled: S.saving })}</div>` : empty(people.length ? "还不知道有哪些项目。" : "先加一个成员。"));
+      <select id="mb-gm" data-mb-field="gm" aria-label="给谁">${opt("", "选一个人", S.gm)}${people.map((m) => opt(m.id, `${m.name}（${m.id}）`, S.gm))}</select>
+      <select id="mb-gp" data-mb-field="gp" aria-label="哪个项目">${opt("", "选一个项目", S.gp)}${projects.map((p) => opt(p, p, S.gp))}</select>
+      <span class="small" role="status">${ready ? `当前权限为${grantLabel(person, person.grants?.[S.gp], r.levels)}` : "先选择成员和项目"}${guest ? "。访客只能查看，不能使用 Git。" : ""}</span>
+      ${[["ro", "只读"], ["handback", "可交回"], ["merge", "可合并"], ["-", "收回"]].map(([level, label]) =>
+        action({ label, kind: level === "-" ? "quiet" : "", data: { "mb-grant": level },
+          disabled: S.saving || S.busy || S.stale || !ready || (guest && (level === "handback" || level === "merge")) }))}</div>` : empty(people.length ? "还不知道有哪些项目。" : "先加一个成员。"));
   const add = part("加成员", "填账号和名字，密码自动生成。", html`<div class="filters">
     <input data-mb-field="nid" type="text" placeholder="账号（小写字母开头）" value="${S.nid}" aria-label="账号" autocapitalize="off" spellcheck="false">
     <input data-mb-field="nname" type="text" placeholder="名字" value="${S.nname}" aria-label="名字">
@@ -327,6 +339,7 @@ function mount(root, c) {
     if (!c.active()) return;
     const t = e.target, f = t.dataset?.mbField;
     if (f && f !== "kv") S[f] = t.value;
+    if (f === "gm" || f === "gp") c.rerender();
     if (f === "km" || f === "kp") {
       if (f === "km") S.kp = "";
       S.keyStatus = "";
@@ -342,8 +355,11 @@ function mount(root, c) {
     const d = b.dataset;
     if (d.mbNoteOk) { S.note = null; return c.rerender(); }
     if (d.mbGrant) {
+      if (S.busy || S.stale || b.disabled) return;
       if (!S.gm || !S.gp) { window.toast?.("先选人和项目"); return; }
-      return act(c, "/api/members/grant", { member: S.gm, project: S.gp, level: d.mbGrant === "-" ? "" : d.mbGrant }, () => window.toast?.(d.mbGrant === "-" ? "收回了" : "给了"));
+      const member = S.gm, project = S.gp;
+      return act(c, "/api/members/grant", { member, project, level: d.mbGrant === "-" ? "" : d.mbGrant },
+        () => window.toast?.(`${member} · ${project} · ${d.mbGrant === "-" ? "已收回" : b.textContent}`));
     }
     if (d.mbRevoke) { const [member, project] = d.mbRevoke.split("|"); return act(c, "/api/members/grant", { member, project, level: "" }, () => window.toast?.(`收回了 ${project}`)); }
     if (d.mbAdd) {
