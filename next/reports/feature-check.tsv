@@ -1,23 +1,23 @@
 分组	功能	验证层级	结果和条件	声明位置
 IM 机器人	Discord	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L105
-IM 机器人	Discord 机器人	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L209
+IM 机器人	Discord 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L209
 IM 机器人	IM 机器人	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L6
 IM 机器人	Lark	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L170
 IM 机器人	Telegram	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L65
-IM 机器人	Telegram 机器人	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L240
+IM 机器人	Telegram 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L240
 IM 机器人	X	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L123
 IM 机器人	crush IM 机器人	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L55
 IM 机器人	个人微信	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L134
-IM 机器人	企业微信智能机器人	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L143
+IM 机器人	企业微信智能机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L143
 IM 机器人	官方	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L45
 IM 机器人	插件	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L249
-IM 机器人	服务器频道	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L217
-IM 机器人	群聊	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L178
+IM 机器人	服务器频道	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L217
+IM 机器人	群聊	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L178
 IM 机器人	设为工作电脑	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L94
-IM 机器人	钉钉机器人	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L201
+IM 机器人	钉钉机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L201
 IM 机器人	项目与模型	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L37
 IM 机器人	飞书 / Lark	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L76
-IM 机器人	飞书 / Lark 机器人	待验证	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L157
+IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L157
 个性化	Claude Code	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L82
 个性化	Codex	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L91
 个性化	Codex 服务器压缩	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L28
@@ -116,24 +116,24 @@ IM 机器人	飞书 / Lark 机器人	待验证	需要独立服务授权。未向
 帮助	提问技巧	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L29
 帮助	直接提问	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L38
 插件	插件	界面可见	当前条件下未做独立操作验证。	SettingsCatalogPanel.settings-search.ts L5
-智能路由	Codex 智能调配	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	SubagentModelSection.settings-search.ts L4
-智能路由	Subagent	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	PersonalizationSettings.settings-search.ts L38
-智能路由	伙伴的模型	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	ModelGroupsSection.settings-search.ts L50
-智能路由	备选 1	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	PersonalizationDetails.settings-search.ts L136
-智能路由	备选 2	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	PersonalizationDetails.settings-search.ts L144
-智能路由	智能路由	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	ModelGroupsSection.settings-search.ts L4
-智能路由	路由	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	ModelGroupsSection.settings-search.ts L13
-智能路由	辅助模型	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	PersonalizationDetails.settings-search.ts L117
-智能路由	辅助模型	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	PersonalizationSettings.settings-search.ts L45
-智能路由	首选	待验证	需要至少一个就绪的模型。没有切换真实用户的路由。	PersonalizationDetails.settings-search.ts L128
+智能路由	Codex 智能调配	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	SubagentModelSection.settings-search.ts L4
+智能路由	Subagent	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L38
+智能路由	伙伴的模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L50
+智能路由	备选 1	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L136
+智能路由	备选 2	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L144
+智能路由	智能路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L4
+智能路由	路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L13
+智能路由	辅助模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationDetails.settings-search.ts L117
+智能路由	辅助模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L45
+智能路由	首选	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L128
 模型供应商	上下文上限	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L112
 模型供应商	从本地应用导入	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L17
 模型供应商	使用 OpenAI 兼容视频接口（/v1/videos）	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L157
 模型供应商	引擎支持	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L103
 模型供应商	报价	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L70
-模型供应商	插件提供的供应商	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L139
+模型供应商	插件提供的供应商	页面实测	实际打开 Gemini CLI 插件详情。调用模型仍取决于本机工具认证。	ProvidersSection.settings-search.ts L139
 模型供应商	模型供应商	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L129
-模型供应商	添加供应商	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L172
+模型供应商	添加供应商	页面实测	打开添加供应商弹窗，检查本机及自托管来源。没有提交密钥。	ProvidersSection.settings-search.ts L172
 模型供应商	编辑连接设置	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L5
 模型供应商	自动压缩	待验证	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L121
 模型供应商	订阅账号	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L35
@@ -238,7 +238,7 @@ IM 机器人	飞书 / Lark 机器人	待验证	需要独立服务授权。未向
 通用	迁移助理	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L53
 通用	运行中发送方式	界面可见	本机偏好或系统行为。未批量更改系统偏好。	PersonalizationDetails.settings-search.ts L37
 通用	进程优先级	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L26
-通用	通用	待验证	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L5
+通用	通用	页面实测	实际进入通用设置并读取语言、通知、窗口和任务偏好。	GeneralSettings.settings-search.ts L5
 通用	通知	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L68
 通用	限制工具链并行度	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L40
 通用	隐私屏快捷键	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L60

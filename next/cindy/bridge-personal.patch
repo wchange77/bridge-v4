@@ -947,6 +947,17 @@ index 6957193967c62f30a8e0f18654ba5f13d13dd82e..835fe910e38249f98b30e6c4bbaa7bb5
 +import { BridgeInfo } from './BridgeInfo';
 @@ -366,0 +369 @@ export function AboutSection() {
 +  if (bridgePersonal) return <BridgeInfo />;
+diff --git a/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx b/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx
+index 6b100c55f062ada9c680d38bf748d9771a7599f2..cbac2cb388f00dff29ce5491e11a724134c6a02d 100644
+--- a/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx
++++ b/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx
+@@ -507 +507,2 @@ export function AddProviderWizard({
+-  const officialPlugins = useOfficialModelPlugins(step === 1 && !activePluginStep && !!showOfficialModelPlugins, i18n.language);
++  const showUpstreamCatalog = import.meta.env.VITE_BRIDGE_PERSONAL !== '1' && !!showOfficialModelPlugins;
++  const officialPlugins = useOfficialModelPlugins(step === 1 && !activePluginStep && showUpstreamCatalog, i18n.language);
+@@ -1883 +1884 @@ export function AddProviderWizard({
+-                {showOfficialModelPlugins && (matchingPlugins.length > 0 || officialPlugins.failed || officialPlugins.hasMore || officialPlugins.loading) && (
++                {showUpstreamCatalog && (matchingPlugins.length > 0 || officialPlugins.failed || officialPlugins.hasMore || officialPlugins.loading) && (
 diff --git a/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx b/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..164f9e1f0cd45741055ecb7a3c72f8f737757a8f
@@ -1164,6 +1175,13 @@ index c5e8d6dcfdce446cef5f9e0b9d133f991b60004f..5a968279cc0cb6163dde61acd26f4cd9
 +import { BridgeInfo } from './BridgeInfo';
 @@ -27,0 +30 @@ export function HelpSection({ onAskHelp }: HelpSectionProps) {
 +  if (bridgePersonal) return <BridgeInfo help />;
+diff --git a/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx b/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx
+index ee1fcaabcbbb9535184de4d3177ee31900e990c0..60d346a73a316dabc45bfce2e3e7b13e07d93df4 100644
+--- a/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx
++++ b/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx
+@@ -651 +651 @@ export function PluginEngineProviderDetail({
+-        {!engine.suspended && remoteControlEnabled !== null && (
++        {import.meta.env.VITE_BRIDGE_PERSONAL !== '1' && !engine.suspended && remoteControlEnabled !== null && (
 diff --git a/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx b/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
 index 9ad567aecfcdc539d36818921db3cf692a3c563a..64e628a7694f2b2856bc52dcf9e1263f409b912c 100644
 --- a/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
