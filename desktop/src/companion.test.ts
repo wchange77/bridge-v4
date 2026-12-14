@@ -42,11 +42,20 @@ test('只存外观，四人各记一套，畸形输入不会变成文件路径�
   const choice = readChoices('{"id":"nan","seat":"right","motion":"still","scope":"old","clothes":{"nan":{"ear":"drop","scene":"../unknown","work_id":"x"},"lu":{"pin":"leaf"}}}');
   assert.equal(choice.seat,'right');
   assert.equal(choice.id,'nan');
-  assert.deepEqual(choice.clothes.nan,{scene:'room',frames:'gold',ear:'drop',pin:'leaf'});
+  assert.deepEqual(choice.clothes.nan,{scene:'room',frames:'gold',ear:'drop',pin:'none'});
   assert.equal(choice.clothes.lu.pin,'leaf');
   assert.equal(choice.clothes.su.pin,'orbit');
   assert.equal('scope' in choice,false);
   assert.deepEqual(readChoices('{'),readChoices(null));
   assert.deepEqual(readChoices('{"id":"constructor","seat":["left"]}'),readChoices(null));
   assert.deepEqual(readChoices(JSON.stringify(choice)),choice);
+});
+
+test('小伙伴只接收档案里的名字和状态，坏记录和旧版穿搭均可恢复', () => {
+  const value = readChoices('{"pet":"collie","petMode":"rest","id":"su"}');
+  assert.equal(value.pet,'collie');
+  assert.equal(value.petMode,'rest');
+  assert.equal(readChoices(JSON.stringify({...value,petMode:'off'})).petMode,'off');
+  assert.deepEqual(readChoices('{"pet":"__proto__","petMode":"../rest"}'),readChoices(null));
+  assert.equal(readChoices('{"id":"lin","clothes":{"lin":{"pin":"sail"}}}').clothes.lin.pin,'sail');
 });

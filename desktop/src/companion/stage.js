@@ -2,6 +2,9 @@ import { assets, player as loadPlayer } from 'virtual:bridge-companion';
 import {team} from './clothes.ts';
 import {viewFrame, applyCamera, adorn, stillImage} from './painting.js';
 
+import { layers } from './layers.js';
+import { mountTrims, glazing } from './ornaments.js';
+
 const sketches = new Map();
 const tag = new WeakMap();
 export function paintPortrait(el, c) {
@@ -39,6 +42,8 @@ export function paintPortrait(el, c) {
 
 export function createStage(pick, report) {
   let player=null, canvas=null, host=null, id=null, session=0, busy=false, allowed=false;
+  const windowArt=glazing();
+  let trims=null,lastAim=-10000;
   let frame, signature='', sw=0, sh=0, raf=0, last=0, tickTime=0, stamp=0, action='rest';
   let px=0, py=0, lookX=0, lookY=0, nextBlink=2.6, blinkStart=-5, sway=0, velocity=0;
   const gazeClip=n=>Math.max(-1,Math.min(1,n));
@@ -67,6 +72,7 @@ export function createStage(pick, report) {
   }
   function release() {
     stop();
+    trims?.dispose(); trims=null;
     free(player,canvas);
     canvas?.remove();
     player=canvas=null;
@@ -87,6 +93,7 @@ export function createStage(pick, report) {
     }
     if (host) paintPortrait(host,c);
     const next = enabled && host ? c.id : '';
+    windowArt.attach(next ? host : null);
     if (id!==next) {
       session++;
       release();
@@ -157,6 +164,7 @@ export function createStage(pick, report) {
    ParamMouthOpenY:speaking*.49,ParamMouthForm:joy*.5-alert*.18,ParamA:speaking*.54,ParamCheek:joy*.28
   }
   for(const [k,v] of Object.entries(poseInput))player.setParameter(k,v)
+  windowArt.draw(c,sw,sh,t,lookX,lookY)
   player.update(dt);player.draw()
   const g=wear.getContext('2d'),w=wear.width,h=wear.height
   g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,w,h)
@@ -165,6 +173,7 @@ export function createStage(pick, report) {
   sway=gazeClip(sway+velocity*dt)
   const camera={...frame,flip:false}
   applyCamera(g,sw,sh,camera,w/sw)
+  trims?.draw(g,player,t,dt,sway,lookX)
   adorn(g,c,player,t,sway)
  }
   function draw(now) {
@@ -173,7 +182,9 @@ export function createStage(pick, report) {
     const w=host.clientWidth,h=host.clientHeight;
     if (!w||!h) return stop();
     const diff=now-last;
-    if (diff<(w>90 || now-stamp<1000 ? 31 : 78)) { play(); return; }
+    const engaged=now-stamp<1550||now-lastAim<520||tickTime-blinkStart<.24||nextBlink-tickTime<.04;
+    const period=engaged && stage.dataset.backend==='webgpu' && w>=82 ? 15.5 : engaged||w>=175 ? 31 : 62;
+    if (diff<period) { play(); return; }
     try {
       setCamera(w,h);
       actuate(Math.max(.004,Math.min(diff/1000,.05)),now);
@@ -194,8 +205,7 @@ export function createStage(pick, report) {
     try {
       const [module,data]=await Promise.all([loadPlayer(),assets[id+'.k2d']()]);
       if (ticket!==session) return;
-      const raw=atob(data), bytes=new Uint8Array(raw.length);
-      for(let i=0;i<bytes.length;i++) bytes[i]=raw.charCodeAt(i);
+      const pack=layers(data), {bytes}=pack;
       const choices=['webgl2'];
       if (!forceGl && navigator.gpu) {
         try { if (await navigator.gpu.requestAdapter({powerPreference:'low-power'})) choices.unshift('webgpu'); } catch {}
@@ -213,6 +223,7 @@ export function createStage(pick, report) {
           instance.setHairMaterial('silky_smooth');
           instance.k2d.tune.sway=.58;
           player=instance; canvas=node;
+          trims=mountTrims(pack);
           stage.prepend(canvas);
           reportMode(mode); play();
           return;
@@ -227,6 +238,7 @@ export function createStage(pick, report) {
   }
   document.addEventListener('pointermove',event=>{
     if (!player || !allowed || event.pointerType==='touch') return;
+    lastAim=performance.now();
     px=gazeClip(event.clientX/Math.max(1,innerWidth)*2-1);
     py=gazeClip(1-event.clientY/Math.max(1,innerHeight)*2);
   },{passive:true});

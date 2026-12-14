@@ -257,8 +257,27 @@ export async function auditHome(page, { timed = false } = {}) {
     const dress = page.getByRole('dialog',{name:'选择同伴'});
     await dress.locator('[data-person="nan"]').click();
     await dress.getByRole('button',{name:'水滴'}).click();
+    await dress.getByRole('tab',{name:'小伙伴'}).click();
+    assert.equal(await dress.locator('[data-pet]').count(),6);
+    await dress.locator('[data-pet="samoyed"]').click();
+    await dress.getByRole('button',{name:'打个盹'}).click();
+    await dress.locator('.vb-pet[title="雪团"]').waitFor({state:'visible'});
+    await dress.getByRole('button',{name:'不显示'}).click();
+    assert.equal(await dress.locator('.vb-pet').isVisible(),false);
     await page.keyboard.press('Escape');
     await dress.waitFor({state:'hidden'});
+    assert.equal(await voyage.locator('.vb-person h2').textContent(),'林澈');
+    // 关闭事件排队时立即重开，旧事件不能清掉新的试穿。
+    await page.evaluate(()=>{
+      const choose=document.querySelector('.vb-person button');
+      choose.click(); document.querySelector('.vb-dress').close(); choose.click();
+    });
+    await dress.locator('[data-person="su"]').click();
+    await dress.getByRole('button',{name:'选用',exact:true}).click();
+    assert.equal(await voyage.locator('.vb-person h2').textContent(),'苏禾');
+    await voyage.getByRole('button',{name:'换同伴'}).click();
+    await dress.locator('[data-person="lin"]').click();
+    await dress.getByRole('button',{name:'选用',exact:true}).click();
     assert.equal(await voyage.locator('.vb-person h2').textContent(),'林澈');
   }
   assert.deepEqual(await called(page,'card_seen'),reads,'预览不会写已读');

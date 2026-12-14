@@ -1,7 +1,9 @@
 import { knob, icon, node } from '../home-dom.ts';
-import { license } from 'virtual:bridge-companion';
+import { assets, license } from 'virtual:bridge-companion';
+import { petStage, petThumb } from './petstage.js';
 import {
   people, team, defaultSet, costume, furniture, storageKey, readChoices, initialSeat,
+  petKeys, animalTypes, petModes, petDefault,
   type Choice, type Piece, type Seat,
 } from './clothes.ts';
 import { createStage, paintPortrait } from './stage.js';
@@ -21,6 +23,8 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
   const pick = () => fitting ?? saved;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const enabled = () => pick().motion === 'live' || (pick().motion === 'system' && !reduced.matches);
+  const hasPets=!!assets['animals.k2d'];
+  const pet = hasPets ? petStage(node('button','vb-pet'),enabled) : null;
   const note = node('span','vb-greeting');
   note.setAttribute('role','status');
   const status = node('small','vb-backend');
@@ -65,8 +69,16 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
   const head = node('header');
   const title = node('h2','','选择同伴');
   title.id = 'vb-dress-title';
-  const cancel = () => dialog.close();
-  const exit = knob('','vb-close',cancel);
+  function close() {
+    dialog.close();
+    finish();
+  }
+  function finish() {
+    if (dialog.open || !fitting) return;
+    fitting=null;
+    refreshControls?.(); seat(); stage.cue('nod');
+  }
+  const exit = knob('','vb-close',close);
   exit.setAttribute('aria-label','关闭选择同伴');
   exit.append(icon('M5 5l14 14M5 19L19 5'));
   head.append(title,status,exit);
@@ -110,8 +122,42 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
   for (const key of ['frames','ear','pin'] as const) group(clothes,key,costume[key]);
   group(room,'scene',costume.scene);
   for (const key of Object.keys(furniture) as Seat[]) group(room,key,furniture[key]);
-  const panels = [clothes,room];
-  const labels = ['配饰','座位、窗景与动效'].map((text,index)=>{
+  const pets=node('section','vb-outfit');
+  const grid=node('div','vb-pet-grid');
+  const aboutPet=node('p','vb-keep');
+  const options=petKeys.map(key=>{
+    const type=animalTypes[key];
+    const tile=knob('','',()=>{
+      if (!fitting) return;
+      fitting.pet=key;
+      if (fitting.petMode==='off') fitting.petMode='active';
+      update();
+    });
+    tile.dataset.pet=key;
+    const thumb=node('canvas');
+    thumb.width=thumb.height=146;
+    thumb.setAttribute('aria-hidden','true');
+    tile.append(thumb,node('strong','',type.name),node('small','',type.breed));
+    grid.append(tile);
+    return {key,tile,thumb};
+  });
+  const modeRow=node('div','vb-decision');
+  modeRow.setAttribute('role','group');
+  modeRow.setAttribute('aria-label','小伙伴状态');
+  const modes=node('div');
+  modeRow.append(node('span','',petModes.name),modes);
+  for (const [value,label] of Object.entries(petModes.values)) {
+    const item=knob(label,'',()=>{
+      if (fitting) { fitting.petMode=value; update(); }
+    });
+    item.dataset.setting='petMode';
+    item.dataset.value=value;
+    modes.append(item);
+  }
+  pets.append(grid,modeRow,aboutPet);
+  const panels = hasPets ? [clothes,room,pets] : [clothes,room];
+  let drawn=false;
+  const labels = ['配饰','座位、窗景与动效','小伙伴'].slice(0,panels.length).map((text,index)=>{
     const item=knob(text,'',()=>switchTab(index));
     item.id='vb-dress-tab-'+index;
     item.setAttribute('role','tab');
@@ -124,6 +170,10 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
     return item;
   });
   function switchTab(index: number) {
+    if (index===2 && !drawn) {
+      drawn=true;
+      for (const {key,thumb} of options) void petThumb(thumb,key);
+    }
     panels.forEach((panel,i)=>{
       panel.hidden=index!==i;
       labels[i].setAttribute('aria-selected',String(index===i));
@@ -133,7 +183,9 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
   tabs.onkeydown=e=>{
     if (!['ArrowLeft','ArrowRight','End','Home'].includes(e.key)) return;
     e.preventDefault();
-    const i=e.key==='Home'?0:e.key==='End'?1:room.hidden?1:0;
+    const current=panels.findIndex(p=>!p.hidden);
+    const n=panels.length;
+    const i=e.key==='Home'?0:e.key==='End'?n-1:(current+(e.key==='ArrowLeft'?-1:1)+n)%n;
     switchTab(i); labels[i].focus();
   };
   const hint=node('p','vb-keep','每位同伴分别记住配饰和窗景，只保存在本机。不会更改账号或执行器。');
@@ -148,21 +200,22 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
   const foot=node('footer');
   const restore=knob('恢复这套','',()=>{
     if (!fitting) return;
-    if (room.hidden) fitting.clothes[fitting.id]=defaultSet(fitting.id);
+    if (!clothes.hidden) fitting.clothes[fitting.id]=defaultSet(fitting.id);
+    else if (hasPets && !pets.hidden) Object.assign(fitting,petDefault);
     else {
       fitting.clothes[fitting.id].scene=team[fitting.id].scene;
       Object.assign(fitting,initialSeat);
     }
     update();
   });
-  foot.append(restore,knob('取消','',cancel),knob('选用','vb-primary',()=>{
+  foot.append(restore,knob('取消','',close),knob('选用','vb-primary',()=>{
     if (!fitting) return;
     saved=fitting;
     save();
-    dialog.close();
+    close();
   }));
   const body=node('div','vb-options');
-  body.append(cast,tabs,clothes,room);
+  body.append(cast,tabs,...panels);
   board.append(head,body,foot);
   dialog.append(preview,board);
   root.parentElement!.append(dialog);
@@ -183,7 +236,7 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
     const text=team[pick().id].intro;
     if (fitting) intro.textContent=text;
     else notify(text);
-    stage.cue('hello');
+    stage.cue('hello'); pet?.greet();
   }
   function open(settings:boolean) {
     if (dialog.open) return;
@@ -206,6 +259,9 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
       const selected=Object.hasOwn(costume,key) ? value.clothes[value.id][key as Piece] : value[key as Seat];
       item.setAttribute('aria-pressed',String(selected===choice));
     }
+    for (const {key,tile} of options) tile.setAttribute('aria-pressed',String(value.pet===key));
+    modes.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===value.petMode)));
+    aboutPet.textContent=animalTypes[value.pet].note;
     demo.querySelectorAll('button').forEach(b=>{ b.disabled=!enabled(); });
     refreshControls?.();
     seat();
@@ -223,14 +279,14 @@ export function mountPortrait({root,art,dock,name,persona,tools}: Places) {
     fold.setAttribute('aria-expanded',String(!small));
     const host=dialog.open?previewImage:art.clientWidth?art:dockImage.clientWidth?dockImage:null;
     stage.seat(host,enabled());
+    pet?.seat(dialog.open?preview:host===art?art.parentElement:null,pick());
     if (dialog.open) {
       const base=art.clientWidth?art:dockImage;
       if (base.clientWidth) paintPortrait(base,saved);
     }
   }
-  dialog.addEventListener('close',()=>{
-    fitting=null; refreshControls?.(); seat(); stage.cue('nod');
-  });
+  // Esc 的 close 事件是异步的，不能清掉随即打开的新一轮试穿。
+  dialog.addEventListener('close',finish);
   reduced.addEventListener('change',update);
   const watch=new ResizeObserver(()=>{ if (dialog.open) update(); else seat(); });
   for (const box of [art,dockImage,previewImage]) watch.observe(box);

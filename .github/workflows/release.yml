@@ -63,7 +63,7 @@ jobs:
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'Bridge-companion-assets.zip'
-          echo '1dcd1d8a80536703409583533b70abc3e6927a6325b8e2d59f1db0585ecce438  Bridge-companion-assets.zip' | sha256sum --check --strict -
+          echo 'e06211510c560ced6c93787874c4e56a53d3f3c766c4704a8197f36bfac54c4b  Bridge-companion-assets.zip' | sha256sum --check --strict -
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: bridge-companion
@@ -116,7 +116,7 @@ jobs:
           import hashlib, os, pathlib, zipfile
           base = pathlib.Path(os.environ["RUNNER_TEMP"])
           source = base / "runtime-input" / "Bridge-companion-assets.zip"
-          if hashlib.sha256(source.read_bytes()).hexdigest() != "1dcd1d8a80536703409583533b70abc3e6927a6325b8e2d59f1db0585ecce438":
+          if hashlib.sha256(source.read_bytes()).hexdigest() != "e06211510c560ced6c93787874c4e56a53d3f3c766c4704a8197f36bfac54c4b":
               raise SystemExit("Unexpected companion archive")
           dest = base / "bridge-companion"
           dest.mkdir()

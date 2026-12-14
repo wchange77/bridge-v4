@@ -16,6 +16,8 @@
 
 四位同伴分别记住眼镜、耳饰、胸针和窗景。点「换同伴」试穿，点「选用」保存。按 Esc 放弃本次选择。关闭动效或设备没有可用图形后端时保留静态画面。外观仅存本机，切换同伴不会切换模型账号。点「今天」可回到原工作台。
 
+在「小伙伴」里可以选栗子、墨点、麦麦、布丁、雪团或小满。六只猫狗都能跟任一位同伴搭配。点它打招呼，也能让它打盹或选择「不显示」。
+
 [快速看懂](#-这两个东西分别干嘛) ·
 [丢给 Agent 自己配](#-懒得手动配把这段丢给你的-agent) ·
 [新手上船步骤](#-手动上手从第一次打开说起) ·
@@ -142,7 +144,7 @@
 
 服务端需要 Rust 1.97+，桌面端需要 Rust 1.92+ 与 Node.js 24 LTS（Linux 打包另需 `libwebkit2gtk-4.1-dev` 与 `libgtk-3-dev`）。
 
-要复现带同伴的桌面版，从同一版本的 Release 下载 `Bridge-companion-assets.zip`，对照 `SHA256SUMS` 校验后解压到源码目录外。将环境变量 `BRIDGE_COMPANION_DIR` 设为含 `art`、`runtime` 和 `source` 三个子目录的绝对路径，再运行下面的构建命令。构建时会逐项核对 [26 个文件的摘要](desktop/scripts/companion-sha256.json)。不设置变量时仍可使用任务工作台，在「今天」页点「伴航工作台」即可。
+要复现带同伴的桌面版，从同一版本的 Release 下载 `Bridge-companion-assets.zip`，对照 `SHA256SUMS` 校验后解压到源码目录外。将环境变量 `BRIDGE_COMPANION_DIR` 设为含 `art`、`runtime` 和 `source` 三个子目录的绝对路径，再运行下面的构建命令。构建时会逐项核对 [27 个文件的摘要](desktop/scripts/companion-sha256.json)。不设置变量时仍可使用任务工作台，在「今天」页点「伴航工作台」即可。
 
 Linux 和 macOS 可用 `export BRIDGE_COMPANION_DIR="$HOME/BridgeAssets"`。Windows PowerShell 可用 `$env:BRIDGE_COMPANION_DIR=(Resolve-Path .\BridgeAssets).Path`。
 

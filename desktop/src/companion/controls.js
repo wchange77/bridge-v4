@@ -1,54 +1,34 @@
 import { assets } from 'virtual:bridge-companion';
+import { layers } from './layers.js';
+import { controlRelief } from './relief.js';
+import { drawFolio3D } from './folio.js';
 // 只给伴航控件加一层不接收输入的画布。文字、焦点和点击区域都保留在原生控件上。
 export async function attachFeedback(root, dialog, isOn) {
- const raw = Uint8Array.from(atob(await assets['controls.k2d']()),x=>x.charCodeAt(0))
- const payloadBase = 8 + new DataView(raw.buffer).getUint32(4,true)
- const model = JSON.parse(new TextDecoder().decode(raw.subarray(8,payloadBase)))
+ const {model,texture}=layers(await assets['controls.k2d']())
  const active=new Map(), masks=new Map(), colored=new Map()
- let frame=0, prior=0, hover=null, focus=null, down=null
+ let frame=0, prior=0, hover=null, focus=null, down=null, keyPress=null
  const darkMode=()=>root.dataset.theme!=='light'
- const enabled=()=>isOn()&&!document.hidden&&(!root.hidden||dialog.open)
+ const enabled=()=>isOn()&&!document.hidden
  const controls=[
-  ['action','.vb-primary'], ['icon','.vb-icon,.vb-wave,.vb-close'], ['task','.vb-line'],
+  ['action','.vb-primary,.home-question-dialog button[type=submit]'], ['icon','.vb-icon,.vb-wave,.vb-close'], ['task','.vb-line'],
   ['nav','.vb-top button'], ['field','.vb-search,textarea,input,select'], ['file','.home-inspection summary'],
-  ['line','.home-diff-row'], ['tab','[role=tab],.vb-people button,.vb-decision button,.vb-filters button'],
+  ['line','.home-diff-row'], ['split','[role=separator]'], ['card','.vb-alert'], ['dialog','dialog'], ['tab','[role=tab],.vb-pet-grid button,.vb-people button,.vb-decision button,.vb-filters button'],
   ['node','.vb-tools button:last-child'], ['stage','.vb-facts button,summary'], ['chip','.vb-person button'],
  ]
  const keyFor=el=>controls.find(([,selector])=>el.matches(selector))?.[0]||'quiet'
  const visibleClip=el=>el.closest('#home-drawer,.vb-options,.home-question-dialog')
  const layerHost=el=>el.closest('dialog[open]')||document.body
  function widget(el) {
-  const target=el?.closest?.('button,summary,.vb-search,textarea,input,select')
-  if (!target || !target.closest('.vb,.vb-dress,.home-question-dialog,#home-drawer .home-inspection')) return null
+  const target=el?.closest?.('button,summary,.vb-search,textarea,input,select,[role=separator],.home-diff-row')
+  if(target?.matches('.vb-pet'))return null
+  if (!target || !target.closest('.vb,.vb-dress,.home-question-dialog,#home-drawer .home-inspection,.pane-divider[role=separator]')) return null
   return target.closest('.vb-search')||target
  }
  await Promise.all(model.layers.map(async layer=>{
-  const start=payloadBase+layer.off
-  masks.set(layer.name,await createImageBitmap(new Blob([raw.subarray(start,start+layer.len)],{type:layer.mime})))
+  masks.set(layer.name,await texture(layer))
  }))
  function folio(mark,h=0,p=0,float=0) {
-  if(!mark)return
-  const g=mark.getContext('2d'),dark=darkMode()
-  const ink=dark?'#d3d5d0':'#414846',paper=dark?'#292c2a':'#fffdf8'
-  const state=mark.dataset.mark,active=mark.closest('[aria-current=true]')!==null
-  const alert=dark?'#ff9985':'#be4634'
-  const tag=state==='done'?dark?'#83cbab':'#317451':state==='alert'?alert:state==='pending'?dark?'#f1b971':'#9c652d':ink
-  const surface=active?dark?'#f1eee4':'#232827':dark?'#87908f':'#758084'
-  g.setTransform(90/128,0,0,90/128,0,0)
-  g.clearRect(0,0,128,128)
-  g.translate(64,110+p*4);g.rotate((h*-.024+p*.016)*1.5)
-  const layer=(key,color,alpha=1)=>{g.globalAlpha=alpha;g.drawImage(tint(key,color),-64,-110)}
-  layer('coverBack',ink,.97)
-  g.save();g.translate(h*3,-5-18*h+8*p-4*float);g.rotate(h*.059);layer('page',paper);g.restore()
-  g.transform(1,0,-.055*h,1-.26*h+.14*p,0,0)
-  layer('coverFront',surface);layer('check',paper,state==='done'?1:0)
-  if(state!=='done'){
-   g.translate(52+3*h,-3*h-p*3)
-   layer('clasp',active&&state!=='normal'?tag:paper)
-  }
-  if(state==='alert'||state==='pending'){
-   g.save();g.translate(-55,2);g.scale(.84,.95);layer('clasp',tag);g.restore()
-  }
+  drawFolio3D(mark,h,p,float,tint,darkMode())
  }
  function tint(name,rgb){
   const key=name+rgb
@@ -79,13 +59,13 @@ export async function attachFeedback(root, dialog, isOn) {
  }
  function release(s){
   if(s.type==='task'&&s.el.isConnected)folio(s.el.querySelector('.vb-envelope'))
-  s.c.remove();s.el.style.removeProperty('--motion-x');s.el.style.removeProperty('--motion-y');s.el.style.removeProperty('--motion-scale')
+  s.relief?.cancel();s.c.remove()
   active.delete(s.el)
  }
  function stop(){
   cancelAnimationFrame(frame);frame=0
   for(const s of active.values())release(s)
-  down=hover=focus=null
+  down=hover=focus=keyPress=null
  }
  function setStyle(s,bounds){
   const {c,el}=s,w=bounds.width,h=bounds.height
@@ -160,18 +140,15 @@ export async function attachFeedback(root, dialog, isOn) {
     }
    }
   }
-  if(type!=='task'&&el.querySelector('svg')){
-   el.style.setProperty('--motion-x',(dx*on*1.6).toFixed(2)+'px')
-   el.style.setProperty('--motion-y',(dy*on+rig.depth*(press-.34*on)).toFixed(2)+'px')
-   el.style.setProperty('--motion-scale',(1+rig.depth*(.036*on-.09*press)).toFixed(3))
-  }
+  controlRelief.rim(s,w,h,px,py,on,press,dark)
+  controlRelief.draw(s,w,h,on,press,hit)
  }
  function tick(now){
   frame=0;if(!enabled())return stop()
   const dt=Math.max(.001,Math.min(.032,(now-prior)/1000));prior=now
   let more=false
   for(const s of active.values()){
-   const {el,rig}=s,over=el===hover||el===focus,pressed=el===down,elapsed=now-s.hit
+   const {el,rig}=s,over=el===hover||el===focus,pressed=el===down||el===keyPress,elapsed=now-s.hit
    if(!el.isConnected||el.matches(':disabled')||!el.getClientRects().length){release(s);continue}
    const {stiffness:k,damping:d}=rig
    for(let i=0;i<4;i++){
@@ -225,14 +202,24 @@ export async function attachFeedback(root, dialog, isOn) {
   if(!el||!(e.target.matches(':focus-visible')||el.matches('input,textarea,select')))return
   focus=el;state(el)
  },true)
- document.addEventListener('focusout',()=>{focus=null;wake()},true)
+ document.addEventListener('focusout',()=>{focus=keyPress=null;wake()},true)
+ document.addEventListener('keydown',e=>{
+  if(e.isComposing||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('button,summary,[role=button]')){
+   keyPress=widget(e.target);hit(keyPress)
+  }
+ },true)
+ document.addEventListener('keyup',e=>{
+  if(keyPress&&(e.key==='Enter'||e.key===' ')){keyPress=null;wake()}
+ },true)
  document.addEventListener('click',e=>{hit(widget(e.target))},true)
  addEventListener('scroll',wake,true)
  addEventListener('resize',wake)
  addEventListener('blur',stop)
  document.addEventListener('visibilitychange',stop)
  function sync() {
-   if(!enabled())stop()
+   if(!enabled()||root.hidden)stop()
+   else if(dialog.open && !active.has(dialog))hit(dialog)
    for(const item of root.querySelectorAll('.vb-line')){
      let mark=item.querySelector('.vb-envelope')
      if(!mark){
