@@ -20,7 +20,7 @@ python3 -B next/pack.py
 | [对话库](plugins/history/README.md) | 手动保存、检索、去重。支持当前任务选文和粘贴网页内容 |
 | [Gemini CLI](plugins/agents/README.md) | 按需检测并转接本机 `gemini --acp` |
 | [Antigravity CLI](plugins/agents/README.md) | 独立转接 `agy acp` |
-| [DeepSeek Harness](plugins/agents/README.md) | 在适用平台转接 `dsh acp` |
+| [DeepSeek Harness](plugins/agents/README.md) | 按本机版本使用 `dsh --profile acp` 或已声明的 `dsh acp` 子命令 |
 | [Claude 本机入口](plugins/agents/README.md) | 检查 Cage、ReClaude、Claude、FFSB 的安装入口，提供原生命令提示。还不能接管已有会话 |
 
 引擎插件不安装第三方工具。原有 Codex 与 Claude 能力仍由宿主提供。插件清单不向模型添加通用工具。对话库的三个操作只向插件页面开放。没有启用整页采集、自动上传或跨设备同步。

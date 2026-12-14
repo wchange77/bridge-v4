@@ -101,6 +101,26 @@ for(const [folder,key,flag] of rows) {
     assert.deepEqual(updates,[{harnesses:[{id:key,available:false,reason:'not-installed'}]}]);
   });
 }
+test('DeepSeek profile launcher uses --profile acp and never treats a help example as a command',posix,t=>{
+  if(process.platform==='darwin')return t.skip('Mac DSH not used');
+  const f=fixture(t);
+  f.write('dsh',[
+    'const args=process.argv.slice(2);',
+    'if (args[0]==="--help") {console.log("DeepSeek Harness profile\\n  --profile <name>\\n  dsh --profile acp");process.exit(0)}',
+    'if(args.join(" ")!=="--profile acp")process.exit(4);',
+    'process.stdin.pipe(process.stdout);',
+  ].join('\n'));
+  const pkg=path.join(f.root,'node_modules','@deepseek-ai','dsh-acp-app');
+  fs.mkdirSync(pkg,{recursive:true});
+  fs.writeFileSync(path.join(f.root,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh',bin:{dsh:'bin/dsh'}}));
+  const detect=()=>JSON.parse(f.launch('bridge-deepseek','worker',JSON.stringify(probe)+'\n').stdout).result;
+  assert.equal(detect().available,false);
+  fs.writeFileSync(path.join(pkg,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-acp-app'}));
+  assert.equal(detect().available,true);
+  const r=f.launch('bridge-deepseek','acp','initialize\n');
+  assert.equal(r.status,0,r.stderr);
+  assert.equal(r.stdout,'initialize\n');
+});
 test('Claude identifies launch options and FFSB without ever launching them',posix,t=>{
   const f=fixture(t);
   for(const k of ['reclaude','rec','claude-cage','claude','ffsb'])

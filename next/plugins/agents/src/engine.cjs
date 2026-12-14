@@ -31,8 +31,15 @@ async function detect() {
       env:environment(),timeout:10000,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
     }, (err,out,stderr)=>{
       const help = (out+' '+stderr).replace(/\x1b\[[\d;]*m/g,'');
-      const listed=(engine.id === 'gemini' ? /(?:^|\s)--acp(?:\s|$)/m : /(?:^|\s)acp(?:\s|$)/mi).test(help);
-      resolve(!err && (listed || (engine.id==='dsh'&&bundledDsh(command,help))));
+      if (err) return resolve(false);
+      // Profile-based DSH installs ship the ACP app but do not expose an "acp" subcommand.
+      if (engine.id === 'dsh' && help.includes('--profile') && bundledDsh(command, help)) {
+        command.args.push('--profile');
+        return resolve(true);
+      }
+      const listed = engine.id === 'gemini' ? /(?:^|\s)--acp(?:\s|$)/m.test(help)
+        : /^\s*acp(?:\s|$)/mi.test(help);
+      resolve(listed);
     }).stdin?.end();
   });
   return supported ? {command,report:status(true)}

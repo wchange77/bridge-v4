@@ -23,6 +23,7 @@ def build(folder, engine=None):
     mapping = {'node/resolve.cjs': 'resolve.cjs'}
     files = {}
     if engine:
+        manifest['version'] = '0.1.1'
         key, title, arg = engine
         node['entries'] = ['node/acp.cjs']
         manifest.update(
@@ -47,7 +48,7 @@ def build(folder, engine=None):
         f.parent.mkdir(exist_ok=True,parents=True)
         f.write_bytes(text.encode('utf8'))
     if '--pack' in sys.argv:
-        path=ROOT/'out'/(folder+'-0.1.0.cindy')
+        path=ROOT/'out'/(folder+'-'+manifest['version']+'.cindy')
         path.parent.mkdir(exist_ok=True)
         with ZipFile(path,'w') as z:
             for rel,text in sorted(files.items()):
