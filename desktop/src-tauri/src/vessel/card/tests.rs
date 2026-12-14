@@ -2,10 +2,11 @@ use super::tools::{proposal, replies_text};
 use super::*;
 use serde_json::json;
 
-const WORK: &str = "wk-20261204-0100-abcd";
+pub(super) const WORK: &str = "wk-20261204-0100-abcd";
 
 fn help(work: &str) -> Help {
     Help {
+        task: None,
         project_id: "alpha".into(),
         work_id: work.into(),
         repo: "demo".into(),
@@ -20,8 +21,11 @@ fn help(work: &str) -> Help {
     }
 }
 
-fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
+pub(super) fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
     Run {
+        execution: Execution::default(),
+        scope: String::new(),
+        run_id: String::new(),
         card: help(work),
         repo: repo.into(),
         base: base.into(),
@@ -37,6 +41,7 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         step: None,
         said: None,
         progress: Vec::new(),
+        outbox: Vec::new(),
         summary: None,
         asks: Vec::new(),
         used: Vec::new(),
@@ -47,6 +52,9 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
         updated_at: 100,
         seen_at: 100,
         resume: false,
+        approval: None,
+        include_merge: false,
+        merge_approval: None,
         receipt: false,
         quota: None,
         kind: Kind::Work,
@@ -55,7 +63,7 @@ fn run(work: &str, repo: &Path, base: &str, phase: Phase) -> Run {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .current_dir(dir)
         .args(args)
@@ -66,7 +74,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// 一个带 Python 单元测试的练习仓库，返回目录和基线。
-fn repo() -> (tempfile::TempDir, String) {
+pub(super) fn repo() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "work"]);
@@ -85,7 +93,7 @@ fn repo() -> (tempfile::TempDir, String) {
     (dir, base)
 }
 
-fn row(path: &Path, state: &str, seconds: i64, said: Option<&str>) -> AgentRow {
+pub(super) fn row(path: &Path, state: &str, seconds: i64, said: Option<&str>) -> AgentRow {
     AgentRow {
         worktree_id: format!("repo::{}", path.display()),
         path: Some(path.display().to_string()),
@@ -95,6 +103,24 @@ fn row(path: &Path, state: &str, seconds: i64, said: Option<&str>) -> AgentRow {
         preview: said.map(str::to_owned),
         updated_at: (seconds * 1000) as f64,
     }
+}
+
+#[tokio::test]
+async fn checks_nested_unittest_and_refuses_empty_or_unsupported_suites() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    let mut card = run(WORK, root, &base, Phase::Verifying);
+    card.card.criteria = ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"]
+        .map(str::to_owned).to_vec();
+    std::fs::write(root.join("example.txt"), "change").unwrap();
+    let result = verify_run(&card).await.unwrap();
+    assert!(result.passed && result.tail.contains("Ran 1 test"), "{}", result.tail);
+    std::fs::write(root.join("tests/test_ok.py"), "# no cases").unwrap();
+    if let Ok(outcome) = verify_run(&card).await {
+        assert!(!outcome.passed);
+    }
+    card.card.criteria[6] = "../tests".into();
+    assert_eq!(verify_run(&card).await.unwrap_err().0, Phase::Broken);
 }
 
 #[tokio::test]
@@ -352,10 +378,12 @@ fn one_lane_per_card_and_manual_steps_check_the_phase() {
 
 #[test]
 fn small_rules() {
-    assert_eq!(suite_of(&help(WORK).criteria), Some(Suite::Python));
-    assert_eq!(suite_of(&["cargo".into(), "test".into(), "--locked".into()]), Some(Suite::Cargo));
-    assert_eq!(suite_of(&["npm".into(), "test".into()]), Some(Suite::Npm));
-    assert_eq!(suite_of(&["cargo".into(), "test".into()]), None);
+    use crate::pow::Suite;
+    assert_eq!(CardCheck::parse(&help(WORK).criteria), Some(Suite::Python.into()));
+    assert_eq!(CardCheck::parse(&["cargo".into(), "test".into(), "--locked".into()]), Some(Suite::Cargo.into()));
+    assert_eq!(CardCheck::parse(&["npm".into(), "test".into()]), Some(Suite::Npm.into()));
+    assert_eq!(CardCheck::parse(&["cargo".into(), "test".into()]), None);
+    assert!(validate_criteria(&help(WORK).criteria, Some(&"a".repeat(64))).is_err());
 
     assert!(test_config("package.json") && test_config("crates/a/Cargo.toml") && test_config(".cargo/config.toml"));
     assert!(!test_config("src/package.rs") && !test_config("Cargo.lock"));
@@ -396,7 +424,8 @@ fn armed(address: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, CardB
     git(dir.path(), &["worktree", "add", "-q", tree.to_str().unwrap(), "-b", "side"]);
     let tree = tree.canonicalize().unwrap();
     let board = CardBoard::open(state.path());
-    let mut card = run(WORK, dir.path(), &base, Phase::Working);
+    let repo = dir.path().canonicalize().unwrap();
+    let mut card = run(WORK, &repo, &base, Phase::Working);
     card.worktree = Some(tree.clone());
     board.store(&card).unwrap();
     board.serve_tools(address);
@@ -412,6 +441,95 @@ fn refusal(result: Result<(Value, bool), ToolError>) -> String {
         Err(ToolError::Refused(text)) => text,
         other => panic!("应该拒绝：{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn scoped_board_keeps_identical_work_numbers_apart_and_rejects_old_tools() {
+    use axum::{Json, Router, routing::get};
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../../../../scripts/work-cases.json")).unwrap();
+    let same = cases.iter().filter(|row| row["case"].as_str().unwrap().starts_with("same-id-"))
+        .collect::<Vec<_>>();
+    assert_eq!(same.len(), 2);
+    assert_eq!(same[0]["work_id"], same[1]["work_id"]);
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+    let app = Router::new().route("/api/vessel/link/whoami", get(|| async {
+        Json(json!({"ok":true,"who":"node","member":"bob","device":"desktop"}))
+    }));
+    let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+    let (repo, state, tree, _) = armed(&local(9));
+    let root = repo.path().canonicalize().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let grants = BTreeMap::from([
+        ("alpha".into(), ("alpha".into(), Some(root.clone()))),
+        ("beta".into(), ("beta".into(), Some(other.path().into()))),
+    ]);
+    let (owner, session) = mock_vessel(&endpoint, grants).await;
+    let owner = Arc::new(owner);
+    let scope = session.launch_binding.clone();
+    let work = same[0]["work_id"].as_str().unwrap();
+    for _ in 0..10 { session.schedule("alpha"); }
+    assert_eq!(session.take_projects(false), BTreeSet::from(["alpha".to_owned()]));
+    assert!(session.take_projects(false).is_empty());
+    let board = CardBoard::for_vessel(state.path(), owner.clone());
+    assert!(board.views().is_empty(), "未绑定的旧记录不可见");
+    let base = "4".repeat(40);
+    let mut a = run(work, &root, &base, Phase::Working);
+    a.scope = scope.clone();
+    a.card.to_member = "bob".into();
+    a.card.branch = format!("handback/bob/{work}");
+    a.card.repo = "alpha".into();
+    a.worktree = Some(tree.clone());
+    a.run_id = board.new_run_id(&a.card).unwrap();
+    assert!(board.store(&a).is_err(), "订阅未核实不认领");
+    session.inbox.lock().online.extend(["alpha".into(), "beta".into()]);
+    board.store(&a).unwrap();
+    let mut b = a.clone();
+    b.card.project_id = "beta".into();
+    b.card.repo = "beta".into();
+    b.repo = other.path().into();
+    b.worktree = None;
+    b.run_id = board.new_run_id(&b.card).unwrap();
+    board.store(&b).unwrap();
+    board.serve_tools(&local(9));
+    let key = token(&tree);
+    assert_eq!(board.views().len(), 2);
+    for project in ["alpha", "beta"] {
+        assert_eq!(
+            owner.card_page(project, work, &scope).unwrap(),
+            format!("{endpoint}/vessel.html#pod?project={project}&work_id={work}&tab=summary")
+        );
+    }
+    assert!(owner.card_page("unregistered", work, &scope).is_err());
+    assert!(owner.card_page("alpha", work, "other-device").is_err());
+    for bad in ["B42", "wk-20261204-2500-abcd", &format!("{work}&tab=discussion")] {
+        assert!(owner.card_page("alpha", bad, &scope).is_err());
+    }
+    board.check_action(&scope, "alpha", work, &a.run_id).unwrap();
+    for (id, project, session_id) in [(&b.run_id, "alpha", scope.as_str()),
+        (&a.run_id, "beta", scope.as_str()), (&a.run_id, "alpha", "other-device")] {
+        assert!(board.check_action(session_id, project, work, id).is_err());
+    }
+    board.tool(work, &key, &tree, "card_progress", json!({"text":"第一步完成"})).await.unwrap();
+    assert_eq!(board.get(&a.run_id).unwrap().progress.len(), 1);
+    assert!(board.get(&b.run_id).unwrap().progress.is_empty());
+    let reopened = CardBoard::for_vessel(state.path(), owner.clone());
+    assert_eq!(reopened.views().len(), 2);
+    let mut chat = a.card.clone();
+    chat.task = Some(false);
+    assert!(!session.kernel_card(&chat), "即使分支同名，聊天卡也不能开工");
+    session.mark_project_revoked("alpha");
+    assert!(owner.card_page("alpha", work, &scope).is_err());
+    assert!(owner.card_page("beta", work, &scope).is_ok());
+    assert!(board.store(&a).is_err(), "不得保存撤权前的迟到结果");
+    assert_eq!(board.views().len(), 1);
+    assert_eq!(board.views()[0].project, "beta");
+    assert_eq!(board.tool(work, &key, &tree, "card_get", Value::Null).await.unwrap_err(), ToolError::Unknown);
+    owner.disconnect();
+    assert!(owner.card_page("beta", work, &scope).is_err());
+    assert!(reopened.views().is_empty());
+    assert!(board.check_action(&scope, "beta", work, &b.run_id).is_err());
+    server.abort();
 }
 
 #[tokio::test]
@@ -470,6 +588,100 @@ async fn tools_only_answer_their_own_card() {
             .unwrap_err(),
         ToolError::Unknown
     );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_preflight_retries_but_a_lost_creation_response_recovers_the_same_tree() {
+    use axum::{Json, Router, routing::get};
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, base) = repo();
+    let root = dir.path().canonicalize().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path();
+    let script = path.join("orca");
+    let tree = path.join(format!("bridge-{WORK}"));
+    let calls = path.join("starts");
+    let ready = path.join("ready");
+    let online = path.join("online");
+    std::fs::write(&script, format!(r#"#!/bin/sh
+case "$1 $2" in
+  "status --json") test -f '{online}' || exit 1; echo '{{"ok":true}}' ;;
+  "agent-context --json") echo '{{"commands":[{{"path":["worktree","create"]}},{{"path":["worktree","ps"]}},{{"path":["agent","send"]}}]}}' ;;
+  "repo show"|"repo add") test -f '{ready}' || exit 1; echo '{{"ok":true}}' ;;
+  "worktree create")
+    echo created >> '{calls}'
+    git worktree add -q -b bridge-{WORK} '{tree}' '{base}' || exit 2
+    exit 3 ;;
+  *) exit 1 ;;
+esac
+"#, online=online.display(), ready=ready.display(), calls=calls.display(), tree=tree.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut desk = Desk::open(path.join("desk"), &path.join("prison"),
+        Arc::new(crate::terminal::Terminals::new(|_| {})), local(0), |_| {}).unwrap();
+    desk.orca = Arc::new(orca::Orca::with_program(path, script));
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+    let app = Router::new().route("/api/vessel/link/whoami", get(|| async {
+        Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+    }));
+    let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+    let (vessel, session) = mock_vessel(&endpoint, BTreeMap::from([("alpha".into(), ("demo".into(), Some(root.clone())))])).await;
+    let mut starting = run(WORK, &root, &base, Phase::Starting);
+    starting.worktree = None;
+    let board = CardBoard::open(path);
+    let failed = board.retry_launch(&vessel, &desk, &session, starting).await;
+    assert!(failed.note.as_deref().unwrap().contains("离线"));
+    std::fs::write(&online, "ok").unwrap();
+    let refused = board.retry_launch(&vessel, &desk, &session, failed).await;
+    assert!(!refused.execution.dispatched && !calls.exists());
+    std::fs::write(&ready, "ok").unwrap();
+    let missing = board.retry_launch(&vessel, &desk, &session, refused).await;
+    assert!(missing.execution.dispatched && missing.worktree.is_none() && tree.exists());
+    drop(board);
+    let reopened = CardBoard::open(path);
+    let recovered = reopened.retry_launch(&vessel, &desk, &session, reopened.get(WORK).unwrap()).await;
+    assert_eq!(recovered.phase, Phase::Working, "{:?}", recovered.note);
+    assert_eq!(reopened.original_worktree(WORK).await.unwrap(), tree.canonicalize().unwrap());
+    assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn approvals_and_answers_are_separate_and_only_the_original_session_can_receive_them() {
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let key = token(&tree);
+    for i in 1..=2 {
+        board.tool(WORK, &key, &tree, "ask_owner", json!({"question":format!("问题 {i}")})).await.unwrap();
+    }
+    for _ in 0..10 {
+        board.tool(WORK, &key, &tree, "card_progress", json!({"text":"正在复核同一条变更"})).await.unwrap();
+    }
+    let card = board.get(WORK).unwrap();
+    assert_eq!(card.progress.len(), 1);
+    let a = row(&tree, "blocked", now(), None);
+    let mut b = row(&tree, "working", now() + 2, None);
+    b.orca_session_id = Some("next".into());
+    b.address = Some("term-10".into());
+    assert!(orca::original_agent(&[a.clone(), b.clone()], None, &tree, None, None).is_err());
+    let mut bound = board.observe(card, &[a.clone()]).await;
+    bound = board.observe(bound, &[a, b.clone()]).await;
+    assert_eq!(bound.session.as_deref(), Some("s-2"));
+    assert!(bound.execution.permission);
+    assert_eq!(view(&bound).notification_keys().len(), 3);
+    board.seen(WORK).unwrap();
+    assert_eq!(view(&board.get(WORK).unwrap()).notification_keys().len(), 3);
+    let mut answered = board.reply(WORK, 1, "仅第一项").unwrap();
+    assert_eq!(view(&answered).notification_keys().len(), 2);
+    assert!(answered.execution.permission);
+    answered.asks[0].reply.as_mut().unwrap().delivery = Some(Delivery::Unknown);
+    assert!(replies_text(&answered).is_empty(), "未核对送达不能自动重试");
+    let gone = board.observe(answered, &[b]).await;
+    assert!(!gone.execution.permission);
+    assert_eq!(gone.session.as_deref(), Some("s-2"));
+    assert!(gone.misses > 0 && gone.quota.is_none());
+    assert_eq!(view(&gone).notification_keys().len(), 1);
+    assert_eq!(board.tool(WORK, &key, &tree, "card_get", json!({})).await.unwrap_err(), ToolError::Unknown);
 }
 
 #[tokio::test]
@@ -546,6 +758,7 @@ async fn evidence_starts_verification_and_progress_keeps_the_last_five() {
     let card = board.get(WORK).unwrap();
     assert_eq!(card.progress.len(), 5);
     assert_eq!(card.progress[0].text, "第 3 步");
+    assert_eq!(card.outbox.len(), 7, "未发消息独立于最近五句");
     refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "长".repeat(301) })).await);
     refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "a\u{7}b" })).await);
     refusal(board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "两行\n不行" })).await);
@@ -731,7 +944,7 @@ async fn a_card_catches_up_with_main_or_stops_on_conflicts() {
 }
 
 #[tokio::test]
-async fn a_card_that_caught_up_hands_back_again_once_it_passes() {
+async fn a_card_that_caught_up_requires_fresh_confirmation_after_passing() {
     let (dir, base) = repo();
     let root = dir.path();
     let state = tempfile::tempdir().unwrap();
@@ -740,11 +953,13 @@ async fn a_card_that_caught_up_hands_back_again_once_it_passes() {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-q", "-m", "card"]);
 
-    // 新主线合进来、重验过了：接着交回，从推送开始。
+    // 主线更新，原来的交回决定不能作用在新基线上。
     let mut caught = run(WORK, root, &base, Phase::Verifying);
     caught.resume = true;
     let passed = board.check(caught).await;
-    assert_eq!((passed.phase, passed.step, passed.resume), (Phase::Returning, Some(Step::Push), false));
+    assert_eq!((passed.phase, passed.step, passed.resume), (Phase::Ready, None, false));
+    assert!(passed.approval.is_none() && !passed.receipt && !passed.include_merge);
+    assert!(passed.note.as_deref().unwrap().contains("重新确认"));
     assert!(passed.checked.as_ref().is_some_and(|checked| checked.passed));
 
     // 重验没过：停在「验收没过」，写明是合进新主线以后没过；不自动交回。
@@ -850,6 +1065,7 @@ async fn at_recovery_the_bridge_tells_it_to_go_on_and_hands_over_after_three_tri
         tries: 0,
         resumed_at: 0,
         line: "usage limit".into(),
+        slot_reset: false,
     });
     assert!(resume_due(&waiting));
     let resumed = board.resume(&desk, waiting).await;
@@ -865,7 +1081,10 @@ async fn at_recovery_the_bridge_tells_it_to_go_on_and_hands_over_after_three_tri
     // 接着做了 3 次还撞：不再自动接，交给你。
     let mut tired = resumed;
     tired.quota = Some(quota::Hold { tries: quota::MAX_TRIES, resumed_at: now() - 3600, ..hold });
-    let limit = row(root, "done", now() + 60, Some("You've hit your usage limit. Try again in 30 minutes."));
+    let mut limit = row(root, "done", now() + 60, Some("You've hit your usage limit. Try again in 30 minutes."));
+    let other = board.observe(tired.clone(), &[limit.clone()]).await;
+    assert!(other.misses > 0 && other.terminal.as_deref() == Some("term-1"));
+    limit.address = Some("term-1".into());
     let handed = board.observe(tired, &[limit]).await;
     assert_eq!(handed.quota.as_ref().unwrap().resume_at, None);
     assert!(handed.note.as_deref().unwrap().contains("已经自动接着做了 3 次，交给你"));
@@ -888,6 +1107,7 @@ async fn at_recovery_the_bridge_tells_it_to_go_on_and_hands_over_after_three_tri
         tries: 0,
         resumed_at: 0,
         line: "usage limit".into(),
+        slot_reset: false,
     });
     let lost = board.resume(&desk, lost).await;
     assert_eq!((lost.phase, lost.quota.is_none()), (Phase::Waiting, true));
@@ -895,19 +1115,76 @@ async fn at_recovery_the_bridge_tells_it_to_go_on_and_hands_over_after_three_tri
     assert_eq!(judge(&lost).1, Some(Advice::OpenOrca));
 }
 
+#[test]
+fn hot_handover_emits_the_s3_contract_from_the_card_only() {
+    let (repo, _state, tree, board) = armed(&local(9));
+    let mut run = board.get(WORK).unwrap();
+    let docs = tree.join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    for name in ["HANDOFF.md", "log.tsv"] {
+        std::fs::write(docs.join(name), "disk-only-marker").unwrap();
+    }
+    std::fs::write(tree.join("tests/test_ok.py"), "disk-only-marker").unwrap();
+    for _ in 0..5 {
+        run.progress.push(Note { text: "很多历史".repeat(100), at: 100, team: Share::Local });
+    }
+    let sample_ip = std::net::Ipv4Addr::new(192, 168, 1, 13).to_string();
+    run.summary = Some(Note { text: format!("在 {sample_ip} 核对导出"), at: 110, team: Share::Local });
+    let recorded = "2".repeat(40);
+    run.checked = Some(Checked {
+        commit: recorded.clone(), exit_code: Some(0), passed: true, files: Vec::new(),
+        output_sha256: String::new(), tail: "local test output".into(), test_config: Vec::new(), at: 120,
+    });
+    board.store(&run).unwrap();
+    let out = serde_json::to_value(board.hot_handover(WORK, Some(512)).unwrap()).unwrap();
+    assert_eq!(out.as_object().unwrap().len(), 4);
+    assert_eq!(out["work_id"], WORK);
+    let key = out["canonical_project_key"].as_str().unwrap();
+    let expected = repo.path().canonicalize().unwrap();
+    #[cfg(unix)]
+    assert_eq!(key, expected.to_str().unwrap());
+    #[cfg(windows)]
+    {
+        assert_eq!(Path::new(key).canonicalize().unwrap(), expected);
+        assert!(!key.contains('\\') && !key.starts_with("//?/") && key == key.to_ascii_lowercase());
+    }
+    assert!(out["omitted_middle"].as_u64().unwrap() > 0);
+    let prompt = out["prompt"].as_str().unwrap();
+    assert!(prompt.contains(&run.base) && prompt.contains(&recorded) && prompt.contains("核对导出"));
+    assert!(prompt.chars().count() <= 512 && !prompt.contains("disk-only-marker"));
+    assert!(prompt.contains("[REDACTED_ADDR]") && !prompt.contains(&sample_ip));
+
+    run.progress[0].text = format!("bm_{}", "a0".repeat(16));
+    board.store(&run).unwrap();
+    assert_eq!(board.hot_handover(WORK, None).err().unwrap(), "交接记录含敏感内容，已拒绝复制");
+}
+
+#[test]
+fn hot_handover_accepts_windows_crlf() {
+    let (_repo, _state, _tree, board) = armed(&local(9));
+    let mut run = board.get(WORK).unwrap();
+    run.card.prompt = "核对导出\r\n再检查图标".into();
+    board.store(&run).unwrap();
+    let out = serde_json::to_value(board.hot_handover(WORK, None).unwrap()).unwrap();
+    assert!(out["prompt"].as_str().unwrap().contains(&run.card.prompt));
+}
+
 /// 一张审查卡：审 alice 交回的 `head`，审查人是 bob。
 fn reviewing(board: &CardBoard, head: &str) -> Run {
     let mut card = board.get(WORK).unwrap();
+    let base = std::mem::replace(&mut card.base, head.into());
     card.kind = Kind::Review;
     card.review = Some(Review {
         reviewer: "bob".into(),
         head_sha: head.into(),
-        base_sha: head.into(),
+        base_sha: base,
         verdict: None,
         text: String::new(),
         at: 100,
         sent: false,
         refused: false,
+        source_read: None,
+        evidence: None,
     });
     board.store(&card).unwrap();
     card
@@ -918,7 +1195,12 @@ async fn a_review_card_drafts_a_report_and_waits_for_your_call() {
     let (_repo, _state, tree, board) = armed(&local(9));
     let key = token(&tree);
     let base = board.get(WORK).unwrap().base;
-    reviewing(&board, &base);
+    std::fs::write(tree.join("export.txt"), "test export behavior\n").unwrap();
+    std::fs::write(tree.join("icon.png"), b"\x89PNG\r\n\x1a\n\0fixture binary").unwrap();
+    git(&tree, &["add", "export.txt", "icon.png"]);
+    git(&tree, &["commit", "-qm", "change"]);
+    let head = git(&tree, &["rev-parse", "HEAD"]);
+    reviewing(&board, &head);
     // 审查卡上报的进展只留在本机。
     board.tool(WORK, &key, &tree, "card_progress", json!({ "text": "在看导出那段" })).await.unwrap();
     assert_eq!(board.get(WORK).unwrap().progress[0].team, Share::Local);
@@ -928,11 +1210,24 @@ async fn a_review_card_drafts_a_report_and_waits_for_your_call() {
     assert!(text.contains("alice 交回的卡") && text.contains("只读") && text.contains("结论：通过"), "{text}");
     assert_eq!(brief["kind"], "review");
 
+    let good = json!({
+        "head_sha": head, "reproduction": "not_reproduced", "summary": "看了 diff，导出按钮挪好了。\n结论：通过",
+    });
+    assert!(refusal(board.tool(WORK, &key, &tree, "submit_evidence", good.clone()).await).contains("review_read_source"));
+    assert!(refusal(board.tool(WORK, &key, &tree, "review_read_source", json!({ "head_sha": base })).await).contains("变化"));
+    let (source, _) = board.tool(WORK, &key, &tree, "review_read_source", json!({ "head_sha": head }))
+        .await.unwrap();
+    let diff = source["diff"].as_str().unwrap();
+    assert!(diff.contains("+test export behavior"));
+    assert!(diff.contains("Binary files /dev/null and b/icon.png differ"));
+    assert!(diff.contains(&git(&tree, &["rev-parse", "HEAD:icon.png"])));
+    assert!(!diff.contains("fixture binary") && !diff.contains("GIT binary patch"));
+    let mut wrong_head = good.clone();
+    wrong_head["head_sha"] = json!(base);
+    assert!(refusal(board.tool(WORK, &key, &tree, "submit_evidence", wrong_head).await).contains("变化"));
+
     // 交报告：不跑验收，等你定；最后一行是建议。
-    let (reply, changed) = board
-        .tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "看了 diff，导出按钮挪好了。\n结论：通过" }))
-        .await
-        .unwrap();
+    let (reply, changed) = board.tool(WORK, &key, &tree, "submit_evidence", good).await.unwrap();
     assert!(changed && reply["text"].as_str().unwrap().contains("机主看过"));
     let card = board.get(WORK).unwrap();
     assert_eq!(card.phase, Phase::Ready);
@@ -942,9 +1237,22 @@ async fn a_review_card_drafts_a_report_and_waits_for_your_call() {
     let (attention, advice, _, note) = judge(&card);
     assert_eq!((attention, advice, note.as_deref()), (Attention::You, Some(Advice::Pass), Some("它审完了，建议通过")));
     // 改了主意再交一份：读不清的算要改。
-    board.tool(WORK, &key, &tree, "submit_evidence", json!({ "summary": "再看了一遍，大体可以" })).await.unwrap();
+    board.tool(WORK, &key, &tree, "submit_evidence", json!({
+        "summary": "再看了一遍，大体可以", "head_sha": head, "reproduction": "blocked",
+    })).await.unwrap();
     let card = board.get(WORK).unwrap();
     assert_eq!(judge(&card).1, Some(Advice::Rework));
+    let vessel = Vessel::open(_state.path());
+    for brief in [false, true] {
+        let denied = board.submit_review(&vessel, WORK, Verdict::Pass, brief, None).await.err().unwrap();
+        assert!(denied.contains("未复现"), "{denied}");
+    }
+    let mut changed_sha = card.clone();
+    changed_sha.base = base.clone();
+    board.store(&changed_sha).unwrap();
+    let denied = board.submit_review(&vessel, WORK, Verdict::Fail, true, None).await.err().unwrap();
+    assert!(denied.contains("变化"), "{denied}");
+    board.store(&card).unwrap();
     // 审查卡不跑验收、不交回；「让它接着改」是催它交报告。
     assert_eq!(board.verify(WORK).unwrap_err(), "审查卡不跑验收");
     assert!(nudge_message(&card).contains("submit_evidence"));
@@ -957,9 +1265,185 @@ async fn a_review_card_drafts_a_report_and_waits_for_your_call() {
     idle.review.as_mut().unwrap().text.clear();
     let idle = board.observe(idle, &[row(&tree, "done", now() + 60, None)]).await;
     assert_eq!((idle.phase, idle.note.as_deref()), (Phase::Waiting, Some("它停了，还没交审查报告")));
-    // 工作树名带上审的提交，提示里有改动的范围。
+    // 提示给出锁定基线与交回提交，并要求实测一个反例。
     let prompt = review::review_prompt(&idle);
-    assert!(prompt.contains(&format!("git diff {base}..{base}")) && prompt.contains("不要提交"), "{prompt}");
+    assert!(prompt.contains(&format!("锁定的基线：{base}")), "{prompt}");
+    assert!(prompt.contains(&format!("review_read_source（head_sha={head}）")), "{prompt}");
+    assert!(prompt.contains("尝试推翻你自己的初步结论") && prompt.contains("只读"), "{prompt}");
+}
+
+#[tokio::test]
+async fn agent_review_rejects_a_different_session_member() {
+    use axum::{Json, Router, routing::get};
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let head = "1".repeat(40);
+    let mut run = reviewing(&board, &head);
+    run.review.as_mut().unwrap().record_evidence(
+        &head, &head, super::review::Reproduction::Blocked, "本机未能运行测试。\n结论：要改", 100,
+    ).unwrap();
+    run.phase = Phase::Ready;
+    board.store(&run).unwrap();
+
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().route("/api/vessel/link/whoami", get(|| async {
+        Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (vessel, _) = mock_vessel(&endpoint, BTreeMap::from([("alpha".into(), ("demo".into(), Some(tree)))]))
+        .await;
+    let error = board.submit_review(&vessel, WORK, Verdict::Fail, false, None).await.err().unwrap();
+    assert_eq!(error, "当前舰艇成员与锁定审查人不一致");
+    let run = board.get(WORK).unwrap();
+    assert_eq!(run.phase, Phase::Ready);
+    assert!(!run.review.unwrap().sent);
+    server.abort();
+}
+
+#[tokio::test]
+async fn manual_review_pass_posts_its_own_sha_bound_statement() {
+    use axum::{Json, Router, routing::{get, post}};
+    let (_repo, _state, tree, board) = armed(&local(9));
+    let head = "1".repeat(40);
+    let mut run = reviewing(&board, &head);
+    run.phase = Phase::Waiting;
+    board.store(&run).unwrap();
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route("/api/vessel/link/whoami", get(|| async {
+            Json(json!({"ok":true,"who":"node","member":"bob","device":"desk"}))
+        }))
+        .route(&format!("/v1/projects/alpha/cards/{WORK}/review"), post(|Json(body): Json<Value>| async move {
+            assert_eq!(body, json!({
+                "head_sha": "1".repeat(40), "verdict": "pass",
+                "report": format!("人工核验：逐项核对图标与验收结果\n审查提交：{}\n结论：通过", "1".repeat(40))
+            }));
+            Json(json!({"ok":true}))
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (vessel, _) = mock_vessel(&endpoint, BTreeMap::from([("alpha".into(), ("demo".into(), Some(tree)))]))
+        .await;
+    assert!(board.submit_manual_review_pass(&vessel, WORK, &run.review.unwrap().base_sha, "旧提交").await
+        .err().unwrap().contains("变化"));
+    assert!(board.submit_manual_review_pass(&vessel, WORK, &head, " ").await.is_err());
+    assert!(board.submit_review(&vessel, WORK, Verdict::Pass, true, None).await
+        .err().unwrap().contains("绑定 SHA"));
+    let sent = board.submit_manual_review_pass(&vessel, WORK, &head, "逐项核对图标与验收结果").await.unwrap();
+    assert_eq!(sent.phase, Phase::Returned);
+    let review = board.get(WORK).unwrap().review.unwrap();
+    assert!(review.sent && review.text.starts_with("人工核验："));
+    assert!(review.source_read.is_none() && review.evidence.is_none());
+    server.abort();
+}
+
+#[tokio::test]
+async fn note_delivery_survives_lost_reply_replay_restart_and_revocation_without_resending() {
+    use axum::{Json, Router, http::{StatusCode, Uri}, routing::post};
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    let posts = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let posted = posts.clone();
+    let fetched = reads.clone();
+    let requests = Arc::new(Mutex::new(BTreeMap::<String,Value>::new()));
+    let record = requests.clone();
+    let server = Router::new()
+        .route("/api/vessel/link/whoami", axum::routing::get(|| async {
+            Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+        }))
+        .route("/v1/projects/alpha/cards/{work}/notes",
+            post(move |Json(body):Json<Value>| {
+                let record = record.clone();
+                let posted = posted.clone();
+                async move {
+                    posted.fetch_add(1,Ordering::SeqCst);
+                    let id = body["request_id"].as_str().unwrap().to_owned();
+                    record.lock().insert(id,body);
+                    (StatusCode::BAD_GATEWAY,Json(json!({"error":"after_commit"})))
+                }
+            }).get(move |uri: Uri| {
+                let requests = requests.clone();
+                let fetched = fetched.clone();
+                async move {
+                    if fetched.fetch_add(1,Ordering::SeqCst) == 0 {
+                        return (StatusCode::SERVICE_UNAVAILABLE,Json(json!({})));
+                    }
+                    let id = uri.query().unwrap().strip_prefix("request_id=").unwrap();
+                    let Some(message) = requests.lock().get(id).cloned() else {
+                        return (StatusCode::NOT_FOUND,Json(json!({})));
+                    };
+                    let value = message["text"].as_str().unwrap();
+                    let digest = hex::encode(ring::digest::digest(&ring::digest::SHA256,value.as_bytes()));
+                    let mut result = json!({"project_id":"alpha","work_id":WORK,"request_id":id,"author":"alice",
+                        "kind":message["kind"],"round":1,"text_sha256":digest,"message_id":9,"thread_id":2,"source_id":"a".repeat(64)});
+                    match value {
+                        "异项目" => result["project_id"]=json!("beta"),
+                        "异成员" => result["author"]=json!("bob"),
+                        "异轮次" => result["round"]=json!(2),
+                        "异原文" => result["text_sha256"]=json!("b".repeat(64)),
+                        "异工作号" => result["work_id"]=json!("wk-20261204-0100-aa02"),
+                        _ => {}
+                    }
+                    (StatusCode::OK,Json(result))
+                }
+            }));
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST,0)).await.unwrap();
+    let endpoint = format!("http://{}",tcp.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(tcp,server).await.unwrap() });
+    let (vessel,session) = mock_vessel(&endpoint,BTreeMap::from([("alpha".into(),("demo".into(),None))])).await;
+    let (_repo,state,tree,board) = armed(&local(9));
+    let key = token(&tree);
+    let mut run = board.get(WORK).unwrap();
+    run.execution.round=1;
+    board.store(&run).unwrap();
+    for _ in 0..10 {
+        board.tool(WORK,&key,&tree,"card_progress",json!({"text":"检查回执"})).await.unwrap();
+    }
+    assert_eq!(board.get(WORK).unwrap().outbox.len(),1);
+    assert!(board.post_notes(&vessel).await);
+    assert_eq!(board.get(WORK).unwrap().progress[0].team,Share::Checking);
+    let resumed = CardBoard::open(state.path());
+    assert!(!resumed.post_notes(&vessel).await);
+    assert_eq!(reads.load(Ordering::SeqCst),1,"读取失败必须退避");
+    let mut saved = serde_json::to_value(resumed.get(WORK).unwrap()).unwrap();
+    saved["outbox"][0]["after"]=json!(0);
+    resumed.store(&serde_json::from_value(saved).unwrap()).unwrap();
+    session.inbox.lock().revoked_projects.insert("alpha".into());
+    assert!(!resumed.post_notes(&vessel).await);
+    assert_eq!(reads.load(Ordering::SeqCst),1,"撤权不能查回执");
+    session.inbox.lock().revoked_projects.clear();
+    assert!(resumed.post_notes(&vessel).await);
+    for _ in 0..10 { assert!(!resumed.post_notes(&vessel).await); }
+    assert_eq!(posts.load(Ordering::SeqCst),1);
+    assert_eq!(reads.load(Ordering::SeqCst),2);
+    let mut run=resumed.get(WORK).unwrap();
+    assert_eq!(run.progress[0].team,Share::Posted);
+    assert!(run.outbox.is_empty());
+    run.progress.clear();
+    for text in ["异项目","异成员","异轮次","异原文","异工作号"] {
+        let note = Note {text:text.into(),at:now(),team:Share::Pending};
+        run.queue_note(&note,false).unwrap();
+        run.progress.push(note);
+    }
+    run.summary = Some(Note { text:"旧版本已尝试".into(),at:now(),team:Share::Pending });
+    resumed.store(&run).unwrap();
+    assert!(resumed.post_notes(&vessel).await);
+    let run=resumed.get(WORK).unwrap();
+    assert!(run.progress.iter().chain(run.summary.iter()).all(|n| n.team==Share::Unconfirmed));
+    assert!(!resumed.post_notes(&vessel).await);
+    assert_eq!(posts.load(Ordering::SeqCst),6,"旧版记录和错误回执都不能重发");
+    server.abort();
+}
+
+#[test]
+fn note_delivery_never_replaces_a_readable_record_with_an_oversized_one() {
+    let state=tempfile::tempdir().unwrap();
+    let board=CardBoard::open(state.path());
+    let mut card=run(WORK,state.path(),&"1".repeat(40),Phase::Working);
+    board.store(&card).unwrap();
+    card.note=Some("x".repeat(FILE_LIMIT as usize));
+    assert!(board.store(&card).is_err());
+    assert!(CardBoard::open(state.path()).get(WORK).unwrap().note.is_none());
 }
 
 #[tokio::test]
@@ -973,6 +1457,30 @@ async fn work_notes_wait_to_go_to_the_card_discussion() {
     // 以前记的进展没有这个字段：只留在本机，不补发。
     let old: Note = serde_json::from_value(json!({ "text": "旧的", "at": 1 })).unwrap();
     assert_eq!(old.team, Share::Local);
+}
+
+#[test]
+fn codex_hold_survives_a_missing_sample_until_recovery_is_confirmed() {
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+    let mut card = run(WORK, state.path(), &"0".repeat(40), Phase::Working);
+    let now = now();
+    let limit = || quota::limit("usage limit", now).unwrap();
+    let initial = quota::with_slot_reset(limit(), Some(now + 90), now);
+    (card.phase, card.note) = board.hold(&mut card, initial, now, None);
+    let held = card.quota.clone().unwrap();
+    assert!(held.slot_reset);
+    assert_eq!(held.until, Some(now + 90));
+    board.take_notices();
+    for sample in [None, Some(Usage { near: false, exhausted: true, recovery: None })] {
+        assert_eq!(board.hold(&mut card, limit(), now, sample), (Phase::Waiting, card.note.clone()));
+        assert_eq!(card.quota.as_ref(), Some(&held));
+    }
+    assert!(board.take_notices().is_empty());
+    let clear = Usage { near: false, exhausted: false, recovery: None };
+    board.hold(&mut card, limit(), now, Some(clear));
+    let after = card.quota.unwrap();
+    assert!(!after.slot_reset && after.until.is_none() && after.resume_at.is_none());
 }
 
 fn task_of(work: &str, head: &str) -> crate::vessel_client::BoardTask {
@@ -1104,6 +1612,8 @@ fn finished_cards_leave_their_worktrees_to_clean_up() {
         at: 100,
         sent: false,
         refused: false,
+        source_read: None,
+        evidence: None,
     });
     assert!(tidy::leftover(&review, false).is_none());
     assert!(tidy::leftover(&review, true).is_some());
@@ -1241,6 +1751,8 @@ async fn used_up_worktrees_are_offered_for_cleanup_only_when_nothing_would_be_lo
         at: 100,
         sent: false,
         refused: false,
+        source_read: None,
+        evidence: None,
     });
     board.retire(&[old], true);
     let again = CardBoard::open(state.path());
@@ -1333,6 +1845,8 @@ async fn tidy_protects_reused_review_worktrees_blocked_waiting_truncated_and_ope
         at: 100,
         sent: false,
         refused: false,
+        source_read: None,
+        evidence: None,
     });
     board.retire(&[broken_review.clone()], true);
     let mut restarted = broken_review.clone();
@@ -1638,7 +2152,7 @@ async fn card_tokens_are_revoked_on_terminal_phases_and_knowledge_and_notes_hono
                 let hits = n_hits.clone();
                 async move {
                     hits.fetch_add(1, Ordering::SeqCst);
-                    Json(json!({"ok":true}))
+                    Json(json!({"ok":true,"message_id":7}))
                 }
             }),
         );
@@ -1708,4 +2222,591 @@ async fn card_tokens_are_revoked_on_terminal_phases_and_knowledge_and_notes_hono
     assert_eq!(note_hits.load(Ordering::SeqCst), 1, "敏感进展不得外发");
 
     server.abort();
+}
+
+fn utf16_bytes(text: &str, little_endian: bool, with_bom: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() * 2 + 2);
+    if with_bom {
+        out.extend_from_slice(if little_endian { &[0xff, 0xfe] } else { &[0xfe, 0xff] });
+    }
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&if little_endian {
+            unit.to_le_bytes()
+        } else {
+            unit.to_be_bytes()
+        });
+    }
+    out
+}
+
+#[tokio::test]
+async fn push_scans_git_objects_and_fails_closed() {
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "-q", "--bare"]);
+
+    let (dir, base) = repo();
+    let root = dir.path();
+    git(root, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    git(root, &["push", "-q", "origin", &format!("{base}:refs/heads/main")]);
+    let branch = format!("handback/alice/{WORK}");
+    let assert_no_handback_ref = || {
+        assert_eq!(
+            git(origin.path(), &["for-each-ref", "refs/heads/handback"]),
+            "",
+            "被拦截的推送不得向远端写入任何 handback 引用"
+        );
+    };
+    let assert_blocked = |res: Result<(), PushError>, needle: &str, secret: Option<&str>| {
+        match res.unwrap_err() {
+            PushError::Blocked(err) => {
+                assert!(err.contains(needle), "unexpected err: {err}");
+                if let Some(secret) = secret {
+                    assert!(!err.contains(secret), "err must not echo secret: {err}");
+                }
+            }
+            PushError::Transient(err) => panic!("expected PushError::Blocked, got Transient({err})"),
+        }
+        assert_no_handback_ref();
+    };
+
+    // 1. 普通文件名正文含凭证：推送前拦下，且报错不回显原文。
+    let secret_body = ["sk-", &"a".repeat(24)].concat();
+    std::fs::write(root.join("src_note.txt"), format!("note = {secret_body}\n")).unwrap();
+    git(root, &["add", "src_note.txt"]);
+    git(root, &["commit", "-q", "-m", "add note"]);
+    let bad_body = git(root, &["rev-parse", "HEAD"]);
+    assert_blocked(push(root, &base, &bad_body, &branch).await, "疑似凭证", Some(&secret_body));
+
+    // 2. UTF-16LE/BE（含 BOM 与无 BOM）正文含凭证：解码补扫拦下且不回显原文。
+    for (name, sample, le, bom) in [
+        ("utf16_le_bom.txt", ["sk-", &"d".repeat(24)].concat(), true, true),
+        ("utf16_be_bom.txt", ["Bearer ", &"e".repeat(24)].concat(), false, true),
+        ("utf16_le_nobom.txt", ["ghp_", &"f".repeat(36)].concat(), true, false),
+        ("utf16_be_nobom.txt", ["api_key = \"", &"g".repeat(20), "\""].concat(), false, false),
+    ] {
+        git(root, &["reset", "-q", "--hard", &base]);
+        let payload = format!("header line\n{sample}\n");
+        std::fs::write(root.join(name), utf16_bytes(&payload, le, bom)).unwrap();
+        git(root, &["add", name]);
+        git(root, &["commit", "-q", "-m", "utf16 note"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        assert_blocked(push(root, &base, &head, &branch).await, "疑似凭证", Some(&sample));
+    }
+
+    // 3. 早期提交含凭证、最终提交已删除：新增历史仍含该对象，必须拦下。
+    git(root, &["reset", "-q", "--hard", &base]);
+    let secret_hist = ["ghp_", &"b".repeat(36)].concat();
+    std::fs::write(root.join("temp_leak.txt"), format!("{secret_hist}\n")).unwrap();
+    git(root, &["add", "temp_leak.txt"]);
+    git(root, &["commit", "-q", "-m", "temp leak"]);
+    std::fs::remove_file(root.join("temp_leak.txt")).unwrap();
+    std::fs::write(root.join("clean.txt"), "ok\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "remove leak"]);
+    let cleaned_after_leak = git(root, &["rev-parse", "HEAD"]);
+    assert_blocked(
+        push(root, &base, &cleaned_after_leak, &branch).await,
+        "疑似凭证",
+        Some(&secret_hist),
+    );
+
+    // 4. 早期提交含敏感路径（.env）、最终提交已删除：必须拦下。
+    git(root, &["reset", "-q", "--hard", &base]);
+    std::fs::write(root.join(".env"), "MODE=dev\n").unwrap();
+    git(root, &["add", ".env"]);
+    git(root, &["commit", "-q", "-m", "add env"]);
+    std::fs::remove_file(root.join(".env")).unwrap();
+    std::fs::write(root.join("clean.txt"), "ok\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "remove env"]);
+    let cleaned_after_env = git(root, &["rev-parse", "HEAD"]);
+    assert_blocked(push(root, &base, &cleaned_after_env, &branch).await, "敏感路径", None);
+
+    // 5. 提交说明含凭证与字面认证头/Cookie 键值：必须拦下且不回显原文。
+    git(root, &["reset", "-q", "--hard", &base]);
+    let secret_msg = ["Bearer ", &"c".repeat(24)].concat();
+    std::fs::write(root.join("clean.txt"), "ok\n").unwrap();
+    git(root, &["add", "clean.txt"]);
+    git(root, &["commit", "-q", "-m", &format!("debug {secret_msg}")]);
+    let bad_msg = git(root, &["rev-parse", "HEAD"]);
+    assert_blocked(push(root, &base, &bad_msg, &branch).await, "疑似凭证", Some(&"c".repeat(24)));
+
+    for (name, line, needle) in [
+        (
+            "hdr_token.txt",
+            ["Authorization", ": Token ", &"h".repeat(18)].concat(),
+            "h".repeat(18),
+        ),
+        (
+            "hdr_digest.txt",
+            [
+                "Authorization",
+                ": Digest username=\"alice\", realm=\"api\", response=\"",
+                &"i".repeat(24),
+                "\"",
+            ]
+            .concat(),
+            "i".repeat(24),
+        ),
+        (
+            "hdr_cookie.txt",
+            ["Cookie", ": theme=dark; lang=en; session=", &"j".repeat(18)].concat(),
+            "j".repeat(18),
+        ),
+        (
+            "hdr_cookie_punct.txt",
+            ["Cookie", ": theme=dark; sid=", "abc!def$ghi:jkl|mno"].concat(),
+            "abc!def$ghi:jkl|mno".to_owned(),
+        ),
+        (
+            "punct_pass.txt",
+            ["password", " = \"P@ss!w0rd#", &"k".repeat(8), "$%\""].concat(),
+            "P@ss!w0rd#".to_owned(),
+        ),
+        (
+            "space_pass.txt",
+            ["password", " = \"correct horse ", "battery staple\""].concat(),
+            "correct horse".to_owned(),
+        ),
+        (
+            "escaped_quote_pass.txt",
+            ["password", " = \"pass \\\"quoted\\\" ", "12345\""].concat(),
+            "quoted".to_owned(),
+        ),
+        (
+            "punct_single.txt",
+            ["api_key", " = 'a!b@c#d$e%", &"m".repeat(8), "^'"].concat(),
+            "a!b@c#d$e%".to_owned(),
+        ),
+        (
+            "adjacent_unquoted.txt",
+            ["token=device_token,", "password=", "supersecret1234"].concat(),
+            "supersecret1234".to_owned(),
+        ),
+    ] {
+        git(root, &["reset", "-q", "--hard", &base]);
+        std::fs::write(root.join(name), format!("{line}\n")).unwrap();
+        git(root, &["add", name]);
+        git(root, &["commit", "-q", "-m", "literal credential leak"]);
+        let bad_head = git(root, &["rev-parse", "HEAD"]);
+        assert_blocked(push(root, &base, &bad_head, &branch).await, "疑似凭证", Some(&needle));
+    }
+
+    // 6. 无法完整审查（非祖先 base、空范围 base==commit、非法 SHA）：fail-closed 拒绝推送。
+    git(root, &["reset", "-q", "--hard", &base]);
+    // 正常源码含授权字段类型声明、运行时令牌表达式、模板插值、普通偏好 Cookie：不得误报。
+    let many_short_cookies = format!("const c = \"Cookie: {}\";", "a=1; ".repeat(500));
+    let clean_source = [
+        "struct Record { authorization: Option<u64>, token: String }",
+        "fn build() { let token = random_token::<32>(); let mut t = grant.token.as_bytes().to_vec(); }",
+        "async fn admin(cookie: &str, action: &str) {}",
+        "const req = { memberToken: member.value, Authorization: `Bearer ${token}`, token: \"{device_token}\" };",
+        "const pref = \"Cookie: theme=dark; lang=en\";",
+        "const setc = \"Set-Cookie: pref=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/api/v1/projects/demo\";",
+        many_short_cookies.as_str(),
+        "password = short",
+    ]
+    .join("\n");
+    std::fs::write(root.join("clean_code.rs"), format!("{clean_source}\n")).unwrap();
+    git(root, &["add", "clean_code.rs"]);
+    git(root, &["commit", "-q", "-m", "clean source change"]);
+    let clean_commit = git(root, &["rev-parse", "HEAD"]);
+
+    let unknown_base = "f".repeat(40);
+    assert_blocked(push(root, &unknown_base, &clean_commit, &branch).await, "无法完整审查", None);
+    assert_blocked(push(root, &clean_commit, &clean_commit, &branch).await, "无法完整审查", None);
+    assert_blocked(push(root, "not-a-sha", &clean_commit, &branch).await, "交回分支无效", None);
+
+    // 7. 开启 push.followTags 并带附注标签时：只推送目标交回分支，不外发任何 tag。
+    git(root, &["config", "push.followTags", "true"]);
+    let tag_note = ["annotated tag ", "extra-metadata"].concat();
+    git(root, &["tag", "-a", "v-follow-test", "-m", &tag_note, &clean_commit]);
+    push(root, &base, &clean_commit, &branch).await.unwrap();
+    assert_eq!(
+        git(origin.path(), &["rev-parse", &format!("refs/heads/{branch}")]),
+        clean_commit
+    );
+    assert_eq!(
+        git(origin.path(), &["for-each-ref", "refs/tags"]),
+        "",
+        "push.followTags 开启时不得顺带推送本地附注标签"
+    );
+}
+
+/// 每一步在服务端写入成功后丢回执，重开桌面必须先读，再决定是否续写。
+#[tokio::test]
+async fn reconnect_resumes_all_five_steps_without_reposting_or_accepting_another_version() {
+    use axum::{Json, Router, routing::{get, post}, extract::State, http::StatusCode};
+    #[derive(Default)]
+    struct Pod {
+        task: Value,
+        card: Value,
+        writes: Vec<String>,
+        offline: bool,
+    }
+    type Data = State<Arc<Mutex<Pod>>>;
+    async fn read(State(p): Data) -> Result<Json<Value>, StatusCode> {
+        let p = p.lock();
+        if p.offline { return Err(StatusCode::SERVICE_UNAVAILABLE); }
+        Ok(Json(json!({"project":{"project_id":"alpha","access":"owner"}, "tasks":[p.task]})))
+    }
+    async fn evidence(State(p): Data, Json(body): Json<Value>) -> StatusCode {
+        let mut p = p.lock();
+        let kind = body["type"].as_str().unwrap();
+        p.writes.push(kind.to_string());
+        if kind == "handback" {
+            p.task["head_sha"] = body["head_sha"].clone();
+            p.task["pow"]["checks"]["commit"] = json!(true);
+        } else {
+            assert_eq!(body["command_sha256"], p.task["command_sha256"]);
+            assert_eq!(body["head_sha"], p.task["head_sha"]);
+            p.task["output_sha256"] = body["output_sha256"].clone();
+            p.task["pow"]["checks"]["test"] = json!(true);
+            p.task["pow"]["ready"] = json!(true);
+        }
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+    async fn receipt(State(p): Data, Json(body): Json<Value>) -> StatusCode {
+        let mut p = p.lock();
+        p.writes.push("return".into());
+        p.card["proof"] = body;
+        p.card["status"] = json!("returned");
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+    async fn merge(State(p): Data, Json(body): Json<Value>) -> StatusCode {
+        let mut p = p.lock();
+        for key in ["work_id", "base_sha", "head_sha", "acceptance_sha256"] { assert_eq!(body[key], p.task[key]); }
+        p.writes.push("merge".into());
+        p.task["merged"] = json!(true);
+        p.offline = true;
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+    let (dir, base) = repo();
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "-q", "--bare"]);
+    let root = dir.path();
+    git(root, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    git(root, &["push", "-q", "origin", &format!("{base}:refs/heads/main")]);
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+    std::fs::write(root.join("fixed.txt"), "verified\n").unwrap();
+    let original = board.check(run(WORK, root, &base, Phase::Verifying)).await;
+    let pin = original.pin().unwrap();
+    let mut card = json!(&original.card);
+    card["status"] = json!("accepted");
+    card["card_type"] = json!("vessel-help");
+    let pod = Arc::new(Mutex::new(Pod {
+        task: json!({"work_id": WORK, "base_sha":base, "worker":"alice", "tier":"light", "reviewers":[],
+           "command_sha256":pin.command_sha256, "acceptance":{"command_sha256":pin.command_sha256},
+           "acceptance_sha256":"c".repeat(64), "pow":{"ready":false,"checks":{}}}),
+        card, ..Pod::default()
+    }));
+    let app = Router::new()
+        .route("/api/vessel/link/whoami", get(|| async { Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"})) }))
+        .route("/api/vessel/pod", get(read))
+        .route("/api/vessel/pod/evidence", post(evidence))
+        .route("/api/vessel/pod/merge", post(merge))
+        .route(&format!("/v1/projects/alpha/cards/{WORK}"), get(|State(p): Data| async move { Json(p.lock().card.clone()) }))
+        .route(&format!("/v1/projects/alpha/help/{WORK}/return"), post(receipt))
+        .with_state(pod.clone());
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+    let (vessel, session) = mock_vessel(&endpoint, BTreeMap::from([("alpha".into(), ("demo".into(), None))])).await;
+    let missing = state.path().join("offline-origin.git");
+    git(root, &["remote", "set-url", "origin", missing.to_str().unwrap()]);
+    for step in [Step::Push, Step::Handback, Step::Test, Step::Return, Step::Merge] {
+        let board = CardBoard::open(state.path());
+        let error = board.hand_back(&vessel, WORK, &pin, true).await.unwrap_err();
+        let saved = board.get(WORK).unwrap();
+        assert_eq!(saved.step, Some(step), "{error}");
+        assert_eq!(saved.receipt, step == Step::Merge);
+        assert_ne!(saved.phase, Phase::Merged);
+        if step == Step::Push {
+            git(root, &["remote", "set-url", "origin", origin.path().to_str().unwrap()]);
+        }
+        if step == Step::Return {
+            // 任务号相同，回执属于上一份测试。不能收下，也不能再 POST。
+            pod.lock().card["proof"]["output_sha256"] = json!("7".repeat(64));
+            assert!(board.hand_back(&vessel, WORK, &pin, true).await.unwrap_err().contains("其他版本"));
+            assert!(!board.get(WORK).unwrap().receipt);
+            pod.lock().card["proof"]["output_sha256"] = json!(pin.output_sha256);
+            let task = wire::board_tasks(&json!({"tasks":[pod.lock().task]})).pop().unwrap();
+            let seen = wire::MergePin::for_task(&task).unwrap();
+            for field in ["head_sha", "base_sha", "acceptance_sha256"] {
+                pod.lock().task[field] = json!("f".repeat(64));
+                assert!(vessel.merge_card("alpha", &session.launch_binding, &seen).await.unwrap_err().contains("已变化"));
+                pod.lock().task[field] = json!(&seen)[field].clone();
+            }
+            session.inbox.lock().revoked_projects.insert("alpha".into());
+            assert!(vessel.merge_card("alpha", &session.launch_binding, &seen).await.is_err());
+            session.inbox.lock().revoked_projects.remove("alpha");
+        }
+    }
+    pod.lock().offline = false;
+    let board = CardBoard::open(state.path());
+    let done = board.hand_back(&vessel, WORK, &pin, true).await.unwrap();
+    assert_eq!((done.phase, done.step, done.receipt), (Phase::Merged, None, true));
+    assert_eq!(pod.lock().writes, ["handback", "test", "return", "merge"]);
+    assert_eq!(git(origin.path(), &["rev-parse", &format!("refs/heads/{}", original.card.branch)]), pin.head_sha);
+    server.abort();
+}
+
+#[tokio::test]
+async fn hand_back_privacy_block_returns_to_failed_for_rework_while_transient_push_retries() {
+    use axum::{Json, Router, routing::get};
+
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "-q", "--bare"]);
+
+    let (dir, base) = repo();
+    let root = dir.path();
+    git(root, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    git(root, &["push", "-q", "origin", &format!("{base}:refs/heads/main")]);
+
+    let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("http://{}", tcp.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/api/vessel/link/whoami",
+            get(|| async {
+                Json(json!({"ok":true,"who":"node","member":"alice","device":"desk"}))
+            }),
+        )
+        .route(
+            "/api/vessel/pod",
+            get({
+                let base = base.clone();
+                move || async move {
+                    let command = command_hash(CardCheck::Root(pow::Suite::Python));
+                    let tasks = [WORK, "wk-20261204-0100-beef"].map(|w| json!({"work_id":w, "base_sha":base,
+                        "worker":"alice","command_sha256":command,"acceptance":{"command_sha256":command}}));
+                    Json(json!({"project":{"project_id":"alpha","access":"handback"}, "tasks":tasks}))
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(tcp, app).await.unwrap() });
+    let (vessel, _session) = mock_vessel(
+        &endpoint,
+        BTreeMap::from([("alpha".into(), ("demo".into(), None))]),
+    )
+    .await;
+
+    let state = tempfile::tempdir().unwrap();
+    let board = CardBoard::open(state.path());
+    let branch = format!("handback/alice/{WORK}");
+
+    // 1. 先做一个能过单测但含伪凭证的提交，验收通过进入 Ready。
+    let leaked = ["sk-", &"z".repeat(24)].concat();
+    std::fs::write(root.join("leak.txt"), format!("{leaked}\n")).unwrap();
+    let ready = board.check(run(WORK, root, &base, Phase::Verifying)).await;
+    assert_eq!(ready.phase, Phase::Ready);
+    assert!(ready.checked.as_ref().is_some_and(|c| c.passed));
+
+    // 2. 点击交回：被隐私门禁拦截，回到可修复的 Failed（不留在 Returning 重试旧提交）。
+    let first = ready.pin().unwrap();
+    let err = board.hand_back(&vessel, WORK, &first, false).await.unwrap_err();
+    assert!(err.contains("疑似凭证"), "unexpected err: {err}");
+    assert!(!err.contains(&leaked));
+    assert_eq!(git(origin.path(), &["for-each-ref", "refs/heads/handback"]), "");
+    let blocked = board.get(WORK).unwrap();
+    assert_eq!(blocked.phase, Phase::Failed);
+    assert_eq!(blocked.step, None);
+    assert!(blocked.checked.is_none());
+    assert_eq!(blocked.tries, 0);
+    assert_eq!(blocked.retry_at, 0);
+    assert!(blocked.note.as_deref().is_some_and(|n| n.contains("疑似凭证")));
+
+    // 后台 work() 不会再拿着旧提交自动重试推送。
+    assert!(!board.work(&vessel).await);
+    assert_eq!(board.get(WORK).unwrap().phase, Phase::Failed);
+    assert_eq!(git(origin.path(), &["for-each-ref", "refs/heads/handback"]), "");
+
+    // 3. 用户修正本地历史后，可在同一张卡上直接重新验收并重新扫描推送成功。
+    git(root, &["reset", "-q", "--hard", &base]);
+    std::fs::write(root.join("fixed.txt"), "clean fix\n").unwrap();
+    git(root, &["add", "fixed.txt"]);
+    git(root, &["commit", "-q", "-m", "clean fix"]);
+    let fixed_commit = git(root, &["rev-parse", "HEAD"]);
+
+    let verifying = board.verify(WORK).unwrap();
+    assert_eq!(verifying.phase, Phase::Verifying);
+    assert!(board.work(&vessel).await);
+    let rechecked = board.get(WORK).unwrap();
+    assert_eq!(rechecked.phase, Phase::Ready);
+    assert_eq!(rechecked.checked.as_ref().map(|c| c.commit.as_str()), Some(fixed_commit.as_str()));
+
+    // 交回时 Step::Push 通过新提交扫描并推送至远端（后续步骤不要求完整 mock）。
+    let current = rechecked.pin().unwrap();
+    for old in [first, ReturnPin {command_sha256:"1".repeat(64), ..current.clone()},
+        ReturnPin {output_sha256:"2".repeat(64), ..current.clone()},
+        ReturnPin {base_sha:"3".repeat(40), ..current.clone()}] {
+        assert!(board.hand_back(&vessel, WORK, &old, true).await.unwrap_err().contains("已变化"));
+        assert_eq!(board.get(WORK).unwrap().phase, Phase::Ready);
+        assert_eq!(git(origin.path(), &["for-each-ref", "refs/heads/handback"]), "");
+    }
+    let _ = board.hand_back(&vessel, WORK, &current, false).await;
+    assert_eq!(
+        git(origin.path(), &["rev-parse", &format!("refs/heads/{branch}")]),
+        fixed_commit
+    );
+    assert_ne!(board.get(WORK).unwrap().step, Some(Step::Push));
+
+    // 4. 对比：暂时性推送故障（远端不可达）仍保留 Returning 断点进入重试流程。
+    let work2 = "wk-20261204-0100-beef";
+    let missing_remote = state.path().join("missing-origin.git");
+    git(root, &["remote", "set-url", "origin", missing_remote.to_str().unwrap()]);
+    let mut ready2 = run(work2, root, &base, Phase::Ready);
+    ready2.checked = rechecked.checked.clone();
+    board.store(&ready2).unwrap();
+    let err2 = board.hand_back(&vessel, work2, &ready2.pin().unwrap(), false).await.unwrap_err();
+    assert!(err2.contains("推不上交回分支"), "unexpected err2: {err2}");
+    let retrying = board.get(work2).unwrap();
+    assert_eq!(retrying.phase, Phase::Returning);
+    assert_eq!(retrying.step, Some(Step::Push));
+    assert_eq!(retrying.tries, 1);
+    assert!(retrying.retry_at > 0);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn push_blocks_unconfirmed_remote_base_and_disables_submodule_push() {
+    // 1. 始终扫描 commit 全量可达历史（无论远端是否已有 base 或切换为空 pushurl）：基线中的凭证必然被拦截。
+    {
+        let fetch_origin = tempfile::tempdir().unwrap();
+        let empty_push_receiver = tempfile::tempdir().unwrap();
+        git(fetch_origin.path(), &["init", "-q", "--bare"]);
+        git(empty_push_receiver.path(), &["init", "-q", "--bare"]);
+
+        let (dir, _) = repo();
+        let root = dir.path();
+        let base_secret = ["sk-", &"q".repeat(24)].concat();
+        std::fs::write(root.join("legacy.txt"), format!("{base_secret}\n")).unwrap();
+        git(root, &["add", "legacy.txt"]);
+        git(root, &["commit", "-q", "-m", "base with legacy secret"]);
+        let base_with_secret = git(root, &["rev-parse", "HEAD"]);
+
+        git(root, &["remote", "add", "origin", fetch_origin.path().to_str().unwrap()]);
+        git(
+            root,
+            &[
+                "push",
+                "-q",
+                "origin",
+                &format!("{base_with_secret}:refs/heads/main"),
+            ],
+        );
+
+        std::fs::write(root.join("clean_child.txt"), "clean\n").unwrap();
+        git(root, &["add", "clean_child.txt"]);
+        git(root, &["commit", "-q", "-m", "clean child"]);
+        let clean_child = git(root, &["rev-parse", "HEAD"]);
+        let branch = format!("handback/alice/{WORK}");
+
+        // 即使 origin 已有 base，全量可达扫描仍拦截基线中的凭证，origin 不得收到交回引用。
+        match push(root, &base_with_secret, &clean_child, &branch).await.unwrap_err() {
+            PushError::Blocked(err) => {
+                assert!(err.contains("疑似凭证"), "unexpected err: {err}");
+                assert!(!err.contains(&base_secret), "err must not echo secret: {err}");
+            }
+            PushError::Transient(err) => panic!("expected Blocked, got Transient({err})"),
+        }
+        assert_eq!(git(fetch_origin.path(), &["for-each-ref", "refs/heads/handback"]), "");
+
+        // 切换实际 pushurl 到缺少 base 的空远端时同样被全量扫描拦截，接收端 0 引用。
+        git(
+            root,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                empty_push_receiver.path().to_str().unwrap(),
+            ],
+        );
+        match push(root, &base_with_secret, &clean_child, &branch).await.unwrap_err() {
+            PushError::Blocked(err) => {
+                assert!(err.contains("疑似凭证"), "unexpected err: {err}");
+                assert!(!err.contains(&base_secret), "err must not echo secret: {err}");
+            }
+            PushError::Transient(err) => panic!("expected Blocked, got Transient({err})"),
+        }
+        assert_eq!(
+            git(empty_push_receiver.path(), &["for-each-ref"]),
+            "",
+            "缺少基线的接收端不得收到任何对象或引用"
+        );
+    }
+
+    // 2. 开启 push.recurseSubmodules=on-demand 时，交回推送显式禁用子模块推送，子模块远端引用保持原样。
+    {
+        let sub_origin = tempfile::tempdir().unwrap();
+        git(sub_origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+
+        let sub_src = tempfile::tempdir().unwrap();
+        git(sub_src.path(), &["init", "-q", "-b", "main"]);
+        git(sub_src.path(), &["config", "user.name", "tester"]);
+        git(sub_src.path(), &["config", "user.email", "tester@example.invalid"]);
+        std::fs::write(sub_src.path().join("lib.txt"), "v1\n").unwrap();
+        git(sub_src.path(), &["add", "lib.txt"]);
+        git(sub_src.path(), &["commit", "-q", "-m", "sub v1"]);
+        let sub_v1 = git(sub_src.path(), &["rev-parse", "HEAD"]);
+        git(
+            sub_src.path(),
+            &["remote", "add", "origin", sub_origin.path().to_str().unwrap()],
+        );
+        git(sub_src.path(), &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+
+        let origin = tempfile::tempdir().unwrap();
+        git(origin.path(), &["init", "-q", "--bare"]);
+
+        let (dir, _) = repo();
+        let root = dir.path();
+        git(
+            root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub_origin.path().to_str().unwrap(),
+                "sub",
+            ],
+        );
+        git(root, &["commit", "-q", "-m", "add submodule"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        git(root, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+        git(root, &["push", "-q", "origin", &format!("{base}:refs/heads/main")]);
+
+        // 在子模块内产生未推送的本地提交，并开启 push.recurseSubmodules=on-demand。
+        let sub_dir = root.join("sub");
+        git(&sub_dir, &["config", "user.name", "tester"]);
+        git(&sub_dir, &["config", "user.email", "tester@example.invalid"]);
+        std::fs::write(sub_dir.join("lib.txt"), "v2 unpushed\n").unwrap();
+        git(&sub_dir, &["add", "lib.txt"]);
+        git(&sub_dir, &["commit", "-q", "-m", "sub v2"]);
+        let sub_v2 = git(&sub_dir, &["rev-parse", "HEAD"]);
+        assert_ne!(sub_v1, sub_v2);
+
+        git(root, &["add", "sub"]);
+        git(root, &["commit", "-q", "-m", "bump submodule"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        git(root, &["config", "push.recurseSubmodules", "on-demand"]);
+
+        let branch = format!("handback/alice/{WORK}");
+        push(root, &base, &head, &branch).await.unwrap();
+        assert_eq!(
+            git(origin.path(), &["rev-parse", &format!("refs/heads/{branch}")]),
+            head
+        );
+        assert_eq!(
+            git(sub_origin.path(), &["rev-parse", "refs/heads/main"]),
+            sub_v1,
+            "push.recurseSubmodules=on-demand 开启时子模块远端引用不得被推送修改"
+        );
+    }
 }
