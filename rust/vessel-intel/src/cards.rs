@@ -1438,6 +1438,33 @@ mod tests {
         (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
+    #[tokio::test]
+    async fn stale_reply_checks_member_before_recording_a_guard_decision() {
+        use crate::guard::{Surface, Verdict, insert_audit_event};
+        let app = fixture(false);
+        let root = "/v1/projects/alpha/threads";
+        let thread = json!({"title":"核对讨论","request_id":"member-check"});
+        assert_eq!(send(&app, "POST", root, BOB, Some(thread)).await.0, 201);
+        let path = &format!("{root}/1/messages");
+        let now = crate::now_sql();
+        {
+            let db = app.0.database.lock().unwrap();
+            for n in 0..16 {
+                insert_audit_event(&db, now - 7200 + n * 300, None, "alpha", "bob",
+                    Surface::Mcp, "recall_read", "", &[], Verdict::Allow, "bytes=16384").unwrap();
+            }
+        }
+        let audit = || app.0.database.lock().unwrap().query_row(
+            "SELECT count(*) FROM call_audit WHERE actor='bob' AND action='chat_new_message'",
+            [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = audit();
+        let reply = |who| Some(json!({"expected_member":who,"request_id":"message-1","text":"核实"}));
+        assert_eq!(send(&app, "POST", path, BOB, reply("alice")).await.0, 403);
+        assert_eq!(audit(), before);
+        assert_eq!(send(&app, "POST", path, BOB, reply("bob")).await.0, 409);
+        assert_eq!(audit(), before+1);
+    }
+
     fn stages(board: &Value) -> Vec<(String, String)> {
         board
             .as_array()

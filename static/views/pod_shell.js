@@ -1474,7 +1474,11 @@ function replyForm(ctx, path, thread, messages, lines) {
       outcome = '已回复原讨论。';
     } catch (cause) {
       if (signal.aborted) return;
-      if ([401, 403, 404].includes(cause?.status)) return denied();
+      if (cause?.status === 401) return denied();
+      // 内容被拒收和换号可能同为 403。先向目录核实，避免误清其他讨论的草稿。
+      if ([403,404,409].includes(cause?.status) && !await confirmAccess()) return;
+      if (cause?.status === 403) outcome = '这条回复未获准发送，请核对内容或项目权限。草稿已保留。';
+      if (cause?.status === 404) outcome = '原讨论暂时不可用。草稿已保留。';
       if (cause?.status === 409) outcome = '回复需要另行确认。请回项目页查看原讨论。';
     } finally {
       if (!signal.aborted) {
@@ -1572,7 +1576,9 @@ async function mountPhone(main, ctx) {
     });
   } catch (cause) {
     if (signal.aborted) return;
-    if ([401,403].includes(cause?.status)) return denied();
+    if (cause?.status === 401) return denied();
+    if ([403,404].includes(cause?.status) && !await confirmAccess()) return;
+    if (cause?.status === 403) return fallback('当前项目未开放任务卡视图，请返回项目页。');
     fallback(cause?.status === 404 ? '无权查看或任务不可用。' : readFailure(cause, '任务'));
   }
 }

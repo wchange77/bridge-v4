@@ -345,13 +345,13 @@ async fn new_message(
     write_intent(&headers)?;
     let caller = app.project(&headers, &project, Permission::Write)?;
     let author = caller.member().ok_or(Error::Forbidden)?;
-    check_message_guard(&app, &caller, &headers, &project, thread, author)?;
     // 旧端可以省略身份校验。已传此字段时（包括显式 null）不能退回旧行为。
     let bound = payload.get("expected_member").is_some();
     let input: NewMessage = decode(payload)?;
     if bound && input.expected_member.as_deref() != Some(author) {
         return Err(Error::Forbidden.into());
     }
+    check_message_guard(&app, &caller, &headers, &project, thread, author)?;
     checked_text(&app, &project, &input.text, 8_192)?;
     if !slug(&input.request_id) {
         return Err(Error::Invalid.into());
