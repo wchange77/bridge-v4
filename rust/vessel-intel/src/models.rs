@@ -1,4 +1,6 @@
 use std::time::Duration;
+#[cfg(unix)]
+use std::path::Path;
 
 use hyper::Method;
 use serde::Deserialize;
@@ -8,8 +10,32 @@ use url::{Host, Url};
 use crate::{
     Error, Result,
     acl::slug,
-    outbound::{Outbound, parse_http_url, request_json},
+    outbound::{Endpoint, Outbound, parse_http_url, request_endpoint_json},
 };
+#[cfg(unix)]
+use crate::outbound::validate_unix_socket_path;
+
+const DEEPSEEK_HOST: &str = "api.deepseek.com";
+
+pub fn official_deepseek_endpoint() -> String {
+    format!("https://{DEEPSEEK_HOST}/chat/completions")
+}
+
+pub fn validate_deepseek_endpoint(endpoint: &str) -> Result<Url> {
+    if endpoint.contains('%') {
+        return Err(Error::Invalid);
+    }
+    let url = parse_http_url(endpoint)?;
+    if url.scheme() != "https"
+        || url.host_str() != Some(DEEPSEEK_HOST)
+        || url.port().is_some()
+        || url.query().is_some()
+        || !matches!(url.path(), "/chat/completions" | "/v1/chat/completions")
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(url)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,14 +54,32 @@ impl Provider {
 }
 
 pub(crate) struct DeepSeek {
-    pub(crate) url: Url,
+    endpoint: Endpoint,
     model: String,
     bearer: String,
+}
+
+pub(crate) struct LocalLlmClient {
+    endpoint: Endpoint,
+    model: String,
+    bearer: Option<String>,
 }
 
 pub struct LocalLlm {
     url: Url,
     model: String,
+}
+
+fn valid_local_model_name(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 128
+        && !model
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+fn valid_bearer_token(bearer: &str) -> bool {
+    (12..=512).contains(&bearer.len()) && bearer.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 fn forbidden_ip(ip: std::net::IpAddr) -> bool {
@@ -58,12 +102,7 @@ fn forbidden_ip(ip: std::net::IpAddr) -> bool {
 
 impl LocalLlm {
     pub fn new(endpoint: &str, model: &str) -> Result<Self> {
-        if model.is_empty()
-            || model.len() > 128
-            || model
-                .chars()
-                .any(|ch| ch.is_whitespace() || ch.is_control())
-        {
+        if !valid_local_model_name(model) {
             return Err(Error::Invalid);
         }
         let mut url = parse_http_url(endpoint)?;
@@ -100,18 +139,57 @@ impl LocalLlm {
     pub fn url(&self) -> &Url {
         &self.url
     }
+
+    fn into_client(self) -> LocalLlmClient {
+        LocalLlmClient {
+            endpoint: Endpoint::Http(self.url),
+            model: self.model,
+            bearer: None,
+        }
+    }
 }
 
 impl Outbound {
-    pub fn with_deepseek(mut self, model: String, bearer: String) -> Result<Self> {
-        if !slug(&model)
-            || !(12..=512).contains(&bearer.len())
-            || !bearer.bytes().all(|byte| byte.is_ascii_graphic())
-        {
+    pub fn with_deepseek(self, model: String, bearer: String) -> Result<Self> {
+        self.with_deepseek_endpoint(&official_deepseek_endpoint(), model, bearer)
+    }
+
+    pub fn with_deepseek_endpoint(
+        mut self,
+        endpoint: &str,
+        model: String,
+        bearer: String,
+    ) -> Result<Self> {
+        if !slug(&model) || !valid_bearer_token(&bearer) {
             return Err(Error::Invalid);
         }
+        let url = validate_deepseek_endpoint(endpoint)?;
         self.deepseek = Some(DeepSeek {
-            url: Url::parse("https://api.deepseek.com/chat/completions").unwrap(),
+            endpoint: Endpoint::Http(url),
+            model,
+            bearer,
+        });
+        Ok(self)
+    }
+
+    #[cfg(unix)]
+    pub fn with_unix_deepseek(
+        mut self,
+        socket: &Path,
+        expected_peer_uid: u32,
+        model: String,
+        bearer: String,
+    ) -> Result<Self> {
+        if !slug(&model) || !valid_bearer_token(&bearer) {
+            return Err(Error::Invalid);
+        }
+        let socket = validate_unix_socket_path(socket)?;
+        self.deepseek = Some(DeepSeek {
+            endpoint: Endpoint::Unix {
+                socket,
+                path: "/deepseek/chat/completions".to_owned(),
+                expected_peer_uid,
+            },
             model,
             bearer,
         });
@@ -119,8 +197,40 @@ impl Outbound {
     }
 
     pub fn with_local_llm(mut self, url: &str, model: &str) -> Result<Self> {
-        self.local_llm = Some(LocalLlm::new(url, model)?);
+        self.local_llm = Some(LocalLlm::new(url, model)?.into_client());
         Ok(self)
+    }
+
+    #[cfg(unix)]
+    pub fn with_unix_local_llm(
+        mut self,
+        socket: &Path,
+        expected_peer_uid: u32,
+        model: &str,
+        bearer: String,
+    ) -> Result<Self> {
+        if !valid_local_model_name(model) || !valid_bearer_token(&bearer) {
+            return Err(Error::Invalid);
+        }
+        let socket = validate_unix_socket_path(socket)?;
+        self.local_llm = Some(LocalLlmClient {
+            endpoint: Endpoint::Unix {
+                socket,
+                path: "/karpo/v1/systemone".to_owned(),
+                expected_peer_uid,
+            },
+            model: model.to_owned(),
+            bearer: Some(bearer),
+        });
+        Ok(self)
+    }
+
+    pub fn has_deepseek(&self) -> bool {
+        self.deepseek.is_some()
+    }
+
+    pub fn has_local_llm(&self) -> bool {
+        self.local_llm.is_some()
     }
 
     pub(crate) fn configured(&self, provider: Provider) -> bool {
@@ -199,10 +309,15 @@ pub(crate) fn build_deepseek_payload(model: &str, context: &Value) -> Value {
 }
 
 impl DeepSeek {
+    #[cfg(test)]
+    pub(crate) fn set_url(&mut self, url: Url) {
+        self.endpoint = Endpoint::Http(url);
+    }
+
     async fn ask(&self, context: Value) -> Result<String> {
         let payload = build_deepseek_payload(&self.model, &context);
-        let reply = request_json(
-            &self.url,
+        let reply = request_endpoint_json(
+            &self.endpoint,
             Method::POST,
             Some(&self.bearer),
             Some(payload),
@@ -242,7 +357,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-impl LocalLlm {
+impl LocalLlmClient {
     async fn ask(&self, context: Value) -> Result<String> {
         let criteria = OPTIONS
             .iter()
@@ -253,10 +368,10 @@ impl LocalLlm {
             "criteria":criteria
         }}});
         let ask = || {
-            request_json(
-                self.url(),
+            request_endpoint_json(
+                &self.endpoint,
                 Method::POST,
-                None,
+                self.bearer.as_deref(),
                 Some(payload.clone()),
                 Duration::from_secs(65),
             )
@@ -379,10 +494,104 @@ mod tests {
     #[tokio::test]
     async fn unconfigured_local_model_is_unavailable_without_a_network_request() {
         let outbound = Outbound::default();
+        assert!(outbound.is_empty());
         assert!(!outbound.configured(Provider::Karpo));
+        assert!(!outbound.configured(Provider::Deepseek));
         assert_eq!(
             outbound.answer(Provider::Karpo, json!({})).await,
             Err(Error::Unavailable)
         );
+        assert_eq!(
+            outbound.answer(Provider::Deepseek, json!({})).await,
+            Err(Error::Unavailable)
+        );
+    }
+
+    #[test]
+    fn deepseek_endpoint_allowlist_blocks_ssrf_and_non_official_domains() {
+        let url = official_deepseek_endpoint();
+        let lan = std::net::IpAddr::from([172, 19, 42, 5]);
+        let link_local = std::net::IpAddr::from([169, 254, 42, 6]);
+        for ok in [
+            url.as_str(),
+            &format!("https://{DEEPSEEK_HOST}/v1/chat/completions"),
+            &format!("https://{}:443/chat/completions", DEEPSEEK_HOST.to_uppercase()),
+        ] {
+            assert!(validate_deepseek_endpoint(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            url.replacen("https:", "http:", 1).as_str(),
+            &format!("https://{DEEPSEEK_HOST}:8443/chat/completions"),
+            &format!("https://{DEEPSEEK_HOST}/other"),
+            &format!("{url}?foo=1"),
+            "https://api.deepseek.com.evil.example/chat/completions",
+            "https://evil.example/chat/completions",
+            "http://127.0.0.1:18795/deepseek/chat/completions",
+            "http://127.0.0.1:18795/chat/completions",
+            "http://[::1]:18795/v1/chat/completions",
+            "https://127.0.0.1:18795/deepseek/chat/completions",
+            "http://localhost:18795/deepseek/chat/completions",
+            &format!("http://{lan}:18795/deepseek/chat/completions"),
+            &format!("http://{link_local}/chat/completions"),
+            "http://127.0.0.1:8790/deepseek/chat/completions",
+            "http://127.0.0.1:8791/deepseek/chat/completions",
+            "http://127.0.0.1:8792/deepseek/chat/completions",
+            "http://127.0.0.1:8091/deepseek/chat/completions",
+            "http://127.0.0.1:22/deepseek/chat/completions",
+            "http://127.0.0.1:445/deepseek/chat/completions",
+            "http://127.0.0.1:19527/deepseek/chat/completions",
+            "http://127.0.0.1:18795/admin",
+            "http://127.0.0.1:18795/%2e%2e/chat/completions",
+            &url.replacen("://", &format!("://{}:{}@", "tester", "invalid"), 1),
+        ] {
+            assert_eq!(validate_deepseek_endpoint(bad), Err(Error::Invalid), "{bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_env_file_enforces_0600_regular_non_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vi-secret-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("deepseek.env");
+        let expected_val = ["fixture", "val", "012345"].join("-");
+        std::fs::write(&file, format!("VESSEL_EGRESS_TOKEN=\"{expected_val}\"\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            crate::read_secret_env_file(&file, &["DEEPSEEK_API_KEY", "VESSEL_EGRESS_TOKEN"]),
+            Ok(expected_val)
+        );
+
+        let link = dir.join("link.env");
+        symlink(&file, &link).unwrap();
+        assert_eq!(
+            crate::read_secret_env_file(&link, &["VESSEL_EGRESS_TOKEN"]),
+            Err(Error::Forbidden)
+        );
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            crate::read_secret_env_file(&file, &["VESSEL_EGRESS_TOKEN"]),
+            Err(Error::Forbidden)
+        );
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let dup_body = format!(
+            "DEEPSEEK_API_KEY={}\nVESSEL_EGRESS_TOKEN={}\n",
+            ["fx", "first", "123"].join("-"),
+            ["fx", "second", "456"].join("-"),
+        );
+        std::fs::write(&file, dup_body).unwrap();
+        assert_eq!(
+            crate::read_secret_env_file(&file, &["DEEPSEEK_API_KEY", "VESSEL_EGRESS_TOKEN"]),
+            Err(Error::Forbidden)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

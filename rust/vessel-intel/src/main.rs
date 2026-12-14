@@ -11,7 +11,8 @@ use std::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use vessel_intel::{
-    AccessConfig, App, Database, Error, EvidenceDirectory, Outbound, ProjectContext, Result, router,
+    AccessConfig, App, Database, Error, EvidenceDirectory, Outbound, ProjectContext, Result,
+    read_secret_env_file, router,
 };
 
 fn read(path: &Path, limit: u64) -> Result<String> {
@@ -35,43 +36,8 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_str(&read(path, 2_097_152)?).map_err(|_| Error::Invalid)
 }
 
-#[cfg(unix)]
 fn read_deepseek_key(path: &Path) -> Result<String> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|_| Error::Forbidden)?;
-    let stat = file.metadata().map_err(|_| Error::Forbidden)?;
-    if !stat.is_file() || stat.permissions().mode() & 0o777 != 0o600 || stat.len() > 16_384 {
-        return Err(Error::Forbidden);
-    }
-    let mut data = String::new();
-    file.take(16_385)
-        .read_to_string(&mut data)
-        .map_err(|_| Error::Forbidden)?;
-    if data.len() > 16_384 {
-        return Err(Error::Forbidden);
-    }
-    let mut matches = data
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("DEEPSEEK_API_KEY="));
-    let value = matches.next().ok_or(Error::Forbidden)?.trim();
-    if matches.next().is_some() {
-        return Err(Error::Forbidden);
-    }
-    let value = value
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-        .unwrap_or(value);
-    Ok(value.to_owned())
-}
-
-#[cfg(not(unix))]
-fn read_deepseek_key(_: &Path) -> Result<String> {
-    Err(Error::Forbidden)
+    read_secret_env_file(path, &["DEEPSEEK_API_KEY"])
 }
 
 #[derive(Deserialize)]
