@@ -45,9 +45,12 @@ index 00000000..161a1646
 +
 +舰艇项目、对话库和本机执行引擎由独立插件接入。保留本地进入能力和单写入者约束。涉及官方账号、市场、设备目录与远程通信的功能单独评估。
 diff --git a/apps/desktop/native/agent-island/macos-agent-island-helper.swift b/apps/desktop/native/agent-island/macos-agent-island-helper.swift
-index eff1b04b..5fa175cb 100644
+index eff1b04b..7855be59 100644
 --- a/apps/desktop/native/agent-island/macos-agent-island-helper.swift
 +++ b/apps/desktop/native/agent-island/macos-agent-island-helper.swift
+@@ -1209 +1209 @@ struct AgentIslandScreenMetrics: Codable, Equatable {
+-    notchWidth: 210,
++    notchWidth: 148,
 @@ -1360 +1360 @@ struct AgentIslandStrings: Codable, Equatable {
 -  var displayAppName: String { appName ?? "Cindy" }
 +  var displayAppName: String { appName ?? "crush" }
@@ -56,12 +59,19 @@ index eff1b04b..5fa175cb 100644
 +    appName: "crush",
 @@ -1580 +1580 @@ private let expandedIslandBottomPadding: CGFloat = 16
 -private let compactIslandBaseWidth: CGFloat = 210
-+private let compactIslandBaseWidth: CGFloat = 154
++private let compactIslandBaseWidth: CGFloat = 148
 @@ -1593,2 +1593,2 @@ private let expandedIslandCarrierExpandedInset: CGFloat = 80
 -private let expandedIslandMinContentWidth: CGFloat = 360
 -private let expandedIslandDefaultContentWidth: CGFloat = 440
 +private let expandedIslandMinContentWidth: CGFloat = 356
 +private let expandedIslandDefaultContentWidth: CGFloat = 360
+@@ -1665,3 +1665,3 @@ private enum AgentIslandScreenMetricsConfig {
+-  static let simulatedNotchWidthRatio: CGFloat = 0.14
+-  static let simulatedNotchMinWidth: CGFloat = 160
+-  static let simulatedNotchMaxWidth: CGFloat = 240
++  static let simulatedNotchWidthRatio: CGFloat = 0.08
++  static let simulatedNotchMinWidth: CGFloat = 136
++  static let simulatedNotchMaxWidth: CGFloat = 148
 @@ -2097 +2097 @@ struct AgentIslandLayout: Equatable {
 -    let idleExpandedWidth: CGFloat = 340
 +    let idleExpandedWidth: CGFloat = 356
@@ -88,7 +98,7 @@ index 50aa8f0b..1c267d60 100644
 -  <string>Cindy Menu Bar</string>
 +  <string>crush Menu Bar</string>
 diff --git a/apps/desktop/native/menubar/macos-menubar-helper.swift b/apps/desktop/native/menubar/macos-menubar-helper.swift
-index 85dbc0c8..9c330c30 100644
+index 85dbc0c8..2de12f24 100644
 --- a/apps/desktop/native/menubar/macos-menubar-helper.swift
 +++ b/apps/desktop/native/menubar/macos-menubar-helper.swift
 @@ -387,0 +388 @@ struct MBView: Decodable, Equatable {
@@ -534,7 +544,7 @@ index 85dbc0c8..9c330c30 100644
 +                  controller.emitAndClose(["type": "open-provider-settings"])
 +                } label: {
 +                  HStack(spacing: 6) {
-+                    Text(store.locale.hasPrefix("zh") ? "连接模型配额来源（Claude / Codex / Gemini）" : "Connect model quota sources")
++                    Text(store.locale.hasPrefix("zh") ? "连接模型配额来源" : "Connect model quota sources")
 +                      .font(.system(size: 11.5, weight: .medium))
 +                      .lineLimit(1)
 +                    Spacer(minLength: 4)
@@ -5275,7 +5285,7 @@ index d4a6ea88..742c89a0 100644
 -  return view ? <Card key={generation} view={view} now={now} hidden={hidden}/> : <header aria-busy="true"><strong>CINDY.</strong><progress/></header>;
 +  return view ? <Card key={generation} view={view} now={now} hidden={hidden}/> : <header aria-busy="true"><strong>{bridgePersonal ? 'crush.' : 'CINDY.'}</strong><progress/></header>;
 diff --git a/apps/desktop/src/renderer/quota-tray-routing.tsx b/apps/desktop/src/renderer/quota-tray-routing.tsx
-index 8fb446b9..7d3a8e8f 100644
+index 8fb446b9..c7c43920 100644
 --- a/apps/desktop/src/renderer/quota-tray-routing.tsx
 +++ b/apps/desktop/src/renderer/quota-tray-routing.tsx
 @@ -14,0 +15 @@ import { Logo, text } from './quota-tray-pages';
@@ -5305,7 +5315,7 @@ index 8fb446b9..7d3a8e8f 100644
 +              )}
 +            </div>
 +            <button type="button" className="crush-local-action" onClick={() => window.quotaTray.openProviderSettings()}>
-+              <span>连接模型配额来源（Claude / Codex / Gemini）</span>
++              <span>连接模型配额来源</span>
 +              <ChevronRight size={14}/>
 +            </button>
 +          </div>
@@ -5486,6 +5496,22 @@ index 647a0f64..c45f3a13 100644
 +  bridgeOpenCodex?: () => Promise<boolean>;
 +  bridgeWorkspace?: (input: Record<string, string>) => Promise<unknown>;
 +  crushCatalog?: (input: 'list' | {id:string;digest:string}) => Promise<unknown>;
+diff --git a/apps/desktop/src/shared/agentIsland.ts b/apps/desktop/src/shared/agentIsland.ts
+index b292b243..15b94520 100644
+--- a/apps/desktop/src/shared/agentIsland.ts
++++ b/apps/desktop/src/shared/agentIsland.ts
+@@ -457,2 +457,2 @@ export const AGENT_ISLAND_MIN_EXPANDED_WIDTH = 360;
+-export const AGENT_ISLAND_IDLE_EXPANDED_WIDTH = 340;
+-export const AGENT_ISLAND_COMPACT_IDLE_WIDTH = 210;
++export const AGENT_ISLAND_IDLE_EXPANDED_WIDTH = 356;
++export const AGENT_ISLAND_COMPACT_IDLE_WIDTH = 148;
+@@ -461,3 +461,3 @@ export const AGENT_ISLAND_COMPACT_ACTIVE_WIDTH = 298;
+-export const AGENT_ISLAND_SIMULATED_NOTCH_WIDTH_RATIO = 0.14;
+-export const AGENT_ISLAND_SIMULATED_NOTCH_MIN_WIDTH = 160;
+-export const AGENT_ISLAND_SIMULATED_NOTCH_MAX_WIDTH = 240;
++export const AGENT_ISLAND_SIMULATED_NOTCH_WIDTH_RATIO = 0.08;
++export const AGENT_ISLAND_SIMULATED_NOTCH_MIN_WIDTH = 136;
++export const AGENT_ISLAND_SIMULATED_NOTCH_MAX_WIDTH = 148;
 diff --git a/apps/desktop/src/shared/brandMarkPaths.ts b/apps/desktop/src/shared/brandMarkPaths.ts
 index 6f832b86..f9f724c6 100644
 --- a/apps/desktop/src/shared/brandMarkPaths.ts
