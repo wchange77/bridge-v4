@@ -42,7 +42,6 @@ for(const [folder,key,flag] of rows) {
     }
   });
   test(folder+' checks a fixed executable and preserves ACP data, permissions, cancellation and final bytes',posix,t=>{
-    if(key==='dsh'&&process.platform==='darwin')return t.skip('Mac DSH not used');
     const f=fixture(t);
     f.write(key,[
       'const arg=process.argv.slice(2);',
@@ -102,13 +101,14 @@ for(const [folder,key,flag] of rows) {
   });
 }
 test('DeepSeek profile launcher uses --profile acp and never treats a help example as a command',posix,t=>{
-  if(process.platform==='darwin')return t.skip('Mac DSH not used');
   const f=fixture(t);
   f.write('dsh',[
     'const args=process.argv.slice(2);',
     'if (args[0]==="--help") {console.log("DeepSeek Harness profile\\n  --profile <name>\\n  dsh --profile acp");process.exit(0)}',
     'if(args.join(" ")!=="--profile acp")process.exit(4);',
-    'process.stdin.pipe(process.stdout);',
+    'if(!process.env.DSH_HOME)process.stdin.pipe(process.stdout);',
+    "else require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const {id}=JSON.parse(line);",
+    "const result=id===1?{protocolVersion:1}:{sessionId:'sample',configOptions:[]};console.log(JSON.stringify({jsonrpc:'2.0',id,result}))});",
   ].join('\n'));
   const pkg=path.join(f.root,'node_modules','@deepseek-ai','dsh-acp-app');
   fs.mkdirSync(pkg,{recursive:true});
@@ -120,6 +120,18 @@ test('DeepSeek profile launcher uses --profile acp and never treats a help examp
   const r=f.launch('bridge-deepseek','acp','initialize\n');
   assert.equal(r.status,0,r.stderr);
   assert.equal(r.stdout,'initialize\n');
+});
+test('a transient CLI startup failure retries discovery but never sends a prompt',posix,t=>{
+  const f=fixture(t);
+  f.write('gemini',[
+    "const fs=require('node:fs'),file="+JSON.stringify(f.logs)+";",
+    "const arg=process.argv.slice(2);fs.appendFileSync(file,arg.join(' ')+'\\n');",
+    "if(fs.readFileSync(file,'utf8')==='--help\\n')process.exit(1);",
+    "if(arg.join(' ')==='--help')console.log(' --acp ');else process.exit(3);"
+  ].join('\n'));
+  const discovered=f.launch('bridge-gemini','worker',JSON.stringify(probe)+'\n');
+  assert.equal(JSON.parse(discovered.stdout).result.available,true);
+  assert.equal(fs.readFileSync(f.logs,'utf8'),'--help\n--help\n');
 });
 test('Claude identifies launch options and FFSB without ever launching them',posix,t=>{
   const f=fixture(t);

@@ -17,7 +17,7 @@ const packagePath=path.join(resources,"app.asar");
 const file = name => asar.extractFile(packagePath,name);
 const app = JSON.parse(file("package.json"));
 assert.equal(app.productName,"crush");
-assert.equal(app.version,"0.5.7");
+assert.equal(app.version,"0.5.8");
 assert.match(app.crushBuild.id,/^[a-f0-9]{12}$/);
 assert(Number.isFinite(Date.parse(app.crushBuild.created)));
 if (platform === "mac") {
@@ -54,6 +54,16 @@ assert.deepEqual(fs.readdirSync(dir).sort(),expected.sort());
 const mainBuild=asar.listPackage(packagePath).find(x=>/\/\.vite\/build\/bootstrap-electron-[\w-]+\.js$/.test(x));
 assert(mainBuild,"Missing main bundle");
 const host=file(mainBuild.slice(1)).toString("utf8");
+for(const rel of ['splash/illustration.webp','splash/wordmark.png']) {
+  const old=read(path.join(source,'apps/desktop/src/renderer/assets',rel)).toString('base64');
+  assert(!host.includes(old),'Old privacy screen artwork: '+rel);
+}
+assert(!host.includes('<title>Cindy</title>')&&!host.includes('alt="Cindy"'),'Legacy window brand');
+assert(!host.includes('Download Cindy')&&!host.includes('Opening Cindy')&&
+  !host.includes("location.href = el('open').href"),"Unexpected invitation fallback");
+assert(host.includes('默认伙伴叫 crush')&&host.includes('网络巡线'),'Missing local help');
+assert(host.includes('Open crush') && host.includes('data:image/png;base64,'+
+  read(path.join(next,'assets/crush.png')).toString('base64').slice(0,96)),"Local invitation artwork missing");
 assert(host.includes("invalid local selection"),"Recent import route removed by optimizer");
 for(const row of issued) assert(host.includes(row.split(/\s+/)[0]),"Compile again with the selected plugin packages");
 const manifest=JSON.parse(read(path.join(source,"tools/pi/latest.json")));
@@ -69,6 +79,15 @@ const wallpapers=path.join(next,"assets/wallpapers");
 const scenes=fs.readdirSync(wallpapers).filter(f=>f.endsWith(".png"));
 assert.equal(scenes.length,16);
 const imageDigests=new Map(images.map(f=>[f,digest(file(f.replace(/^\//,"")))]));
+// Loading and sharing used different, generically named PNGs in the upstream
+// build. Check their bytes as well as asset names in the finished renderer.
+const emittedImages=new Set(imageDigests.values());
+for (const stem of ['logo-light','logo-dark','cindy-logo-light','cindy-logo-dark','head-image-light','head-image-dark',
+  'login/wordmark','login/wordmark@2x','login/wordmark-dark','login/wordmark-dark@2x','login/hero','login/hero@2x',
+  'login/slogan','login/slogan@2x','login/slogan-dark','login/slogan-dark@2x','bot-presets/cindy']) {
+  const original=path.join(source,'apps/desktop/src/renderer/assets',stem+'.png');
+  if (fs.existsSync(original)) assert(!emittedImages.has(digest(read(original))),'Legacy renderer graphic: '+stem);
+}
 function verifyImage(folder,name) {
   const expected=digest(read(path.join(folder,name)));
   const stem=path.basename(name,".png")+"-";

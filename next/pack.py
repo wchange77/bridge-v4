@@ -12,11 +12,12 @@ PLUGINS = ROOT / "plugins"
 OUT = ROOT / "out"
 ENGINE = ["node/worker.cjs", "node/resolve.cjs", "node/acp.cjs", "node/engine.cjs", "node/spec.json"]
 PANEL = ["panel.css", "panel.html", "panel.js"]
+NATIVE = ENGINE + ["node/discovery.cjs"]
 PACKAGES = {
     "agents/bridge-codex": ENGINE,
-    "agents/bridge-agy": ENGINE,
-    "agents/bridge-deepseek": ENGINE,
-    "agents/bridge-gemini": ENGINE,
+    "agents/bridge-agy": NATIVE,
+    "agents/bridge-deepseek": NATIVE,
+    "agents/bridge-gemini": NATIVE,
     "agents/bridge-claude": PANEL + ["node/worker.cjs", "node/resolve.cjs"],
     "history/bridge-history": ["ui/history.html"],
     "vessel/bridge-vessel": PANEL + ["node/worker.cjs", "node/vessel.cjs", "manual/workspace/MANUAL.md"],

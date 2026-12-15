@@ -3,7 +3,8 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { locate,environment } = require('./resolve.cjs');
+const { locate,environment,macEntry } = require('./resolve.cjs');
+const {handshake,probeEnvironment}=require('./discovery.cjs');
 const engine = require('./spec.json');
 
 function status(available,reason,message) {
@@ -12,6 +13,7 @@ function status(available,reason,message) {
 
 function bundledDsh(command,help) {
   if (!/DeepSeek Harness profile/.test(help)) return false;
+  if (command.bundle==='deepseek') return true;
   try {
     const entry=fs.realpathSync(command.args[0]||command.program);
     const root=path.resolve(path.dirname(entry),'..');
@@ -27,7 +29,9 @@ async function geminiModels(command) {
   // selected accounts and the network-backed sign-in path.
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'crush-gemini-models-'));
   try {
-    const env={...environment(command.program),GEMINI_CLI_HOME:home,NO_BROWSER:'1'};
+    // A user-installed launcher may resolve its Node executable via HOME.
+    // Isolate Gemini CLI's own config root without hiding that launcher.
+    const env={...probeEnvironment(command.program,home,false),GEMINI_CLI_HOME:home};
     return await new Promise(resolve=>{
       const child=execFile(command.program,[...command.args,'--list-models','--output-format','json'],{
         env,cwd:home,timeout:6500,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
@@ -50,17 +54,48 @@ async function geminiModels(command) {
   } finally { fs.rmSync(home,{force:true,recursive:true}); }
 }
 
+async function agyModels(command,network) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'crush-agy-list-'));
+  try {
+    return await new Promise(resolve=>{
+      const p=execFile(command.program,[...command.args,'models'],{
+        env:{...probeEnvironment(command.program,root,false),...network},cwd:root,timeout:7800,killSignal:'SIGKILL',
+        encoding:'utf8',maxBuffer:128*1024,windowsHide:true,shell:false
+      },(error,out)=>{
+        const seen=new Map();
+        if (!error) for(const row of out.split(/\r?\n/)) {
+          const fields=row.split('\t');
+          if (fields.length!==2) continue;
+          const [id,label]=fields.map(s=>s.trim());
+          if (!/^[a-zA-Z0-9][\w+./:-]{0,140}$/.test(id) || id==='default' ||
+              !label || label.length>160 || /[\x00-\x1f\x7f-\x9f@<>\u202a-\u202e\u2066-\u2069]/.test(label)) continue;
+          seen.set(id,{id,name:label});
+          if (seen.size>=200)break;
+        }
+        resolve([...seen.values()]);
+      });
+      p.stdin?.on('error',()=>{});p.stdin?.end();
+    });
+  } finally {fs.rmSync(root,{recursive:true,force:true,maxRetries:2});}
+}
+
 async function detect(options={}) {
-  if (engine.id === 'dsh' && process.platform === 'darwin')
-    return {report:status(false,'not-supported','此适配器不接入 Mac 上的 DeepSeek 环境。')};
   const command = locate(engine.id);
+  if (!command && engine.id==='gemini' && macEntry('gemini')) {
+    return {report:status(false,'desktop-only','已识别 Gemini 桌面版。可在 Crush 内打开 Gemini 网页，或选择 Antigravity 进行原生对话。两者分别授权。')};
+  }
   if (!command) return {report:status(false,'not-installed','未找到本机原生命令，请先检查安装。')};
-  let canList=false;
-  const supported = await new Promise(resolve => {
-    execFile(command.program,[...command.args,'--help'],{
-      env:environment(command.program),timeout:10000,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
+  let canList=false,canProbeAgy=false;
+  const checkHelp = attempt=>new Promise(resolve => {
+    const processCheck=execFile(command.program,[...command.args,'--help'],{
+      env:environment(command.program),cwd:os.tmpdir(),timeout:attempt?3200:7500,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
     }, (err,out,stderr)=>{
       const help = (out+' '+stderr).replace(/\x1b\[[\d;]*m/g,'');
+      // Cold sign-in and OS verification can briefly prevent a process launch.
+      // Retry the read-only version check only, never replay a user request.
+      if (!attempt && err && (err.killed || err.signal || typeof err.code==='number' ||
+          ['ETXTBSY','EAGAIN','EBUSY','EINTR','EMFILE','ENFILE'].includes(err.code)))
+        return setTimeout(()=>resolve(checkHelp(1)),350);
       if (err) return resolve(false);
       // Profile-based DSH installs ship the ACP app but do not expose an "acp" subcommand.
       if (engine.id === 'dsh' && help.includes('--profile') && bundledDsh(command, help)) {
@@ -68,14 +103,41 @@ async function detect(options={}) {
         return resolve(true);
       }
       canList=engine.id==='gemini' && /(?:^|\s)--list-models(?:\s|$)/m.test(help);
+      canProbeAgy=engine.id==='agy' && /^\s*models\s+/mi.test(help) && /Agent Client Protocol/i.test(help);
       const listed = engine.id === 'gemini' ? /(?:^|\s)--acp(?:\s|$)/m.test(help)
         : /^\s*acp(?:\s|$)/mi.test(help);
       resolve(listed);
-    }).stdin?.end();
+    });
+    processCheck.stdin?.on('error',()=>{});
+    processCheck.stdin?.end();
   });
+  const supported=await checkHelp(0);
+  if (!supported && engine.id==='gemini' && macEntry('gemini'))
+    return {report:status(false,'desktop-only','已识别 Gemini 桌面版。现有命令行未确认支持原生对话，可在此窗口使用网页或切换到 Antigravity。')};
   if (supported && canList && !options.forLaunch) {
     const models=await geminiModels(command).catch(()=>[]);
     if (models.length) return {command,report:{...status(true),models,message:'CLI 内置目录 · 会话开始时确认授权和模型'}};
+  }
+  if (supported && !options.forLaunch && engine.id==='dsh' && command.args.at(-1)==='--profile') {
+    const test=await handshake(command,engine.argv,{isolated:true,timeout:10500}).catch(()=>({}));
+    const prefix=command.bundle==='deepseek'?'DeepSeek 桌面内置接口':'DeepSeek Harness';
+    if (!test.ready) return {report:status(false,'protocol-unconfirmed',prefix+' 未能完成本地连接，请重新检测。')};
+    return {command,report:{...status(true),models:test.models||[],reason:'protocol-ready',
+      message:prefix+' 已连接。候选模型来自本机内置目录，发送时由本机确认授权。'}};
+  }
+  if (supported && canProbeAgy && !options.forLaunch) {
+    const origin=command.bundle==='gemini'?'Gemini 桌面内置的 Antigravity':'Antigravity';
+    if (options.blocked) return {report:status(false,'network-blocked',origin+' 已安装。请先在「网络巡线」处理连接阻断。')};
+    const result=await handshake(command,engine.argv,{timeout:8500,network:options.network}).catch(()=>({}));
+    if (result.loginRequired) return {report:status(false,'sign-in-required',
+      origin+' 需要 Google 授权。请完成本机登录后重新检测。Gemini 网页使用独立的登录状态。')};
+    if (result.listed) {
+      const models=await agyModels(command,options.network).catch(()=>[]);
+      return {command,report:{...status(true),reason:models.length?'signed-in':'protocol-ready',
+        message:origin+(models.length?' 已登录 · 来自本机实时模型目录':' 已连接，启动会话时确认模型。'),models}};
+    }
+    return {command,report:{...status(true),reason:'login-unconfirmed',
+      message:origin+' 已安装。未能确认登录状态，请检查网络或重新检测。'}};
   }
   return supported ? {command,report:status(true)}
     : {report:status(false,'protocol-unconfirmed','未能从本机命令帮助确认 ACP，请核对版本与运行环境。')};

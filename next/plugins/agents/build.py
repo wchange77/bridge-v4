@@ -20,7 +20,7 @@ def render(name):
 def build(folder, engine=None):
     node = {'entry': 'node/worker.cjs', 'protocol': 'json-rpc-stdio'}
     manifest = dict(schemaVersion=3, id=folder, minCindyVersion='0.1.174',
-                    version='0.5.5', entry='main.js', launch='on-demand', node=node)
+                    version='0.5.8', entry='main.js', launch='on-demand', node=node)
     mapping = {'node/resolve.cjs': 'resolve.cjs'}
     files = {}
     if engine:
@@ -38,6 +38,8 @@ def build(folder, engine=None):
             manifest['description'] = '使用本机 Codex CLI 的登录状态、模型和原生会话。按需启动 app-server，不复制凭据。'
             mapping['node/acp.cjs'] = 'codex-acp.cjs'
             mapping['node/engine.cjs'] = 'codex-engine.cjs'
+        else:
+            mapping['node/discovery.cjs'] = 'discovery.cjs'
     else:
         manifest.update(name='crush · Claude 本机入口',
                         description='手动检查 Cage、ReClaude、Claude 与 FFSB 的本机入口，不访问账户或启动会话。',

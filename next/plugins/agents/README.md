@@ -5,9 +5,9 @@
 | 目录 | 入口 | 行为 |
 |---|---|---|
 | `bridge-codex` | `codex app-server` | 读取原生模型目录，按实际登录状态接入，逐轮限制文件写入 |
-| `bridge-gemini` | `gemini --acp` | 由 Gemini CLI 处理交互 |
-| `bridge-agy` | `agy acp` | 由 Antigravity CLI 处理交互 |
-| `bridge-deepseek` | `dsh --profile acp` 或 `dsh acp` | 根据已安装的公开程序选择，Mac 上不查找也不启动 |
+| `bridge-gemini` | `gemini --acp`、Gemini 桌面应用或网页 | 分开识别 CLI 和 Mac 应用。网页在舰桥侧栏中打开 |
+| `bridge-agy` | `agy acp` | 优先使用已安装的 Antigravity 命令。Mac 也支持经签名验证的 Gemini 内置助手 |
+| `bridge-deepseek` | `dsh --profile acp` 或 `dsh acp` | 支持命令行和 Mac 上签名有效的 DeepSeek Harness 内置启动器 |
 | `bridge-claude` | 插件页的「使用」 | 手动查看 Cage、ReClaude、Claude 与 FFSB 入口。FFSB 是连接条件，只显示原生命令，不启动会话 |
 
 ## 使用
@@ -16,7 +16,11 @@
 
 Codex 使用本机程序检查登录状态。发现模型时先读已有的公开模型元数据，缺失时查命令自带的目录，再由真实会话确认可用性。没有授予读取个人令牌的功能。启动与恢复均从只读开始，只有在用户切换权限后，后续轮次才能写入对应的工作目录。项目外写入与沙箱网络访问不因这个切换而开放。
 
-Gemini、Antigravity 和 DeepSeek 使用独立的本机入口。支持模型列表的命令可提供候选模型，其余使用原生会话实际返回的模型。检测到命令、登录、模型可选和实际推理分别显示。对于采用 profile 的 DSH，插件会先核对 ACP 应用。其他版本需明确支持对应的 ACP 命令。不支持的入口不会回退到别的引擎。
+Gemini 入口区分三种情况。安装 CLI 的设备可从其内置目录读取模型候选。只有 Mac 桌面版时可选择「在此窗口使用 Gemini 网页」或「使用 Antigravity」。外部桌面应用只在主动点击带箭头的按钮后启动。各入口独立验证，程序存在不能证明已经登录或拥有额度。
+
+Antigravity 先通过本机协议检查状态，已授权时使用 `agy models` 的实际目录。若显示「待登录」，点「登录 Antigravity」启动官方流程，完成后重新检测。登录由用户在本机完成。
+
+DeepSeek 的分组选择器保留服务商和模型组成的原始标识。自动检查用临时目录验证内置配置，不向模型发消息。正式对话由原生程序确认当前配置和授权。Mac 可从「最近会话」预览本机记录，导入由用户逐条选择。
 
 环境变量保持白名单。原生子进程可接收 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY、NO_PROXY 和对应的小写名称。先使用已有显式代理配置。未设置代理且启用了网络巡线时，只有通过验证的本机回环地址能作为自动代理来源。桥接器不代替用户进行工具审批。Windows 直接使用已识别的官方启动器和 Node 可执行程序。
 

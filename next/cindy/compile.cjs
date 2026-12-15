@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { localAssets } = require("./local-assets.cjs");
 const base = fs.realpathSync(path.resolve(__dirname, "../.work/cindy"));
 const crypto = require("node:crypto");
 const next = path.resolve(__dirname, "..");
@@ -81,6 +82,7 @@ const filter = process.argv.slice(2);
     const cfg = await gen.resolveConfig(entry, entry.target || "renderer");
     await vite.build({
       ...cfg,
+      plugins: [localAssets(base), ...(cfg.plugins || [])],
       configFile: false,
       logLevel: "error",
       build: {

@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {spawnSync} = require('node:child_process');
 
 function dirs(name) {
   const home = os.homedir();
@@ -10,6 +11,7 @@ function dirs(name) {
     const { APPDATA, LOCALAPPDATA, ProgramFiles } = process.env;
     if (APPDATA) entries.push(path.join(APPDATA, 'npm'));
     if (ProgramFiles) entries.push(path.join(ProgramFiles, 'nodejs'));
+    if (name==='agy') entries.push(path.join(home,'.gemini','bin'));
     const app = { 'claude-cage':'Cage', reclaude:'ReClaude', ffsb:'FFSB' }[name];
     if (LOCALAPPDATA && app) {
       const installed = path.join(LOCALAPPDATA, 'Programs', app);
@@ -19,6 +21,7 @@ function dirs(name) {
     // Desktop and SSH sessions may put system aliases (and a different Node)
     // ahead of the user's CLI launchers. Match the terminal shortcuts.
     entries.unshift(path.join(home, '.local/bin'),path.join(home, '.npm-global/bin'));
+    if (name==='agy') entries.push(path.join(home,'.gemini','bin'));
     entries.push('/usr/local/bin','/usr/bin','/opt/homebrew/bin');
     // A graphical login need not have sourced nvm's shell hook.
     const versions = path.join(home,'.nvm','versions','node');
@@ -59,18 +62,53 @@ function npmEntry(dir, packageName, key) {
   } catch { return null; }
 }
 
+// macOS app launchers may exist without any shim in the user's PATH. Verify
+// the bundle and the embedded file, never run the graphical binary as a CLI.
+const macBundles=Object.freeze({
+  gemini:['Gemini.app','com.google.GeminiMacOS','EQHXZ8M8AV','MacOS/Gemini'],
+  agy:['Gemini.app','com.google.GeminiMacOS','EQHXZ8M8AV','Helpers/agy'],
+  dsh:['DeepSeek Harness.app','com.deepseek.dsh','NAN929V4UM','Resources/runtime/cli/bin/dsh'],
+});
+function macEntry(name) {
+  if (process.platform!=='darwin' || !Object.hasOwn(macBundles,name)) return null;
+  const [app,id,team,rel]=macBundles[name];
+  for (const root of ['/Applications',path.join(os.homedir(),'Applications')]) {
+    const bundle=path.join(root,app),file=path.join(bundle,'Contents',rel);
+    if (!executable(file)) continue;
+    try {
+      if (fs.realpathSync(file)!==file || fs.realpathSync(bundle)!==bundle) continue;
+      const rule='anchor apple generic and identifier "'+id+'" and certificate leaf[subject.OU] = "'+team+'"';
+      const r=spawnSync('/usr/bin/codesign',['--verify','--strict','-R='+rule,bundle],
+        {env:{PATH:'/usr/bin:/bin'},timeout:7500,stdio:'ignore',shell:false});
+      if (r.status===0 && fs.realpathSync(file)===file) return file;
+    } catch {}
+  }
+  return null;
+}
+
 function locate(name) {
-  if (name === 'dsh' && process.platform === 'darwin') return null;
   const win = process.platform === 'win32';
   for (const dir of dirs(name)) {
     const binary = name === 'claude-cage' && path.basename(dir).toLowerCase() === 'resources' ? 'cage' : name;
     const program = path.join(dir,binary+(win?'.exe':''));
-    if (executable(program)) return { program, args:[] };
+    if (executable(program)) {
+      if (name==='dsh' && process.platform==='darwin' &&
+          fs.realpathSync(program).endsWith('/Contents/Resources/runtime/cli/bin/dsh')) {
+        const file=macEntry('dsh');
+        if (file && file===fs.realpathSync(program)) return {program:file,args:[],bundle:'deepseek'};
+        continue;
+      }
+      return { program, args:[] };
+    }
     const pkg = {codex:'@openai/codex',gemini:'@google/gemini-cli', dsh:'@deepseek-ai/dsh', claude:'@anthropic-ai/claude-code'}[name];
     if (win && pkg) {
       const launch = npmEntry(dir,pkg,name);
       if (launch) return launch;
     }
+  }
+  if (name==='dsh' || name==='agy') {
+    const program=macEntry(name);
+    if (program) return {program,args:[],bundle:name==='dsh'?'deepseek':'gemini'};
   }
   return null;
 }
@@ -100,4 +138,4 @@ function environment(program) {
   }
   return env;
 }
-module.exports = { locate, environment };
+module.exports = { locate, environment, macEntry };

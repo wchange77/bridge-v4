@@ -739,6 +739,23 @@ index c01a1dd7..afb6711a 100644
 @@ -90 +90 @@ enum StatusButtonTests {
 -      check(button.toolTip == nil && button.accessibilityLabel() == "Cindy", "empty view clears tooltip and accessibility")
 +      check(button.toolTip == nil && button.accessibilityLabel() == "crush", "empty view clears tooltip and accessibility")
+diff --git a/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/loader/ui/page.html b/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/loader/ui/page.html
+index aac32e52..4e79607f 100644
+--- a/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/loader/ui/page.html
++++ b/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/loader/ui/page.html
+@@ -28 +28 @@ try { await app.connect(); }
+-catch { document.querySelector('#status').textContent = '连接失败，请检查 Cindy 版本后重新打开。'; }
++catch { document.querySelector('#status').textContent = '连接失败，请检查 crush 版本后重新打开。'; }
+diff --git a/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/static/ui/page.html b/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/static/ui/page.html
+index 0b0f4177..886e9ac1 100644
+--- a/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/static/ui/page.html
++++ b/apps/desktop/resources/system-skills/cindy-plugin-creator/references/examples/interactive-pages/static/ui/page.html
+@@ -15 +15 @@ label{display:block}input{width:100%;margin:8px 0}p{overflow-wrap:anywhere}
+-<p id="upgrade" role="status" hidden>当前 Cindy 无法打开此表单。请升级 Cindy 后重试。</p>
++<p id="upgrade" role="status" hidden>当前 crush 版本暂不支持此表单。请更新后重试。</p>
+@@ -63 +63 @@ async function startForm(App) {
+-    status.textContent = '无法连接 Cindy，请重新打开表单。';
++    status.textContent = '无法连接 crush，请重新打开表单。';
 diff --git a/apps/desktop/scripts/generate-app-icons.mjs b/apps/desktop/scripts/generate-app-icons.mjs
 index 4b363a3f..1a33a013 100644
 --- a/apps/desktop/scripts/generate-app-icons.mjs
@@ -838,6 +855,148 @@ index 00000000..3363a552
 +    expect(JSON.stringify(request)).toContain(marker);
 +    expect(JSON.stringify(redactToolInputForUntrustedBoundary(name,request))).not.toContain(marker);
 +  });
++});
+diff --git a/apps/desktop/src/main/__tests__/crushCompanion.test.ts b/apps/desktop/src/main/__tests__/crushCompanion.test.ts
+new file mode 100644
+index 00000000..b7628467
+--- /dev/null
++++ b/apps/desktop/src/main/__tests__/crushCompanion.test.ts
+@@ -0,0 +1,92 @@
++
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import Database from 'better-sqlite3';
++import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { CINDY_DEFAULT_IDENTITY } from '../../shared/botTemplatePreset';
++import { SUPPORTED_LOCALES } from '../../shared/locale';
++import { createMainI18n } from '../i18n';
++import { defaultCompanionName, legacyOpening, upgradeCrushDefaultCompanion } from '../localDb/crushDefaultCompanion';
++
++const seed='嗨，我是 Cindy。有事直接跟我说。';
++const updated='嗨，我是 crush。有事直接跟我说。';
++describe('Crush default companion upgrades',()=>{
++  let db:Database.Database,root:string,file:string;
++  beforeEach(()=>{
++    vi.stubEnv('BRIDGE_PERSONAL_BUILD','1');
++    db=new Database(':memory:');
++    root=mkdtempSync(path.join(os.tmpdir(),'companion-default-'));
++    file=path.join(root,'bots','cindy-default','SOUL.md');
++    mkdirSync(path.dirname(file),{recursive:true});
++    writeFileSync(file,CINDY_DEFAULT_IDENTITY);
++    db.exec("CREATE TABLE bot_profiles(id TEXT PRIMARY KEY,display_name TEXT,canonical_session_id TEXT,current_version INTEGER);"+
++      "CREATE TABLE bot_profile_versions(bot_id TEXT,version INTEGER,identity_source TEXT);"+
++      "CREATE TABLE sessions(id TEXT PRIMARY KEY,title TEXT);"+
++      "CREATE TABLE messages(id TEXT PRIMARY KEY,session_id TEXT,client_id TEXT,role TEXT,content TEXT,agent_meta TEXT);"+
++      "INSERT INTO bot_profiles VALUES('cindy-default','Cindy','s1',5),('custom','Cindy','s2',5);"+
++      "INSERT INTO sessions VALUES('s1','Cindy'),('s2','Cindy');");
++    db.prepare("INSERT INTO bot_profile_versions VALUES('cindy-default',5,?),('custom',5,?)").run(CINDY_DEFAULT_IDENTITY,CINDY_DEFAULT_IDENTITY);
++    const add=db.prepare("INSERT INTO messages VALUES(?,?,?,?,?,?)");
++    for(const [id,botId,title,session,role]of [
++      ['hello','cindy-default',seed,'s1','assistant'],['custom','custom',seed,'s2','assistant'],
++      ['note','cindy-default','我喜欢 Cindy。','s1','assistant'],['human','cindy-default',seed,'s1','user'],
++      ['changed','cindy-default','我编辑过的内容','s1','assistant'],
++    ])add.run(id,session,'bot-opening:'+id,role,title,JSON.stringify({tag:12,botOpening:{invitationId:id,botId,text:id==='changed'?seed:title}}));
++    add.run('ordinary','s1','client-id','assistant',seed,null);
++    add.run('untrusted','s1','bot-opening:untrusted','assistant',seed,'{');
++  });
++  afterEach(()=>{db.close();rmSync(root,{recursive:true,force:true});vi.unstubAllEnvs();});
++  const value=(sql:string)=>db.prepare(sql).pluck().get();
++  it('repairs only the exact built-in seed and keeps provenance in sync on repeat launches',()=>{
++    expect(upgradeCrushDefaultCompanion(db,root)).toBe(4);
++    expect(upgradeCrushDefaultCompanion(db,root)).toBe(0);
++    expect(value("SELECT display_name FROM bot_profiles WHERE id='cindy-default'")).toBe('crush');
++    expect(value("SELECT title FROM sessions WHERE id='s1'")).toBe('crush');
++    expect(value("SELECT content FROM messages WHERE id='hello'")).toBe(updated);
++    expect(value("SELECT json_extract(agent_meta,'$.botOpening.text') FROM messages WHERE id='hello'")).toBe(updated);
++    expect(value("SELECT json_extract(agent_meta,'$.tag') FROM messages WHERE id='hello'")).toBe(12);
++    expect(value("SELECT identity_source FROM bot_profile_versions WHERE bot_id='cindy-default'")).not.toContain('Cindy');
++    expect(readFileSync(file,'utf8')).toContain('你是 crush');
++    expect(value("SELECT display_name FROM bot_profiles WHERE id='custom'")).toBe('Cindy');
++    expect(value("SELECT count(*) FROM messages WHERE content='"+seed+"'")).toBe(4);
++    expect(value("SELECT content FROM messages WHERE id='note'")).toBe('我喜欢 Cindy。');
++    expect(value("SELECT content FROM messages WHERE id='changed'")).toBe('我编辑过的内容');
++  });
++  it('does not rewrite a user-authored file or a custom session title',()=>{
++    writeFileSync(file,'My companion Cindy');
++    db.exec("UPDATE sessions SET title='Discuss Cindy'");
++    expect(upgradeCrushDefaultCompanion(db,root)).toBe(3);
++    expect(readFileSync(file,'utf8')).toBe('My companion Cindy');
++    expect(value("SELECT title FROM sessions WHERE id='s1'")).toBe('Discuss Cindy');
++  });
++  it('does not touch custom profiles or a build with no personal flag',()=>{
++    expect(defaultCompanionName('custom','Cindy')).toBe('Cindy');
++    expect(defaultCompanionName('cindy-default','阿橙')).toBe('阿橙');
++    expect(defaultCompanionName('cindy-default','Cindy')).toBe('crush');
++    vi.stubEnv('BRIDGE_PERSONAL_BUILD','');
++    expect(upgradeCrushDefaultCompanion(db,root)).toBe(0);
++    vi.stubEnv('BRIDGE_PERSONAL_BUILD','1');
++    db.exec("UPDATE bot_profile_versions SET identity_source='Custom Cindy profile'");
++    expect(upgradeCrushDefaultCompanion(db,root)).toBe(0);
++    expect(value("SELECT content FROM messages WHERE id='hello'")).toBe(seed);
++  });
++  it('keeps the default name and original seed together on a failed write',()=>{
++    db.exec("CREATE TRIGGER reject_content BEFORE UPDATE OF content ON messages BEGIN SELECT RAISE(ABORT,'busy'); END;");
++    expect(()=>upgradeCrushDefaultCompanion(db,root)).toThrow('busy');
++    expect(value("SELECT display_name FROM bot_profiles WHERE id='cindy-default'")).toBe('Cindy');
++    expect(readFileSync(file,'utf8')).toBe(CINDY_DEFAULT_IDENTITY);
++  });
++  it('matches only the localized name slot, including a user named Cindy',()=>{
++    const {t}=createMainI18n(()=>[]);
++    for(const locale of SUPPORTED_LOCALES)for(const kind of ['generic','withUser']){
++      const template=t('bots.welcome.'+kind,locale);
++      expect(template).toContain('{{name}}');
++      const spacing=locale.startsWith('zh')?' ':'';
++      const sample=template.replace('{{userName}}','Cindy');
++      expect(legacyOpening(sample.replace('{{name}}',spacing+'Cindy'))).toBe(sample.replace('{{name}}',spacing+'crush'));
++    }
++    expect(legacyOpening(seed+' 我写的文字')).toBeUndefined();
++    expect(legacyOpening('Cindy')).toBeUndefined();
++  });
++});
+diff --git a/apps/desktop/src/main/__tests__/crushNativeSelection.test.ts b/apps/desktop/src/main/__tests__/crushNativeSelection.test.ts
+new file mode 100644
+index 00000000..11836806
+--- /dev/null
++++ b/apps/desktop/src/main/__tests__/crushNativeSelection.test.ts
+@@ -0,0 +1,38 @@
++
++import { describe, expect, it } from 'vitest';
++import { initialNativeChoice, nativeConnection } from '../../shared/crushNative';
++import type { PluginEngineView } from '../../shared/pluginEngines';
++
++function engine(id:string,reason:string,overrides:Partial<PluginEngineView>={}):PluginEngineView {
++  return {
++    ghostId:'_root__bridge-'+id,providerId:'test:'+id,
++    availability:{state:'available',reason},models:[],
++    ...overrides,
++  } as PluginEngineView;
++}
++describe('Crush local engine selection',()=>{
++  it('offers the newest available Codex model regardless of cache ordering',()=>{
++    const codex=engine('codex','signed-in',{models:[
++      {id:'gpt-6-astra',displayName:'GPT-6 Astra'},{id:'gpt-6.3-astra',displayName:'GPT-6.3 Astra'},
++    ]});
++    expect(initialNativeChoice([engine('agy','signed-in'),codex]))
++      .toEqual({providerId:'test:codex',modelId:'gpt-6.3-astra'});
++  });
++  it('uses authenticated Antigravity on a Mac without Codex and does not claim Gemini desktop credentials',()=>{
++    const gemini=engine('gemini','desktop-only',{availability:{state:'unavailable',reason:'desktop-only'}});
++    expect(nativeConnection(gemini)).toBe('桌面已安装');
++    expect(initialNativeChoice([gemini,engine('deepseek','protocol-ready')])).toBeNull();
++    expect(initialNativeChoice([gemini,engine('agy','signed-in')])).toEqual({providerId:'test:agy',modelId:'default'});
++  });
++  it('excludes unverified and user-disabled providers and respects disabled default models',()=>{
++    expect(initialNativeChoice([engine('agy','login-unconfirmed'),engine('codex','signed-in',{hidden:true}),
++      engine('codex','signed-in',{suspended:true}),engine('codex','signed-in',{accountProviderOf:'other'}),
++      engine('codex','signed-in',{defaultModelAllowed:false})])).toBeNull();
++    expect(initialNativeChoice([engine('deepseek','session-confirmed',{defaultModelAllowed:false,
++      models:[{id:'["a","flash"]',displayName:'Flash'}]})])).toEqual({providerId:'test:deepseek',modelId:'["a","flash"]'});
++  });
++  it.each([['sign-in-required','待登录'],['not-installed','未检测到命令行'],['network-blocked','网络待检查']])(
++    'explains a distinct unavailable state %s',(reason,expected)=>{
++      expect(nativeConnection({availability:{state:'unavailable',reason}})).toBe(expected);
++    });
 +});
 diff --git a/apps/desktop/src/main/__tests__/crushNetPanel.test.ts b/apps/desktop/src/main/__tests__/crushNetPanel.test.ts
 new file mode 100644
@@ -961,6 +1120,33 @@ index 64a8e150..7ab9d9a0 100644
 +    }
 +  });
 +
+diff --git a/apps/desktop/src/main/__tests__/sharedGlobalSkills.test.ts b/apps/desktop/src/main/__tests__/sharedGlobalSkills.test.ts
+index 8ecc0104..f4950ab0 100644
+--- a/apps/desktop/src/main/__tests__/sharedGlobalSkills.test.ts
++++ b/apps/desktop/src/main/__tests__/sharedGlobalSkills.test.ts
+@@ -1011,0 +1012,22 @@ describe('prepareSharedProjectSkillLinks', () => {
++  it.each(['SKILL.md','skill.md'])('notices %s when the directory clock does not advance', async name=>{
++    const workingDir=await makeTmpDir();
++    const paths=sharedProjectSkillsPaths(workingDir);
++    const nested=path.join(paths.claudeSkillsDir,'team','atomic');
++    await fs.mkdir(nested,{recursive:true});
++    const current=await fs.stat(nested,{bigint:true});
++    const read=fs.stat.bind(fs);
++    const stamp=vi.spyOn(fs,'stat').mockImplementation((async(
++      target:Parameters<typeof fs.stat>[0],options?:Parameters<typeof fs.stat>[1],
++    )=>{
++      if(path.resolve(String(target))===path.resolve(nested) && options && typeof options==='object'
++        && 'bigint'in options && options.bigint)return current;
++      return read(target,options as never);
++    })as typeof fs.stat);
++    try{
++      expect((await prepareSharedProjectSkillLinks({workingDir})).changed).toBe(false);
++      await fs.writeFile(path.join(nested,name),'---\nname: atomic\n---\nbody\n');
++      expect((await prepareSharedProjectSkillLinks({workingDir})).changed).toBe(true);
++      expect(await sameRealPath(path.join(paths.sharedSkillsDir,'atomic'),nested)).toBe(true);
++    }finally{stamp.mockRestore();}
++  });
++
 diff --git a/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts b/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts
 index deabb1a9..6f198bfe 100644
 --- a/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts
@@ -1079,6 +1265,18 @@ index 182c507c..649c215e 100644
 @@ -209 +209 @@ export class AgentIslandLiveActivity {
 -      appName: 'Cindy',
 +      appName: process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush' : 'Cindy',
+diff --git a/apps/desktop/src/main/applicationMenuLabels.ts b/apps/desktop/src/main/applicationMenuLabels.ts
+index 95a2ce72..19a4104f 100644
+--- a/apps/desktop/src/main/applicationMenuLabels.ts
++++ b/apps/desktop/src/main/applicationMenuLabels.ts
+@@ -1,0 +2 @@ import type { SupportedLocale } from '../shared/locale.js';
++import { bridgeLabelTable } from '../shared/bridgeCopy.js';
+@@ -39 +40 @@ export interface ApplicationMenuLabels {
+-export const APPLICATION_MENU_LABELS: Record<ApplicationMenuLocale, ApplicationMenuLabels> = {
++export const APPLICATION_MENU_LABELS: Record<ApplicationMenuLocale, ApplicationMenuLabels> = bridgeLabelTable({
+@@ -498 +499 @@ export const APPLICATION_MENU_LABELS: Record<ApplicationMenuLocale, ApplicationM
+-};
++});
 diff --git a/apps/desktop/src/main/bootstrap-electron.ts b/apps/desktop/src/main/bootstrap-electron.ts
 index 9f085f68..8762d427 100644
 --- a/apps/desktop/src/main/bootstrap-electron.ts
@@ -1400,10 +1598,10 @@ index 00000000..0f7f1c92
 +}
 diff --git a/apps/desktop/src/main/bridgeDesktop.ts b/apps/desktop/src/main/bridgeDesktop.ts
 new file mode 100644
-index 00000000..de8ada43
+index 00000000..e4abe939
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeDesktop.ts
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,328 @@
 +import { app, BrowserWindow, ipcMain, session } from 'electron';
 +import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
 +import { createHash } from 'node:crypto';
@@ -1430,22 +1628,27 @@ index 00000000..de8ada43
 +    "ec5e3c9f177326e5938863b3e25d1a0229291048e1b9c51e3380966171da8e1d",
 +  ],
 +  "bridge-agy": [
++    "38bb99a7b87fea60838ec12c44548f2d342afb5a2443b1cb8b0e4f835203f067",
 +    "1ca5b0b802f9b8d6ca74dc2f677a7c5a008f60c948a40985bbabd6968a447b37",
 +    "e2fd26a6348d5949f3286a847d82502a866561624dc45a4e56dc4fb520997f59"
 +  ],
 +  "bridge-deepseek": [
++    "e2f5144a451b9519a98f379670433386876250ee91a73e338ed61d803e9ddac9",
 +    "783a8f452e71ee692896062c4825960441f6efa8d966b0afd5f206dfa1e9ccc2",
 +    "563831e3530fd3f58fc76aad78198c6b24e5afbc3830d608af3c1a0584b77257"
 +  ],
 +  "bridge-gemini": [
++    "b6f4d4cbb00ac60881d6b579d25a0bf9e03f5cb60eb2c78495c3c46fcfc1908a",
 +    "3eca454eac28a63891afddf3b421006fff376ff3082f7589b26fe4f125794371",
 +    "0e541839cce1d035a1f6ce9fea30a48be39dbfed00019483de95f4b945742415"
 +  ],
 +  "bridge-claude": [
++    "aa913b42a6fc73cd58c22422ed08bdabc870e86ed6fcd61f9ee9e6d2397a4d54",
 +    "6ceee99864c0b725c198ed2dfd3ce6a264ef5a4ee505b6767aa55619b1d9af47",
 +    "db05dc29baa810bee1eed74107a24099c083bd124eec62e4ca2611e537ff28f7",
 +    "d9feea940dbcee0b15ecb60ba8f532b19b066a7357261c1e356c7d80643b4a04"
 +  ],
++  "bridge-codex": ["0733bccab93f48af19e1b0ba6dad89a7417a61ea4cf4edcae5f03dc202d8c425"],
 +  "bridge-history": [
 +    "ad1758aeaf551b62193e3ccd2bf4c2c9a65876c1241e2be9aea689cc8d957512",
 +    "9d73e400e1f91ecfa2f308a6222d4bafe99f041550819fd9c428f1e828fd265a",
@@ -1713,7 +1916,7 @@ index 00000000..de8ada43
 +      const native=listPluginEngineViews().flatMap(v=>{
 +        const id=v.ghostId.replace(/^_root__/,'');
 +        if (!engines.has(id) || v.accountProviderOf) return [];
-+        return [{id,state:v.availability.state,authenticated:v.availability.reason==='signed-in',
++        return [{id,state:v.availability.state,reason:v.availability.reason,authenticated:v.availability.reason==='signed-in',
 +          models:v.models.length,astra63:v.models.some(m=>m.id==='gpt-6.3-astra'),
 +          writable:v.permissionModes.some(m=>m.id==='acceptEdits')}];
 +      });
@@ -1766,14 +1969,14 @@ index 00000000..84eeae8b
 +}
 diff --git a/apps/desktop/src/main/bridgeTools.ts b/apps/desktop/src/main/bridgeTools.ts
 new file mode 100644
-index 00000000..07489237
+index 00000000..55b8dbf4
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeTools.ts
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,124 @@
 +import { app, ipcMain, shell } from 'electron';
 +import { execFile } from 'node:child_process';
 +import { promisify } from 'node:util';
-+import { access } from 'node:fs/promises';
++import { access, stat, realpath, readdir } from 'node:fs/promises';
 +import { constants } from 'node:fs';
 +import path from 'node:path';
 +import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
@@ -1783,7 +1986,31 @@ index 00000000..07489237
 +const mac = process.platform === 'darwin';
 +
 +async function exists(file: string) {
-+  try { await access(file, constants.X_OK); return true; } catch { return false; }
++  try { await access(file, constants.X_OK); return (await stat(file)).isFile(); } catch { return false; }
++}
++
++// The native application can be present even when the command is not linked.
++// Only expose observed capabilities. Never accept a path from the renderer.
++const desktopApps={
++  gemini:{name:'Gemini.app',binary:'Gemini',id:'com.google.GeminiMacOS',team:'EQHXZ8M8AV'},
++  deepseek:{name:'DeepSeek Harness.app',binary:'DeepSeek Harness',id:'com.deepseek.dsh',team:'NAN929V4UM'},
++} as const;
++type AppKind=keyof typeof desktopApps;
++async function appBundle(kind:AppKind,verify=false) {
++  if (!mac) return '';
++  const spec=desktopApps[kind];
++  for (const dir of ['/Applications',path.join(app.getPath('home'),'Applications')]) {
++    const bundle=path.join(dir,spec.name);
++    const exe=path.join(bundle,'Contents','MacOS',spec.binary);
++    try {
++      if (!await exists(exe) || await realpath(exe)!==exe) continue;
++      if (verify) await run('/usr/bin/codesign',['--verify','--strict',
++        '-R=anchor apple generic and identifier "'+spec.id+'" and certificate leaf[subject.OU] = "'+spec.team+'"',bundle],
++        {timeout:9000,windowsHide:true,maxBuffer:8192});
++      return bundle;
++    } catch { /* Try the user's Applications folder. */ }
++  }
++  return '';
 +}
 +
 +async function nativeTools() {
@@ -1800,9 +2027,16 @@ index 00000000..07489237
 +    ] : ['/usr/local/bin', '/usr/bin', '/opt/homebrew/bin', '/Applications/Cage.app/Contents/Resources']),
 +    ...(process.env.PATH || '').split(path.delimiter)
 +  ].filter(dir => path.isAbsolute(dir) && dir !== process.cwd() && !dir.startsWith('\\\\'));
++  if (!windows) {
++    const nodes=path.join(home,'.nvm','versions','node');
++    const versions=await readdir(nodes,{withFileTypes:true}).catch(()=>[]);
++    dirs.push(...versions.filter(d=>d.isDirectory()&&/^v\d+\.\d+\.\d+$/.test(d.name))
++      .sort((a,b)=>b.name.localeCompare(a.name,'en',{numeric:true})).slice(0,8).map(d=>path.join(nodes,d.name,'bin')));
++  }
 +  const tools: Record<string, string> = {};
-+  for (const bin of ['codex', 'claude', 'reclaude', 'claude-cage', 'orca', 'ffsb', 'gemini', 'agy', ...(mac ? [] : ['dsh'])]) {
-+    outer: for (const dir of new Set(dirs)) {
++  for (const bin of ['codex', 'claude', 'reclaude', 'claude-cage', 'orca', 'ffsb', 'gemini', 'agy', 'dsh']) {
++    const search=bin==='agy'?[...dirs,path.join(home,'.gemini','bin')]:dirs;
++    outer: for (const dir of new Set(search)) {
 +      const key = bin === 'claude-cage' && path.basename(dir).toLowerCase() === 'resources' ? 'cage' : bin;
 +      for (const ext of windows ? ['.exe', '.cmd'] : ['']) {
 +        const candidate = path.join(dir, key + ext);
@@ -1813,13 +2047,24 @@ index 00000000..07489237
 +      }
 +    }
 +  }
++  if (mac) {
++    for (const [bin,kind,rel] of [
++      ['dsh','deepseek','Resources/runtime/cli/bin/dsh'],['agy','gemini','Helpers/agy'],
++    ] as const) {
++      if (tools[bin]) continue;
++      const bundle=await appBundle(kind,true);
++      if (!bundle) continue;
++      const candidate=path.join(bundle,'Contents',rel);
++      if (await exists(candidate) && await realpath(candidate).catch(()=>'')===candidate) tools[bin]=candidate;
++    }
++  }
 +  const ssh = windows ? path.join(process.env.SystemRoot || 'C:\\Windows','System32','OpenSSH','ssh.exe') : '/usr/bin/ssh';
 +  if (await exists(ssh)) tools.ssh = ssh;
 +  return tools;
 +}
 +
 +async function desktopId() {
-+  if (mac) return await exists('/Applications/Codex.app') ? '/Applications/Codex.app' : '';
++  if (mac) return await exists('/Applications/Codex.app/Contents/MacOS/Codex') ? '/Applications/Codex.app' : '';
 +  if (!windows) return '';
 +  try {
 +    const { stdout } = await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
@@ -1833,7 +2078,14 @@ index 00000000..07489237
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') return;
 +  ipcMain.handle('bridge:tools', async event => {
 +    assertTrustedAppRendererEvent(event);
-+    return { tools: await nativeTools(), home: app.getPath('home'), windows, desktop: !!await desktopId() };
++    const [tools,desktop,gemini,deepseek]=await Promise.all([nativeTools(),desktopId(),appBundle('gemini'),appBundle('deepseek')]);
++    return { tools, home: app.getPath('home'), windows, desktop: !!desktop, desktopApps:{gemini:!!gemini,deepseek:!!deepseek} };
++  });
++  ipcMain.handle('bridge:open-native-app', async(event,target:unknown)=>{
++    assertTrustedAppRendererEvent(event);
++    if (target!=='gemini' && target!=='deepseek') return false;
++    const bundle=await appBundle(target,true);
++    return !!bundle && !(await shell.openPath(bundle));
 +  });
 +  ipcMain.handle('bridge:open-codex', async event => {
 +    assertTrustedAppRendererEvent(event);
@@ -1853,6 +2105,51 @@ index 7e758a8b..fe3811a0 100644
 -      return { rejection: { code: 'file-invalid', reason: '不是合法的 .cindy 压缩包' } };
 +      return { rejection: { code: 'file-invalid', reason: process.env.BRIDGE_PERSONAL_BUILD === '1'
 +        ? '无效的 crush 插件包' : '不是合法的 .cindy 压缩包' } };
+diff --git a/apps/desktop/src/main/cindy-brain/__tests__/nodeRuntimeBroker.test.ts b/apps/desktop/src/main/cindy-brain/__tests__/nodeRuntimeBroker.test.ts
+index 2648e70c..c2aa0569 100644
+--- a/apps/desktop/src/main/cindy-brain/__tests__/nodeRuntimeBroker.test.ts
++++ b/apps/desktop/src/main/cindy-brain/__tests__/nodeRuntimeBroker.test.ts
+@@ -323,0 +324,40 @@ function makeAutoReplyProcess(methods?: string[], emitSpawn = true) {
++describe('approved local engine network for detection',()=>{
++  it('uses the latest host network when probing an existing Antigravity worker',async()=>{
++    const ghost=fakeGhost();
++    ghost.manifest.id='bridge-agy';
++    const worker=makeAutoReplyProcess();
++    let port=10870;
++    const broker=new GhostNodeRuntimeBroker({
++      getGhost:()=>ghost,spawnProcess:()=>worker,
++      prepareLocalHarnessNetwork:async()=>({HTTPS_PROXY:'http://127.0.0.1:'+port}),
++    });
++    try {
++      for(const value of [10870,10871]){
++        port=value;
++        expect(await broker.handleRequest('bridge-agy',rpcRequest('engine/detect',{}))).toMatchObject({
++          ok:true,result:{params:{probeNetwork:{HTTPS_PROXY:'http://127.0.0.1:'+port}}},
++        });
++      }
++      expect(await broker.handleRequest('bridge-agy',rpcRequest('engine/detect',{probeNetwork:{PATH:'bad'}})))
++        .toMatchObject({ok:false,errorCode:'INVALID_REQUEST'});
++      expect(worker.received.filter(m=>m.method==='engine/detect')).toHaveLength(2);
++    } finally {broker.stop('bridge-agy');}
++  });
++  it('preserves a blocked route and never forwards configuration to unrelated tools',async()=>{
++    const ghost=fakeGhost();ghost.manifest.id='bridge-agy';
++    const network=vi.fn(async()=>{throw Error('blocked');});
++    const broker=new GhostNodeRuntimeBroker({
++      getGhost:()=>ghost,spawnProcess:()=>makeAutoReplyProcess(),prepareLocalHarnessNetwork:network,
++    });
++    try {
++      expect(await broker.handleRequest('bridge-agy',rpcRequest('engine/detect',{}))).toMatchObject({
++        ok:true,result:{params:{probeNetwork:false}},
++      });
++      expect(await broker.handleRequest('bridge-agy',rpcRequest('other',{value:1}))).toMatchObject({
++        ok:true,result:{params:{value:1}},
++      });
++      expect(network).toHaveBeenCalledOnce();
++    } finally {broker.stop('bridge-agy');}
++  });
++});
++
 diff --git a/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts b/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts
 index 2a15a0f5..942d3992 100644
 --- a/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts
@@ -1878,7 +2175,7 @@ index 1284dca6..6960434d 100644
 +      ? 'crush-' + built.manifest.id.replace(/^crush-/, '') + '-' + built.manifest.version + '.crush'
 +      : `${built.manifest.id}-${built.manifest.version}.cindy`,
 diff --git a/apps/desktop/src/main/cindy-brain/index.ts b/apps/desktop/src/main/cindy-brain/index.ts
-index 2108e61e..4fd9a00e 100644
+index 2108e61e..eaf3d0ef 100644
 --- a/apps/desktop/src/main/cindy-brain/index.ts
 +++ b/apps/desktop/src/main/cindy-brain/index.ts
 @@ -3894,0 +3895,24 @@ const publishedHarnessesStore = () => createGhostKvStore({
@@ -1894,7 +2191,7 @@ index 2108e61e..4fd9a00e 100644
 +    getPluginHarnessRegistry().list().some(row=>row.ghostId===ghostId && row.harnessId===harness?.id);
 +  if (!harness || !isCurrent()) return;
 +  const response=await getGhostNodeRuntimeBroker().handleRequest(ghostId,{
-+    type:'node-request',method:'engine/detect',params:{},timeoutMs:20000,
++    type:'node-request',method:'engine/detect',params:{},timeoutMs:28000,
 +  }).catch(()=>null);
 +  if (!isCurrent()) return;
 +  const publish=(report:unknown)=>handleGhostHarnessesRequest({
@@ -1920,19 +2217,40 @@ index 49885fc5..9113d225 100644
 @@ -122,0 +124 @@ export class GhostNodeRuntimeBroker extends SharedGhostNodeRuntimeBroker {
 +      prepareLocalHarnessNetwork:deps.prepareLocalHarnessNetwork ?? (deps.spawnChildProcess?undefined:nativeHarnessNetwork),
 diff --git a/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts b/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts
-index bae3a5a0..4a636a7c 100644
+index bae3a5a0..272d79c8 100644
 --- a/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts
 +++ b/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts
 @@ -172,0 +173 @@ export interface GhostNodeRuntimeBrokerDeps {
 +  prepareLocalHarnessNetwork?: (ghost:InstalledGhost)=>Promise<Record<string,string>|undefined>|undefined;
-@@ -1526 +1527,5 @@ export class GhostNodeRuntimeBroker {
+@@ -871,0 +873,17 @@ export class GhostNodeRuntimeBroker {
++      // A signed, bundled Antigravity probe needs the same route as a new
++      // harness, even when its on-demand worker predates a network change.
++      // Never accept a proxy or a route from the requesting renderer.
++      let params:unknown=request.params ?? null;
++      if (request.method==='engine/detect' && ghost.manifest.id==='bridge-agy' && ghost.namespace==null &&
++          entryRel===ghost.manifest.node.entry) {
++        if (paramsJson!=='{}'&&paramsJson!=='null') return errorResult('INVALID_REQUEST','本机引擎检测不接受参数。');
++        params={};
++        const network=this.deps.prepareLocalHarnessNetwork?.(ghost);
++        if (network) {
++          try {
++            const env=await network;
++            if (env) params={probeNetwork:env};
++          } catch { params={probeNetwork:false}; }
++          this.assertOwnerScopeUsable(ghostId,ownerScopeSnapshot);
++        }
++      }
+@@ -884 +902 @@ export class GhostNodeRuntimeBroker {
+-        request.params ?? null,
++        params,
+@@ -1526 +1544,5 @@ export class GhostNodeRuntimeBroker {
 -      const pendingProxy = isLocalWorkspace
 +      const pendingNetwork=isLocalWorkspace ? this.deps.prepareLocalHarnessNetwork?.(ghost) : undefined;
 +      const nativeEnv=pendingNetwork ? await pendingNetwork : undefined;
 +      if (pendingNetwork && !byokRelay && !stillApproved())
 +        throw new Error('The plugin changed while checking its local network');
 +      const pendingProxy = isLocalWorkspace && !nativeEnv
-@@ -1562 +1567 @@ export class GhostNodeRuntimeBroker {
+@@ -1562 +1584 @@ export class GhostNodeRuntimeBroker {
 -        ghost.manifest.node?.inheritEnv === true, harnessProxy, resolveExtraEnv, hostModelEnv);
 +        ghost.manifest.node?.inheritEnv === true, harnessProxy, resolveExtraEnv, {...nativeEnv,...hostModelEnv});
 diff --git a/apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts b/apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts
@@ -2373,6 +2691,21 @@ index c53c90d7..977dfe60 100644
 +++ b/apps/desktop/src/main/device-link/index.ts
 @@ -1377,0 +1378 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
+diff --git a/apps/desktop/src/main/endpointManifestDialogCopy.ts b/apps/desktop/src/main/endpointManifestDialogCopy.ts
+index c1c5f95b..d2ff75fc 100644
+--- a/apps/desktop/src/main/endpointManifestDialogCopy.ts
++++ b/apps/desktop/src/main/endpointManifestDialogCopy.ts
+@@ -27,0 +28 @@ export interface EndpointManifestDialogCopy {
++import { bridgeLabelTable } from '../shared/bridgeCopy.js';
+@@ -31 +32 @@ export const ENDPOINT_MANIFEST_DIALOG_COPY: Record<
+-> = {
++> = bridgeLabelTable({
+@@ -258 +259 @@ export const ENDPOINT_MANIFEST_DIALOG_COPY: Record<
+-};
++});
+@@ -295 +296 @@ export function buildEndpointManifestDiagnosticsText(
+-    'Cindy startup diagnostics',
++    process.env.BRIDGE_PERSONAL_BUILD==='1'?'crush startup diagnostics':'Cindy startup diagnostics',
 diff --git a/apps/desktop/src/main/i18n.ts b/apps/desktop/src/main/i18n.ts
 index efc733aa..14d765ec 100644
 --- a/apps/desktop/src/main/i18n.ts
@@ -2439,12 +2772,121 @@ index bb0475ed..407e4f58 100644
 +      try {tray.setToolTip(text);} catch(error) {deps.onError(error);}
 +    },
 diff --git a/apps/desktop/src/main/local-agent/runtime.ts b/apps/desktop/src/main/local-agent/runtime.ts
-index 2f0822bb..8416f66e 100644
+index 2f0822bb..f59eadc6 100644
 --- a/apps/desktop/src/main/local-agent/runtime.ts
 +++ b/apps/desktop/src/main/local-agent/runtime.ts
-@@ -140 +140 @@ export function createEventProjection(
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -140 +141 @@ export function createEventProjection(
 -          ['cindy_mcp_call_tool', 'cindy_mcp_list_tools'].includes(name)
 +          ['cindy_mcp_call_tool', 'cindy_mcp_list_tools', 'crush_mcp_call_tool', 'crush_mcp_list_tools'].includes(name)
+@@ -156 +157 @@ export function createEventProjection(
+-        const failed = string(d.message) || message('EXECUTION_FAILED', 'Cindy 执行未完成。');
++        const failed = string(d.message) || message('EXECUTION_FAILED', BRAND_NAME + ' 执行未完成。');
+@@ -223 +224 @@ export async function openLocalAgentRuntime(
+-  catch { throw new LocalAgentError('RESUME_UNAVAILABLE', 'Cindy 原会话无法恢复，请在调用应用中开始新的任务。'); }
++  catch { throw new LocalAgentError('RESUME_UNAVAILABLE', BRAND_NAME + ' 原会话无法恢复，请在调用应用中开始新的任务。'); }
+@@ -230 +231 @@ export async function openLocalAgentRuntime(
+-    throw new LocalAgentError('SESSION_UNAVAILABLE', 'Cindy 任务入口尚未就绪。');
++    throw new LocalAgentError('SESSION_UNAVAILABLE', BRAND_NAME + ' 任务入口尚未就绪。');
+@@ -260 +261 @@ export async function openLocalAgentRuntime(
+-    if (closed) throw new LocalAgentError('SESSION_UNAVAILABLE', 'Cindy 会话已关闭。');
++    if (closed) throw new LocalAgentError('SESSION_UNAVAILABLE', BRAND_NAME + ' 会话已关闭。');
+@@ -272 +273 @@ export async function openLocalAgentRuntime(
+-    if (code) throw new LocalAgentError(code, localize(code, '远程供应商暂不可用，请在 Cindy 中检查连接或更新远端版本。'));
++    if (code) throw new LocalAgentError(code, localize(code, '远程供应商暂不可用，请在 ' + BRAND_NAME + ' 中检查连接或更新远端版本。'));
+@@ -379 +380 @@ export async function openLocalAgentRuntime(
+-        'Cindy 原会话已不存在，请在调用应用中开始新的任务。未重放旧消息。',
++        BRAND_NAME + ' 原会话已不存在，请在调用应用中开始新的任务。未重放旧消息。',
+@@ -401 +402 @@ export async function openLocalAgentRuntime(
+-        localize('INTERACTION_UNAVAILABLE', 'Cindy 引擎需要交互确认，当前应用无法接收。'),
++        localize('INTERACTION_UNAVAILABLE', BRAND_NAME + ' 引擎需要交互确认，当前应用无法接收。'),
+@@ -426 +427 @@ export async function openLocalAgentRuntime(
+-        projection.fail(localize('SESSION_UNAVAILABLE', 'Cindy 执行连接已结束。'));
++        projection.fail(localize('SESSION_UNAVAILABLE', BRAND_NAME + ' 执行连接已结束。'));
+@@ -503 +504 @@ export async function openLocalAgentRuntime(
+-      } else throw new LocalAgentError('INVALID_INPUT', '所选 Cindy 模型不支持这类输入。');
++      } else throw new LocalAgentError('INVALID_INPUT', '所选 ' + BRAND_NAME + ' 模型不支持这类输入。');
+@@ -515 +516 @@ export async function openLocalAgentRuntime(
+-      if (closed) throw new LocalAgentError('SESSION_UNAVAILABLE', 'Cindy 会话已关闭。');
++      if (closed) throw new LocalAgentError('SESSION_UNAVAILABLE', BRAND_NAME + ' 会话已关闭。');
+@@ -635 +636 @@ export async function openLocalAgentRuntime(
+-            projection.fail(localize('EXECUTION_FAILED', 'Cindy 未能完成本次发送。'));
++            projection.fail(localize('EXECUTION_FAILED', BRAND_NAME + ' 未能完成本次发送。'));
+diff --git a/apps/desktop/src/main/local-agent/server.ts b/apps/desktop/src/main/local-agent/server.ts
+index e71642d6..070c9086 100644
+--- a/apps/desktop/src/main/local-agent/server.ts
++++ b/apps/desktop/src/main/local-agent/server.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -277 +278 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-        '本机连接数量已满，请稍后重试或在 Cindy 中重新授权。',
++        '本机连接数量已满，请稍后重试或在 ' + BRAND_NAME + ' 中重新授权。',
+@@ -367 +368 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-        'Cindy 会话已关闭，请重新发送消息以接续会话。',
++        BRAND_NAME + ' 会话已关闭，请重新发送消息以接续会话。',
+@@ -375 +376 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-      throw new LocalAgentError('UNAUTHORIZED', '请先在 Cindy 中允许连接。');
++      throw new LocalAgentError('UNAUTHORIZED', '请先在 ' + BRAND_NAME + ' 中允许连接。');
+@@ -378 +379 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-    if (!grant) throw new LocalAgentError('UNAUTHORIZED', 'Cindy 连接授权已失效，请重新连接。');
++    if (!grant) throw new LocalAgentError('UNAUTHORIZED', BRAND_NAME + ' 连接授权已失效，请重新连接。');
+@@ -428 +429 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-        throw new LocalAgentError('BUSY', 'Cindy 本机接入的会话已满，请先结束不再使用的会话。');
++        throw new LocalAgentError('BUSY', BRAND_NAME + ' 本机接入的会话已满，请先结束不再使用的会话。');
+@@ -437 +438 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-          '所选模型或供应商已不可用，请在 Cindy 中检查后重新选择。',
++          '所选模型或供应商已不可用，请在 ' + BRAND_NAME + ' 中检查后重新选择。',
+@@ -475 +476 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-          '原 Cindy 会话无法在此授权下恢复，未重新执行消息。',
++          '原 ' + BRAND_NAME + ' 会话无法在此授权下恢复，未重新执行消息。',
+@@ -481 +482 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-          '本机接入的恢复记录已满，请在 Cindy 中撤销连接后重新连接。',
++          '本机接入的恢复记录已满，请在 ' + BRAND_NAME + ' 中撤销连接后重新连接。',
+@@ -485 +486 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-      if (runs.size >= MAX_RUNS) throw new LocalAgentError('BUSY', 'Cindy 本机接入的会话已满。');
++      if (runs.size >= MAX_RUNS) throw new LocalAgentError('BUSY', BRAND_NAME + ' 本机接入的会话已满。');
+@@ -535 +536 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-            '本机接入的恢复记录已满，请在 Cindy 中撤销连接后重新连接。',
++            '本机接入的恢复记录已满，请在 ' + BRAND_NAME + ' 中撤销连接后重新连接。',
+@@ -618,2 +619,2 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-      throw new LocalAgentError('METHOD_UNSUPPORTED', '此 Cindy 版本不支持该会话操作。');
+-    if (!run.runtime) throw new LocalAgentError('SESSION_STARTING', 'Cindy 会话还在启动。');
++      throw new LocalAgentError('METHOD_UNSUPPORTED', '此 ' + BRAND_NAME + ' 版本不支持该会话操作。');
++    if (!run.runtime) throw new LocalAgentError('SESSION_STARTING', BRAND_NAME + ' 会话还在启动。');
+@@ -688 +689 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-          '请回到申请的应用查看连接结果。连接授权由 Cindy 中的确认窗口决定。',
++          '请回到申请的应用查看连接结果。连接授权由 ' + BRAND_NAME + ' 中的确认窗口决定。',
+@@ -691 +692 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-          `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cindy</title><p>${copy.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</p>`,
++          `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>${BRAND_NAME}</title><p>${copy.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</p>`,
+@@ -775 +776 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-        throw new LocalAgentError('INSTANCE_CHANGED', 'Cindy 已重新启动，未重放旧实例中的操作。');
++        throw new LocalAgentError('INSTANCE_CHANGED', BRAND_NAME + ' 已重新启动，未重放旧实例中的操作。');
+@@ -882 +883 @@ export async function createLocalAgentServer(deps: LocalAgentServerDeps) {
+-          message: message(code, known ? error.message : 'Cindy 本机接入操作未完成。'),
++          message: message(code, known ? error.message : BRAND_NAME + ' 本机接入操作未完成。'),
+diff --git a/apps/desktop/src/main/local-agent/service.ts b/apps/desktop/src/main/local-agent/service.ts
+index 66ea49bc..06ee27b6 100644
+--- a/apps/desktop/src/main/local-agent/service.ts
++++ b/apps/desktop/src/main/local-agent/service.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -131 +132 @@ async function startWithProfileLease(deps: LocalAgentServerDeps, signal?: AbortS
+-          '此 profile 的本机应用连接由另一个 Cindy 实例管理。',
++          '此 profile 的本机应用连接由另一个 ' + BRAND_NAME + ' 实例管理。',
+@@ -194 +195 @@ function startLocalAgentHost(maker: Maker): void {
+-          throw new LocalAgentError('UNAUTHORIZED', 'Cindy 当前账号已更改，请重新连接。');
++          throw new LocalAgentError('UNAUTHORIZED', (BRAND_NAME==='crush'?'当前工作区已更改，请重新连接。':'Cindy 当前账号已更改，请重新连接。'));
+@@ -200 +201 @@ function startLocalAgentHost(maker: Maker): void {
+-        if (scopeNow() !== scope) throw new LocalAgentError('UNAUTHORIZED', 'Cindy 当前账号已更改，请重新连接。');
++        if (scopeNow() !== scope) throw new LocalAgentError('UNAUTHORIZED', (BRAND_NAME==='crush'?'当前工作区已更改，请重新连接。':'Cindy 当前账号已更改，请重新连接。'));
+@@ -203 +204 @@ function startLocalAgentHost(maker: Maker): void {
+-        if (scopeNow() !== scope) throw new LocalAgentError('UNAUTHORIZED', 'Cindy 当前账号已更改，请重新连接。');
++        if (scopeNow() !== scope) throw new LocalAgentError('UNAUTHORIZED', (BRAND_NAME==='crush'?'当前工作区已更改，请重新连接。':'Cindy 当前账号已更改，请重新连接。'));
+@@ -227 +228 @@ function startLocalAgentHost(maker: Maker): void {
+-          if (scopeNow() !== scope) throw new LocalAgentError('UNAUTHORIZED', 'Cindy 当前账号已更改，请重新连接。');
++          if (scopeNow() !== scope) throw new LocalAgentError('UNAUTHORIZED', (BRAND_NAME==='crush'?'当前工作区已更改，请重新连接。':'Cindy 当前账号已更改，请重新连接。'));
 diff --git a/apps/desktop/src/main/local-themes/agent.ts b/apps/desktop/src/main/local-themes/agent.ts
 index 907add05..6a2ee38e 100644
 --- a/apps/desktop/src/main/local-themes/agent.ts
@@ -2468,6 +2910,141 @@ index 18314040..dc2cb079 100644
 -  throw new Error(`migration replay tests only support bundled sqlite-vec on macOS/Windows`);
 +  if (process.platform === 'linux') return 'vec0.so';
 +  throw new Error(`Missing sqlite-vec distribution for ${process.platform}`);
+diff --git a/apps/desktop/src/main/localDb/crushDefaultCompanion.ts b/apps/desktop/src/main/localDb/crushDefaultCompanion.ts
+new file mode 100644
+index 00000000..3264f878
+--- /dev/null
++++ b/apps/desktop/src/main/localDb/crushDefaultCompanion.ts
+@@ -0,0 +1,116 @@
++
++import type Database from 'better-sqlite3';
++import fs from 'node:fs';
++import path from 'node:path';
++import { randomUUID } from 'node:crypto';
++import { inferBotTemplatePresetId } from '../../shared/botTemplatePreset.js';
++import { SUPPORTED_LOCALES } from '../../shared/locale.js';
++import { createMainI18n } from '../i18n.js';
++
++// IDs and on-disk locations are stable across upgrades. Only the built-in
++// companion ships these initial values. Never match by display name alone.
++const defaultId='cindy-default';
++const previousName='Cindy';
++export const crushName='crush';
++export function defaultCompanionName(id:string|undefined,name:string):string {
++  return process.env.BRIDGE_PERSONAL_BUILD==='1' && id===defaultId && name===previousName ? crushName : name;
++}
++export function defaultCompanionIdentity(id:string,source:string):string {
++  if (id!==defaultId || inferBotTemplatePresetId(source)!=='cindy')return source;
++  return source.replaceAll('Cindy 客户端','舰桥').replaceAll('Cindy',crushName);
++}
++
++// Match the whole localized template and its name slot. This leaves the
++// user's own name alone even if it happens to be the old product name.
++export function legacyOpening(text:string) {
++  if (!text.includes(previousName) || text.length>500 || /[\r\n]/.test(text))return;
++  const {t}=createMainI18n(()=>[]);
++  for(const locale of SUPPORTED_LOCALES) {
++    for (const kind of ['generic','withUser']) {
++      const template=t('bots.welcome.'+kind,locale);
++      const [before,after]=template.split('{{name}}');
++      if (after===undefined)continue;
++      const suffix=previousName+after;
++      if(!text.endsWith(suffix))continue;
++      const prefix=text.slice(0,-suffix.length);
++      const cjk=locale.startsWith('zh')&&/\p{Script=Han}$/u.test(before);
++      const expected=before+(cjk?' ':'');
++      if(kind==='generic') {
++        if(prefix!==expected)continue;
++      } else {
++        const [start,end]=expected.split('{{userName}}');
++        if(end===undefined||!prefix.startsWith(start)||!prefix.endsWith(end))continue;
++        const user=prefix.slice(start.length,prefix.length-end.length);
++        if(!user.trim()||user.length>82)continue;
++      }
++      return prefix+crushName+after;
++    }
++  }
++}
++
++type DefaultSeed={displayName:string;sessionId:string|null;version:number;identity:string};
++type Welcome={id:string;text:string;metadata:string};
++function upgradeFolder(ownerRoot:string,oldIdentity:string,identity:string) {
++  const file=path.join(ownerRoot,'bots',defaultId,'SOUL.md');
++  // Do not follow shared folders, links or user-edited instructions.
++  let temporary='';
++  try {
++    const stat=fs.lstatSync(file);
++    if (!stat.isFile() || stat.nlink!==1 || stat.size!==Buffer.byteLength(oldIdentity) ||
++        fs.realpathSync(file)!==path.join(fs.realpathSync(ownerRoot),'bots',defaultId,'SOUL.md') ||
++        fs.readFileSync(file,'utf8')!==oldIdentity)return;
++    const next=file+'.'+randomUUID()+'.tmp';
++    fs.writeFileSync(next,identity,{flag:'wx',mode:0o600});
++    temporary=next;
++    const current=fs.lstatSync(file);
++    if(current.ino!==stat.ino||current.dev!==stat.dev||current.mtimeMs!==stat.mtimeMs||
++        current.nlink!==1||fs.readFileSync(file,'utf8')!==oldIdentity)return;
++    fs.renameSync(next,file);
++    temporary='';
++  }catch{ /* The user may have removed or made their profile read-only. */ }
++  finally{if(temporary)try{fs.unlinkSync(temporary);}catch{/* no other files belong to this upgrade */}}
++}
++
++export function upgradeCrushDefaultCompanion(db:Database.Database,ownerRoot:string) {
++  if(process.env.BRIDGE_PERSONAL_BUILD!=='1'||db.readonly)return 0;
++  const read=db.prepare(
++    'SELECT p.display_name AS displayName,p.canonical_session_id AS sessionId,p.current_version AS version,v.identity_source AS identity '+
++    'FROM bot_profiles p JOIN bot_profile_versions v ON v.bot_id=p.id AND v.version=p.current_version WHERE p.id=?'
++  );
++  const seed=read.get(defaultId) as DefaultSeed|undefined;
++  if (!seed || seed.displayName!==previousName || inferBotTemplatePresetId(seed.identity)!=='cindy')return 0;
++  const identity=defaultCompanionIdentity(defaultId,seed.identity);
++  const update=db.transaction(()=>{
++    const current=read.get(defaultId) as DefaultSeed|undefined;
++    if(!current||current.version!==seed.version||current.sessionId!==seed.sessionId||
++       current.displayName!==seed.displayName||current.identity!==seed.identity)return 0;
++    let changed=db.prepare('UPDATE bot_profiles SET display_name=? WHERE id=? AND display_name=?')
++      .run(crushName,defaultId,previousName).changes;
++    changed+=db.prepare('UPDATE bot_profile_versions SET identity_source=? WHERE bot_id=? AND version=? AND identity_source=?')
++      .run(identity,defaultId,seed.version,seed.identity).changes;
++    if(!seed.sessionId)return changed;
++    changed+=db.prepare('UPDATE sessions SET title=? WHERE id=? AND title=?')
++      .run(crushName,seed.sessionId,previousName).changes;
++    // The content and botOpening.text form a provenance pair. Editing just one
++    // would make the greeting indistinguishable from a normal assistant turn.
++    const candidates=db.prepare(
++      "SELECT id,content AS text,agent_meta AS metadata FROM messages WHERE session_id=? AND role='assistant' "+
++      "AND client_id LIKE 'bot-opening:%' AND length(content)<=500 AND json_valid(agent_meta) "+
++      "AND json_extract(agent_meta,'$.botOpening.botId')=? "+
++      "AND client_id='bot-opening:'||json_extract(agent_meta,'$.botOpening.invitationId') "+
++      "AND content=json_extract(agent_meta,'$.botOpening.text') AND json_type(agent_meta,'$.botStarterOptions') IS NULL"
++    ).all(seed.sessionId,defaultId) as Welcome[];
++    const write=db.prepare(
++      "UPDATE messages SET content=?,agent_meta=json_set(agent_meta,'$.botOpening.text',?) "+
++      "WHERE id=? AND session_id=? AND content=? AND agent_meta=?"
++    );
++    for(const item of candidates){
++      const next=legacyOpening(item.text);
++      if(next)changed+=write.run(next,next,item.id,seed.sessionId,item.text,item.metadata).changes;
++    }
++    return changed;
++  });
++  const count=update.immediate();
++  if(count>0 && identity!==seed.identity)upgradeFolder(ownerRoot,seed.identity,identity);
++  return count;
++}
+diff --git a/apps/desktop/src/main/localDb/index.ts b/apps/desktop/src/main/localDb/index.ts
+index f06be548..7713e460 100644
+--- a/apps/desktop/src/main/localDb/index.ts
++++ b/apps/desktop/src/main/localDb/index.ts
+@@ -30,0 +31 @@ import { repairImportedSessionTitlesAtStartup } from '../session-import/titleRep
++import { upgradeCrushDefaultCompanion } from './crushDefaultCompanion.js';
+@@ -438,0 +440,6 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
++  if (process.env.BRIDGE_PERSONAL_BUILD==='1' && userId==='local-v1' && !passiveSharedUserData) {
++    try {
++      assertRuntimeDbAvailable(filePath);
++      upgradeCrushDefaultCompanion(db,ownerScopedPath(userDataPath(),userId));
++    } catch { log.warn('Built-in companion refresh deferred'); }
++  }
 diff --git a/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts b/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts
 index 8015c0a5..0749328a 100644
 --- a/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts
@@ -2481,6 +3058,18 @@ index 8015c0a5..0749328a 100644
 +      && profile.displayName === 'Cindy' && inferBotTemplatePresetId(version?.identitySource ?? '') === 'cindy'
 +      ? (version?.identitySource ?? '').replaceAll('Cindy 客户端', '舰桥').replaceAll('Cindy', 'crush')
 +      : version?.identitySource ?? '',
+diff --git a/apps/desktop/src/main/localDb/ipc/botRemoteEditors.ts b/apps/desktop/src/main/localDb/ipc/botRemoteEditors.ts
+index c0eb8155..06411835 100644
+--- a/apps/desktop/src/main/localDb/ipc/botRemoteEditors.ts
++++ b/apps/desktop/src/main/localDb/ipc/botRemoteEditors.ts
+@@ -34 +34,6 @@ export interface BotRemoteEditorOptions {
+-const text = (fallback: string, cn: string, tw: string, ja: string, ko: string, additionalTranslations: Record<string, string> = {}): RemoteLocalizedText => ({ fallback, translations: { 'zh-CN': cn, 'zh-TW': tw, ja, ko, ...additionalTranslations } });
++const label=(value:string)=>process.env.BRIDGE_PERSONAL_BUILD==='1'?value.replaceAll('Cindy','crush'):value;
++const text = (fallback: string, cn: string, tw: string, ja: string, ko: string, additionalTranslations: Record<string, string> = {}): RemoteLocalizedText => ({
++  fallback:label(fallback),translations:Object.fromEntries(
++    Object.entries({'zh-CN':cn,'zh-TW':tw,ja,ko,...additionalTranslations}).map(([locale,value])=>[locale,label(value)])
++  ),
++});
 diff --git a/apps/desktop/src/main/localDb/ipc/bots.ts b/apps/desktop/src/main/localDb/ipc/bots.ts
 index 3f4b50d1..037ec325 100644
 --- a/apps/desktop/src/main/localDb/ipc/bots.ts
@@ -2507,6 +3096,17 @@ index 374686e4..b66c730f 100644
 @@ -46 +46 @@ export function historyOutlineContent(): SQL<string> {
 -      'input', CASE WHEN json_extract(${body}, '$.toolName') = 'cindy_mcp_call_tool'
 +      'input', CASE WHEN json_extract(${body}, '$.toolName') IN ('cindy_mcp_call_tool','crush_mcp_call_tool')
+diff --git a/apps/desktop/src/main/localDb/startupCore.ts b/apps/desktop/src/main/localDb/startupCore.ts
+index 019f0158..8c0fe77c 100644
+--- a/apps/desktop/src/main/localDb/startupCore.ts
++++ b/apps/desktop/src/main/localDb/startupCore.ts
+@@ -5,0 +6 @@ import { repairImportedSessionTitlesAtStartup } from '../session-import/titleRep
++import { upgradeCrushDefaultCompanion } from './crushDefaultCompanion.js';
+@@ -111,0 +113,4 @@ export async function openOwnerDatabase(
++    if (process.env.BRIDGE_PERSONAL_BUILD==='1' && ownerId==='local-v1') {
++      try { upgradeCrushDefaultCompanion(db,ownerScopedPath(userDataDir,ownerId)); }
++      catch { /* The desktop startup path can retry a busy profile. */ }
++    }
 diff --git a/apps/desktop/src/main/log-upload/index.ts b/apps/desktop/src/main/log-upload/index.ts
 index 3c9915f8..40ff0ef0 100644
 --- a/apps/desktop/src/main/log-upload/index.ts
@@ -2804,6 +3404,24 @@ index 7fd907f3..600df4a1 100644
 @@ -280 +283 @@ export function createAgentRuntimeConfigs(ports: AgentRuntimeConfigPorts) {
 -      answerDeliveryPrompt: ANSWER_DELIVERY_PROMPT,
 +      answerDeliveryPrompt: process.env.BRIDGE_PERSONAL_BUILD === '1' ? CRUSH_ANSWER : ANSWER_DELIVERY_PROMPT,
+diff --git a/apps/desktop/src/main/maker-host/shared-global-skills.ts b/apps/desktop/src/main/maker-host/shared-global-skills.ts
+index 78888ba6..62decc88 100644
+--- a/apps/desktop/src/main/maker-host/shared-global-skills.ts
++++ b/apps/desktop/src/main/maker-host/shared-global-skills.ts
+@@ -1008,0 +1009,7 @@ async function computeProjectRootsFingerprint(
++// Directory timestamps alone can remain identical for two writes within one
++// filesystem clock tick. Observe both supported manifest names as well.
++async function projectCandidateStamp(dir:string):Promise<string|null> {
++  const marks=await Promise.all([statStamp(dir),statStamp(path.join(dir,'SKILL.md')),statStamp(path.join(dir,'skill.md'))]);
++  return marks.includes(null)?null:JSON.stringify(marks);
++}
++
+@@ -1015 +1022 @@ async function computeProjectSkillLinksFingerprint(
+-  const subStamps = await mapWithConcurrency(watchedSubdirs, SKILL_SCAN_CONCURRENCY, statStamp);
++  const subStamps = await mapWithConcurrency(watchedSubdirs, SKILL_SCAN_CONCURRENCY, projectCandidateStamp);
+@@ -1233 +1240 @@ export async function prepareSharedProjectSkillLinks(
+-        : await mapWithConcurrency(uniqueSubdirs, SKILL_SCAN_CONCURRENCY, statStamp);
++        : await mapWithConcurrency(uniqueSubdirs, SKILL_SCAN_CONCURRENCY, projectCandidateStamp);
 diff --git a/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts b/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
 index a2911ddb..b8892d50 100644
 --- a/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
@@ -2824,6 +3442,102 @@ index 6d66f2f2..9f036292 100644
 +  it('clears a displaced credential-switch wait when continue is prepended ahead of the waited head', async ({onTestFinished}) => {
 @@ -5094,0 +5096 @@ describe('AgentInputCoordinator send transaction', () => {
 +    onTestFinished(() => { h.coordinator.clearSession(sid); });
+diff --git a/apps/desktop/src/main/maker-ipc/botCreationDraft.ts b/apps/desktop/src/main/maker-ipc/botCreationDraft.ts
+index 7660781b..2a39f6cb 100644
+--- a/apps/desktop/src/main/maker-ipc/botCreationDraft.ts
++++ b/apps/desktop/src/main/maker-ipc/botCreationDraft.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -95 +96 @@ export async function generateBotCreationDraft(
+-        throwIpcError('BOT_CREATION_MODEL_UNAVAILABLE', 'Cindy 默认模型未开启，请先选择可用模型');
++        throwIpcError('BOT_CREATION_MODEL_UNAVAILABLE', BRAND_NAME + ' 默认模型未开启，请先选择可用模型');
+@@ -133 +134 @@ ${JSON.stringify({ skills, tools, previous: previous ? { ...previous, name: inpu
+-      throwIpcError('BOT_CREATION_MODEL_UNAVAILABLE', 'Cindy 默认模型不可用，请先选择可用模型');
++      throwIpcError('BOT_CREATION_MODEL_UNAVAILABLE', BRAND_NAME + ' 默认模型不可用，请先选择可用模型');
+@@ -138 +139 @@ ${JSON.stringify({ skills, tools, previous: previous ? { ...previous, name: inpu
+-    draft.name = availableBotName(draft.name, [...names, 'Cindy']);
++    draft.name = availableBotName(draft.name, [...names, BRAND_NAME]);
+diff --git a/apps/desktop/src/main/maker-ipc/botDelegationHistory.ts b/apps/desktop/src/main/maker-ipc/botDelegationHistory.ts
+index 629c11fc..d2a992bf 100644
+--- a/apps/desktop/src/main/maker-ipc/botDelegationHistory.ts
++++ b/apps/desktop/src/main/maker-ipc/botDelegationHistory.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -99 +100 @@ export async function listBotDelegationHistory(callerSessionId: string): Promise
+-      targetBotName: row.targetBotId ? (names.get(row.targetBotId) ?? row.targetBotId) : 'Cindy',
++      targetBotName: row.targetBotId ? (names.get(row.targetBotId) ?? row.targetBotId) : BRAND_NAME,
+diff --git a/apps/desktop/src/main/maker-ipc/botInvitationCore.ts b/apps/desktop/src/main/maker-ipc/botInvitationCore.ts
+index 6480b30d..e674273e 100644
+--- a/apps/desktop/src/main/maker-ipc/botInvitationCore.ts
++++ b/apps/desktop/src/main/maker-ipc/botInvitationCore.ts
+@@ -16,0 +17 @@ import { botOpeningGreeting, type BotPackageOpening } from '../../shared/botMark
++import { defaultCompanionName } from '../localDb/crushDefaultCompanion.js';
+@@ -106 +107 @@ export function buildStaticBotGreeting(input: {
+-  const name = sanitizeGreetingName(input.botName) || 'Cindy';
++  const name = sanitizeGreetingName(input.botName) || (process.env.BRIDGE_PERSONAL_BUILD==='1'?'crush':'Cindy');
+@@ -369 +370 @@ export function queueBotInvitation(
+-              botName: current.profile.displayName,
++              botName: defaultCompanionName(botId,current.profile.displayName),
+diff --git a/apps/desktop/src/main/maker-ipc/botProfileRuntime.ts b/apps/desktop/src/main/maker-ipc/botProfileRuntime.ts
+index 4ce4edba..b17b56a0 100644
+--- a/apps/desktop/src/main/maker-ipc/botProfileRuntime.ts
++++ b/apps/desktop/src/main/maker-ipc/botProfileRuntime.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -47,0 +49 @@ import { joinSharedSkillPreparation } from '../skillhub/sharedSkillPreparation.j
++import { defaultCompanionName,defaultCompanionIdentity } from '../localDb/crushDefaultCompanion.js';
+@@ -283 +285 @@ export function buildBotProfileContextPrompt(displayName: string, inheritsBusine
+-  const name = displayName.trim() || 'Cindy Bot';
++  const name = displayName.trim() || (process.env.BRIDGE_PERSONAL_BUILD==='1'?'crush':'Cindy Bot');
+@@ -285 +287 @@ export function buildBotProfileContextPrompt(displayName: string, inheritsBusine
+-    `Active Cindy Bot profile: ${name}.`,
++    process.env.BRIDGE_PERSONAL_BUILD==='1' ? `Active crush companion: ${name}.` : `Active Cindy Bot profile: ${name}.`,
+@@ -287,3 +289,5 @@ export function buildBotProfileContextPrompt(displayName: string, inheritsBusine
+-    'The user is talking to this named buddy inside Cindy. Pi, Claude Code, and Codex are execution engines, not your personal identity or the user-facing application. Their native coding instructions describe how to use tools; they do not replace your profile. If asked about the engine or model, distinguish it from your identity and only state runtime facts you can verify.',
+-    ...(inheritsBusinessOwnership ? [] : [businessOwnershipPrompt.trim()]),
+-    'Use available host tools for model changes and verify their results before claiming a change. Connecting a new model or signing in to a provider is managed in Cindy settings. Do not present terminal-only slash commands such as /login or /model as commands available in this chat or assume the user is in a Pi terminal. When the exact Cindy entry is unknown, say so rather than inventing steps. When the user asks about a native CLI, explain which instructions belong to that terminal. This distinction does not restrict native tools, Pi package management, extensions, or self-repair.',
++    'The user is talking to this named buddy inside ' + BRAND_NAME + '. Pi, Claude Code, and Codex are execution engines, not your personal identity or the user-facing application. Their native coding instructions describe how to use tools; they do not replace your profile. If asked about the engine or model, distinguish it from your identity and only state runtime facts you can verify.',
++    ...(inheritsBusinessOwnership ? [] : [process.env.BRIDGE_PERSONAL_BUILD==='1'
++      ? 'The host application is crush · 舰桥. Use the selected project and device. Share a task on the authorized local network only when the user asks. Use the available settings and plugin controls when requested.'
++      : businessOwnershipPrompt.trim()]),
++    'Use available host tools for model changes and verify their results before claiming a change. Connecting a new model or signing in to a provider is managed in ' + BRAND_NAME + ' settings. Do not present terminal-only slash commands such as /login or /model as commands available in this chat or assume the user is in a Pi terminal. When the exact ' + BRAND_NAME + ' entry is unknown, say so rather than inventing steps. When the user asks about a native CLI, explain which instructions belong to that terminal. This distinction does not restrict native tools, Pi package management, extensions, or self-repair.',
+@@ -503,0 +508 @@ export async function hydrateBotProfileRuntime(
++  profile.displayName=defaultCompanionName(profile.id,profile.displayName);
+@@ -923 +928,3 @@ export async function hydrateBotProfileRuntime(
+-  const identity = version.identitySource.trim() || profile.description;
++  const rawIdentity = version.identitySource.trim() || profile.description;
++  const identity = process.env.BRIDGE_PERSONAL_BUILD==='1' && profile.displayName==='crush'
++    ? defaultCompanionIdentity(profile.id,rawIdentity) : rawIdentity;
+@@ -1024 +1031 @@ export async function hydrateBotProfileRuntime(
+-        `Memory is disabled for this Cindy task. Do not read, search, save or maintain memories in ${JSON.stringify(path.join(workspaceDir, '.cindy', 'memory'))}, even when project instructions describe a memory route. This runtime setting overrides the project's memory instructions.`,
++        `Memory is disabled for this ${BRAND_NAME} task. Do not read, search, save or maintain memories in ${JSON.stringify(path.join(workspaceDir, '.cindy', 'memory'))}, even when project instructions describe a memory route. This runtime setting overrides the project's memory instructions.`,
+@@ -1036 +1043 @@ export async function hydrateBotProfileRuntime(
+-          ? 'When asked to post to a Cindy group as this teammate, check this turn’s cindy_helper group tools. '
++          ? 'When asked to post to a ' + BRAND_NAME + ' group as this teammate, check this turn’s cindy_helper group tools. '
+@@ -1041 +1048 @@ export async function hydrateBotProfileRuntime(
+-          : 'The Cindy group posting tools are unavailable in this private chat. If asked to post, explain that nothing was sent '
++          : 'The ' + BRAND_NAME + ' group posting tools are unavailable in this private chat. If asked to post, explain that nothing was sent '
+diff --git a/apps/desktop/src/main/maker-ipc/botSystemPrompt.ts b/apps/desktop/src/main/maker-ipc/botSystemPrompt.ts
+index c16cdcc7..2cf7d253 100644
+--- a/apps/desktop/src/main/maker-ipc/botSystemPrompt.ts
++++ b/apps/desktop/src/main/maker-ipc/botSystemPrompt.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -126 +127 @@ function buildHomeGuidance(homeDir: string): string {
+-    `\`${homeDir}\` 是你的唯一 Home。身份、记忆、技能和默认工作区都归在这里，不继承当前项目或 Cindy 的全局目录。`,
++    `\`${homeDir}\` 是你的唯一 Home。身份、记忆、技能和默认工作区都归在这里，不继承当前项目或 ${BRAND_NAME} 的全局目录。`,
+@@ -132 +133 @@ function buildHomeGuidance(homeDir: string): string {
+-    '不要修改 Home 根部的宿主配置。可以按需发现 Cindy 已安装的插件、Skill 和 MCP，并通过能力工具加入自己；已有连接沿用宿主授权。外部文件与命令遵循当前任务权限，workspace 是默认工作目录，不是只能访问这里。',
++    '不要修改 Home 根部的宿主配置。可以按需发现 ' + BRAND_NAME + ' 已安装的插件、Skill 和 MCP，并通过能力工具加入自己；已有连接沿用宿主授权。外部文件与命令遵循当前任务权限，workspace 是默认工作目录，不是只能访问这里。',
+diff --git a/apps/desktop/src/main/maker-ipc/chatServerAgentTools.ts b/apps/desktop/src/main/maker-ipc/chatServerAgentTools.ts
+index 20a61d68..81e9e757 100644
+--- a/apps/desktop/src/main/maker-ipc/chatServerAgentTools.ts
++++ b/apps/desktop/src/main/maker-ipc/chatServerAgentTools.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -715 +716 @@ export function createChatServerAgentTools(ports: ChatServerAgentToolsPorts): Gr
+-          actorName: assistantMember ? ports.projection.memberName(assistantMember, s.members) : 'Cindy',
++          actorName: assistantMember ? ports.projection.memberName(assistantMember, s.members) : BRAND_NAME,
 diff --git a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts b/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
 index 6172b165..3ea7f286 100644
 --- a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
@@ -2910,6 +3624,21 @@ index 24553484..06fc84ce 100644
 +        // A shared model can also run with Pi or Claude on a device without Codex.
 +        // Codex prepares the catalog again when its own process is started.
 +        if (!binaryPath && process.env.BRIDGE_PERSONAL_BUILD === '1' && targets.some(t => t.agent !== 'codex')) continue;
+diff --git a/apps/desktop/src/main/maker-ipc/teammateGuide.ts b/apps/desktop/src/main/maker-ipc/teammateGuide.ts
+index bbb506c7..7ccf3bc2 100644
+--- a/apps/desktop/src/main/maker-ipc/teammateGuide.ts
++++ b/apps/desktop/src/main/maker-ipc/teammateGuide.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -4 +5 @@ export const TEAMMATE_GUIDE_NAME = 'teammate-guide';
+-export const TEAMMATE_GUIDE_DESCRIPTION = 'Shared buddy core: task and computer control scope, buddies, models, tools, memory, capabilities and Cindy settings.';
++export const TEAMMATE_GUIDE_DESCRIPTION = 'Shared buddy core: task and computer control scope, buddies, models, tools, memory, capabilities and ' + BRAND_NAME + ' settings.';
+@@ -39 +40 @@ export function buildTeammateGuide(options: TeammateGuideOptions = {}): string {
+-      '### Capabilities and Cindy settings',
++      '### Capabilities and ' + BRAND_NAME + ' settings',
+@@ -41 +42 @@ export function buildTeammateGuide(options: TeammateGuideOptions = {}): string {
+-      'When asked, use `set_teammate_capability` to switch memory (kind=feature), Skills, MCP or tools; changes apply next turn. For Cindy settings, query `cindy_helper` `list_tools` with {query:"<requested change>"}; read only the needed operation. For UI instructions use `get_capabilities` scope `help`. Availability grants no permission; verify results before claiming a change.',
++      'When asked, use `set_teammate_capability` to switch memory (kind=feature), Skills, MCP or tools; changes apply next turn. For ' + BRAND_NAME + ' settings, query `cindy_helper` `list_tools` with {query:"<requested change>"}; read only the needed operation. For UI instructions use `get_capabilities` scope `help`. Availability grants no permission; verify results before claiming a change.',
 diff --git a/apps/desktop/src/main/maker-ipc/turnNotificationState.ts b/apps/desktop/src/main/maker-ipc/turnNotificationState.ts
 index e88fe151..af413123 100644
 --- a/apps/desktop/src/main/maker-ipc/turnNotificationState.ts
@@ -2917,6 +3646,45 @@ index e88fe151..af413123 100644
 @@ -341 +341 @@ export function buildSilentTurnWireNote(
 -    ? 'cindy_mcp_call_tool，server="cindy_helper"，tool="call_tool"，args={"name":"notify_current_turn","args":{}}'
 +    ? (process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush_mcp_call_tool' : 'cindy_mcp_call_tool') + '，server="cindy_helper"，tool="call_tool"，args={"name":"notify_current_turn","args":{}}'
+diff --git a/apps/desktop/src/main/maker-ipc/voiceSessionController.ts b/apps/desktop/src/main/maker-ipc/voiceSessionController.ts
+index 94baf928..8df9d92d 100644
+--- a/apps/desktop/src/main/maker-ipc/voiceSessionController.ts
++++ b/apps/desktop/src/main/maker-ipc/voiceSessionController.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -888 +889 @@ export function createVoiceSessionController(
+-              ? row.companionName || row.title || 'Cindy'
++              ? row.companionName || row.title || BRAND_NAME
+diff --git a/apps/desktop/src/main/mcp-apps/connection.ts b/apps/desktop/src/main/mcp-apps/connection.ts
+index 1cee1ad0..f6b93b08 100644
+--- a/apps/desktop/src/main/mcp-apps/connection.ts
++++ b/apps/desktop/src/main/mcp-apps/connection.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -52 +53 @@ export class AppConnection {
+-      { name: 'Cindy', version: '1.0.0' },
++      { name: BRAND_NAME, version: '1.0.0' },
+diff --git a/apps/desktop/src/main/mcp-apps/host.ts b/apps/desktop/src/main/mcp-apps/host.ts
+index 8e22fb64..825d289f 100644
+--- a/apps/desktop/src/main/mcp-apps/host.ts
++++ b/apps/desktop/src/main/mcp-apps/host.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -704 +705 @@ export class McpAppsHost {
+-        { name: 'Cindy', version: '1.0.0' },
++        { name: BRAND_NAME, version: '1.0.0' },
+diff --git a/apps/desktop/src/main/mcp-apps/hostUi.ts b/apps/desktop/src/main/mcp-apps/hostUi.ts
+index 845f4708..00ac59f4 100644
+--- a/apps/desktop/src/main/mcp-apps/hostUi.ts
++++ b/apps/desktop/src/main/mcp-apps/hostUi.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -140 +141 @@ export function bindPluginUiResource(caller: string, sessionId: string | null, i
+-  if (capabilities.includes('appearance')) tools.push(tool('appearance', 'Read or patch Cindy appearance through its settings owner.', {
++  if (capabilities.includes('appearance')) tools.push(tool('appearance', 'Read or patch ' + BRAND_NAME + ' appearance through its settings owner.', {
+@@ -143 +144 @@ export function bindPluginUiResource(caller: string, sessionId: string | null, i
+-  if (capabilities.includes('visibility')) tools.push(tool('visibility', 'Read or change the owning Cindy window or its UI regions.', {
++  if (capabilities.includes('visibility')) tools.push(tool('visibility', 'Read or change the owning ' + BRAND_NAME + ' window or its UI regions.', {
 diff --git a/apps/desktop/src/main/mcp-integrations/mcp-providers.ts b/apps/desktop/src/main/mcp-integrations/mcp-providers.ts
 index b8229838..9ebc096c 100644
 --- a/apps/desktop/src/main/mcp-integrations/mcp-providers.ts
@@ -2952,6 +3720,32 @@ index 7af65da2..a4b74225 100644
 @@ -38 +38 @@ const mocks = vi.hoisted(() => ({
 -vi.mock('electron', () => ({ app: mocks.app, Notification: class {} }));
 +vi.mock('electron', () => ({ app: mocks.app, nativeTheme: {shouldUseDarkColors:false}, Notification: class {} }));
+diff --git a/apps/desktop/src/main/notificationService.ts b/apps/desktop/src/main/notificationService.ts
+index d54730fc..904c1cfc 100644
+--- a/apps/desktop/src/main/notificationService.ts
++++ b/apps/desktop/src/main/notificationService.ts
+@@ -93 +93 @@ const devNotificationIcon = !app.isPackaged
+-const CLIENT_NOTIFICATION_NAME = 'Cindy';
++const CLIENT_NOTIFICATION_NAME = process.env.BRIDGE_PERSONAL_BUILD==='1'?'crush':'Cindy';
+diff --git a/apps/desktop/src/main/oauthResultPage.ts b/apps/desktop/src/main/oauthResultPage.ts
+index 25fae571..2dafdf55 100644
+--- a/apps/desktop/src/main/oauthResultPage.ts
++++ b/apps/desktop/src/main/oauthResultPage.ts
+@@ -3,0 +4 @@ import { LOGIN_CALLBACK_CHIBI } from './assets/loginCallbackAssets';
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -8 +9 @@ export function getRemoteOAuthCallbackCopy(lang: OAuthResultPageLang): { title:
+-  return {
++  const copy = {
+@@ -41 +42,2 @@ export function getRemoteOAuthCallbackCopy(lang: OAuthResultPageLang): { title:
+-}[lang];
++  }[lang];
++  return {title:copy.title,body:copy.body.replaceAll('Cindy',BRAND_NAME)};
+@@ -585 +587 @@ function renderBrandLoginCallbackPage(
+-<title>${title} · Cindy</title>
++<title>${title} · ${BRAND_NAME}</title>
+@@ -648 +650 @@ export function renderOAuthResultPage(input: OAuthResultPageInput): string {
+-<title>${title} · Cindy</title>
++<title>${title} · ${BRAND_NAME}</title>
 diff --git a/apps/desktop/src/main/plugin-market/service.ts b/apps/desktop/src/main/plugin-market/service.ts
 index c66252f0..3d4c3c15 100644
 --- a/apps/desktop/src/main/plugin-market/service.ts
@@ -3155,6 +3949,39 @@ index bb3a00f7..a3d7a2b8 100644
 @@ -260 +260 @@ async function connectDesktopBridge(
 -  const client = new RemoteDaemonBridgeClient({
 +  const client: RemoteDaemonBridgeClient = new RemoteDaemonBridgeClient({
+diff --git a/apps/desktop/src/main/remote-desktop/privacyScreenHtml.ts b/apps/desktop/src/main/remote-desktop/privacyScreenHtml.ts
+index 634d9927..094b9739 100644
+--- a/apps/desktop/src/main/remote-desktop/privacyScreenHtml.ts
++++ b/apps/desktop/src/main/remote-desktop/privacyScreenHtml.ts
+@@ -1,2 +1,2 @@
+-import illustration from '../../renderer/assets/splash/illustration.webp?inline';
+-import wordmark from '../../renderer/assets/splash/wordmark.png?inline';
++import illustration from '../../renderer/assets/bot-presets/crush.png?inline';
++import wordmark from '../../../native/menubar/wordmark-dark.png?inline';
+@@ -70 +70 @@ p{font-size:14px;line-height:1.8;color:#a3a3a3;margin:16px 0 0;text-wrap:balance
+-<section class="copy"><img class="wordmark" src="${wordmark}" alt="Cindy">
++<section class="copy"><img class="wordmark" src="${wordmark}" alt="crush">
+diff --git a/apps/desktop/src/main/reviewer/reviewArtifactConfirmWindow.ts b/apps/desktop/src/main/reviewer/reviewArtifactConfirmWindow.ts
+index 38404cbc..f7605781 100644
+--- a/apps/desktop/src/main/reviewer/reviewArtifactConfirmWindow.ts
++++ b/apps/desktop/src/main/reviewer/reviewArtifactConfirmWindow.ts
+@@ -1,0 +2 @@ import { BrowserWindow, nativeTheme, type BrowserWindowConstructorOptions } from
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -102 +103 @@ export function buildReviewArtifactConfirmDocument(
+-    <p class="brand">Cindy</p>
++    <p class="brand">${BRAND_NAME}</p>
+diff --git a/apps/desktop/src/main/rsbBrowserWebAuthnLabels.ts b/apps/desktop/src/main/rsbBrowserWebAuthnLabels.ts
+index b018e087..5ad507b6 100644
+--- a/apps/desktop/src/main/rsbBrowserWebAuthnLabels.ts
++++ b/apps/desktop/src/main/rsbBrowserWebAuthnLabels.ts
+@@ -1,0 +2 @@ import type { SupportedLocale } from '../shared/locale.js';
++import { bridgeLabelTable } from '../shared/bridgeCopy.js';
+@@ -16 +17 @@ export const RSB_BROWSER_WEBAUTHN_LABELS: Record<
+-> = {
++> = bridgeLabelTable({
+@@ -138 +139 @@ export const RSB_BROWSER_WEBAUTHN_LABELS: Record<
+-};
++});
 diff --git a/apps/desktop/src/main/serverApiClient.ts b/apps/desktop/src/main/serverApiClient.ts
 index 581e9a86..6a7e1cc9 100644
 --- a/apps/desktop/src/main/serverApiClient.ts
@@ -3300,10 +4127,10 @@ index e131540e..98a5cc78 100644
 +  void runJob(job,recent).catch((err) => log.warn('session import job crashed', { error: err instanceof Error ? err.message : String(err) }));
 diff --git a/apps/desktop/src/main/session-import/nativeShelf.ts b/apps/desktop/src/main/session-import/nativeShelf.ts
 new file mode 100644
-index 00000000..8a53de20
+index 00000000..ab12d689
 --- /dev/null
 +++ b/apps/desktop/src/main/session-import/nativeShelf.ts
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,137 @@
 +import { app } from 'electron';
 +import os from 'node:os';
 +import path from 'node:path';
@@ -3354,7 +4181,6 @@ index 00000000..8a53de20
 +  const incomplete=new Set<NativeHistorySource>();
 +  const hits=new Map<string,SourceSession>();
 +  await Promise.all(NATIVE_HISTORY_SOURCES.map(async source=>{
-+    if (source==='deepseek' && process.platform==='darwin') return;
 +    const adapter=adapterFor(source);
 +    if (!adapter) return;
 +    try {
@@ -3625,13 +4451,10 @@ index bcb80df8..1f7601ed 100644
 +async function list(ctx?: ScanContext): Promise<SourceListResult> {
 +  if (ctx?.recentLimit) return recentList(ctx,ctx.recentLimit);
 diff --git a/apps/desktop/src/main/session-import/sources/deepseek.ts b/apps/desktop/src/main/session-import/sources/deepseek.ts
-index 30326c8e..5ff79ef6 100644
+index 30326c8e..0d772042 100644
 --- a/apps/desktop/src/main/session-import/sources/deepseek.ts
 +++ b/apps/desktop/src/main/session-import/sources/deepseek.ts
-@@ -88,0 +89,2 @@ async function list(ctx: ScanContext): Promise<SourceListResult> {
-+  if (process.platform === 'darwin' && process.env.BRIDGE_PERSONAL_BUILD === '1')
-+    return { sessions: [], internalCount: 0, unreadableCount: 0 };
-@@ -103 +105,4 @@ async function list(ctx: ScanContext): Promise<SourceListResult> {
+@@ -103 +103,4 @@ async function list(ctx: ScanContext): Promise<SourceListResult> {
 -  for (const f of best.values()) {
 +  const items = [...best.values()];
 +  if (ctx.recentLimit) items.sort((a,b) => b.mtimeMs-a.mtimeMs);
@@ -3705,6 +4528,30 @@ index b35732f7..929b2f5e 100644
 +    });
 +    return {source: custom.length ? 'custom' : refs.length ? 'env' : 'auto', refs};
 +  }
+diff --git a/apps/desktop/src/main/voice-conversation/dialogue.ts b/apps/desktop/src/main/voice-conversation/dialogue.ts
+index 0dab5fd2..7fbda48d 100644
+--- a/apps/desktop/src/main/voice-conversation/dialogue.ts
++++ b/apps/desktop/src/main/voice-conversation/dialogue.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -415 +416 @@ export class CompanionCallDialogue {
+-    companionName: 'Cindy',
++    companionName: BRAND_NAME,
+@@ -686 +687 @@ export class CompanionCallDialogue {
+-    let name = 'Cindy';
++    let name:string = BRAND_NAME;
+@@ -877 +878 @@ export class CompanionCallDialogue {
+-          `Cindy`,
++          BRAND_NAME,
+diff --git a/apps/desktop/src/main/voice-conversation/service.ts b/apps/desktop/src/main/voice-conversation/service.ts
+index be33e16f..5981cdc7 100644
+--- a/apps/desktop/src/main/voice-conversation/service.ts
++++ b/apps/desktop/src/main/voice-conversation/service.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -1830 +1831 @@ export class VoiceConversationService {
+-        companionName: 'Cindy',
++        companionName: BRAND_NAME,
 diff --git a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts b/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
 index 268b611c..ee4350ae 100644
 --- a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
@@ -3771,11 +4618,12 @@ index 636cda2f..67a95c5a 100644
 +export const WORKTREE_PROFILES_CONFIG_REL_PATH = process.env.BRIDGE_PERSONAL_BUILD === '1'
 +  ? '.crush/worktree-profiles.json' : '.cindy/worktree-profiles.json';
 diff --git a/apps/desktop/src/preload/preload.ts b/apps/desktop/src/preload/preload.ts
-index b1279ffd..f81a68b2 100644
+index b1279ffd..1f69d604 100644
 --- a/apps/desktop/src/preload/preload.ts
 +++ b/apps/desktop/src/preload/preload.ts
-@@ -1217,0 +1218,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
+@@ -1217,0 +1218,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
 +  bridgeTools: () => ipcRenderer.invoke('bridge:tools'),
++  bridgeOpenNativeApp: (target:'gemini'|'deepseek') => ipcRenderer.invoke('bridge:open-native-app',target),
 +  crushPluginAction: (payload:unknown)=>ipcRenderer.invoke('crush:plugin-action',payload),
 +  crushPickInput: (kind:'file'|'folder')=>ipcRenderer.invoke('crush:pick-input',kind),
 +  crushNative: {
@@ -3857,6 +4705,18 @@ index 89769cbc..8d19ce83 100644
 @@ -586 +605 @@ function EntryControl({ entry, sessionId, clientId, active, appearance }: { entr
 -  return header ? <Tip text={controlTitle} contentClassName={HEADER_TOOLTIP_CLASS}>{button}</Tip> : button;
 +  return header || hint ? <Tip text={header?controlTitle:hint} contentClassName={HEADER_TOOLTIP_CLASS}>{button}</Tip> : button;
+diff --git a/apps/desktop/src/renderer/cindy-brain/hostCapabilityInvocation.ts b/apps/desktop/src/renderer/cindy-brain/hostCapabilityInvocation.ts
+index f7793bd5..17db7106 100644
+--- a/apps/desktop/src/renderer/cindy-brain/hostCapabilityInvocation.ts
++++ b/apps/desktop/src/renderer/cindy-brain/hostCapabilityInvocation.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -21 +22 @@ export function hostCapabilityDirectiveSegments(
+-    { text: '[Cindy Host 能力] 用户显式选择了「', injected: false },
++    { text: '[' + BRAND_NAME + ' Host 能力] 用户显式选择了「', injected: false },
+@@ -31 +32 @@ export function hostCapabilityDirectiveSegments(
+-        ')。必须使用 Cindy Host 的上述 route 完成本请求；这是 Host 能力，不是普通插件命令，' +
++        ')。必须使用 ' + BRAND_NAME + ' Host 的上述 route 完成本请求；这是 Host 能力，不是普通插件命令，' +
 diff --git a/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
 new file mode 100644
 index 00000000..eaf1103e
@@ -3967,6 +4827,13 @@ index 00000000..4df80822
 +    expect(leave).not.toHaveBeenCalled();
 +  });
 +});
+diff --git a/apps/desktop/src/renderer/components/branding/BrandLoadingMark.tsx b/apps/desktop/src/renderer/components/branding/BrandLoadingMark.tsx
+index 167cf3f0..89910d2c 100644
+--- a/apps/desktop/src/renderer/components/branding/BrandLoadingMark.tsx
++++ b/apps/desktop/src/renderer/components/branding/BrandLoadingMark.tsx
+@@ -33 +33 @@ export function BrandLoadingMark({ width = 120 }: BrandLoadingMarkProps) {
+-        className="pointer-events-none absolute inset-0 h-full w-full select-none"
++        className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain"
 diff --git a/apps/desktop/src/renderer/components/branding/BridgeMark.tsx b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
 new file mode 100644
 index 00000000..cc4b03d4
@@ -5377,6 +6244,15 @@ index 00000000..e53fab72
 +  from { transform: translateX(-340px); }
 +  to { transform: translateX(560px); }
 +}
+diff --git a/apps/desktop/src/renderer/components/chat/McpAppCard.tsx b/apps/desktop/src/renderer/components/chat/McpAppCard.tsx
+index 453f5be9..840dc1e0 100644
+--- a/apps/desktop/src/renderer/components/chat/McpAppCard.tsx
++++ b/apps/desktop/src/renderer/components/chat/McpAppCard.tsx
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -172 +173 @@ function hostContext(locale: string, element: HTMLElement, fixed = false): Recor
+-    userAgent: 'Cindy',
++    userAgent: BRAND_NAME,
 diff --git a/apps/desktop/src/renderer/components/chat/MessageStream.tsx b/apps/desktop/src/renderer/components/chat/MessageStream.tsx
 index ad789dfb..4541062f 100644
 --- a/apps/desktop/src/renderer/components/chat/MessageStream.tsx
@@ -5505,18 +6381,38 @@ index 2e54cdca..a5cb11e6 100644
 @@ -142,0 +143 @@ export function PermissionSelector({
 +    if (pluginEngineModes && (option?.displayName==='只读'||option?.displayName==='工作区可写')) return option.description??'';
 diff --git a/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx b/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
-index 6b427211..13070c9a 100644
+index 6b427211..0d0bfc2e 100644
 --- a/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
 +++ b/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
+@@ -4 +4 @@ import { useTranslation } from 'react-i18next';
+-import type { CSSProperties } from 'react';
++import type { CSSProperties, ReactNode } from 'react';
 @@ -8,0 +9 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
 +import { bridgePersonal } from '@/lib/bridgePersonal';
-@@ -26 +27 @@ export function ConnectProviderBanner({
+@@ -13,0 +15 @@ export function ConnectProviderBanner({
++  localEngines,
+@@ -17,0 +20 @@ export function ConnectProviderBanner({
++  localEngines?: ReactNode;
+@@ -26 +29 @@ export function ConnectProviderBanner({
 -  const cloudMode = onboarding.authMode === 'cloud';
 +  const useProviderSettings = bridgePersonal || onboarding.authMode === 'cloud';
-@@ -44 +45 @@ export function ConnectProviderBanner({
+@@ -38,4 +41,8 @@ export function ConnectProviderBanner({
+-      <Unplug size={14} className="shrink-0 text-[var(--text-secondary)]" />
+-      <span className="flex-1 text-xs text-[var(--text-secondary)]">
+-        {t('onboarding.connectProvider.banner.text')}
+-      </span>
++      {bridgePersonal && !remote && localEngines ? (
++        <div className="min-w-0 flex-1" data-crush-session-engines>{localEngines}</div>
++      ) : <>
++        <Unplug size={14} className="shrink-0 text-[var(--text-secondary)]" />
++        <span className="flex-1 text-xs text-[var(--text-secondary)]">
++          {t('onboarding.connectProvider.banner.text')}
++        </span>
++      </>}
+@@ -44 +51 @@ export function ConnectProviderBanner({
 -        onClick={() => (cloudMode ? navigate('/settings?tab=providers') : void signInToCindy())}
 +        onClick={() => (useProviderSettings ? navigate('/settings?tab=providers') : void signInToCindy())}
-@@ -47 +48 @@ export function ConnectProviderBanner({
+@@ -47 +54 @@ export function ConnectProviderBanner({
 -        {cloudMode
 +        {useProviderSettings
 diff --git a/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx b/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
@@ -5971,6 +6867,15 @@ index c5e8d6dc..5a968279 100644
 +import { BridgeInfo } from './BridgeInfo';
 @@ -27,0 +30 @@ export function HelpSection({ onAskHelp }: HelpSectionProps) {
 +  if (bridgePersonal) return <BridgeInfo help />;
+diff --git a/apps/desktop/src/renderer/components/settings/ImBotSection.settings-search.ts b/apps/desktop/src/renderer/components/settings/ImBotSection.settings-search.ts
+index 19161cbf..19949df5 100644
+--- a/apps/desktop/src/renderer/components/settings/ImBotSection.settings-search.ts
++++ b/apps/desktop/src/renderer/components/settings/ImBotSection.settings-search.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -53 +54 @@ export const imBotSettings = defineSettings({
+-    aliases: ['Cindy', 'official bot', '官方机器人'],
++    aliases: [BRAND_NAME, 'official bot', '官方机器人'],
 diff --git a/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx b/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx
 index b7e0a7f3..959987d5 100644
 --- a/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx
@@ -6148,6 +7053,15 @@ index 4dad60ca..fe35be67 100644
 +              : bridgePersonal && isBridgeScene(id)
 +                ? bridgeScenes[id][i18n?.language?.startsWith('zh') ? 'zh' : 'en']
 +                : t('settings.appearance.wallpaper.options.' + id);
+diff --git a/apps/desktop/src/renderer/components/settings/dialogueDirectoryDisplay.ts b/apps/desktop/src/renderer/components/settings/dialogueDirectoryDisplay.ts
+index 03c7867f..51454abe 100644
+--- a/apps/desktop/src/renderer/components/settings/dialogueDirectoryDisplay.ts
++++ b/apps/desktop/src/renderer/components/settings/dialogueDirectoryDisplay.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -8 +9 @@ export function dialogueDirectoryDisplayParts(directory: string, platform: strin
+-    return [parts.at(-4) ?? 'Cindy', 'dialogues'];
++    return [parts.at(-4) ?? BRAND_NAME, 'dialogues'];
 diff --git a/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx b/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx
 index 3238aff7..ac875c0d 100644
 --- a/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx
@@ -6401,10 +7315,10 @@ index 514ff3da..64cfece0 100644
 +            assistantLabel={isOrdinarySession ? (import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy') : props.bot.name || undefined}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
 new file mode 100644
-index 00000000..a542768b
+index 00000000..e11d15b6
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,121 @@
 +import { useEffect, useState } from 'react';
 +import { Globe, Blocks, Laptop, Ship, ChevronDown } from 'lucide-react';
 +import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
@@ -6419,12 +7333,14 @@ index 00000000..a542768b
 +  ['ChatGPT', 'https://chatgpt.com/'],
 +  ['Claude', 'https://claude.ai/'],
 +] as const;
++export const geminiWebUrl=websites[0][1];
 +const chip = 'inline-flex h-[30px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg)] px-3 text-12 font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-[var(--motion-fast)] hover:bg-[var(--surface-hover)] active:scale-[0.98]';
 +
-+export function BridgeQuickLinks({ sessionId, zh, showPlugins }: {
++export function BridgeQuickLinks({ sessionId, zh, showPlugins, showEngine }: {
 +  sessionId: string;
 +  zh: boolean;
 +  showPlugins: () => void;
++  showEngine: (id:string)=>void;
 +}) {
 +  const [failed, setFailed] = useState(false);
 +  const [show, setShow] = useState(false);
@@ -6441,7 +7357,7 @@ index 00000000..a542768b
 +  };
 +  const native: [Program, string][] = [
 +    ['codex','Codex CLI'], ['claude','Claude Code'], ['reclaude','ReClaude'], ['claude-cage','Cage'],
-+    ['gemini','Gemini CLI'], ['agy','Antigravity'], ['dsh','DeepSeek'], ['orca','Orca · 状态'],
++    ['gemini','Gemini CLI'], ['agy','Antigravity'], ['orca','Orca · 状态'],
 +  ];
 +  useEffect(() => {
 +    if (!show && !remote) return;
@@ -6503,16 +7419,20 @@ index 00000000..a542768b
 +        {machine && native.map(([name, label]) => {
 +          if (!machine.tools[name]) return null;
 +          if (['claude','reclaude','claude-cage'].includes(name) && !claude) return null;
-+          if (['gemini','agy','dsh'].includes(name) && !ghosts.some(g => g.manifest.id === 'bridge-' + (name==='dsh'?'deepseek':name))) return null;
++          if (['codex','gemini','agy'].includes(name) && !ghosts.some(g => g.manifest.id === 'bridge-'+name)) return null;
 +          return <button key={name} type="button" className={chip} onClick={() => {
 +            void startBridgeTerminal(sessionId, name, machine).then(() => setShow(false)).catch(() => setFailed(true));
 +          }}>{label}</button>;
 +        })}
++        {machine?.desktopApps?.gemini && ghosts.some(g=>g.manifest.id==='bridge-gemini') &&
++          <button className={chip} type="button" data-tool-choice="gemini" onClick={()=>{setShow(false);showEngine('bridge-gemini');}}>Gemini · 桌面与网页</button>}
++        {(machine?.tools.dsh || machine?.desktopApps?.deepseek) && ghosts.some(g=>g.manifest.id==='bridge-deepseek') &&
++          <button className={chip} type="button" data-tool-choice="deepseek" onClick={()=>{setShow(false);showEngine('bridge-deepseek');}}>DeepSeek · 本机对话</button>}
 +        {machine?.desktop && <button className={chip} type="button" title="打开本机原生应用"
 +          onClick={() => void window.electronAPI.bridgeOpenCodex?.().catch(() => setFailed(true))}>Codex Desktop ↗</button>}
 +        {claude && <button type="button" className={chip} onClick={() => openPanel(claude)}>
 +          Claude / FFSB · 检测</button>}
-+        <span className="w-full text-11 opacity-65">命令在当前项目的内置终端运行。登录、网络和工具权限沿用本机设置。</span>
++        <span className="w-full text-11 opacity-65">本机对话使用当前输入框，命令行在内置终端运行。带 ↗ 的按钮打开其他应用。</span>
 +      </div>}
 +      {failed && <span role="alert" className="w-full text-center text-12">
 +        {zh ? '入口暂不可用，请检查插件与本机工具。' : 'Unable to open this tool.'}
@@ -6521,31 +7441,45 @@ index 00000000..a542768b
 +  );
 +}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx b/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
-index 50897a70..d54c73c6 100644
+index 50897a70..6f52f404 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
-@@ -5242 +5242 @@ function CCAgentSessionContent({
+@@ -256,0 +257,2 @@ import { ConnectProviderBanner } from '@/components/onboarding/ConnectProviderBa
++import { CrushNativeShelf } from './CrushNativeShelf';
++import { nativePluginId } from '../../../shared/crushNative';
+@@ -5242 +5244 @@ function CCAgentSessionContent({
 -  const sessionVoiceTargetName = session?.title?.trim() || 'Cindy';
 +  const sessionVoiceTargetName = session?.title?.trim() || (import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy');
-@@ -6822 +6822 @@ function CCAgentSessionContent({
+@@ -6822 +6824,9 @@ function CCAgentSessionContent({
 -            <ConnectProviderBanner
 +            {!pluginEngineTask && <ConnectProviderBanner
-@@ -6828 +6828 @@ function CCAgentSessionContent({
++              localEngines={import.meta.env.VITE_BRIDGE_PERSONAL==='1' && sessionId && !pluginEngineDeviceId &&
++                pluginEngineSwitchEligible && !remoteWritesBlocked && localPluginEngines.some(e=>
++                  !!nativePluginId(e.ghostId) && !e.accountProviderOf && !e.suspended && !e.hidden &&
++                  e.availability.state!=='unknown' && e.availability.reason!=='not-installed' && e.availability.reason!=='not-supported')
++                ? <CrushNativeShelf compact engines={localPluginEngines} sessionId={sessionId}
++                    active={activeSessionPluginEngineChoice}
++                    select={selection=>{void handlePluginEngineSwitchSelect(selection);}}/>
++                : undefined}
+@@ -6828 +6838 @@ function CCAgentSessionContent({
 -            />
 +            />}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
 new file mode 100644
-index 00000000..b025be6a
+index 00000000..63fccf86
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,300 @@
 +import { useCallback, useEffect, useRef, useState } from 'react';
 +import * as Dialog from '@radix-ui/react-dialog';
 +import { useNavigate } from 'react-router-dom';
-+import { ArrowUpRight, Check, ChevronDown, History, LoaderCircle, RefreshCw, Search, X } from 'lucide-react';
++import { ArrowUpRight, Check, ChevronDown, Globe, History, KeyRound, LoaderCircle, Monitor, Orbit, RefreshCw, Search, X } from 'lucide-react';
 +import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
 +import { installedGhostStoragePart } from '../../../shared/pluginIdentity';
-+import { NATIVE_PLUGINS, nativePluginId } from '../../../shared/crushNative';
++import { NATIVE_PLUGINS, nativePluginId, nativeConnection as connection } from '../../../shared/crushNative';
++import { openUrlInSidebarBrowser } from '../right-sidebar/lib/openInSidebarBrowser';
++import { geminiWebUrl } from './BridgeQuickLinks';
++import { startBridgeTerminal,type Machine } from '../right-sidebar/lib/bridgeTerminal';
 +import { cn } from '@/lib/utils';
 +import { redrawNetworkHints } from '@/components/branding/CrushNetworkLine';
 +import type { PluginEngineView, NewTaskPluginEngineSelection } from '../../../shared/pluginEngines';
@@ -6558,26 +7492,20 @@ index 00000000..b025be6a
 +const button='inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50';
 +const date=(ms:number)=>new Date(ms).toLocaleString(undefined,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 +const empty:NativeShelf={entries:[],incomplete:[],at:0};
-+function connection(e:PluginEngineView) {
-+  const {state,reason}=e.availability;
-+  if (state==='unknown') return '检测中';
-+  if (reason==='sign-in-required') return '待登录';
-+  if (reason==='not-installed') return '未安装';
-+  if (state==='unavailable') return '暂不可用';
-+  if (reason==='signed-in') return '已登录';
-+  if (reason==='session-confirmed') return '已验证';
-+  return '已检测 · 授权待验证';
-+}
 +
 +interface Props {
++  compact?:boolean;
++  sessionId?:string|null;
++  requested?:{id:string};
++  onHandled?:()=>void;
 +  engines:readonly PluginEngineView[];
 +  active?: {providerId:string;modelId:string}|null;
 +  select?: (s:NewTaskPluginEngineSelection)=>void;
 +  busy?:boolean;
 +}
-+export function CrushNativeShelf({engines,active,select,busy}:Props) {
++export function CrushNativeShelf({engines,active,select,busy,sessionId,requested,onHandled,compact=false}:Props) {
 +  const ghosts=useInstalledGhosts();
-+  const history=ghosts.some(g=>g.manifest.id==='bridge-history' && g.enabled && g.approval.state==='approved');
++  const history=!compact && ghosts.some(g=>g.manifest.id==='bridge-history' && g.enabled && g.approval.state==='approved');
 +  const native=engines.filter(e=>nativePluginId(e.ghostId) && !e.accountProviderOf && !e.suspended && !e.hidden &&
 +    ghosts.some(g=>g.enabled && g.approval.state==='approved' && installedGhostStoragePart(g)===e.ghostId))
 +    .sort((a,b)=>NATIVE_PLUGINS.indexOf(nativePluginId(a.ghostId))-NATIVE_PLUGINS.indexOf(nativePluginId(b.ghostId)));
@@ -6592,6 +7520,9 @@ index 00000000..b025be6a
 +  const [opening,setOpening]=useState(false);
 +  const [job,setJob]=useState<ImportJobView|null>(null);
 +  const [filter,setFilter]=useState('');
++  const [machine,setMachine]=useState<Machine>();
++  const [connecting,setConnecting]=useState(false);
++  const [checking,setChecking]=useState(false);
 +  const navigate=useNavigate();
 +  const gen=useRef(0);
 +  const last=useRef(0);
@@ -6599,7 +7530,10 @@ index 00000000..b025be6a
 +    const now=Date.now();
 +    if (!manual && now-last.current<45000) return;
 +    last.current=now;
-+    if (ids) void api?.refresh(manual).then(redrawNetworkHints).catch(()=>{});
++    if (ids && api && (!compact||manual)) {
++      setChecking(true);
++      void api.refresh(manual).then(redrawNetworkHints).catch(()=>{}).finally(()=>setChecking(false));
++    }
 +    if (!api || !history) return;
 +    const n=++gen.current;
 +    setState('loading');
@@ -6607,7 +7541,7 @@ index 00000000..b025be6a
 +      if (gen.current!==n) return;
 +      setData(s);setState('idle');
 +    }).catch(()=>{if(gen.current===n){setData(empty);setState('error');}});
-+  },[api,history,ids]);
++  },[api,history,ids,compact]);
 +  useEffect(()=>{
 +    last.current=0;
 +    const init=setTimeout(()=>refresh(),150);
@@ -6618,6 +7552,24 @@ index 00000000..b025be6a
 +  const isHistory=history && (selection==='history' || selection.length===64);
 +  const current=history?data.entries.find(x=>x.key===selection):undefined;
 +  const picked=native.find(e=>e.providerId===selection);
++  const kit=ghosts.find(g=>g.manifest.id==='crush-net-kit'&&g.enabled&&g.approval.state==='approved');
++  const pickedId=picked?nativePluginId(picked.ghostId):'';
++  const agy=native.find(e=>nativePluginId(e.ghostId)==='bridge-agy' && e.availability.reason!=='not-installed');
++  const desktop=pickedId==='bridge-gemini'?'gemini':pickedId==='bridge-deepseek'?'deepseek':undefined;
++  const login=pickedId==='bridge-agy'?'agy':pickedId==='bridge-codex'?'codex':undefined;
++  useEffect(()=>{
++    if(!requested)return;
++    const next=native.find(e=>nativePluginId(e.ghostId)===requested.id);
++    if(!next)return;
++    setSelection(next.providerId);setProblem('');onHandled?.();
++  },[requested,native,onHandled]);
++  useEffect(()=>{
++    if (!pickedId)return;
++    let live=true;
++    setMachine(undefined);
++    void window.electronAPI.bridgeTools?.().then(m=>{if(live)setMachine(m);}).catch(()=>{});
++    return ()=>{live=false;};
++  },[pickedId]);
 +  const close=()=>{
 +    setSelection('');setFilter('');setTerm('');setProblem('');setPreview(null);setJob(null);setOpening(false);
 +  };
@@ -6651,6 +7603,16 @@ index 00000000..b025be6a
 +  },[job,current,opening,navigate]);
 +  const seq=useRef(0);
 +  useEffect(()=>{seq.current++;return ()=>{seq.current++;};},[selection]);
++  const access=async(task:()=>Promise<unknown>)=>{
++    if(connecting)return;
++    const token=seq.current;
++    setConnecting(true);setProblem('');
++    try{
++      if(await task()===false)throw Error('unavailable');
++      if(token===seq.current)close();
++    }catch{if(token===seq.current)setProblem('入口未能打开，请重新检测本机程序。');}
++    finally{setConnecting(false);}
++  };
 +  const open=async(entry:NativeEntry)=>{
 +    if (!api || opening) return;
 +    const token=seq.current;
@@ -6679,7 +7641,7 @@ index 00000000..b025be6a
 +  const visible=native.filter(e=>!['not-installed','not-supported'].includes(e.availability.reason??''));
 +  const seen=visible.filter(e=>e.availability.state!=='unknown');
 +  if (!history && !visible.length) return null;
-+  return <section data-crush-native className="mt-3 min-w-0 space-y-1 text-[var(--text-primary)]">
++  return <section data-crush-native className={cn('min-w-0 space-y-1 text-[var(--text-primary)]',!compact&&'mt-3')}>
 +    <div className="flex min-w-0 items-center gap-1">
 +      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
 +        {seen.map(e=>{
@@ -6689,7 +7651,7 @@ index 00000000..b025be6a
 +            title={e.availability.message||connection(e)} className={cn(button,'shrink-0',
 +              chosen&&'bg-[var(--surface-chip)] text-[var(--text-primary)]')} onClick={()=>setSelection(e.providerId)}>
 +            <span className={cn('size-1.5 rounded-full',e.availability.reason==='signed-in'?'bg-emerald-500':
-+              e.availability.state==='available'?'bg-sky-500':'bg-amber-500')}/>
++              e.availability.state==='available'||e.availability.reason==='desktop-only'?'bg-sky-500':'bg-amber-500')}/>
 +            <span className="font-semibold">{label(e)}</span>
 +            <span className="max-w-32 truncate text-11">{chosen&&displayed?displayed:connection(e)}</span><ChevronDown size={12}/>
 +          </button>;
@@ -6700,8 +7662,8 @@ index 00000000..b025be6a
 +      {history && <button type="button" className={button+' shrink-0'} onClick={()=>setSelection('history')}>
 +        <History size={13}/>最近会话
 +      </button>}
-+      <button type="button" aria-label="刷新本机 Agent 和会话" onClick={()=>refresh(true)} disabled={state==='loading'}
-+        className={button+' shrink-0'}><RefreshCw size={13} className={state==='loading'?'animate-spin':''}/></button>
++      <button type="button" aria-label="刷新本机 Agent 和会话" onClick={()=>refresh(true)} disabled={state==='loading'||checking}
++        className={button+' shrink-0'}><RefreshCw size={13} className={state==='loading'||checking?'animate-spin':''}/></button>
 +    </div>
 +    {history && <div>{data.entries.slice(0,2).map(row)}
 +      {state==='error' && <p role="status" className="px-2 text-xs text-[var(--text-secondary)]">本机会话暂不可用，请刷新重试。</p>}</div>}
@@ -6721,6 +7683,29 @@ index 00000000..b025be6a
 +            <Dialog.Close className={button} aria-label="关闭"><X size={16}/></Dialog.Close>
 +          </div>
 +          {picked && <>
++            {(desktop||login&&picked.availability.reason==='sign-in-required')&&
++              <div className="space-y-2 rounded-xl bg-[var(--surface-chip)] p-3 text-xs leading-relaxed">
++                {desktop==='gemini'&&<button type="button" data-native-web="gemini" disabled={!sessionId||connecting}
++                  className={cn(button,'w-full justify-start text-left')}
++                  onClick={()=>{if(sessionId)void access(()=>openUrlInSidebarBrowser(sessionId,geminiWebUrl,{userInitiated:true}));}}>
++                  <Globe size={16}/><span><b className="block text-13">在此窗口使用 Gemini 网页</b>网页会话和额度单独管理，可在侧栏保存选文。</span></button>}
++                {desktop==='gemini'&&agy&&<button type="button" className={cn(button,'w-full justify-start text-left')}
++                  data-native-switch="agy" onClick={()=>{setProblem('');setSelection(agy.providerId);}}>
++                  <Orbit size={16}/><span><b className="block text-13">使用 Antigravity · {connection(agy)}</b>通过本机引擎，在 Crush 输入框里对话。</span></button>}
++                {desktop==='deepseek'&&<p>Crush 使用本机 Harness 的对话接口。桌面版和接口的模型授权可能不同。</p>}
++                {desktop && machine?.desktopApps?.[desktop] && <button type="button" disabled={connecting} data-native-desktop={desktop}
++                  className={cn(button,'justify-start')} onClick={()=>void access(async()=>!!await window.electronAPI.bridgeOpenNativeApp?.(desktop))}>
++                  <Monitor size={14}/>打开 {desktop==='gemini'?'Gemini':'DeepSeek Harness'} 桌面应用<ArrowUpRight size={13}/></button>}
++                {login && picked.availability.reason==='sign-in-required'&&<>
++                  <p>在内置终端启动官方登录。浏览器授权完成后，返回这里点「重新检测」。Crush 不复制密码或密钥。</p>
++                  <button type="button" data-native-login={login} className={cn(button,'bg-[var(--surface-elevated)]')}
++                    disabled={!machine?.tools[login]||!sessionId||connecting} onClick={()=>{
++                      if (machine&&sessionId)void access(()=>startBridgeTerminal(sessionId,login==='agy'?'agy-login':'codex-login',machine));}}>
++                    <KeyRound size={15}/>登录 {login==='agy'?'Antigravity':'Codex'}<ArrowUpRight size={13}/></button>
++                </>}
++              </div>}
++            {kit&&picked.availability.reason==='network-blocked'&&<button className={button} onClick={()=>navigate('/plugins?tool='+encodeURIComponent(installedGhostStoragePart(kit)))}>打开网络巡线</button>}
++            {problem&&<p role="alert" className="text-xs">{problem}</p>}
 +            <div className="min-h-0 overflow-y-auto">
 +              {picked.availability.state==='available' && [
 +                ...(picked.defaultModelAllowed===false?[]:[{id:'default',displayName:'跟随本机默认',description:'启动时由原生工具选择模型'}]),
@@ -6729,13 +7714,15 @@ index 00000000..b025be6a
 +                  className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left hover:bg-[var(--surface-hover)] disabled:opacity-50"
 +                  onClick={()=>{select?.({providerId:picked.providerId,modelId:m.id});close();}}>
 +                  <div className="min-w-0"><div className="truncate text-sm font-medium">{m.displayName}</div>
-+                    <p className="truncate text-xs text-[var(--text-secondary)]">{m.description||m.id}</p></div>
++                    <p className="truncate text-xs text-[var(--text-secondary)]">{m.description||('group'in m&&m.group)||(!m.id.startsWith('[')?m.id:'本机模型')}</p></div>
 +                  {active?.providerId===picked.providerId && active.modelId===m.id && <Check size={16}/>}
 +                </button>)}
 +            </div>
 +            <div className="flex items-center justify-between gap-2">
-+              <span className="text-xs text-[var(--text-secondary)]">{picked.availability.version?'CLI '+picked.availability.version+' · ':''}选择后使用当前输入框发送</span>
-+              <button type="button" className={button} onClick={()=>refresh(true)}>重新检测</button>
++              <span className="text-xs text-[var(--text-secondary)]">{picked.availability.version?'CLI '+picked.availability.version+' · ':''}
++                {picked.availability.state==='available'?'选择后使用当前输入框发送':connection(picked)}</span>
++              <button type="button" disabled={checking} className={button} onClick={()=>refresh(true)}>
++                <RefreshCw size={13} className={checking?'animate-spin':''}/>{checking?'检测中…':'重新检测'}</button>
 +            </div>
 +          </>}
 +          {isHistory&&!current && <>
@@ -6801,14 +7788,14 @@ index 60180a52..cee7e054 100644
 +    );
 +  }
 diff --git a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
-index ca7e9a13..24882af7 100644
+index ca7e9a13..c2ac91f6 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 @@ -74,0 +75,4 @@ import { ThemeBrandLockup } from '@/components/branding/ThemeBrandLockup';
 +import { bridgePersonal } from '@/lib/bridgePersonal';
 +import { BridgeQuickLinks } from './BridgeQuickLinks';
 +import { CrushNativeShelf } from './CrushNativeShelf';
-+import { nativePluginId } from '../../../shared/crushNative';
++import { initialNativeChoice,nativePluginId } from '../../../shared/crushNative';
 @@ -1887 +1891,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -  const showProviderOnboardingCard = providerOnboarding.visible;
 +  const localEngineReady=bridgePersonal && pluginEnginesAllowed && pluginEngineList.some(e=>
@@ -6828,8 +7815,14 @@ index ca7e9a13..24882af7 100644
 @@ -2048 +2055 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -  const canScanHomeImports = localSessionsLoading === false && !localSessionsError &&
 +  const canScanHomeImports = !bridgePersonal && localSessionsLoading === false && !localSessionsError &&
-@@ -5000,0 +5008,27 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -5000,0 +5008,28 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +  const appliedCrushChoice=useRef('');
++  const [requestedEngine,setRequestedEngine]=useState<{id:string;key:string}>();
++  const engineFromTool=(location.state as {crushEngine?:string}|null)?.crushEngine;
++  useEffect(()=>{
++    if (bridgePersonal && typeof engineFromTool==='string' && nativePluginId(engineFromTool))
++      setRequestedEngine({id:engineFromTool,key:location.key});
++  },[location.key,engineFromTool]);
 +  const crushChoice=(location.state as {crushNativeChoice?:{providerId:string;modelId:string}} | null)?.crushNativeChoice;
 +  useEffect(()=>{
 +    if(!bridgePersonal||!crushChoice||appliedCrushChoice.current===location.key||!pluginEnginesProps||!pluginEnginesAllowed||
@@ -6846,29 +7839,27 @@ index ca7e9a13..24882af7 100644
 +      localProvidersLoadFailed || localProviders.some(p=>p.connected) || draft.pluginEngine || draft.pluginModel ||
 +      draft.modelGroup || draft.sourcePinned || draft.agentDeviceId || localAlternate || activeRestoredWorkdir ||
 +      sendInFlight || isDeviceLinkDraft || effectiveRemoteHostId || effectiveAgentDeviceId) return;
-+    const codex=pluginEngineList.find(e=>nativePluginId(e.ghostId)==='bridge-codex' &&
-+      !e.accountProviderOf && !e.hidden && !e.suspended && e.availability.state==='available' &&
-+      e.availability.reason==='signed-in');
-+    if (!codex) return;
-+    const preferred=codex.models.find(m=>m.id==='gpt-6.3-astra')?.id ??
-+      (codex.defaultModelAllowed!==false?'default':codex.models[0]?.id);
-+    if (preferred) pluginEnginesProps.onSelect({providerId:codex.providerId,modelId:preferred});
++    const preferred=initialNativeChoice(pluginEngineList);
++    if (preferred) pluginEnginesProps.onSelect(preferred);
 +  },[localEngineReady,pluginEnginesProps,providerOnboarding.visible,localProvidersLoading,localProvidersLoadFailed,
 +    localProviders,draft,localAlternate,activeRestoredWorkdir,sendInFlight,isDeviceLinkDraft,effectiveRemoteHostId,
 +    effectiveAgentDeviceId,pluginEngineList]);
-@@ -9419,0 +9454,4 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -9419,0 +9455,5 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +                  {bridgePersonal && draftRightSidebar.sessionId && (
 +                    <BridgeQuickLinks sessionId={draftRightSidebar.sessionId}
++                      showEngine={id=>setRequestedEngine({id,key:location.key})}
 +                      zh={i18n.language.startsWith('zh')} showPlugins={() => navigate('/plugins')} />
 +                  )}
-@@ -9448 +9486,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -9448 +9488,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -                    placeholder={t('newChat.chatInput.createAgentPlaceholder')}
 +                    placeholder={bridgePersonal
 +                      ? (i18n.language.startsWith('zh') ? '想先聊什么？' : 'What would you like to work on?')
 +                      : t('newChat.chatInput.createAgentPlaceholder')}
-@@ -9573,0 +9614,5 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -9573,0 +9616,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +                  {bridgePersonal && pluginEnginesAllowed && !effectiveAgentDeviceId && !newGoalOpen && (
 +                    <CrushNativeShelf engines={pluginEngineList} active={pluginEnginesProps?.active}
++                      sessionId={draftRightSidebar.sessionId} requested={requestedEngine?.key===location.key?requestedEngine:undefined}
++                      onHandled={()=>setRequestedEngine(undefined)}
 +                      select={pluginEnginesProps?.onSelect}
 +                      busy={sendInFlight || wtCreating || wtCheckoutBusy || directoryRecoverySelecting} />
 +                  )}
@@ -7557,10 +8548,10 @@ index 00000000..bac27ac7
 +}
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx b/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx
 new file mode 100644
-index 00000000..a2583bf3
+index 00000000..1cde4678
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,221 @@
 +import {useEffect,useState} from 'react';
 +import {useNavigate,useSearchParams} from 'react-router-dom';
 +import * as Dialog from '@radix-ui/react-dialog';
@@ -7574,6 +8565,7 @@ index 00000000..a2583bf3
 +import {installedGhostStoragePart} from '../../../shared/pluginIdentity';
 +import {ghostInstallApprovalToken,type InstalledGhost} from '../../../shared/ghost';
 +import {crushCards,type CrushCard} from '../../../shared/crushCards';
++import {nativeConnection,nativePluginId} from '../../../shared/crushNative';
 +import {pluginViewNavigationState} from '@/cindy-brain/pluginViewUsage';
 +import {CrushActionForm} from './CrushActionForm';
 +import {CrushNetworkLine} from '@/components/branding/CrushNetworkLine';
@@ -7654,6 +8646,7 @@ index 00000000..a2583bf3
 +  const tools=ghost&&card?commands(ghost,card):[];
 +  const hasView=(g:InstalledGhost)=>!!g.manifest.panel||!!g.manifest.mainView||g.manifest.id==='bridge-history';
 +  const engine=engines.find(e=>e.ghostId===picked&&!e.accountProviderOf);
++  const engineId=engine?nativePluginId(engine.ghostId):'';
 +  const active=ghost?.enabled&&ghost.approval.state==='approved'&&!ghost.retirement;
 +  const isKit=ghost?.manifest.id==='crush-net-kit';
 +  const mainLabel=(g:InstalledGhost)=>g.manifest.id==='crush-net-kit'?'打开巡线台':g.manifest.id==='bridge-history'?'打开对话库':
@@ -7671,18 +8664,15 @@ index 00000000..a2583bf3
 +        const available=g.enabled&&g.approval.state==='approved'&&!g.retirement;
 +        const list=commands(g,c);
 +        const engine=engines.find(e=>e.ghostId===id&&!e.accountProviderOf);
-+        const reason=engine?.availability.reason;
-+        const status=!g.enabled?'已停用':!available?'待授权':engine?.availability.state==='unavailable'?
-+          reason==='not-installed'?'未检测到本机程序':reason==='not-supported'?'此设备未接入':reason==='sign-in-required'?'需在本机登录':'需检查':
-+          engine?.availability.state==='unknown'?'正在检查':reason==='signed-in'?'已登录':reason==='session-confirmed'?'已验证':
-+          engine?'已检测到本机程序':g.manifest.settingsHtml?'可配置':'已启用';
++        const status=!g.enabled?'已停用':!available?'待授权':engine?nativeConnection(engine):g.manifest.settingsHtml?'可配置':'已启用';
 +        const start=()=>{setProblem('');setPicked(id);setSelected('');};
 +        return <article key={id} data-crush-card={g.manifest.id} className={cn('flex min-w-0 flex-col rounded-2xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4 transition-colors hover:border-[var(--text-tertiary)]',!available&&'opacity-75')}>
 +          <button type="button" data-open-card className="flex w-full min-w-0 flex-1 flex-col text-left" onClick={start}>
 +            <span className="flex w-full items-center gap-3"><Icon ghost={g}/>
 +              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{c.title}</span>
 +                <span className="mt-0.5 flex items-center gap-1 text-11 text-[var(--text-secondary)]">
-+                  <span className={cn('size-1.5 rounded-full',!available?'bg-zinc-400':engine&&engine.availability.state!=='available'?'bg-amber-500':'bg-emerald-500')}/>{status}
++                  <span className={cn('size-1.5 rounded-full',!available?'bg-zinc-400':engine?.availability.reason==='desktop-only'?'bg-sky-500':engine&&engine.availability.state!=='available'?'bg-amber-500':'bg-emerald-500')}/>{status}
++                  {engine&&engine.availability.state==='available'&&engine.models.length>0&&<> · {engine.models.length} 个模型</>}
 +                  {list.length>0&&<> · {list.length} 项操作</>}
 +                </span>
 +              </span>
@@ -7694,7 +8684,7 @@ index 00000000..a2583bf3
 +          <div className="mt-auto flex flex-wrap items-center justify-between gap-1">
 +            <button type="button" className={cn(action,available&&accent)} onClick={()=>!available?manage(id):hasView(g)?void native(g):start()}>
 +              {hasView(g)?<PanelRight size={13}/>:<Play size={12}/>}{!available?'查看与启用':hasView(g)?mainLabel(g):
-+                engine?engine.availability.state==='available'?'选择模型':'查看接入说明':list.length?'选择操作':g.manifest.settingsHtml?'打开设置':'使用说明'}</button>
++                engine?engine.availability.reason==='desktop-only'?'选择入口':engine.availability.state==='available'?'选择模型':'查看接入说明':list.length?'选择操作':g.manifest.settingsHtml?'打开设置':'使用说明'}</button>
 +            <button type="button" aria-label={'管理'+c.title} className={cn(action,'bg-transparent text-[var(--text-secondary)]')} onClick={()=>manage(id)}><Settings2 size={14}/>管理</button>
 +          </div>
 +        </article>;
@@ -7736,11 +8726,20 @@ index 00000000..a2583bf3
 +                  </div>}
 +                  {engine&&<div className="space-y-2">
 +                    <h3 className="flex items-center justify-between gap-2 font-semibold">本机模型
-+                      {engine.availability.reason!=='not-supported'&&<button className={action} onClick={()=>requestPluginEnginesRefresh(picked)}><RefreshCw size={13}/>重新检测</button>}</h3>
++                      {engine.availability.reason!=='not-supported'&&<button className={action} onClick={()=>{
++                        if(engineId&&window.electronAPI.crushNative)
++                          void window.electronAPI.crushNative.refresh(true).catch(()=>setProblem('检测未能完成，请在网络巡线中查看状态。'));
++                        else requestPluginEnginesRefresh(picked);
++                      }}><RefreshCw size={13}/>重新检测</button>}</h3>
 +                    <p className="text-xs text-[var(--text-secondary)]">{engine.availability.message||'打开本机对话后由原生工具验证授权。'}</p>
-+                    {engine.availability.state==='unavailable'&&engine.availability.reason!=='not-supported'&&
++                    {engineId&& !engine.hidden&&!engine.suspended&&
++                      (engineId==='bridge-gemini'||engineId==='bridge-deepseek'||engine.availability.reason==='sign-in-required'||engine.availability.reason==='network-blocked')&&
++                      <button type="button" data-engine-access={engineId} className={cn(action,accent)}
++                        onClick={()=>{close();navigate('/cc-agent/new',{state:{crushEngine:engineId}});}}>
++                        {engineId==='bridge-gemini'?'选择 Gemini 入口':engine.availability.reason==='sign-in-required'?'前往本机登录':'查看本机接入'}<ChevronRight size={14}/></button>}
++                    {engine.availability.state==='unavailable'&&engine.availability.reason==='not-installed'&&engineId!=='bridge-gemini'&&
 +                      <ol className="list-inside list-decimal space-y-1 rounded-xl bg-[var(--surface-chip)] p-3 text-13 leading-[1.68]">
-+                        <li>在这台电脑上安装或更新 {engine.name} 的命令行程序。</li>
++                        <li>在这台电脑上安装或更新 {engine.name}{engineId==='bridge-deepseek'?' 桌面版或命令行程序。':' 的命令行程序。'}</li>
 +                        <li>在原程序中完成首次设置和登录。</li>
 +                        <li>返回这里点「重新检测」，再选模型开始对话。</li>
 +                      </ol>}
@@ -7841,6 +8840,15 @@ index 827019e3..11db352d 100644
 @@ -2955 +2963 @@ export function GhostPluginCard({
 -    ? t('settings.ghosts.page.agentInvoked') : null;
 +    ? bridgePersonal ? '已启用' : t('settings.ghosts.page.agentInvoked') : null;
+diff --git a/apps/desktop/src/renderer/features/plugin/RetiredFeatureDetail.tsx b/apps/desktop/src/renderer/features/plugin/RetiredFeatureDetail.tsx
+index dbcfe6f4..2fdf115c 100644
+--- a/apps/desktop/src/renderer/features/plugin/RetiredFeatureDetail.tsx
++++ b/apps/desktop/src/renderer/features/plugin/RetiredFeatureDetail.tsx
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -60 +61 @@ export function RetiredFeatureDetail({
+-              Cindy · {t('settings.ghosts.title')}
++              {BRAND_NAME} · {t('settings.ghosts.title')}
 diff --git a/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx b/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx
 index 2929c96c..baccdbd4 100644
 --- a/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx
@@ -7866,24 +8874,25 @@ index 81c4903c..389ca29f 100644
 +    if (bridgePersonal && ghost.manifest.launch!=='resident' && !placed.includes(instanceId)) continue;
 diff --git a/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts b/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts
 new file mode 100644
-index 00000000..3fdf479a
+index 00000000..81d6de2f
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,43 @@
 +import { addTab, ensureHydrated } from '../store';
 +import { requestRightSidebarVisibility } from './sidebarCommands';
 +
 +export type Machine = Awaited<ReturnType<NonNullable<typeof window.electronAPI.bridgeTools>>>;
 +const args = {
 +  codex: '', claude: '', reclaude: ' cli', 'claude-cage': ' claude',
-+  orca: ' status', gemini: '', agy: '', dsh: ' --profile tui', ssh: '',
++  orca: ' status', gemini: '', agy: '', 'agy-login': ' acp --login', 'codex-login':' login', ssh: '',
 +} as const;
 +export type Program = keyof typeof args;
++const binary=(name:Program)=>name==='agy-login'?'agy':name==='codex-login'?'codex':name;
 +const starts = new Map<string, { name: Program; machine: Machine; peer?: string }>();
 +
 +// Commands are never serialized into a tab, message, URL or saved project.
 +export async function startBridgeTerminal(sessionId: string, name: Program, machine: Machine, peer?: string) {
-+  if (!Object.hasOwn(args, name) || !machine.tools[name]) throw Error('unavailable');
++  if (!Object.hasOwn(args, name) || !machine.tools[binary(name)]) throw Error('unavailable');
 +  if (name === 'ssh') {
 +    if (!peer || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(peer)) throw Error('invalid peer');
 +    const snapshot=await window.electronAPI.bridgeWorkspace?.({op:'devices'}) as {ok:boolean;data?:string[]} | undefined;
@@ -7903,7 +8912,7 @@ index 00000000..3fdf479a
 +  if (!entry) return '';
 +  starts.delete(id);
 +  const { machine, name } = entry;
-+  const file=machine.tools[name];
++  const file=machine.tools[binary(name)];
 +  if (!file || /["'\x00-\x1f$%&;|<>!^\x60]/.test(file)) return '';
 +  const prefix=machine.windows && !/cmd(?:\.exe)?$/i.test(shellId || '') ? '& ' : '';
 +  if (name === 'ssh') {
@@ -8019,6 +9028,16 @@ index e096b8b6..796e5c26 100644
 @@ -29 +31 @@ const LIVE_ACTIVITY_STORAGE_KEY = 'notifications.agentIslandLiveActivity';
 -const DEFAULT_ENABLED = false;
 +const DEFAULT_ENABLED = bridgePersonal;
+diff --git a/apps/desktop/src/renderer/hooks/useBrandLogo.ts b/apps/desktop/src/renderer/hooks/useBrandLogo.ts
+index 943b4791..f249c6ec 100644
+--- a/apps/desktop/src/renderer/hooks/useBrandLogo.ts
++++ b/apps/desktop/src/renderer/hooks/useBrandLogo.ts
+@@ -3,2 +3,3 @@ import { useIsDarkMode } from '@/components/markdown/useIsDarkMode';
+-import logoLight from '@/assets/logo-light.png';
+-import logoDark from '@/assets/logo-dark.png';
++// Keep the loading mark, shared selections and tray on the same artwork.
++import logoLight from '../../../native/menubar/wordmark-light.png';
++import logoDark from '../../../native/menubar/wordmark-dark.png';
 diff --git a/apps/desktop/src/renderer/hooks/useBridgeVesselPeers.ts b/apps/desktop/src/renderer/hooks/useBridgeVesselPeers.ts
 new file mode 100644
 index 00000000..be4439dc
@@ -8245,6 +9264,15 @@ index 4f307040..80a9fe35 100644
 @@ -25,0 +26,2 @@ export function getPermissionModeLabel(
 +  if (labelNamespace==='acp' && (option?.displayName==='只读' || option?.displayName==='工作区可写'))
 +    return option.displayName;
+diff --git a/apps/desktop/src/renderer/lib/sessionService.ts b/apps/desktop/src/renderer/lib/sessionService.ts
+index 6db8535c..8d62436c 100644
+--- a/apps/desktop/src/renderer/lib/sessionService.ts
++++ b/apps/desktop/src/renderer/lib/sessionService.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -281 +282 @@ export async function requestFork(request: ForkRequest): Promise<ForkClientRecei
+-      throw new ApiError('UNSUPPORTED_CAPABILITY', 0, 'Update Cindy on the task computer to recover this fork');
++      throw new ApiError('UNSUPPORTED_CAPABILITY', 0, 'Update ' + BRAND_NAME + ' on the task computer to recover this fork');
 diff --git a/apps/desktop/src/renderer/lib/wallpaper.ts b/apps/desktop/src/renderer/lib/wallpaper.ts
 index b3aaa380..d4400a09 100644
 --- a/apps/desktop/src/renderer/lib/wallpaper.ts
@@ -8296,6 +9324,15 @@ index b3aaa380..d4400a09 100644
 @@ -54 +23 @@ export function getBuiltinWallpaperBackground(id: WallpaperId): string | undefin
 -  return BUILTIN_WALLPAPER_BACKGROUNDS[id];
 +  return isBridgeScene(id) ? 'url("' + bridgeScenes[id].file + '")' : undefined;
+diff --git a/apps/desktop/src/renderer/lib/workLouderCodexTaskActions.ts b/apps/desktop/src/renderer/lib/workLouderCodexTaskActions.ts
+index be236f45..f2bf8104 100644
+--- a/apps/desktop/src/renderer/lib/workLouderCodexTaskActions.ts
++++ b/apps/desktop/src/renderer/lib/workLouderCodexTaskActions.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -52 +53 @@ export async function copyCurrentTaskMarkdown(
+-        message.role === 'user' ? 'User' : message.role === 'assistant' ? 'Cindy' : null;
++        message.role === 'user' ? 'User' : message.role === 'assistant' ? BRAND_NAME : null;
 diff --git a/apps/desktop/src/renderer/quota-tray-pages.tsx b/apps/desktop/src/renderer/quota-tray-pages.tsx
 index c6cc3faf..ad4a91a8 100644
 --- a/apps/desktop/src/renderer/quota-tray-pages.tsx
@@ -8617,17 +9654,31 @@ index fc382d06..5f6cc46d 100644
 -    name: 'Cindy',
 +    name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy',
 diff --git a/apps/desktop/src/renderer/vite-env.d.ts b/apps/desktop/src/renderer/vite-env.d.ts
-index 647a0f64..b4c44500 100644
+index 647a0f64..72920154 100644
 --- a/apps/desktop/src/renderer/vite-env.d.ts
 +++ b/apps/desktop/src/renderer/vite-env.d.ts
-@@ -2531,0 +2532,7 @@ interface ElectronAPI {
-+  bridgeTools?: () => Promise<{tools: Record<string, string>; home: string; windows: boolean; desktop: boolean}>;
+@@ -2531,0 +2532,9 @@ interface ElectronAPI {
++  bridgeTools?: () => Promise<{tools: Record<string, string>; home: string; windows: boolean; desktop: boolean;
++    desktopApps?:{gemini:boolean;deepseek:boolean}}>;
++  bridgeOpenNativeApp?: (target:'gemini'|'deepseek') => Promise<boolean>;
 +  bridgeOpenCodex?: () => Promise<boolean>;
 +  crushNative?: import('../shared/crushNative').NativeApi;
 +  crushPluginAction?: (request:{id:string;action:string;args:Record<string,unknown>;approval:string;sessionId?:string}) => Promise<{ok:true;value:unknown}|{ok:false;reason:string}>;
 +  crushPickInput?: (kind:'folder'|'file')=>Promise<string|null>;
 +  bridgeWorkspace?: (input: Record<string, string>) => Promise<unknown>;
 +  crushCatalog?: (input: 'list' | {id:string;digest:string}) => Promise<unknown>;
+diff --git a/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx b/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx
+index 829ea732..2d88c163 100644
+--- a/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx
++++ b/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -1835 +1836 @@ export function VoiceInputOverlay() {
+-    ? t('macControlPermission.selectApp', { app: window.electronAPI.macPermissionAppName ?? 'Cindy' })
++    ? t('macControlPermission.selectApp', { app: window.electronAPI.macPermissionAppName ?? BRAND_NAME })
+@@ -1840 +1841 @@ export function VoiceInputOverlay() {
+-      ? t('voiceInputOverlay.pasteErrors.appNotAllowed', { app: window.electronAPI.macPermissionAppName ?? 'Cindy' })
++      ? t('voiceInputOverlay.pasteErrors.appNotAllowed', { app: window.electronAPI.macPermissionAppName ?? BRAND_NAME })
 diff --git a/apps/desktop/src/shared/agentIsland.ts b/apps/desktop/src/shared/agentIsland.ts
 index b292b243..15b94520 100644
 --- a/apps/desktop/src/shared/agentIsland.ts
@@ -8644,6 +9695,28 @@ index b292b243..15b94520 100644
 +export const AGENT_ISLAND_SIMULATED_NOTCH_WIDTH_RATIO = 0.08;
 +export const AGENT_ISLAND_SIMULATED_NOTCH_MIN_WIDTH = 136;
 +export const AGENT_ISLAND_SIMULATED_NOTCH_MAX_WIDTH = 148;
+diff --git a/apps/desktop/src/shared/authUser.ts b/apps/desktop/src/shared/authUser.ts
+index 93f4390d..af189dc3 100644
+--- a/apps/desktop/src/shared/authUser.ts
++++ b/apps/desktop/src/shared/authUser.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -34 +35 @@ export function mapMembershipToAuthUser(membership: AuthMembership, passportId?:
+-    name: membership.displayName || membership.email || 'Cindy',
++    name: membership.displayName || membership.email || BRAND_NAME,
+diff --git a/apps/desktop/src/shared/botProfileDefaults.ts b/apps/desktop/src/shared/botProfileDefaults.ts
+index 6df3d8b5..08befd15 100644
+--- a/apps/desktop/src/shared/botProfileDefaults.ts
++++ b/apps/desktop/src/shared/botProfileDefaults.ts
+@@ -0,0 +1,2 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
++
+@@ -3 +5 @@ export function buildDefaultBotIdentity(displayName: string, description = ''):
+-  const name = displayName.trim() || 'Cindy Bot';
++  const name = displayName.trim() || (BRAND_NAME==='crush'?'crush':'Cindy Bot');
+@@ -5 +7 @@ export function buildDefaultBotIdentity(displayName: string, description = ''):
+-    `You are ${name}, an intelligent AI assistant running as a Cindy Bot.`,
++    BRAND_NAME==='crush'?`You are ${name}, an AI assistant in crush.`:`You are ${name}, an intelligent AI assistant running as a Cindy Bot.`,
 diff --git a/apps/desktop/src/shared/brandMarkPaths.ts b/apps/desktop/src/shared/brandMarkPaths.ts
 index 6f832b86..f9f724c6 100644
 --- a/apps/desktop/src/shared/brandMarkPaths.ts
@@ -8659,10 +9732,10 @@ index 6f832b86..f9f724c6 100644
 +export const CRUSH_MARK_PATH = `${CRUSH_CRESCENT_PATH} ${CRUSH_STAR_PATH}`;
 diff --git a/apps/desktop/src/shared/bridgeCopy.ts b/apps/desktop/src/shared/bridgeCopy.ts
 new file mode 100644
-index 00000000..342d8610
+index 00000000..23e81ed6
 --- /dev/null
 +++ b/apps/desktop/src/shared/bridgeCopy.ts
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,23 @@
 +// Product copy is adapted only on bundled translation strings, before interpolation.
 +// Never pass user content, user filenames, credentials or runtime identifiers here.
 +export function bridgeCopy(value: string, locale: string): string {
@@ -8677,6 +9750,15 @@ index 00000000..342d8610
 +    .replaceAll('cindy/*', 'crush/*')
 +    .replace(/\b(?:Cindy|CINDY)(?=s\b|\b)/g, 'crush');
 +}
++
++/** Adapt application-owned copy before inserting any runtime or user data. */
++export function bridgeLabelTable<T extends object>(labels:T):T {
++  if (process.env.BRIDGE_PERSONAL_BUILD!=='1') return labels;
++  return Object.fromEntries(Object.entries(labels).map(([locale,values])=>[locale,
++    Object.fromEntries(Object.entries(values).map(([key,value])=>[key,
++      typeof value==='string'?bridgeCopy(value,locale):value]))
++  ])) as T;
++}
 diff --git a/apps/desktop/src/shared/cindyFile.ts b/apps/desktop/src/shared/cindyFile.ts
 index 5517f5f1..b701cecb 100644
 --- a/apps/desktop/src/shared/cindyFile.ts
@@ -8690,7 +9772,7 @@ index 5517f5f1..b701cecb 100644
 +    && __BRIDGE_DESKTOP__ && extension === '.crush'));
 diff --git a/apps/desktop/src/shared/crushCards.ts b/apps/desktop/src/shared/crushCards.ts
 new file mode 100644
-index 00000000..1af0c360
+index 00000000..c02ff3cd
 --- /dev/null
 +++ b/apps/desktop/src/shared/crushCards.ts
 @@ -0,0 +1,872 @@
@@ -9107,7 +10189,7 @@ index 00000000..1af0c360
 +  },
 +  "bridge-gemini": {
 +    "title": "Gemini",
-+    "intro": "从本机命令行使用 Gemini，网页对话单独保留。",
++    "intro": "识别桌面应用和命令行。可在当前窗口使用 Gemini 网页，登录与 Antigravity 分开。",
 +    "actions": {}
 +  },
 +  "bridge-codex": {
@@ -9117,7 +10199,7 @@ index 00000000..1af0c360
 +  },
 +  "bridge-deepseek": {
 +    "title": "DeepSeek",
-+    "intro": "从本机运行环境接入 DeepSeek，选择模型开始对话。",
++    "intro": "识别 DeepSeek Harness 桌面内置接口或命令行，选择模型并继续本机对话。",
 +    "actions": {}
 +  },
 +  "bridge-agy": {
@@ -9568,11 +10650,12 @@ index 00000000..1af0c360
 +};
 diff --git a/apps/desktop/src/shared/crushNative.ts b/apps/desktop/src/shared/crushNative.ts
 new file mode 100644
-index 00000000..c50aad13
+index 00000000..ffb4a88d
 --- /dev/null
 +++ b/apps/desktop/src/shared/crushNative.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,82 @@
 +import type { ImportJobView } from './sessionImport.js';
++import type { PluginEngineView } from './pluginEngines.js';
 +
 +export const NATIVE_HISTORY_SOURCES = ['codex','gemini','deepseek','claude','antigravity'] as const;
 +export type NativeHistorySource = typeof NATIVE_HISTORY_SOURCES[number];
@@ -9580,6 +10663,39 @@ index 00000000..c50aad13
 +export function nativePluginId(instanceId:string) {
 +  const id=instanceId.replace(/^_root__/,'');
 +  return NATIVE_PLUGINS.includes(id)?id:'';
++}
++
++export function nativeConnection(engine:Pick<PluginEngineView,'availability'>) {
++  const {reason,state}=engine.availability;
++  if (state==='unknown')return '检测中';
++  switch(reason) {
++    case 'desktop-only':return '桌面已安装';
++    case 'sign-in-required':return '待登录';
++    case 'network-blocked':return '网络待检查';
++    case 'not-installed':return '未检测到命令行';
++    case 'not-supported':return '此设备未接入';
++  }
++  if (state==='unavailable')return '暂不可用';
++  if (reason==='signed-in')return '已登录';
++  if (reason==='session-confirmed')return '对话已验证';
++  if (reason==='protocol-ready')return '接口已连接';
++  return '授权待验证';
++}
++
++// Only choose an authenticated local engine for a blank, unconfigured draft.
++// Never route an existing conversation, a remote provider or a paid API by default.
++export function initialNativeChoice(engines:readonly PluginEngineView[]) {
++  const known=engines.filter(e=>nativePluginId(e.ghostId) && !e.accountProviderOf &&
++    !e.hidden && !e.suspended && e.availability.state==='available' &&
++    (e.availability.reason==='signed-in'||e.availability.reason==='session-confirmed'));
++  for (const id of ['bridge-codex','bridge-agy','bridge-gemini','bridge-deepseek']) {
++    const engine=known.find(e=>nativePluginId(e.ghostId)===id);
++    if (!engine)continue;
++    const preferred=id==='bridge-codex'?engine.models.find(m=>m.id==='gpt-6.3-astra')?.id:undefined;
++    const modelId=preferred??(engine.defaultModelAllowed===false?engine.models[0]?.id:'default');
++    if (modelId) return {providerId:engine.providerId,modelId};
++  }
++  return null;
 +}
 +
 +export interface NativeEntry {
@@ -9704,6 +10820,15 @@ index b3f5871a..7885512d 100644
 +++ b/apps/desktop/src/shared/quotaTray.ts
 @@ -16,0 +17 @@ export interface QuotaTrayBridge {
 +  setPinned?(pinned: boolean): void;
+diff --git a/apps/desktop/src/shared/themeFamilies.ts b/apps/desktop/src/shared/themeFamilies.ts
+index 4e3b0c3c..cf152044 100644
+--- a/apps/desktop/src/shared/themeFamilies.ts
++++ b/apps/desktop/src/shared/themeFamilies.ts
+@@ -0,0 +1 @@
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -2 +3 @@ export const BUILTIN_THEME_FAMILIES = [
+-  { id: 'cindy', name: 'Cindy' }, { id: 'default', name: 'Classic' },
++  { id: 'cindy', name: BRAND_NAME }, { id: 'default', name: 'Classic' },
 diff --git a/apps/desktop/vite.main.config.ts b/apps/desktop/vite.main.config.ts
 index 15dcc6b2..7c8caf47 100644
 --- a/apps/desktop/vite.main.config.ts
@@ -9714,7 +10839,7 @@ index 15dcc6b2..7c8caf47 100644
 +      'process.env.BRIDGE_BUILTINS': JSON.stringify(process.env.BRIDGE_BUILTINS || '{}'),
 +      'process.env.BRIDGE_CONNECTOR_SHA': JSON.stringify(process.env.BRIDGE_CONNECTOR_SHA || ''),
 diff --git a/apps/desktop/vite.renderer.config.ts b/apps/desktop/vite.renderer.config.ts
-index 295aa4f8..da80f1f5 100644
+index 295aa4f8..7d52163e 100644
 --- a/apps/desktop/vite.renderer.config.ts
 +++ b/apps/desktop/vite.renderer.config.ts
 @@ -280 +280,2 @@ export default defineConfig(({ command }) => {
@@ -9732,6 +10857,24 @@ index 295aa4f8..da80f1f5 100644
 +        : html;
 +    },
 +  }],
+@@ -302,0 +312,17 @@ const rendererConfig = {
++      ...(process.env.VITE_BRIDGE_PERSONAL === '1' ? Object.fromEntries(
++        ['light','dark'].flatMap(mode=>{
++          const wordmark=path.resolve(__dirname,'native/menubar/wordmark-'+mode+'.png');
++          const portrait=path.resolve(__dirname,'src/renderer/assets/bot-presets/crush.png');
++          const suffix=mode==='dark'?'-dark':'';
++          return [
++            ['@/assets/head-image-'+mode+'.png',portrait],
++            ['@/assets/logo-'+mode+'.png',wordmark],
++            ['@/assets/cindy-logo-'+mode+'.png',wordmark],
++            ['@/assets/login/hero'+(mode==='light'?'':'@2x')+'.png',portrait],
++            ...['','@2x'].flatMap(scale=>[
++              ['@/assets/login/wordmark'+suffix+scale+'.png',wordmark],
++              ['@/assets/login/slogan'+suffix+scale+'.png',wordmark],
++            ]),
++          ];
++        })
++      ) : {}),
 diff --git a/packages/lizi-mcps/src/xdt-helper/list_machines.ts b/packages/lizi-mcps/src/xdt-helper/list_machines.ts
 index 4eebcbe8..fb7601e4 100644
 --- a/packages/lizi-mcps/src/xdt-helper/list_machines.ts
@@ -10038,6 +11181,20 @@ index 279666ca..2efa697f 100644
 -export const BOT_GROUP_ASSISTANT_NAME = 'Cindy';
 +declare const __BRIDGE_DESKTOP__: boolean;
 +export const BOT_GROUP_ASSISTANT_NAME = typeof __BRIDGE_DESKTOP__ !== 'undefined' && __BRIDGE_DESKTOP__ ? 'crush' : 'Cindy';
+diff --git a/packages/maker-shared/src/botTemplatePreset.ts b/packages/maker-shared/src/botTemplatePreset.ts
+index b212d626..55540df6 100644
+--- a/packages/maker-shared/src/botTemplatePreset.ts
++++ b/packages/maker-shared/src/botTemplatePreset.ts
+@@ -0,0 +1,2 @@
++import { BRAND_NAME } from './branding.js';
++
+@@ -11 +13 @@ export const BOT_TEMPLATE_PRESET_IDENTITIES: Record<BotTemplatePresetId, string>
+-    '# 身份\n你是 Cindy 助理，负责处理用户日常工作与生活中的大部分 AI 需求。',
++    `# 身份\n你是 ${BRAND_NAME} 助理，负责处理用户日常工作与生活中的大部分 AI 需求。`,
+@@ -37,0 +40,3 @@ export function inferBotTemplatePresetId(identitySource: string): BotTemplatePre
++  if ([CINDY_DEFAULT_IDENTITY,PREVIOUS_CINDY_DEFAULT_IDENTITY].some(original=>
++    identitySource===original.replaceAll('Cindy 客户端','舰桥').replaceAll('Cindy','crush'))) return 'cindy';
++  if(identitySource===BOT_TEMPLATE_PRESET_IDENTITIES.cindy.replace('你是 crush 助理','你是 Cindy 助理'))return 'cindy';
 diff --git a/packages/maker-shared/src/branding.ts b/packages/maker-shared/src/branding.ts
 index 95154b56..46857752 100644
 --- a/packages/maker-shared/src/branding.ts

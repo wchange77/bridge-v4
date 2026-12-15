@@ -1,4 +1,4 @@
-# crush · 桌面 0.5.7
+# crush · 桌面 0.5.8
 
 舰桥是桌面，舰艇是局域网服务。首次启动进入本机工作区，没有产品账号或云主机选项。已有工作区、已安装插件及对话库使用稳定的存储标识。系统的 SSH 授权和模型服务的第三方登录仍由原工具管理。
 
@@ -9,7 +9,8 @@
 - **插件工具台**　在「插件 → 工具台」按用途查找功能卡，点操作后填写表单。只有已获批准且启用的插件可以执行。插件未连接时，按提示补齐配置。进入「管理」可停用、卸载或核对权限。
 
 - 在首页选择「本机工具」进入原生 CLI，或选择网页 AI 在侧栏打开网站。选择正文，点击地址栏的书签加号，核对后保存到本机对话库。
-- 新建对话默认使用随应用提供的 Pi 引擎。先在「设置 → 模型供应商」连接本机或自行选择的模型。已有的引擎选择会保留。模型权重需另行准备。智能路由的辅助模型由你明确选择。
+- 已有的引擎选择会保留。尚未选过模型时，可从已授权的本机引擎开始，或到「设置 → 模型供应商」连接其他模型。随附 Pi 引擎，模型权重需另行准备。智能路由的辅助模型由你明确选择。
+- Mac 自动识别 Gemini 桌面和 DeepSeek Harness。Gemini 网页可在侧栏内使用，原生编程对话选择 Antigravity。桌面应用、网页和命令行按实际授权分别显示。
 - 「舰艇」查看授权项目、权限和在线设备。「远程连接」列出同组在线设备，可打开 SSH 终端。「共享任务」只发布确认过的标题和说明。详见[局域网协作](docs/LAN.md)。
 - 「插件」按用途筛选，支持独立安装、停用、升级和卸载。「舰艇市场」读取独立 Git 仓库，可以按工具名搜索、比较权限、查看本次新增的插件。详见[市场接入](catalog/README.md)。
 - 「设置 → 外观」内有银盐摄影、岩彩绘卷、丝网假日、电影概念美术四个系列，共 16 张本地壁纸，可加入轮播。
@@ -22,9 +23,9 @@
 | [crush · 对话库](plugins/history/README.md) | 本机 SQLite 归档、去重、检索、任务与网页选文 |
 | [crush · Codex](plugins/agents/README.md) | 本机登录状态、模型发现、会话恢复和工作区写权限 |
 | [crush · 网络巡线](plugins/net-kit/src/README.zh-CN.md) | 内置工作站网络核心、首次配置与已授权设备 |
-| [crush · Gemini CLI](plugins/agents/README.md) | 本机 Gemini ACP 接口 |
+| [crush · Gemini](plugins/agents/README.md) | Mac 桌面识别、内嵌网页和已安装的 Gemini CLI |
 | [crush · Antigravity CLI](plugins/agents/README.md) | 独立的 Antigravity ACP 接口 |
-| [crush · DeepSeek Harness](plugins/agents/README.md) | 根据版本选择 profile 或子命令 |
+| [crush · DeepSeek Harness](plugins/agents/README.md) | 识别桌面内置启动器、命令行、分组模型和本机历史 |
 | [crush · Claude 本机入口](plugins/agents/README.md) | 识别 Cage、ReClaude、Claude 和 FFSB，继续使用原生授权 |
 
 组件不安装第三方 CLI。对话库没有网络和 Node 权限，其余随附组件使用本机 Node 工作进程。构建时固定随附包摘要。非内置组件仍由用户确认安装。
@@ -48,4 +49,4 @@ bash next/cindy/desktop.sh
 
 `next/out/` 默认生成八个 `crush-*.crush` 文件，可单独从「添加插件 → 从文件安装」导入。开发启动与系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
 
-[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-crush-057.md)
+[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-crush-058.md)
