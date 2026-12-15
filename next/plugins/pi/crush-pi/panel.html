@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark}body{font:14px/1.7 system-ui,sans-serif;margin:0;color:CanvasText;background:Canvas}main{max-width:38rem;margin:auto;padding:24px}h1{font-size:21px;margin:0}h2{font-size:15px;margin:18px 0 4px}p{margin:0 0 10px}ol{padding-left:24px}li{padding-left:6px;margin:8px 0}li::marker{font-weight:700}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0}button{font:inherit;padding:6px 14px;border:1px solid GrayText;border-radius:16px;background:Canvas;color:CanvasText;cursor:pointer}button[aria-pressed=true]{color:HighlightText;background:Highlight;border-color:Highlight}
+</style><main>
+<h1>Pi 可选引擎</h1>
+<p>Pi 独立管理工具调用、上下文和任务进度。只有选择 Pi 执行的会话才使用它。</p>
+<nav aria-label="选择操作">
+<button type="button" data-guide="pi" aria-pressed="true">使用 Pi</button>
+<button type="button" data-guide="native" aria-pressed="false">使用原生引擎</button>
+<button type="button" data-guide="stop" aria-pressed="false">暂停或移除</button>
+</nav>
+<section data-instructions="pi"><h2>使用方法</h2>
+<ol><li>回到新对话，打开模型选择器。</li><li>选择标有 Pi 的执行方式及已连接的模型。</li><li>发送前核对输入框下方的执行引擎和授权来源。使用 API 可能产生费用。</li></ol>
+</section>
+<section hidden data-instructions="native"><h2>保留本机 Agent 的执行方式</h2>
+<p>从新对话的本机入口选择 Codex、Antigravity、Gemini CLI 或 DeepSeek Harness。发送前确认引擎名称。Pi 不会代替离线或未登录的原生引擎。</p></section>
+<section hidden data-instructions="stop"><h2>暂停或移除</h2>
+<p>在「插件 → 管理」中停用或卸载。已有聊天记录会保留，重新启用后可按原路径继续。</p>
+</section></main><script src="main.js"></script></html>

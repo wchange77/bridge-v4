@@ -30,7 +30,9 @@ Windows 更新时在应用资源目录内创建待替换文件，确保桌面用
 | `mac-shell/舰桥.app/` | 全新 macOS Electron.app 改名后的目录 |
 | `pi-archives/` | 固定版本的 Pi 官方压缩包和 `Pi-LICENSE`，保留原包文件名 |
 
-Pi 的来源和摘要取自固定源码中的 `tools/pi/latest.json`。本轮使用 [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0) 的 `pi-linux-x64.tar.gz`、`pi-windows-x64.zip` 或 `pi-darwin-arm64.tar.gz`。把对应的[许可文件](https://github.com/earendil-works/pi/blob/v1.9.0/LICENSE)原样保存为 `Pi-LICENSE`。组装时会验证大小与摘要。首启时若没有可用引擎，桌面将再次校验、解包并核对可执行文件版本，已有的可用版本保留。本机模型的权重不随应用分发。
+Pi 的官方来源和摘要取自固定源码中的 `tools/pi/latest.json`。本轮使用 Pi 1.9.0 的 `pi-linux-x64.tar.gz`、`pi-windows-x64.zip` 或 `pi-darwin-arm64.tar.gz`。把同一版本根目录的 `LICENSE` 原样保存为 `Pi-LICENSE`。安装包保留离线资源。单独打包的 `crush-pi` 经过用户确认安装、校验摘要和启用后，宿主才准备运行文件。已验证的本地版本可复用。默认启动不解包 Pi，模型权重需另行准备。
+
+macOS 组装使用全新的 arm64 Electron 外壳，在本机签名前为主程序分配独立的构建 UUID。更新已有安装的资源时保留原主程序。请从图形桌面验证「本地网络」权限及舰艇心跳。终端启动的检查无法覆盖图形程序的网络授权。
 
 使用全新的构建目录。脚本提取依赖后丢弃原应用的编译代码，使用个人版编译结果生成 app.asar。固定配置随 app.asar 分发。Linux 和 Windows 在创建浏览器会话时将拼写词典来源限定为本机目录，缺少词典时不自动下载。macOS 继续使用系统词典。更换平台依赖版本时请在新的构建目录重新组装。
 

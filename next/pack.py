@@ -24,7 +24,7 @@ PACKAGES = {
 }
 
 
-def pack(folder, extras):
+def pack(folder, extras, *, optional=False):
     source = PLUGINS / folder
     payload = {}
     for name in sorted(["ghost.json", "main.js", *extras]):
@@ -41,7 +41,10 @@ def pack(folder, extras):
         raise ValueError(f"Invalid manifest {folder}")
     if not manifest["name"].startswith("crush ") or "cindy" in manifest["name"].lower():
         raise ValueError(f"Unexpected product name {folder}")
-    package = OUT / ("crush-" + source.name.removeprefix("bridge-") + "-" + manifest["version"] + ".crush")
+    output = OUT / "optional" if optional else OUT
+    output.mkdir(exist_ok=True)
+    slug = source.name if optional else "crush-" + source.name.removeprefix("bridge-")
+    package = output / (slug + "-" + manifest["version"] + ".crush")
     with ZipFile(package, "w") as archive:
         for name, data in payload.items():
             entry = ZipInfo(name, (2026, 12, 14, 0, 0, 0))
@@ -89,6 +92,8 @@ if __name__ == "__main__":
     subprocess.run([sys.executable, "-B", str(PLUGINS / "agents/build.py")], check=True)
     OUT.mkdir(exist_ok=True)
     lines = [pack(folder, extras) for folder, extras in PACKAGES.items()]
+    optional = pack("pi/crush-pi", ["panel.html"], optional=True)
+    (OUT / "optional/SHA256SUMS").write_text(optional + "\n", encoding="utf-8")
     if args.net_kit:
         lines.append(net_kit(args.net_kit, args.net_kit_sha256))
     elif not args.without_net_kit:

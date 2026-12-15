@@ -17,7 +17,7 @@ const packagePath=path.join(resources,"app.asar");
 const file = name => asar.extractFile(packagePath,name);
 const app = JSON.parse(file("package.json"));
 assert.equal(app.productName,"crush");
-assert.equal(app.version,"0.5.9");
+assert.equal(app.version,"0.5.10");
 assert.match(app.crushBuild.id,/^[a-f0-9]{12}$/);
 assert(Number.isFinite(Date.parse(app.crushBuild.created)));
 if (platform === "mac") {
@@ -54,6 +54,9 @@ assert.deepEqual(fs.readdirSync(dir).sort(),expected.sort());
 const mainBuild=asar.listPackage(packagePath).find(x=>/\/\.vite\/build\/bootstrap-electron-[\w-]+\.js$/.test(x));
 assert(mainBuild,"Missing main bundle");
 const host=file(mainBuild.slice(1)).toString("utf8");
+const optional=read(path.join(next,"out/optional/crush-pi-1.0.0.crush"));
+assert(!expected.some(name=>name.startsWith("crush-pi-")),"Pi must not be activated at first launch");
+assert(host.includes(digest(optional))&&host.includes(optional.toString("base64")),"Optional Pi package differs from the build");
 for(const rel of ['splash/illustration.webp','splash/wordmark.png']) {
   const old=read(path.join(source,'apps/desktop/src/renderer/assets',rel)).toString('base64');
   assert(!host.includes(old),'Old privacy screen artwork: '+rel);

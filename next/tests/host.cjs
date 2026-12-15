@@ -68,6 +68,19 @@ async function run() {
     }
     for (const g of all) check(await mgr.uninstall(getId(g)));
     assert.equal(mgr.list().length, 0);
+    const optional = path.join(base, 'out/optional/crush-pi-1.0.0.crush');
+    const info = check(await mgr.inspect(optional));
+    assert.equal(info.manifest.id, 'crush-pi');
+    assert(!info.manifest.node && !info.manifest.harnesses);
+    check(await mgr.install(optional, {namespace:null,installOrigin:'manual',expectedPackageSha256:info.packageSha256}));
+    const pi = getId(mgr.list()[0]);
+    check(await mgr.setEnabled(pi, false));
+    mgr.disposeNotificationIndex();
+    mgr = make();
+    assert.equal(mgr.list()[0].enabled, false);
+    check(await mgr.setEnabled(pi, true));
+    check(await mgr.uninstall(pi));
+    assert.equal(mgr.list().length, 0);
     console.log('PASS', expected.length, 'packages together, independent enable/disable, reload and uninstall');
   } finally {
     mgr.disposeNotificationIndex();

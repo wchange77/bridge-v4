@@ -28,7 +28,12 @@ for (const id of ["agy","claude","codex","deepseek","gemini","history","vessel"]
   if (!Object.keys(packages).some(name=>name.startsWith("crush-"+id+"-")))
     throw Error("Missing package "+id);
 }
+const piPackage = fs.readFileSync(path.join(next, "out/optional/crush-pi-1.0.0.crush"));
+const piDigest = crypto.createHash("sha256").update(piPackage).digest("hex");
+if (piPackage.length > 128 * 1024 || fs.readFileSync(path.join(next, "out/optional/SHA256SUMS"), "utf8").trim() !== piDigest+"  crush-pi-1.0.0.crush")
+  throw Error("Optional Pi package integrity mismatch");
 Object.assign(process.env, {
+  BRIDGE_OPTIONAL_PI: JSON.stringify({ digest: piDigest, payload: piPackage.toString('base64') }),
   VITE_BRIDGE_PERSONAL: "1",
   VITE_CINDY_AUTH_REGION: "global",
   CINDY_AUTH_REGION: "global",

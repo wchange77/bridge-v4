@@ -1111,6 +1111,140 @@ index 00000000..e30306c1
 +    }
 +  });
 +});
+diff --git a/apps/desktop/src/main/__tests__/crushRouting.test.ts b/apps/desktop/src/main/__tests__/crushRouting.test.ts
+new file mode 100644
+index 00000000..5463cc68
+--- /dev/null
++++ b/apps/desktop/src/main/__tests__/crushRouting.test.ts
+@@ -0,0 +1,128 @@
++import {describe,expect,it,vi} from 'vitest';
++import {allowNativeDefault,crushRoute,nativeFromProvider} from '../../shared/crushRouting';
++import {createPiActivation,piInstallKey} from '../crushPiPolicy';
++import {linuxCodexPackage,localCliCandidates,trustedWindowsPublisher} from '../agent-binaries/crushLocalCli';
++import fs from 'node:fs/promises';
++import path from 'node:path';
++import os from 'node:os';
++import type {InstalledGhost} from '../../shared/ghost';
++import type {PluginEngineView} from '../../shared/pluginEngines';
++
++const digest='a'.repeat(64);
++const pi={manifest:{id:'crush-pi',version:'1.0.0'},namespace:'local',enabled:true,instanceKey:'unique',
++  installedPackageSha256:digest,approval:{state:'approved',revision:'9326184a-b672-4fcd-87c8-b52fc090d53d'}} as unknown as InstalledGhost;
++const codex={ghostId:'_root__bridge-codex',models:[{id:'gpt-6.3-astra',displayName:'GPT-6.3 Astra'}],
++  availability:{state:'available',reason:'signed-in'}} as PluginEngineView;
++
++describe('Crush execution identity',()=>{
++  it.runIf(process.platform==='linux')('binds Linux Codex to its installed npm version and launcher',async()=>{
++    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'crush-linux-test-'));
++    const pkg=path.join(dir,'lib/node_modules/@openai/codex');
++    const tool=path.join(pkg,'node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex');
++    const entry=path.join(pkg,'bin/codex.js');
++    try {
++      for(const folder of [path.dirname(tool),path.dirname(entry),path.join(dir,'bin')])await fs.mkdir(folder,{recursive:true});
++      await fs.writeFile(entry,'');
++      await fs.writeFile(tool,'',{mode:0o700});
++      await fs.writeFile(path.join(pkg,'package.json'),JSON.stringify({name:'@openai/codex',bin:{codex:'bin/codex.js'},version:'0.177.4'}));
++      expect(await linuxCodexPackage(dir,'x64')).toBeNull();
++      await fs.symlink(entry,path.join(dir,'bin/codex'));
++      expect(await linuxCodexPackage(dir,'x64')).toEqual({tool,version:'0.177.4'});
++      await fs.unlink(tool);await fs.symlink(entry,tool);
++      expect(await linuxCodexPackage(dir,'x64')).toBeNull();
++      expect(await linuxCodexPackage(dir,'ppc')).toBeNull();
++    }finally{await fs.rm(dir,{force:true,recursive:true});}
++  });
++  it('does not treat an OAuth provider as a stand-in for a missing native installation',()=>{
++    const home=path.win32.resolve('C:',path.win32.sep,'fixture');
++    const share=path.win32.sep.repeat(2)+path.win32.join('server','share');
++    const win=localCliCandidates('codex','win32','x64',home,path.win32.join(home,'Roaming'));
++    expect(win).toHaveLength(3);
++    expect(win[1]).toContain('codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe');
++    expect(localCliCandidates('claude-code','darwin','arm64','/tmp/case')).toEqual(['/tmp/case/.local/bin/claude']);
++    expect(localCliCandidates('codex','win32','x64',share)).toEqual([]);
++    expect(localCliCandidates('codex','win32','x64',home,share)).toHaveLength(1);
++    expect(localCliCandidates('codex','darwin','arm64','/tmp/case')).toEqual([]);
++    expect(trustedWindowsPublisher('codex','OpenAI OpCo, LLC')).toBe(true);
++    expect(trustedWindowsPublisher('codex','OpenAI OpCo, LLC clone')).toBe(false);
++    expect(trustedWindowsPublisher('claude-code','Anthropic, PBC')).toBe(true);
++    expect(trustedWindowsPublisher('codex','Anthropic, PBC')).toBe(false);
++    expect(trustedWindowsPublisher('claude-code','OpenAI OpCo, LLC')).toBe(false);
++  });
++  it('shows expired authorizations as unavailable',()=>{
++    const route=crushRoute({agent:'acp',piEnabled:true,engine:{...codex,availability:{state:'unavailable',reason:'sign-in-required'}}});
++    expect(route.auth).toBe('待登录');
++    expect(route.warning).toContain('不可用');
++  });
++  it('keeps the same model distinct by its executor and subscription',()=>{
++    const base={model:'gpt-6.3-astra',piEnabled:false,providerId:'openai',
++      provider:{name:'OpenAI',connected:true,access:{kind:'subscription'}}};
++    expect(crushRoute({...base,agent:'pi'})).toMatchObject({engine:'Pi',auth:'ChatGPT 订阅',warning:expect.stringContaining('停用')});
++    expect(crushRoute({...base,agent:'codex'})).toMatchObject({engine:'Codex',auth:'ChatGPT 订阅',warning:''});
++    expect(crushRoute({...base,agent:'acp',engine:codex})).toMatchObject({engine:'Codex CLI',auth:'Codex 本机登录',model:'GPT-6.3 Astra'});
++    expect(crushRoute({...base,agent:'acp',engine:{...codex,hidden:true}}).warning).toContain('不可用');
++    expect(crushRoute({...base,agent:'pi',piEnabled:true}).warning).toBe('');
++  });
++  it('represents an unavailable native route without claiming that Pi is running',()=>{
++    const providerId='acp-plugin:_root__bridge-codex:codex';
++    expect(nativeFromProvider(providerId)).toBe('bridge-codex');
++    expect(nativeFromProvider(providerId+'@third-party')).toBe('');
++    expect(nativeFromProvider('acp-plugin:example__bridge-codex:codex')).toBe('');
++    expect(crushRoute({agent:'acp',providerId,piEnabled:true})).toMatchObject({engine:'Codex CLI',warning:expect.stringContaining('原引擎')});
++  });
++  it.each([['deepseek-account','桌面登录'],['deepseek-official','API']])('shows DeepSeek route %s', (provider,hint)=>{
++    const route=crushRoute({agent:'acp',engine:{...codex,ghostId:'_root__bridge-deepseek'},piEnabled:false,
++      model:JSON.stringify([provider,'deepseek-v4-flash'])});
++    expect(route.auth).toContain(hint);
++    expect(route.model).toBe('deepseek-v4-flash');
++    expect(route.engine).toBe('DeepSeek Harness');
++  });
++  it('keeps explicitly chosen models, devices, groups and collaboration intact',()=>{
++    expect(allowNativeDefault({vendor:'codex'})).toBe(true);
++    for(const k of ['defaultTupleSelectionCustomized','remoteHostId','deviceLinkDeviceId','agentDeviceId',
++      'pluginModel','pluginEngine','modelGroup','remoteModelChoice','sourcePinned'])expect(allowNativeDefault({[k]:true})).toBe(false);
++    expect(allowNativeDefault({vendor:'orca'})).toBe(false);
++    expect(allowNativeDefault({collab:{enabled:true}})).toBe(false);
++  });
++});
++
++describe('Crush optional Pi installation',()=>{
++  it('requires a unique approved local package matching the bundled digest',()=>{
++    const key=(...items:InstalledGhost[])=>piInstallKey(items,digest,1);
++    expect(key(pi)).not.toBe('');
++    expect(key(pi)).not.toBe(piInstallKey([pi],digest,2));
++    expect(key()).toBe('');
++    expect(key(pi,pi)).toBe('');
++    for(const override of [{namespace:'org'},{enabled:false},{approval:{state:'invalid'}},{retirement:{}},
++      {manifest:{id:'crush-pi',version:'9.9.9'}},{installedPackageSha256:'b'.repeat(64)}]){
++      expect(key({...pi,...override} as InstalledGhost)).toBe('');
++    }
++    expect(piInstallKey([pi],'',1)).toBe('');
++  });
++  it('never unpacks by default and revokes eligibility synchronously on disable',async()=>{
++    let active='';
++    const prepare=vi.fn(async()=>true),register=vi.fn(()=>true),change=vi.fn();
++    const policy=createPiActivation({key:()=>active,prepare,register,change});
++    await policy.sync();expect(prepare).not.toHaveBeenCalled();
++    active='key-1';await Promise.all([policy.sync(),policy.sync(),policy.sync()]);
++    expect(prepare).toHaveBeenCalledTimes(1);
++    expect(policy.enabled()).toBe(true);
++    active='';expect(policy.enabled()).toBe(false);await policy.sync();
++    expect(change.mock.calls).toEqual([[true],[false]]);
++    active='key-2';await policy.sync();expect(register).toHaveBeenCalledTimes(2);
++  });
++  it('ignores interrupted activation and requires an explicit retry after installation failure',async()=>{
++    let active='one';
++    const state=Promise.withResolvers<boolean>();
++    const prepare=vi.fn(()=>state.promise).mockImplementationOnce(()=>state.promise)
++      .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
++    const register=vi.fn(()=>true);
++    const policy=createPiActivation({key:()=>active,prepare,register,change:vi.fn()});
++    const p=policy.sync();await Promise.resolve();active='';await policy.sync();
++    state.resolve(true);await p;
++    expect(register).not.toHaveBeenCalled();expect(policy.enabled()).toBe(false);
++    active='two';await policy.sync();await policy.sync();
++    expect(prepare).toHaveBeenCalledTimes(2);expect(policy.enabled()).toBe(false);
++    await policy.sync(true);expect(policy.enabled()).toBe(true);expect(register).toHaveBeenCalledTimes(1);
++  });
++});
 diff --git a/apps/desktop/src/main/__tests__/serverApiClient.test.ts b/apps/desktop/src/main/__tests__/serverApiClient.test.ts
 index 64a8e150..7ab9d9a0 100644
 --- a/apps/desktop/src/main/__tests__/serverApiClient.test.ts
@@ -1189,6 +1323,23 @@ index deabb1a9..6f198bfe 100644
 +      expect(fs.readFileSync(mainPngPath).equals(fs.readFileSync(
 +        path.join(desktopRoot,'src/renderer/assets/bot-presets/crush.png'),
 +      ))).toBe(true);
+diff --git a/apps/desktop/src/main/agent-binaries/__tests__/desktop-engine-startup.test.ts b/apps/desktop/src/main/agent-binaries/__tests__/desktop-engine-startup.test.ts
+index 099f66a7..1d562d3e 100644
+--- a/apps/desktop/src/main/agent-binaries/__tests__/desktop-engine-startup.test.ts
++++ b/apps/desktop/src/main/agent-binaries/__tests__/desktop-engine-startup.test.ts
+@@ -39,0 +40,12 @@ function startup(hostClientMode: boolean) {
++it('defers optional Pi until explicitly enabled, including offline retry',async()=>{
++  const {ports}=startup(false);
++  const engineStartup=createDesktopEngineStartup({...ports,deferPi:true});
++  const result=await engineStartup.checkEnvironment();
++  engineStartup.retryPi();
++  expect(ports.prepare.mock.calls.map(row=>row[0])).toEqual(['claude-code','codex']);
++  expect(ports.createPiRecovery).not.toHaveBeenCalled();
++  expect(ports.canRegisterPi).not.toHaveBeenCalled();
++  expect(result.pi.status).toBe('skipped');
++  expect(ports.registerLocalServices).toHaveBeenCalledOnce();
++});
++
 diff --git a/apps/desktop/src/main/agent-binaries/background-update.ts b/apps/desktop/src/main/agent-binaries/background-update.ts
 index 863b21ac..e27cc844 100644
 --- a/apps/desktop/src/main/agent-binaries/background-update.ts
@@ -1239,16 +1390,145 @@ index 00000000..5f89419e
 +  }, process.platform, signal);
 +  return result.binaryPath;
 +}
+diff --git a/apps/desktop/src/main/agent-binaries/crushLocalCli.ts b/apps/desktop/src/main/agent-binaries/crushLocalCli.ts
+new file mode 100644
+index 00000000..943b36b4
+--- /dev/null
++++ b/apps/desktop/src/main/agent-binaries/crushLocalCli.ts
+@@ -0,0 +1,96 @@
++import fs from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import {execFile} from 'node:child_process';
++import {promisify} from 'node:util';
++import {probeBinaryVersion} from './binary-version-probe.js';
++
++const run=promisify(execFile);
++type Tool='claude-code'|'codex';
++
++export function localCliCandidates(kind:Tool,platform:NodeJS.Platform,arch:string,home:string,roaming?:string){
++  if(platform==='darwin' && kind==='claude-code' && path.posix.isAbsolute(home))
++    return [path.posix.join(home,'.local/bin/claude')];
++  const disk=(s:string)=>/^[a-z]:\\/i.test(s)&&!s.includes('\0');
++  if(platform!=='win32'||!disk(home))return [];
++  const local=path.win32.join(home,'.local','bin',kind==='codex'?'codex.exe':'claude.exe');
++  if(kind==='claude-code'||!roaming||!disk(roaming)||!['x64','arm64'].includes(arch))return [local];
++  const vendor=path.win32.join(roaming,'npm/node_modules/@openai/codex/node_modules/@openai','codex-win32-'+arch,
++    'vendor',(arch==='arm64'?'aarch64':'x86_64')+'-pc-windows-msvc');
++  return [local,path.win32.join(vendor,'bin/codex.exe'),path.win32.join(vendor,'codex/codex.exe')];
++}
++
++export function trustedWindowsPublisher(kind:Tool,publisher:string) {
++  return kind==='codex'?['OpenAI OpCo, LLC','OpenAI, L.L.C.','OpenAI, LLC'].includes(publisher):publisher==='Anthropic, PBC';
++}
++
++export async function linuxCodexPackage(root:string,arch:string) {
++  if(!path.isAbsolute(root)||!['arm64','x64'].includes(arch))return null;
++  try{
++    const pkg=await fs.realpath(path.join(root,'lib/node_modules/@openai/codex'));
++    const config=await fs.readFile(path.join(pkg,'package.json'),'utf8');
++    if(config.length>65536)return null;
++    const meta=JSON.parse(config);
++    if(meta.name!=='@openai/codex'||!/^\d+\.\d+\.\d+$/.test(meta.version))return null;
++    const entry=typeof meta.bin==='string'?meta.bin:meta.bin?.codex;
++    if(typeof entry!=='string'||!/^(\.\/)?bin\/codex\.(?:m?js|cjs)$/.test(entry))return null;
++    const launcher=await fs.realpath(path.join(root,'bin/codex'));
++    if(launcher!==path.join(pkg,entry))return null;
++    const triple=(arch==='arm64'?'aarch64':'x86_64')+'-unknown-linux-musl';
++    const tool=path.join(pkg,'node_modules/@openai','codex-linux-'+arch,'vendor',triple,'bin/codex');
++    if(await fs.realpath(tool)!==tool||!(await fs.stat(tool)).isFile())return null;
++    await fs.access(tool,fs.constants.X_OK);
++    return {tool,version:String(meta.version)};
++  }catch{return null;}
++}
++
++export async function findLinuxCodexCli(signal?:AbortSignal){
++  const home=os.homedir();
++  const roots=[path.join(home,'.local'),path.join(home,'.npm-global'),'/usr/local','/usr'];
++  const versions=path.join(home,'.nvm','versions','node');
++  const choices=await fs.readdir(versions,{withFileTypes:true}).catch(()=>[]);
++  roots.push(...choices.filter(e=>e.isDirectory()&&/^v\d+\.\d+\.\d+$/.test(e.name))
++    .sort((a,b)=>b.name.localeCompare(a.name,'en',{numeric:true})).slice(0,8).map(e=>path.join(versions,e.name)));
++  for(const root of roots){
++    signal?.throwIfAborted();
++    const item=await linuxCodexPackage(root,process.arch);
++    if(item && await probeBinaryVersion(item.tool,signal)===item.version)return item;
++  }
++  return null;
++}
++
++async function verify(file:string,kind:Tool,signal?:AbortSignal){
++  const options={signal,timeout:8500,maxBuffer:8192,windowsHide:true,encoding:'utf8' as const};
++  if(process.platform==='darwin' && kind==='claude-code'){
++    await run('/usr/bin/codesign',['--verify','--strict',
++      '-R=anchor apple generic and identifier "com.anthropic.claude-code" and certificate leaf[subject.OU] = "Q6L2SF6YDW"',file],
++      {...options,env:{PATH:'/usr/bin:/bin'}});
++    return true;
++  }
++  if(process.platform!=='win32')return false;
++  const root=process.env.SystemRoot||'C:\\Windows';
++  const powershell=path.join(root,'System32/WindowsPowerShell/v1.0/powershell.exe');
++  const check="$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:CRUSH_CLI_CANDIDATE;"+
++    "if($s.Status.ToString() -ne 'Valid'){exit 1};"+
++    "$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)";
++  const {stdout}=await run(powershell,['-NoProfile','-NonInteractive','-Command',check],
++    {...options,env:{SystemRoot:root,WINDIR:root,USERPROFILE:os.homedir(),PATH:path.join(root,'System32'),
++      TEMP:os.tmpdir(),TMP:os.tmpdir(),CRUSH_CLI_CANDIDATE:file}});
++  return trustedWindowsPublisher(kind,stdout.trim());
++}
++
++export async function findSignedCrushBinary(kind:Tool,signal?:AbortSignal){
++  for(const candidate of localCliCandidates(kind,process.platform,process.arch,os.homedir(),process.env.APPDATA)){
++    signal?.throwIfAborted();
++    try{
++      const file=await fs.realpath(candidate);
++      if(process.platform==='win32'&&!/^[a-z]:\\/i.test(file))continue;
++      const before=await fs.stat(file);
++      if(!before.isFile()||!await verify(file,kind,signal))continue;
++      const after=await fs.stat(file);
++      if(before.dev!==after.dev||before.ino!==after.ino||before.mtimeMs!==after.mtimeMs||before.size!==after.size)continue;
++      if(await probeBinaryVersion(file,signal))return file;
++    }catch{signal?.throwIfAborted();}
++  }
++  return null;
++}
+diff --git a/apps/desktop/src/main/agent-binaries/desktop-engine-startup.ts b/apps/desktop/src/main/agent-binaries/desktop-engine-startup.ts
+index aa4c991f..6ad1f33e 100644
+--- a/apps/desktop/src/main/agent-binaries/desktop-engine-startup.ts
++++ b/apps/desktop/src/main/agent-binaries/desktop-engine-startup.ts
+@@ -17,0 +18 @@ export function createDesktopEngineStartup(ports: {
++  deferPi?: boolean;
+@@ -24 +25 @@ export function createDesktopEngineStartup(ports: {
+-  const recovery = ports.hostClientMode ? null : ports.createPiRecovery();
++  const recovery = ports.hostClientMode || ports.deferPi ? null : ports.createPiRecovery();
+@@ -56 +57 @@ export function createDesktopEngineStartup(ports: {
+-      const pi = await prepareOptionalPiRuntime({
++      const pi = ports.deferPi ? skipped : await prepareOptionalPiRuntime({
 diff --git a/apps/desktop/src/main/agent-binaries/index.ts b/apps/desktop/src/main/agent-binaries/index.ts
-index 2a45c816..10051b9b 100644
+index 2a45c816..c24c6261 100644
 --- a/apps/desktop/src/main/agent-binaries/index.ts
 +++ b/apps/desktop/src/main/agent-binaries/index.ts
-@@ -1,0 +2 @@ import { createPiKernelManager, type PiKernelManager } from './pi-kernel-manager
+@@ -1,0 +2,3 @@ import { createPiKernelManager, type PiKernelManager } from './pi-kernel-manager
 +import { installBridgePi } from './bridge-pi.js';
-@@ -245,0 +247,2 @@ export async function prepare(
++import { crushPiAllowed, crushPiSelected } from '../crushPiPolicy.js';
++import {findLinuxCodexCli,findSignedCrushBinary} from './crushLocalCli.js';
+@@ -12,0 +16 @@ import {
++  systemRuntimeVersionSupportsPin,
+@@ -178,0 +183 @@ export async function updateReadyPiBinary(force: boolean): Promise<string> {
++  if (!crushPiAllowed())throw Error('Pi 未启用。请先到插件工具台安装或启用。');
+@@ -182,0 +188 @@ export function getReadyBinaryPath(kind: AgentBinaryKind): string | undefined {
++  if (kind==='pi' && !crushPiAllowed()) return undefined;
+@@ -217,0 +224 @@ export function getCachedBinaryStatus(kind: AgentBinaryKind): CachedBinaryStatus
++  if (kind==='pi' && !crushPiAllowed()) return {binaryReady:false};
+@@ -245,0 +253,3 @@ export async function prepare(
 +  // Local workspaces never contact the vendor manifest to prepare an engine.
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') opts = { ...opts, localOnly: true };
-@@ -283,0 +287,8 @@ export async function prepare(
++  if (kind==='pi' && !crushPiSelected())return {ready:false,error:'runtime_not_installed',downloaded:false};
+@@ -283,0 +294,12 @@ export async function prepare(
++    if (process.env.BRIDGE_PERSONAL_BUILD === '1' && kind!=='pi' && process.platform !== 'linux') {
++      const installed=await findSignedCrushBinary(kind,opts.signal);
++      if(installed)localPath=installed;
++    }
 +    if (process.env.BRIDGE_PERSONAL_BUILD === '1' && kind === 'pi' && !localPath && local.error === 'runtime_not_installed') {
 +      try {
 +        localPath = await installBridgePi(process.resourcesPath, path.join(app.getPath('userData'), 'pi'), opts.signal);
@@ -1257,6 +1537,11 @@ index 2a45c816..10051b9b 100644
 +        return { ready: false, error: 'runtime_not_installed', downloaded: false };
 +      }
 +    }
+@@ -285,0 +308,4 @@ export async function prepare(
++      if(!fallback && !localPath && kind==='codex' && process.env.BRIDGE_PERSONAL_BUILD==='1'){
++        const npm=await findLinuxCodexCli(opts.signal);
++        if(npm && systemRuntimeVersionSupportsPin('codex',npm.version))localPath=npm.tool;
++      }
 diff --git a/apps/desktop/src/main/agent-island/__tests__/service.test.ts b/apps/desktop/src/main/agent-island/__tests__/service.test.ts
 index 07d60b0e..8c70420c 100644
 --- a/apps/desktop/src/main/agent-island/__tests__/service.test.ts
@@ -1290,7 +1575,7 @@ index 95a2ce72..19a4104f 100644
 -};
 +});
 diff --git a/apps/desktop/src/main/bootstrap-electron.ts b/apps/desktop/src/main/bootstrap-electron.ts
-index 9f085f68..8762d427 100644
+index 9f085f68..bcd9d0cc 100644
 --- a/apps/desktop/src/main/bootstrap-electron.ts
 +++ b/apps/desktop/src/main/bootstrap-electron.ts
 @@ -289,0 +290,8 @@ function getAppDisplayVersionInfo(): AppDisplayVersionInfo {
@@ -1425,52 +1710,54 @@ index 9f085f68..8762d427 100644
 @@ -7813 +7853 @@ const registerIpcHandlers = () => {
 -    hasCachedManifest: () => getCachedManifest() !== null,
 +    hasCachedManifest: () => process.env.BRIDGE_PERSONAL_BUILD === '1' || getCachedManifest() !== null,
-@@ -8216 +8256 @@ const registerIpcHandlers = () => {
+@@ -7819,0 +7860 @@ const registerIpcHandlers = () => {
++    deferPi: process.env.BRIDGE_PERSONAL_BUILD === '1',
+@@ -8216 +8257 @@ const registerIpcHandlers = () => {
 -    pluginMarketSyncScheduler.onOwnerScopeChange(
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') pluginMarketSyncScheduler.onOwnerScopeChange(
-@@ -8224 +8264 @@ const registerIpcHandlers = () => {
+@@ -8224 +8265 @@ const registerIpcHandlers = () => {
 -  pluginMarketSyncScheduler.startPeriodic();
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') pluginMarketSyncScheduler.startPeriodic();
-@@ -10222,0 +10263,3 @@ app.on('ready', async () => {
+@@ -10222,0 +10264,3 @@ app.on('ready', async () => {
 +  registerBridgeTools();
-+  registerBridgeLocal(getGhostManager);
++  registerBridgeLocal(getGhostManager,{getMakerIfReady,registerPiAgentIfAvailable});
 +  registerCrushCatalog(getGhostManager);
-@@ -10286 +10329 @@ app.on('ready', async () => {
+@@ -10286 +10330 @@ app.on('ready', async () => {
 -  if (app.isPackaged && process.platform === 'darwin' && !app.isInApplicationsFolder()) {
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && app.isPackaged && process.platform === 'darwin' && !app.isInApplicationsFolder()) {
-@@ -10306 +10349 @@ app.on('ready', async () => {
+@@ -10306 +10350 @@ app.on('ready', async () => {
 -    void cleanupLegacyDevShortcut().catch((err: unknown) => {
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') void cleanupLegacyDevShortcut().catch((err: unknown) => {
-@@ -10309 +10352 @@ app.on('ready', async () => {
+@@ -10309 +10353 @@ app.on('ready', async () => {
 -    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
 +    app.setAppUserModelId(process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'work.bridge.vessel' : WINDOWS_APP_USER_MODEL_ID);
-@@ -10493,0 +10537 @@ app.on('ready', async () => {
+@@ -10493,0 +10538 @@ app.on('ready', async () => {
 +      await initializeBridge(getGhostManager);
-@@ -10848 +10892 @@ app.on('ready', async () => {
+@@ -10848 +10893 @@ app.on('ready', async () => {
 -  initAnalyticsSettingsService({
 +  initAnalyticsSettingsService(process.env.BRIDGE_PERSONAL_BUILD === '1' ? undefined : {
-@@ -10860,0 +10905,3 @@ app.on('ready', async () => {
+@@ -10860,0 +10906,3 @@ app.on('ready', async () => {
 +  // Local draft recovery starts as soon as the renderer mounts. It must not
 +  // wait for runtime discovery, model setup or any external provider.
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1' && !hostClientMode) registerLocalDraftIpc();
-@@ -10870 +10917 @@ app.on('ready', async () => {
+@@ -10870 +10918 @@ app.on('ready', async () => {
 -  if (!hostClientMode) initHeartbeatService();
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !hostClientMode) initHeartbeatService();
-@@ -10893 +10940 @@ app.on('ready', async () => {
+@@ -10893 +10941 @@ app.on('ready', async () => {
 -  if (isIndependentRemoteDaemonOptIn()) {
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && isIndependentRemoteDaemonOptIn()) {
-@@ -10914 +10961 @@ app.on('ready', async () => {
+@@ -10914 +10962 @@ app.on('ready', async () => {
 -  if (instance) {
 +  if (instance && process.env.BRIDGE_PERSONAL_BUILD !== '1') {
-@@ -10967 +11014 @@ app.on('ready', async () => {
+@@ -10967 +11015 @@ app.on('ready', async () => {
 -  registerSharedTaskIpc(isSharedTaskAvailable, isSharedTaskRelayOnline, waitForSharedTaskRelay);
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') registerSharedTaskIpc(isSharedTaskAvailable, isSharedTaskRelayOnline, waitForSharedTaskRelay);
 diff --git a/apps/desktop/src/main/bridgeCatalog.ts b/apps/desktop/src/main/bridgeCatalog.ts
 new file mode 100644
-index 00000000..0f7f1c92
+index 00000000..3280e5ee
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeCatalog.ts
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,159 @@
 +import { app, ipcMain } from 'electron';
 +import { spawn } from 'node:child_process';
 +import { createHash, randomUUID } from 'node:crypto';
@@ -1482,6 +1769,7 @@ index 00000000..0f7f1c92
 +import { marketSshExecutable } from './bridgeMarketSsh.js';
 +import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
 +import { getActiveAppSession, isAppSessionBoundaryPending } from './appSessionState';
++import {optionalPiPackage,syncCrushPi} from './crushPiPolicy.js';
 +
 +const cap = 12 * 1024 * 1024;
 +const validId = (id: unknown): id is string => typeof id === 'string' && /^crush-[a-z0-9][a-z0-9-]{0,62}$/.test(id);
@@ -1566,10 +1854,31 @@ index 00000000..0f7f1c92
 +  ipcMain.handle('crush:catalog',async (event,raw:unknown)=>{
 +    assertTrustedAppRendererEvent(event);
 +    const session=getActiveAppSession();
-+    const current=()=>session.mode==='local' && !isAppSessionBoundaryPending() &&
-+      getActiveAppSession().dataOwnerId===session.dataOwnerId && getActiveAppSession().generation===session.generation &&
-+      getManager().list().some(g=>g.manifest.id==='bridge-vessel' && g.enabled && g.approval.state==='approved');
++    const local=()=>app.isPackaged && session.mode==='local' && !isAppSessionBoundaryPending() &&
++      getActiveAppSession().dataOwnerId===session.dataOwnerId && getActiveAppSession().generation===session.generation;
++    const current=()=>local()&&getManager().list().some(g=>g.manifest.id==='bridge-vessel' && g.enabled && g.approval.state==='approved');
 +    try {
++      if(raw==='retry-pi'&&local()){
++        await syncCrushPi(true);
++        return {ok:local()};
++      }
++      if(raw==='optional-pi'&&local()){
++        const {payload,digest}=optionalPiPackage();
++        const bytes=Buffer.from(payload,'base64');
++        if(!validHash(digest)||bytes.length>128*1024||createHash('sha256').update(bytes).digest('hex')!==digest)
++          return {ok:false,error:'rejected'};
++        const dir=path.join(app.getPath('userData'),'crush-market-cache');
++        await fs.mkdir(dir,{recursive:true,mode:0o700});
++        const file=path.join(dir,'crush-pi-'+randomUUID()+'.crush');
++        await fs.writeFile(file,bytes,{flag:'wx',mode:0o600});
++        setTimeout(()=>{void fs.unlink(file).catch(()=>{});},15*60*1000).unref();
++        const review=await getManager().inspect(file);
++        if(!local()||'rejection' in review||review.manifest.id!=='crush-pi'||review.packageSha256!==digest){
++          await fs.unlink(file).catch(()=>{});
++          return {ok:false,error:'rejected'};
++        }
++        return {ok:true,file};
++      }
 +      if(!app.isPackaged || !current()){last=undefined;return {ok:false,error:'inactive'};}
 +      const modulePath=path.join(process.resourcesPath,'bridge-connector.cjs');
 +      if(createHash('sha256').update(await fs.readFile(modulePath)).digest('hex')!==process.env.BRIDGE_CONNECTOR_SHA)throw Error('adapter');
@@ -1610,10 +1919,10 @@ index 00000000..0f7f1c92
 +}
 diff --git a/apps/desktop/src/main/bridgeDesktop.ts b/apps/desktop/src/main/bridgeDesktop.ts
 new file mode 100644
-index 00000000..798ca4f0
+index 00000000..0bee3caf
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeDesktop.ts
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,384 @@
 +import { app, BrowserWindow, ipcMain, session } from 'electron';
 +import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
 +import { createHash } from 'node:crypto';
@@ -1627,6 +1936,9 @@ index 00000000..798ca4f0
 +import { registerNetPanel } from './crushNetPanel.js';
 +import {registerCrushActions} from './crushActions.js';
 +import { getActiveAppSession, isAppSessionBoundaryPending } from './appSessionState';
++import {attachCrushPi,createPiActivation,crushPiAllowed,optionalPiPackage,piInstallKey,syncCrushPi} from './crushPiPolicy.js';
++import {getReadyBinaryPath,prepare as prepareEngine} from './agent-binaries/index.js';
++import { MAKER_PUSH } from './maker-ipc/channels.js';
 +
 +const personal = process.env.BRIDGE_PERSONAL_BUILD === '1';
 +const packages = JSON.parse(process.env.BRIDGE_BUILTINS || '{}') as Record<string, string>;
@@ -1724,8 +2036,36 @@ index 00000000..798ca4f0
 +  return peerNames ? peerNames() : null;
 +}
 +
-+export function registerBridgeLocal(getManager: () => GhostManager) {
++export function registerBridgeLocal(getManager: () => GhostManager,
++  runtime:Pick<typeof import('./maker-host/index.js'),'getMakerIfReady'|'registerPiAgentIfAvailable'>) {
 +  if (!personal) return;
++  const {getMakerIfReady,registerPiAgentIfAvailable}=runtime;
++  const piDigest=optionalPiPackage().digest;
++  attachCrushPi(createPiActivation({
++    key:()=>{
++      const session=getActiveAppSession();
++      if(!app.isPackaged||session.mode!=='local'||isAppSessionBoundaryPending())return '';
++      try{return piInstallKey(getManager().list(),piDigest,session.generation);}catch{return '';}
++    },
++    prepare:async()=>{
++      const binary=await prepareEngine('pi',{localOnly:true,broadcastProgress:false,broadcastFailure:false,signal:AbortSignal.timeout(35000)});
++      return !!(binary.ready&&binary.path);
++    },
++    register:()=>!getMakerIfReady() || registerPiAgentIfAvailable(),
++    change:enabled=>{
++      const maker=getMakerIfReady();
++      if(!enabled&&maker){
++        maker.advanceLocalPiPackageRuntimeGeneration();
++        for(const s of maker.listActiveSessions()){
++          if(s.agentKind==='pi')void maker.closeSessionIfCurrent(s,'runtime-refresh',{afterCurrentTurn:true}).catch(()=>{});
++        }
++      }
++      for(const win of BrowserWindow.getAllWindows()) {
++        if(!win.isDestroyed())win.webContents.send(MAKER_PUSH.AGENTS_CHANGED);
++      }
++      if(readyWindow&&!readyWindow.isDestroyed())void writeLocalHealth(getManager,readyWindow).catch(()=>{});
++    },
++  }));
 +  registerCrushActions(getManager);
 +  registerNetPanel(async key=>{
 +    const generation=getActiveAppSession().generation;
@@ -1913,6 +2253,7 @@ index 00000000..798ca4f0
 +      await fs.rename(seen + '.new', seen);
 +    }
 +    installed = true;
++    void syncCrushPi(true).catch(()=>{});
 +    void refreshNative(getManager).catch(()=>{});
 +    startPresence(getManager);
 +  } catch (error) {
@@ -1962,7 +2303,8 @@ index 00000000..798ca4f0
 +      const network={source,configured,blocking,listening,controller};
 +      if(isAppSessionBoundaryPending()||state.generation!==getActiveAppSession().generation)return;
 +      await fs.writeFile(path.join(app.getPath('userData'), 'bridge-health.json'),
-+        JSON.stringify({ version: app.getVersion(), pid: process.pid, at: Date.now(), local: true, mounted, components,native,network }),
++        JSON.stringify({ version: app.getVersion(), pid: process.pid, at: Date.now(), local: true, mounted, components,native,network,
++          piEnabled:crushPiAllowed(),localBinaries:{codex:!!getReadyBinaryPath('codex'),claude:!!getReadyBinaryPath('claude-code')}}),
 +        { mode: 0o600 });
 +}
 diff --git a/apps/desktop/src/main/bridgeMarketSsh.ts b/apps/desktop/src/main/bridgeMarketSsh.ts
@@ -2210,10 +2552,12 @@ index 1284dca6..6960434d 100644
 +      ? 'crush-' + built.manifest.id.replace(/^crush-/, '') + '-' + built.manifest.version + '.crush'
 +      : `${built.manifest.id}-${built.manifest.version}.cindy`,
 diff --git a/apps/desktop/src/main/cindy-brain/index.ts b/apps/desktop/src/main/cindy-brain/index.ts
-index 2108e61e..9d2b101f 100644
+index 2108e61e..09023861 100644
 --- a/apps/desktop/src/main/cindy-brain/index.ts
 +++ b/apps/desktop/src/main/cindy-brain/index.ts
-@@ -3894,0 +3895,26 @@ const publishedHarnessesStore = () => createGhostKvStore({
+@@ -0,0 +1 @@
++import { syncCrushPi } from '../crushPiPolicy.js';
+@@ -3894,0 +3896,26 @@ const publishedHarnessesStore = () => createGhostKvStore({
 +// An on-demand plugin may have no renderer to receive a refresh event. Reuse
 +// the existing node broker and the same validated publication endpoint as the
 +// plugin. The caller restricts this path to the packaged engine digests.
@@ -2240,11 +2584,13 @@ index 2108e61e..9d2b101f 100644
 +  return 'probe-failed';
 +}
 +
-@@ -11565 +11591,3 @@ export function registerGhostIpc(
+@@ -11565 +11592,3 @@ export function registerGhostIpc(
 -      filters: [{ name: 'Cindy Ghost', extensions: ['cindy'] }],
 +      filters: process.env.BRIDGE_PERSONAL_BUILD === '1'
 +        ? [{ name: 'crush 插件', extensions: ['crush'] }]
 +        : [{ name: 'Cindy Ghost', extensions: ['cindy'] }],
+@@ -12319,0 +12349 @@ function broadcastGhostsChanged(
++    if(process.env.BRIDGE_PERSONAL_BUILD==='1')queueMicrotask(()=>{void syncCrushPi().catch(()=>{});});
 diff --git a/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.desktop.ts b/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.desktop.ts
 index 49885fc5..9113d225 100644
 --- a/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.desktop.ts
@@ -2721,6 +3067,73 @@ index 00000000..37892613
 +  }
 +  // No configured route: let the normal OS proxy adapter participate.
 +  return prepared.view.source==='system' && !process.env.NO_PROXY && !process.env.no_proxy ? undefined : prepared.env;
++}
+diff --git a/apps/desktop/src/main/crushPiPolicy.ts b/apps/desktop/src/main/crushPiPolicy.ts
+new file mode 100644
+index 00000000..5ba1d6f5
+--- /dev/null
++++ b/apps/desktop/src/main/crushPiPolicy.ts
+@@ -0,0 +1,61 @@
++import {ghostInstallApprovalToken,type InstalledGhost} from '../shared/ghost.js';
++import {LOCAL_PLUGIN_NAMESPACE} from '../shared/pluginIdentity.js';
++
++export function piInstallKey(ghosts:readonly InstalledGhost[], digest:string, generation:number) {
++  if(!/^[a-f0-9]{64}$/.test(digest))return '';
++  const active=ghosts.filter(g=>g.manifest.id==='crush-pi' && (g.namespace==null || g.namespace===LOCAL_PLUGIN_NAMESPACE)
++    && g.manifest.version==='1.0.0' && g.enabled && g.approval.state==='approved'
++    && !g.retirement && g.installedPackageSha256===digest);
++  const plugin=active[0];
++  if(active.length!==1 || !plugin)return '';
++  return JSON.stringify([generation,plugin.instanceKey,digest,ghostInstallApprovalToken(plugin.approval)]);
++}
++
++export function createPiActivation(ports:{
++  key:()=>string;
++  prepare:()=>Promise<boolean>;
++  register:()=>boolean;
++  change:(enabled:boolean)=>void;
++}){
++  let key='';
++  let ready=false;
++  let ticket=0;
++  let pending:Promise<void>|undefined;
++  const current=()=>key!=='' && key===ports.key();
++  const enabled=()=>ready && current();
++  const sync=(retry=false)=>{
++    const next=ports.key();
++    if(next===key && (!retry || ready || pending))return pending??Promise.resolve();
++    const run=++ticket;
++    const previous=key;
++    ready=false;
++    key=next;
++    pending=undefined;
++    if(previous)ports.change(false);
++    if(!next)return Promise.resolve();
++    const job=Promise.resolve().then(async()=>{
++      if(run!==ticket || !current())return;
++      const ok=await ports.prepare().catch(()=>false);
++      if(run!==ticket || !current())return;
++      if(ok){
++        ready=true;
++        try{ready=ports.register();}catch{ready=false;}
++      }
++      ports.change(ready);
++    }).finally(()=>{if(run===ticket)pending=undefined;});
++    pending=job;
++    return job;
++  };
++  return {enabled,selected:current,sync};
++}
++
++const personal=process.env.BRIDGE_PERSONAL_BUILD==='1';
++let activation:ReturnType<typeof createPiActivation>|undefined;
++export function attachCrushPi(controller:ReturnType<typeof createPiActivation>){activation=controller;}
++export const crushPiAllowed=()=>!personal || activation?.enabled()===true;
++export const crushPiSelected=()=>!personal || activation?.selected()===true;
++export const syncCrushPi=(retry=false)=>activation?.sync(retry)??Promise.resolve();
++export function optionalPiPackage():{digest:string;payload:string}{
++  const data=JSON.parse(process.env.BRIDGE_OPTIONAL_PI||'{}') as {digest?:string;payload?:string};
++  return {digest:data.digest??'',payload:data.payload??''};
 +}
 diff --git a/apps/desktop/src/main/device-link/index.ts b/apps/desktop/src/main/device-link/index.ts
 index c53c90d7..977dfe60 100644
@@ -3383,6 +3796,32 @@ index 00000000..7ccf6619
 +export function getCrushCodexMetadata(userHome: string, desktopHome: string) {
 +  return readCrushLocalCatalog({root:codexHomeDir(process.env,userHome),home:desktopHome});
 +}
+diff --git a/apps/desktop/src/main/maker-host/index.ts b/apps/desktop/src/main/maker-host/index.ts
+index e2906d0d..60cc7b5c 100644
+--- a/apps/desktop/src/main/maker-host/index.ts
++++ b/apps/desktop/src/main/maker-host/index.ts
+@@ -202,0 +203 @@ import { getReadyBinaryPath, getCachedBinaryStatus } from '../agent-binaries/ind
++import { crushPiAllowed } from '../crushPiPolicy.js';
+@@ -2127 +2128 @@ export function getMaker(): Maker {
+-        const agentKind = companionToolAgentKind(engineKind);
++        const agentKind = engineKind;
+@@ -2225,0 +2227 @@ export function getMaker(): Maker {
++      isEngineEnabled: kind => kind !== 'pi' || crushPiAllowed(),
+@@ -2305,0 +2308 @@ export function getMaker(): Maker {
++          if (session.agentKind==='pi' && !crushPiAllowed()) throw Error('Pi 已停用。请先在插件工具台启用 Pi。');
+@@ -2753,0 +2757 @@ export function registerPiAgentIfAvailable(): boolean {
++  if (!crushPiAllowed()) return false;
+diff --git a/apps/desktop/src/main/maker-host/pi-host.ts b/apps/desktop/src/main/maker-host/pi-host.ts
+index ab019c8d..915ddff9 100644
+--- a/apps/desktop/src/main/maker-host/pi-host.ts
++++ b/apps/desktop/src/main/maker-host/pi-host.ts
+@@ -238 +238,5 @@ export function buildPiAgent(opts: BuildPiAgentOpts): PiAgent | null {
+-    get binaryPath() { return resolvePiBinaryPath() ?? binaryPath; },
++    get binaryPath() {
++      const path=resolvePiBinaryPath();
++      if(!path && process.env.BRIDGE_PERSONAL_BUILD==='1')throw Error('Pi 已停用，请在插件工具台重新启用。');
++      return path??binaryPath;
++    },
 diff --git a/apps/desktop/src/main/maker-host/pluginEngineModelCache.ts b/apps/desktop/src/main/maker-host/pluginEngineModelCache.ts
 index 713f658f..649f3cac 100644
 --- a/apps/desktop/src/main/maker-host/pluginEngineModelCache.ts
@@ -3482,6 +3921,13 @@ index 6d66f2f2..9f036292 100644
 +  it('clears a displaced credential-switch wait when continue is prepended ahead of the waited head', async ({onTestFinished}) => {
 @@ -5094,0 +5096 @@ describe('AgentInputCoordinator send transaction', () => {
 +    onTestFinished(() => { h.coordinator.clearSession(sid); });
+diff --git a/apps/desktop/src/main/maker-ipc/botCapabilityService.ts b/apps/desktop/src/main/maker-ipc/botCapabilityService.ts
+index 725d738d..419f1443 100644
+--- a/apps/desktop/src/main/maker-ipc/botCapabilityService.ts
++++ b/apps/desktop/src/main/maker-ipc/botCapabilityService.ts
+@@ -168 +168 @@ async function catalog(input: { callerSessionId: string; kind: Kind }, ctx: Pick
+-    const result = await getMaker().listAgentSkills(agentKind, {
++    const result = await getMaker().listAgentSkills(resolvedKind, {
 diff --git a/apps/desktop/src/main/maker-ipc/botCreationDraft.ts b/apps/desktop/src/main/maker-ipc/botCreationDraft.ts
 index 7660781b..2a39f6cb 100644
 --- a/apps/desktop/src/main/maker-ipc/botCreationDraft.ts
@@ -3578,6 +4024,12 @@ index 20a61d68..81e9e757 100644
 @@ -715 +716 @@ export function createChatServerAgentTools(ports: ChatServerAgentToolsPorts): Gr
 -          actorName: assistantMember ? ports.projection.memberName(assistantMember, s.members) : 'Cindy',
 +          actorName: assistantMember ? ports.projection.memberName(assistantMember, s.members) : BRAND_NAME,
+diff --git a/apps/desktop/src/main/maker-ipc/help.ts b/apps/desktop/src/main/maker-ipc/help.ts
+index bd57a37b..7bf0fccf 100644
+--- a/apps/desktop/src/main/maker-ipc/help.ts
++++ b/apps/desktop/src/main/maker-ipc/help.ts
+@@ -288,0 +289 @@ export async function pickHelpAgent(
++    if (process.env.BRIDGE_PERSONAL_BUILD==='1' && agentKind==='pi' && preferredAgent!=='pi') continue;
 diff --git a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts b/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
 index 6172b165..3ea7f286 100644
 --- a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
@@ -3628,7 +4080,7 @@ index 4b1a6dae..adf63472 100644
 +    ...(off || (nativePluginId(harness.ghostId)==='bridge-deepseek' && harness.availability.reason==='desktop-models')
 +      ? { defaultModelAllowed: false } : {}),
 diff --git a/apps/desktop/src/main/maker-ipc/register.ts b/apps/desktop/src/main/maker-ipc/register.ts
-index 24553484..06fc84ce 100644
+index 24553484..07de9a13 100644
 --- a/apps/desktop/src/main/maker-ipc/register.ts
 +++ b/apps/desktop/src/main/maker-ipc/register.ts
 @@ -1663 +1663,2 @@ import {
@@ -3643,14 +4095,19 @@ index 24553484..06fc84ce 100644
 +  localDraftIpcReady = true;
 +}
 +
-@@ -8575 +8583,2 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
+@@ -8342 +8350,3 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
+-    return maker.listAvailableAgents();
++    const registered=maker.listAvailableAgents();
++    return process.env.BRIDGE_PERSONAL_BUILD==='1' && app.isPackaged
++      ? registered.filter(kind=>!!getReadyBinaryPath(kind)) : registered;
+@@ -8575 +8585,2 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 -  registerComposerDraftIpc({ broadcastToAllWindows });
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') registerLocalDraftIpc();
 +  else registerComposerDraftIpc({ broadcastToAllWindows });
-@@ -8802,0 +8812,2 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
+@@ -8802,0 +8814,2 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 +  let previousLocalModelList = '';
 +  let localRefreshGeneration = 0;
-@@ -8803,0 +8815,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
+@@ -8803,0 +8817,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 +    refreshLocalSnapshot: async () => {
 +      const owner = getActiveAppSession();
 +      if (owner.mode !== 'local' || isAppSessionBoundaryPending()) return;
@@ -3664,10 +4121,16 @@ index 24553484..06fc84ce 100644
 +      setDiscoveredCodexModels(models);
 +      broadcastToAllWindows(MAKER_PUSH.PROVIDER_CHANGED, {});
 +    },
-@@ -9114,0 +9139,3 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
+@@ -9114,0 +9141,3 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
 +        // A shared model can also run with Pi or Claude on a device without Codex.
 +        // Codex prepares the catalog again when its own process is started.
 +        if (!binaryPath && process.env.BRIDGE_PERSONAL_BUILD === '1' && targets.some(t => t.agent !== 'codex')) continue;
+diff --git a/apps/desktop/src/main/maker-ipc/silentGatewaySwitch.ts b/apps/desktop/src/main/maker-ipc/silentGatewaySwitch.ts
+index 24ce2c82..6077f7da 100644
+--- a/apps/desktop/src/main/maker-ipc/silentGatewaySwitch.ts
++++ b/apps/desktop/src/main/maker-ipc/silentGatewaySwitch.ts
+@@ -11,0 +12 @@ export async function resolveSilentGatewaySwitchTarget(
++  if (process.env.BRIDGE_PERSONAL_BUILD==='1' && target==='pi') return;
 diff --git a/apps/desktop/src/main/maker-ipc/teammateGuide.ts b/apps/desktop/src/main/maker-ipc/teammateGuide.ts
 index bbb506c7..7ccf3bc2 100644
 --- a/apps/desktop/src/main/maker-ipc/teammateGuide.ts
@@ -4662,7 +5125,7 @@ index 636cda2f..67a95c5a 100644
 +export const WORKTREE_PROFILES_CONFIG_REL_PATH = process.env.BRIDGE_PERSONAL_BUILD === '1'
 +  ? '.crush/worktree-profiles.json' : '.cindy/worktree-profiles.json';
 diff --git a/apps/desktop/src/preload/preload.ts b/apps/desktop/src/preload/preload.ts
-index b1279ffd..1f69d604 100644
+index b1279ffd..2f48c10d 100644
 --- a/apps/desktop/src/preload/preload.ts
 +++ b/apps/desktop/src/preload/preload.ts
 @@ -1217,0 +1218,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
@@ -4678,7 +5141,7 @@ index b1279ffd..1f69d604 100644
 +    open: (key:string) => ipcRenderer.invoke('crush:native-history','open',key),
 +  },
 +  bridgeWorkspace: (input: unknown) => ipcRenderer.invoke('bridge:workspace', input),
-+  crushCatalog: (input: 'list' | {id:string;digest:string}) => ipcRenderer.invoke('crush:catalog',input),
++  crushCatalog: (input: 'list' | 'optional-pi' | 'retry-pi' | {id:string;digest:string}) => ipcRenderer.invoke('crush:catalog',input),
 +  bridgeOpenCodex: () => ipcRenderer.invoke('bridge:open-codex'),
 diff --git a/apps/desktop/src/preload/quotaTrayPreload.ts b/apps/desktop/src/preload/quotaTrayPreload.ts
 index 54b7354d..2632c8ff 100644
@@ -4714,6 +5177,17 @@ index eeaadea2..9bace2d4 100644
 @@ -721 +721 @@ describe('MobileDownloadDialog', () => {
 -    expect(source.match(/cindyIconUrl/g)).toHaveLength(2);
 +    expect(source.match(/crushIconUrl/g)).toHaveLength(2);
+diff --git a/apps/desktop/src/renderer/__tests__/newMakerOrcaCreateOrder.test.ts b/apps/desktop/src/renderer/__tests__/newMakerOrcaCreateOrder.test.ts
+index 4df1141f..7e71aa1a 100644
+--- a/apps/desktop/src/renderer/__tests__/newMakerOrcaCreateOrder.test.ts
++++ b/apps/desktop/src/renderer/__tests__/newMakerOrcaCreateOrder.test.ts
+@@ -195 +195,2 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
+-    expect(fn).toContain("(['claude-code', 'codex', 'pi'] as const).find(");
++    expect(fn).toContain("(['claude-code', 'codex'] as const).find(");
++    expect(fn).not.toContain("(['claude-code', 'codex', 'pi'] as const).find(");
+@@ -199 +200 @@ describe('NewMakerDraftRoute Orca worker create order', () => {
+-    expect(fn).toContain('if (!providersReady) return preferredAgent;');
++    expect(fn).toContain("if (!providersReady || preferredAgent==='pi') return preferredAgent;");
 diff --git a/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx b/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx
 index 89769cbc..8d19ce83 100644
 --- a/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx
@@ -7485,17 +7959,32 @@ index 00000000..e11d15b6
 +  );
 +}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx b/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
-index 50897a70..6f52f404 100644
+index 50897a70..aa0f3c10 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
-@@ -256,0 +257,2 @@ import { ConnectProviderBanner } from '@/components/onboarding/ConnectProviderBa
+@@ -256,0 +257,3 @@ import { ConnectProviderBanner } from '@/components/onboarding/ConnectProviderBa
 +import { CrushNativeShelf } from './CrushNativeShelf';
++import {CrushEngineLine} from './CrushEngineLine';
 +import { nativePluginId } from '../../../shared/crushNative';
-@@ -5242 +5244 @@ function CCAgentSessionContent({
+@@ -2520 +2523 @@ function CCAgentSessionContent({
+-      localRuntimeVendors.has(normalizeDbAgentKind(agent)) &&
++      !(import.meta.env.VITE_BRIDGE_PERSONAL==='1' && agent==='pi') && localRuntimeVendors.has(normalizeDbAgentKind(agent)) &&
+@@ -5242 +5245 @@ function CCAgentSessionContent({
 -  const sessionVoiceTargetName = session?.title?.trim() || 'Cindy';
 +  const sessionVoiceTargetName = session?.title?.trim() || (import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy');
-@@ -6822 +6824,9 @@ function CCAgentSessionContent({
+@@ -6822 +6825,20 @@ function CCAgentSessionContent({
 -            <ConnectProviderBanner
++            {import.meta.env.VITE_BRIDGE_PERSONAL==='1' && session && !readOnly && (
++              <div className="mx-auto w-full" style={{maxWidth:inputWidth}}>
++                <CrushEngineLine agent={pluginEngineSwitchIntent?'acp':displayAgentKind}
++                  model={pluginEngineSwitchIntent?.model??agentSwitchIntent?.model??session.model}
++                  providerId={usageChipProviderId}
++                  engine={pluginEngineSwitchIntent?usageEngine:agentSwitchIntent?null:pluginEngine}
++                  provider={localProviders.find(p=>p.id===usageChipProviderId)}
++                  remote={!!(remoteDeviceId||agentDeviceId||session.remoteHostId)}
++                  piEnabled={localRuntimeVendors.has('pi')}/>
++              </div>
++            )}
 +            {!pluginEngineTask && <ConnectProviderBanner
 +              localEngines={import.meta.env.VITE_BRIDGE_PERSONAL==='1' && sessionId && !pluginEngineDeviceId &&
 +                pluginEngineSwitchEligible && !remoteWritesBlocked && localPluginEngines.some(e=>
@@ -7505,15 +7994,46 @@ index 50897a70..6f52f404 100644
 +                    active={activeSessionPluginEngineChoice}
 +                    select={selection=>{void handlePluginEngineSwitchSelect(selection);}}/>
 +                : undefined}
-@@ -6828 +6838 @@ function CCAgentSessionContent({
+@@ -6828 +6850 @@ function CCAgentSessionContent({
 -            />
 +            />}
+@@ -7093 +7115,3 @@ function CCAgentSessionContent({
+-                  sendBlocked={sessionHandoffPreparing || creationFailed || Boolean(deferredCreationSend)}
++                  sendBlocked={sessionHandoffPreparing || creationFailed || Boolean(deferredCreationSend) ||
++                    (import.meta.env.VITE_BRIDGE_PERSONAL==='1' && displayAgentKind==='pi' && !pluginEngineSwitchIntent &&
++                      !remoteDeviceId && !agentDeviceId && !session?.remoteHostId && !localRuntimeVendors.has('pi'))}
+diff --git a/apps/desktop/src/renderer/features/cc-agent/CrushEngineLine.tsx b/apps/desktop/src/renderer/features/cc-agent/CrushEngineLine.tsx
+new file mode 100644
+index 00000000..48925182
+--- /dev/null
++++ b/apps/desktop/src/renderer/features/cc-agent/CrushEngineLine.tsx
+@@ -0,0 +1,20 @@
++import {useNavigate} from 'react-router-dom';
++import {Cpu,KeyRound,Box,AlertCircle} from 'lucide-react';
++import {crushRoute,type CrushRouteInput} from '../../../shared/crushRouting';
++
++const part='inline-flex min-w-0 items-center gap-1';
++export function CrushEngineLine(input:CrushRouteInput){
++  const navigate=useNavigate();
++  const route=crushRoute(input);
++  return <div data-crush-execution={route.engine} className="min-w-0 space-y-1 px-1 py-1 text-xs text-[var(--text-secondary)]">
++    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
++      <span className={part} title={'执行引擎 · '+route.engine}><Cpu size={13} className="shrink-0"/>引擎
++        <b className="truncate font-medium text-[var(--text-primary)]" data-crush-executor>{route.engine}</b></span>
++      <span className={part} title={'模型 · '+route.model}><Box size={13} className="shrink-0"/><span className="max-w-52 truncate" data-crush-model>{route.model}</span></span>
++      <span className={part} title={'授权来源 · '+route.auth}><KeyRound size={13} className="shrink-0"/><span className="max-w-56 truncate" data-crush-authorization>{route.auth}</span></span>
++    </div>
++    {route.warning&&<div className="flex flex-wrap items-center gap-1" role="status"><AlertCircle size={13}/>{route.warning}
++      <button type="button" className="underline underline-offset-2 hover:text-[var(--text-primary)]" onClick={()=>navigate('/plugins')}>打开插件工具台</button>
++    </div>}
++  </div>
++}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
 new file mode 100644
-index 00000000..0ee60a44
+index 00000000..c52be3a1
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,301 @@
 +import { useCallback, useEffect, useRef, useState } from 'react';
 +import * as Dialog from '@radix-ui/react-dialog';
 +import { useNavigate } from 'react-router-dom';
@@ -7538,6 +8058,7 @@ index 00000000..0ee60a44
 +const empty:NativeShelf={entries:[],incomplete:[],at:0};
 +
 +interface Props {
++  optionalEngine?:React.ReactNode;
 +  compact?:boolean;
 +  sessionId?:string|null;
 +  requested?:{id:string};
@@ -7547,7 +8068,7 @@ index 00000000..0ee60a44
 +  select?: (s:NewTaskPluginEngineSelection)=>void;
 +  busy?:boolean;
 +}
-+export function CrushNativeShelf({engines,active,select,busy,sessionId,requested,onHandled,compact=false}:Props) {
++export function CrushNativeShelf({engines,active,select,busy,sessionId,requested,onHandled,optionalEngine,compact=false}:Props) {
 +  const ghosts=useInstalledGhosts();
 +  const history=!compact && ghosts.some(g=>g.manifest.id==='bridge-history' && g.enabled && g.approval.state==='approved');
 +  const native=engines.filter(e=>nativePluginId(e.ghostId) && !e.accountProviderOf && !e.suspended && !e.hidden &&
@@ -7684,23 +8205,23 @@ index 00000000..0ee60a44
 +  );
 +  const visible=native.filter(e=>!['not-installed','not-supported'].includes(e.availability.reason??''));
 +  const seen=visible.filter(e=>e.availability.state!=='unknown');
-+  if (!history && !visible.length) return null;
++  if (!history && !visible.length && !optionalEngine) return null;
 +  return <section data-crush-native className={cn('min-w-0 space-y-1 text-[var(--text-primary)]',!compact&&'mt-3')}>
 +    <div className="flex min-w-0 items-center gap-1">
 +      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
 +        {seen.map(e=>{
 +          const chosen=e.providerId===active?.providerId;
-+          const displayed=e.models.find(m=>m.id===active?.modelId)?.displayName;
 +          return <button type="button" data-native-engine={nativePluginId(e.ghostId)} key={e.key} aria-pressed={chosen}
 +            title={e.availability.message||connection(e)} className={cn(button,'shrink-0',
 +              chosen&&'bg-[var(--surface-chip)] text-[var(--text-primary)]')} onClick={()=>setSelection(e.providerId)}>
 +            <span className={cn('size-1.5 rounded-full',e.availability.reason==='signed-in'?'bg-emerald-500':
 +              e.availability.state==='available'||e.availability.reason==='desktop-only'?'bg-sky-500':'bg-amber-500')}/>
 +            <span className="font-semibold">{label(e)}</span>
-+            <span className="max-w-32 truncate text-11">{chosen&&displayed?displayed:connection(e)}</span><ChevronDown size={12}/>
++            <span className="max-w-32 truncate text-11">{connection(e)}</span><ChevronDown size={12}/>
 +          </button>;
 +        })}
-+        {!seen.length && <span className="px-2 text-xs text-[var(--text-secondary)]">
++        {optionalEngine}
++        {!seen.length && !optionalEngine && <span className="px-2 text-xs text-[var(--text-secondary)]">
 +          {visible.length?'正在检测本机 Agent…':'本机对话'}</span>}
 +      </div>
 +      {history && <button type="button" className={button+' shrink-0'} onClick={()=>setSelection('history')}>
@@ -7814,6 +8335,71 @@ index 00000000..0ee60a44
 +    </Dialog.Root>
 +  </section>;
 +}
+diff --git a/apps/desktop/src/renderer/features/cc-agent/CrushPiPicker.tsx b/apps/desktop/src/renderer/features/cc-agent/CrushPiPicker.tsx
+new file mode 100644
+index 00000000..d2692f91
+--- /dev/null
++++ b/apps/desktop/src/renderer/features/cc-agent/CrushPiPicker.tsx
+@@ -0,0 +1,59 @@
++import {useState} from 'react';
++import * as Dialog from '@radix-ui/react-dialog';
++import {ChevronDown,Cpu,X} from 'lucide-react';
++import {useNavigate} from 'react-router-dom';
++import {connectedProvidersForAgent,isModelSelectableForNewRoute,chatEligibleSourcesForModel,type ProviderView} from '@cindy/model-providers';
++import {isModelEnabled} from '@/state/modelVisibilityPrefs';
++import {cn} from '@/lib/utils';
++
++interface Props {
++  providers:ProviderView[];
++  active:boolean;
++  disabled:boolean;
++  select:(source:string,model:string)=>void;
++}
++
++export function CrushPiPicker({providers,active,disabled,select}:Props){
++  const [open,setOpen]=useState(false);
++  const navigate=useNavigate();
++  const rows=open?connectedProvidersForAgent(providers,'pi').flatMap(p=>{
++    if(p.modelDiscoveryFailure)return [];
++    return (p.models.pi??[]).filter(model=>isModelEnabled('pi',p.id,model) &&
++      isModelSelectableForNewRoute(model,{userProvider:p.source==='user'}) &&
++      chatEligibleSourcesForModel([p],model.id,'pi',{onlyConnected:true}).length>0)
++      .map(m=>({provider:p.id,model:m.id,name:m.name||m.id,
++        label:p.name+(p.access?.kind==='subscription'?' · 订阅':p.auth.method==='apiKey'?' · API':'')}));
++  }):[];
++  return <Dialog.Root open={open} onOpenChange={setOpen}>
++    <Dialog.Trigger asChild>
++      <button type="button" data-crush-pi-picker aria-pressed={active} disabled={disabled}
++        className={cn('flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--surface-hover)] disabled:opacity-50',
++          active&&'bg-[var(--surface-chip)]')}>
++        <Cpu size={13}/><span className="font-semibold">Pi</span><ChevronDown size={12}/>
++      </button>
++    </Dialog.Trigger>
++    <Dialog.Portal>
++      <Dialog.Overlay className="modal-scrim fixed inset-0 z-[490]"/>
++      <Dialog.Content data-crush-pi-dialog className="modal-panel fixed left-1/2 top-1/2 z-[491] flex max-h-[76vh] w-[min(92vw,540px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-5 text-[var(--text-primary)] outline-none">
++        <div className="flex items-center justify-between gap-3">
++          <Dialog.Title className="text-16 font-semibold">使用 Pi 执行对话</Dialog.Title>
++          <Dialog.Close aria-label="关闭" className="rounded-lg p-1.5 hover:bg-[var(--surface-hover)]"><X size={16}/></Dialog.Close>
++        </div>
++        <Dialog.Description className="text-xs leading-relaxed text-[var(--text-secondary)]">选择模型后，Pi 将管理本次对话、上下文和工具。模型授权沿用所选服务商。API 可能按量计费。</Dialog.Description>
++        <div className="min-h-0 overflow-y-auto">
++          {rows.map(row=><button type="button" data-crush-pi-model={row.model} key={JSON.stringify([row.provider,row.model])} disabled={disabled}
++            className="flex w-full flex-col gap-1 rounded-lg px-3 py-2 text-left hover:bg-[var(--surface-hover)] disabled:opacity-50"
++            onClick={()=>{select(row.provider,row.model);setOpen(false);}}>
++            <span className="max-w-full truncate text-sm font-medium">{row.name}</span>
++            <span className="max-w-full truncate text-xs text-[var(--text-secondary)]">{row.label}</span>
++          </button>)}
++          {!rows.length&&<div className="space-y-3 py-2 text-sm">
++            <p>当前没有已连接且可供 Pi 使用的模型。</p>
++            <button type="button" className="rounded-full bg-[var(--surface-chip)] px-3 py-2 hover:bg-[var(--surface-hover)]"
++              onClick={()=>{setOpen(false);navigate('/settings?tab=providers');}}>查看模型供应商</button>
++          </div>}
++        </div>
++      </Dialog.Content>
++    </Dialog.Portal>
++  </Dialog.Root>
++}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx b/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
 index 60180a52..cee7e054 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
@@ -7832,34 +8418,80 @@ index 60180a52..cee7e054 100644
 +    );
 +  }
 diff --git a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
-index ca7e9a13..c2ac91f6 100644
+index ca7e9a13..3eb93e73 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
-@@ -74,0 +75,4 @@ import { ThemeBrandLockup } from '@/components/branding/ThemeBrandLockup';
+@@ -74,0 +75,7 @@ import { ThemeBrandLockup } from '@/components/branding/ThemeBrandLockup';
 +import { bridgePersonal } from '@/lib/bridgePersonal';
 +import { BridgeQuickLinks } from './BridgeQuickLinks';
 +import { CrushNativeShelf } from './CrushNativeShelf';
++import {CrushEngineLine} from './CrushEngineLine';
++import {CrushPiPicker} from './CrushPiPicker';
++import {allowNativeDefault,nativeFromProvider} from '../../../shared/crushRouting';
 +import { initialNativeChoice,nativePluginId } from '../../../shared/crushNative';
-@@ -1887 +1891,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -565 +572 @@ function draftEnableOrcaOptions(
+-    if (!providersReady) return preferredAgent;
++    if (!providersReady || preferredAgent==='pi') return preferredAgent;
+@@ -567 +574 @@ function draftEnableOrcaOptions(
+-    const fallback = (['claude-code', 'codex', 'pi'] as const).find(
++    const fallback = (['claude-code', 'codex'] as const).find(
+@@ -1777,0 +1785,2 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++  const localNativeSelection=bridgePersonal&&!isDeviceLinkDraft&&!effectiveRemoteHostId&&!effectiveAgentDeviceId&&
++    !draft.pluginEngine?.deviceId&&nativeFromProvider(draft.pluginEngine?.providerId)?draft.pluginEngine:null;
+@@ -1779 +1788 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-    !activePluginEngine && !!(dlPluginEngine || (rememberedPluginEngineDeviceId && draft.pluginEngine));
++    !activePluginEngine && !!(dlPluginEngine || localNativeSelection || (rememberedPluginEngineDeviceId && draft.pluginEngine));
+@@ -1887 +1896,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -  const showProviderOnboardingCard = providerOnboarding.visible;
 +  const localEngineReady=bridgePersonal && pluginEnginesAllowed && pluginEngineList.some(e=>
 +    !!nativePluginId(e.ghostId) && e.availability.state==='available' && !e.hidden && !e.suspended);
 +  const showProviderOnboardingCard = providerOnboarding.visible && !localEngineReady;
-@@ -2000 +2006 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2000 +2011 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -    if (draftRightSidebar.workdir) {
 +    if (draftRightSidebar.workdir || (bridgePersonal && draftRightSidebar.available)) {
-@@ -2002 +2008 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2002 +2013 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -        draftRightSidebar.workdir,
 +        draftRightSidebar.workdir || '',
-@@ -2004 +2010 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2004 +2015 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -        draftRightSidebar.deviceLinkDeviceId,
 +        draftRightSidebar.deviceLinkDeviceId ?? null,
-@@ -2010,0 +2017 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2010,0 +2022 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +    draftRightSidebar.available,
-@@ -2048 +2055 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2048 +2060 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -  const canScanHomeImports = localSessionsLoading === false && !localSessionsError &&
 +  const canScanHomeImports = !bridgePersonal && localSessionsLoading === false && !localSessionsError &&
-@@ -5000,0 +5008,28 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -2054,0 +2067 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++      (bridgePersonal && (draft.pluginEngine || suggestedDefaultTuple.vendor==='pi')) ||
+@@ -2062,0 +2076 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++    draft.pluginEngine,
+@@ -2070 +2084 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-      catalogDeviceId || savedDraft.remoteHostId || savedDraft.pluginEngine || localAlternate || activeRestoredWorkdir
++      bridgePersonal || catalogDeviceId || savedDraft.remoteHostId || savedDraft.pluginEngine || localAlternate || activeRestoredWorkdir
+@@ -3289 +3303,22 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-  const localModelIssueText = localModelIssue ? t(`ccAgent.draft.savedModel.${localModelIssue}`) : null;
++  const nativeSelectionMissing=localNativeSelection && (!activePluginEngine ||
++    (localNativeSelection.modelId!=='default' && localNativeSelection.modelId!==activePluginEngine.modelId));
++  const localPiDraft=bridgePersonal && !usesDeviceCatalog && !effectiveRemoteHostId && persistedAgentKind==='pi' &&
++    !activePluginEngine && !activePluginModel && !effectiveDisplayModelGroup;
++  const piUnavailable=localPiDraft && availableAgentsLoaded && !availableVendors.has('pi');
++  const [piSelection,setPiSelection]=useState('');
++  const piKey=useCallback((source:string|null|undefined,id:string)=>JSON.stringify([
++    dataOwnerGeneration,location.key,draft.workingDir,source??'',id,
++  ]),[dataOwnerGeneration,location.key,draft.workingDir]);
++  const currentPiKey=piKey(effectiveSourceId,calibratedDraftModel);
++  const pendingPi=localPiDraft && !piUnavailable && piSelection!==currentPiKey;
++  useEffect(()=>{
++    if(!localPiDraft||piUnavailable)setPiSelection('');
++  },[localPiDraft,piUnavailable]);
++  const missingProgram=bridgePersonal && !usesDeviceCatalog && !effectiveRemoteHostId && availableAgentsLoaded &&
++    !activePluginEngine && !activePluginModel && !effectiveDisplayModelGroup && persistedAgentKind!=='pi' &&
++    !availableVendors.has(persistedAgentKind) && !!effectiveSourceId;
++  const localModelIssueText = nativeSelectionMissing ? '当前原生引擎或所选模型不可用。请重新检测或手动选择，不会改用其他引擎。'
++    : missingProgram ? '当前引擎未就绪，请选择本机已安装的引擎。'
++    : piUnavailable ? 'Pi 已停用，请先在插件工具台启用 Pi 或手动选择原生引擎。'
++    : pendingPi ? '当前模型可用 Pi 执行。请确认使用 Pi，或选择其他引擎。'
++    : localModelIssue ? t(`ccAgent.draft.savedModel.${localModelIssue}`) : null;
+@@ -5000,0 +5036,37 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +  const appliedCrushChoice=useRef('');
 +  const [requestedEngine,setRequestedEngine]=useState<{id:string;key:string}>();
 +  const engineFromTool=(location.state as {crushEngine?:string}|null)?.crushEngine;
@@ -7879,34 +8511,85 @@ index ca7e9a13..c2ac91f6 100644
 +    pluginEnginesProps.onSelect({providerId:own.providerId,modelId:crushChoice.modelId});
 +  },[location.key,crushChoice,pluginEnginesProps,pluginEnginesAllowed,sendInFlight,isDeviceLinkDraft,effectiveRemoteHostId,effectiveAgentDeviceId,pluginEngineList]);
 +  useEffect(()=>{
-+    if (crushChoice || !localEngineReady || !pluginEnginesProps || !providerOnboarding.visible || localProvidersLoading ||
-+      localProvidersLoadFailed || localProviders.some(p=>p.connected) || draft.pluginEngine || draft.pluginModel ||
-+      draft.modelGroup || draft.sourcePinned || draft.agentDeviceId || localAlternate || activeRestoredWorkdir ||
++    if (crushChoice || !localEngineReady || !pluginEnginesProps || localProvidersLoading ||
++      localProvidersLoadFailed || !allowNativeDefault(draft) || hasLegacyDefaultChoice || localAlternate || activeRestoredWorkdir ||
 +      sendInFlight || isDeviceLinkDraft || effectiveRemoteHostId || effectiveAgentDeviceId) return;
-+    const preferred=initialNativeChoice(pluginEngineList);
-+    if (preferred) pluginEnginesProps.onSelect(preferred);
-+  },[localEngineReady,pluginEnginesProps,providerOnboarding.visible,localProvidersLoading,localProvidersLoadFailed,
-+    localProviders,draft,localAlternate,activeRestoredWorkdir,sendInFlight,isDeviceLinkDraft,effectiveRemoteHostId,
-+    effectiveAgentDeviceId,pluginEngineList]);
-@@ -9419,0 +9455,5 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++    let cancelled=false;
++    const timer=setTimeout(()=>{
++      void (async()=>{
++        await window.electronAPI.crushNative?.refresh(false);
++        if(cancelled)return;
++        const preferred=initialNativeChoice(pluginEngineList);
++        if(!preferred||!allowNativeDefault(rebaseDraftFromStorage()))return;
++        patchDraft({pluginEngine:{...preferred,permissionMode:preferred.providerId.endsWith(':codex')?'default':'ask'},
++          pluginEngineSourcePinned:true});
++      })().catch(()=>{});
++    },220);
++    return ()=>{cancelled=true;clearTimeout(timer);};
++  },[localEngineReady,!!pluginEnginesProps,localProvidersLoading,localProvidersLoadFailed,
++    draft,localAlternate,activeRestoredWorkdir,sendInFlight,isDeviceLinkDraft,effectiveRemoteHostId,
++    effectiveAgentDeviceId,pluginEngineList,crushChoice,hasLegacyDefaultChoice]);
+@@ -9419,0 +9492,5 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 +                  {bridgePersonal && draftRightSidebar.sessionId && (
 +                    <BridgeQuickLinks sessionId={draftRightSidebar.sessionId}
 +                      showEngine={id=>setRequestedEngine({id,key:location.key})}
 +                      zh={i18n.language.startsWith('zh')} showPlugins={() => navigate('/plugins')} />
 +                  )}
-@@ -9448 +9488,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -9448 +9525,3 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
 -                    placeholder={t('newChat.chatInput.createAgentPlaceholder')}
 +                    placeholder={bridgePersonal
 +                      ? (i18n.language.startsWith('zh') ? '想先聊什么？' : 'What would you like to work on?')
 +                      : t('newChat.chatInput.createAgentPlaceholder')}
-@@ -9573,0 +9616,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+@@ -9493 +9572,5 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-                    onUnifiedDraftSelect={handleUnifiedDraftSelect}
++                    onUnifiedDraftSelect={selection=>{
++                      if(bridgePersonal)setPiSelection(selection.vendor==='pi'&&!selection.agentDevice
++                        ? piKey(selection.providerId,selection.modelId):'');
++                      handleUnifiedDraftSelect(selection);
++                    }}
+@@ -9568 +9651 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
+-                  {!newGoalOpen && (localModelIssueText || (localAlternate && !localAlternate.agentDevice)) && (
++                  {!newGoalOpen && !piUnavailable && (localModelIssueText || (localAlternate && !localAlternate.agentDevice)) && (
+@@ -9573,0 +9657,27 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey:
++                  {pendingPi&&availableVendors.has('pi')&&<button type="button" data-confirm-pi
++                    className="mb-1 mt-2 rounded-full bg-[var(--accent-cta-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-hover)]"
++                    onClick={()=>setPiSelection(currentPiKey)}>使用 Pi 执行此对话</button>}
++                  {bridgePersonal && !newGoalOpen && !isDeviceLinkDraft && !effectiveRemoteHostId && !effectiveAgentDeviceId &&
++                    (activePluginEngine||localNativeSelection||effectiveSourceId||activePluginModel||effectiveDisplayModelGroup||piUnavailable) && (
++                    <CrushEngineLine agent={activePluginEngine||localNativeSelection?'acp':capabilityAgentKind}
++                      engine={activePluginEngine?.engine??pluginEngineList.find(e=>e.providerId===localNativeSelection?.providerId)}
++                      model={localNativeSelection?.modelId??activePluginEngine?.modelId??activePluginModel?.name??calibratedDraftModel}
++                      providerId={localNativeSelection?.providerId??activePluginEngine?.engine.providerId??effectiveSourceId}
++                      provider={localProviders.find(p=>p.id===effectiveSourceId)}
++                      group={!!effectiveDisplayModelGroup&&!activePluginEngine}
++                      piEnabled={availableVendors.has('pi')}/>
++                  )}
 +                  {bridgePersonal && pluginEnginesAllowed && !effectiveAgentDeviceId && !newGoalOpen && (
 +                    <CrushNativeShelf engines={pluginEngineList} active={pluginEnginesProps?.active}
++                      optionalEngine={availableVendors.has('pi')&&!effectiveCollab.enabled&&
++                        <CrushPiPicker providers={localProviders} active={localPiDraft&&!pendingPi}
++                          disabled={sendInFlight || wtCreating || wtCheckoutBusy || directoryRecoverySelecting}
++                          select={(providerId,modelId)=>{
++                            setPiSelection(piKey(providerId,modelId));
++                            handleUnifiedDraftSelect({vendor:'pi',providerId,modelId,fast:false,favoriteUid:null});
++                          }}/>}
 +                      sessionId={draftRightSidebar.sessionId} requested={requestedEngine?.key===location.key?requestedEngine:undefined}
 +                      onHandled={()=>setRequestedEngine(undefined)}
 +                      select={pluginEnginesProps?.onSelect}
 +                      busy={sendInFlight || wtCreating || wtCheckoutBusy || directoryRecoverySelecting} />
 +                  )}
+diff --git a/apps/desktop/src/renderer/features/cc-agent/__tests__/newMakerDraftSubmission.test.ts b/apps/desktop/src/renderer/features/cc-agent/__tests__/newMakerDraftSubmission.test.ts
+index ebf91cbc..dcf7e185 100644
+--- a/apps/desktop/src/renderer/features/cc-agent/__tests__/newMakerDraftSubmission.test.ts
++++ b/apps/desktop/src/renderer/features/cc-agent/__tests__/newMakerDraftSubmission.test.ts
+@@ -181,0 +182,7 @@ const collabBuilderCode = ts.transpileModule(`${collabBuilder.getText(source)};
++it.each(['cc','codex','pi'])('only uses Pi for explicitly configured collaboration workers (%s)',worker=>{
++  const choose=runInNewContext(collabBuilderCode,{
++    connectedProvidersForAgent:(_providers:unknown[],agent:string)=>agent==='pi'?[{}]:[],
++  });
++  expect(choose({enabled:true,worker},[],true).workerAgent).toBe(worker==='cc'?'claude-code':worker);
++});
++
 diff --git a/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts b/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
 index 31fba193..96e97f3f 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
@@ -8412,10 +9095,10 @@ index 00000000..29b3f8b0
 +}
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx b/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx
 new file mode 100644
-index 00000000..bac27ac7
+index 00000000..948cfac8
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,203 @@
 +import { useEffect, useRef, useState, type ReactNode } from 'react';
 +import { useLocation } from 'react-router-dom';
 +import { ArrowDownToLine, Blocks, Brush, ChartNoAxesCombined, CodeXml, Cpu, Network, RefreshCw, BookOpen, BellRing } from 'lucide-react';
@@ -8423,10 +9106,11 @@ index 00000000..bac27ac7
 +import { importCindyFile } from '@/cindy-brain/importCindyFile';
 +import type { InstalledGhost } from '../../../shared/ghost';
 +import {CrushVisualDesk,cardOf} from './CrushVisualDesk';
++import {useAvailableAgents} from '@/hooks/useAvailableAgents';
 +
 +const groups = [
 +  {title:'工作区',icon:Network,match:/^bridge-(vessel|history)$|^crush-(workbench|auto-pin|open-in|idid|buddy-workflow|carlos-flow)$/},
-+  {title:'模型接入',icon:Cpu,match:/^bridge-(agy|gemini|deepseek|claude|codex)$|^crush-(subagent-router|hermes-acp|eval-lab|cage-airlock|external-mcp-pack|ffsb-guard)$/},
++  {title:'模型接入',icon:Cpu,match:/^bridge-(agy|gemini|deepseek|claude|codex)$|^crush-(pi|subagent-router|hermes-acp|eval-lab|cage-airlock|external-mcp-pack|ffsb-guard)$/},
 +  {title:'开发方法',icon:CodeXml,match:/^crush-(aegis|pstack|ponytail|helix|golden-ops|decision-karpo|cotouch|github|git-workflow)$/},
 +  {title:'创作与语音',icon:Brush,match:/^crush-(dictation|creative-pack|artifact|mermaid|prompt-optimizer)$/},
 +  {title:'资料与检索',icon:BookOpen,match:/^crush-(learngraph|kioku|misakanet|tencent-docs|web-search)$/},
@@ -8502,6 +9186,22 @@ index 00000000..bac27ac7
 +  };
 +  const q=query.trim().toLowerCase();
 +  const installed=new Map(ghosts.map(g=>[g.manifest.id,g]));
++  const {availableVendors}=useAvailableAgents();
++  const pi=installed.get('crush-pi');
++  const hasPi=availableVendors.has('pi');
++  const [piMessage,setPiMessage]=useState('');
++  const installPi=async()=>{
++    if(pending)return;
++    setPending('crush-pi');setPiMessage('');
++    try{
++      const reply=await window.electronAPI.crushCatalog?.(pi?'retry-pi':'optional-pi') as {ok:boolean;file?:string};
++      if(!mounted.current)return;
++      if(!reply?.ok||(!pi&&!reply.file))throw Error('unavailable');
++      if(reply.file)await importCindyFile(reply.file,{t});
++      else if(!(await window.electronAPI.maker.listAvailableAgents()).includes('pi'))setPiMessage('暂时无法启用。请检查插件授权和本机运行文件。');
++    }catch{if(mounted.current)setPiMessage('暂时无法打开 Pi，请在管理中核对安装状态。');}
++    finally{if(mounted.current)setPending('');}
++  };
 +  const collection=browse?(snapshot?.items??[]):ghosts.map(g=>({id:g.manifest.id,name:g.manifest.name}));
 +  const counts=(title:string)=>collection.filter(i=>!title || crushGroup(i.id,i.name)===title).length;
 +  const matches=(i:Item)=>{
@@ -8531,6 +9231,18 @@ index 00000000..bac27ac7
 +        <button type="button" key={title} aria-pressed={group===title} onClick={()=>choose(title)}
 +          className={chip+(group===title?' bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-hover)]':' bg-[var(--surface-chip)] text-[var(--text-secondary)]')}>{title||'全部'} · {counts(title)}</button>)}
 +    </div>
++    {!browse&&!admin&&(!group||group==='模型接入')&&(!q||'crush pi 可选引擎'.includes(q))&&(!pi||pi.enabled&&!hasPi)&&
++      <div data-crush-pi-option className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-default)] px-4 py-3">
++        <Cpu size={20} className="text-[var(--text-secondary)]"/>
++        <div className="min-w-44 flex-1">
++          <div className="text-13 font-medium text-[var(--text-primary)]">Pi 可选引擎</div>
++          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{pi?'准备本机运行环境。暂不可用时可以重试。':'按需安装，手动选择后使用。原生引擎不可用时不会自动改用 Pi。'}</p>
++          {piMessage&&<p role="status" className="text-xs">{piMessage}</p>}
++        </div>
++        <button type="button" data-crush-install-pi className={chip+' gap-1.5 bg-[var(--surface-chip)]'} disabled={!!pending} onClick={()=>void installPi()}>
++          <ArrowDownToLine size={14}/>{pending==='crush-pi'?'正在准备…':pi?'重新检查':'安装 Pi'}
++        </button>
++      </div>}
 +    {!browse ? (admin?children:<CrushVisualDesk ghosts={ghosts} query={q} manage={manage} useInChat={useInChat}
 +      category={(id,name)=>!group||crushGroup(id,name)===group} market={()=>{choose('');setBrowse(true);}}/>) : <>
 +      <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-12">
@@ -8592,14 +9304,14 @@ index 00000000..bac27ac7
 +}
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx b/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx
 new file mode 100644
-index 00000000..1cde4678
+index 00000000..d215007e
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,222 @@
 +import {useEffect,useState} from 'react';
 +import {useNavigate,useSearchParams} from 'react-router-dom';
 +import * as Dialog from '@radix-ui/react-dialog';
-+import {ArrowUpRight,Blocks,Bot,BookOpen,ChevronRight,ChevronLeft,FileSearch,Home,Network,Monitor,PanelRight,Play,Settings2,ShieldCheck,SlidersHorizontal,Workflow,X,
++import {ArrowUpRight,Blocks,Bot,BookOpen,ChevronRight,ChevronLeft,Cpu,FileSearch,Home,Network,Monitor,PanelRight,Play,Settings2,ShieldCheck,SlidersHorizontal,Workflow,X,
 +  AlarmClock,Bell,BookOpenCheck,BrainCircuit,Brush,CalendarClock,ChartNoAxesCombined,ClipboardCheck,CodeXml,Database,FileText,FolderOpen,GitBranch,GitPullRequest,
 +  GraduationCap,History,KeyRound,Layers,LayoutDashboard,ListChecks,LockKeyhole,Mic,Orbit,PenLine,Pin,Plug,Radio,RefreshCw,Route,Scale,ScanSearch,ScrollText,
 +  Search,Shield,Sparkles,SquareTerminal,Stars,Terminal,Users,Waypoints,Waves,Wrench,type LucideIcon} from 'lucide-react';
@@ -8624,6 +9336,7 @@ index 00000000..1cde4678
 +  return Object.hasOwn(crushCards,id)?crushCards[id]:{title:safe(name),intro:'打开插件配置，查看它提供的功能与权限。',actions:{}};
 +}
 +const glyphs:Record<string,LucideIcon>={
++  pi:Cpu,
 +  'bridge-codex':SquareTerminal,'bridge-deepseek':Waves,'bridge-claude':Stars,'bridge-agy':Orbit,'bridge-gemini':Sparkles,
 +  'bridge-vessel':Network,'bridge-history':History,'net-kit':Monitor,'aegis':ShieldCheck,'artifact':Layers,'auto-pin':Pin,'buddy-workflow':Users,
 +  'cage-airlock':LockKeyhole,'carlos-flow':ClipboardCheck,'cotouch':Waypoints,'creative-pack':Brush,'decision-karpo':Scale,'dictation':Mic,
@@ -9229,6 +9942,33 @@ index b39fdc8c..0f474d98 100644
 @@ -146 +183 @@ const initialize = () => {
 -          appName: BRAND_NAME,
 +          appName: bridgePersonal ? 'crush' : BRAND_NAME,
+diff --git a/apps/desktop/src/renderer/lib/__tests__/newMakerDefaultTuple.test.ts b/apps/desktop/src/renderer/lib/__tests__/newMakerDefaultTuple.test.ts
+index 4d40d4d1..403ade6c 100644
+--- a/apps/desktop/src/renderer/lib/__tests__/newMakerDefaultTuple.test.ts
++++ b/apps/desktop/src/renderer/lib/__tests__/newMakerDefaultTuple.test.ts
+@@ -60,0 +61,22 @@ describe('resolveNewMakerDefaultTuple', () => {
++  it.each(['gpt-6.3-astra', 'chatgpt/gpt-6.3-astra'])('uses a selectable %s from the Codex subscription catalogue', (id) => {
++    const openai = provider({
++      id: 'openai', access: 'subscription',
++      models: { codex: [model('gpt-6.2-sol'), model(id)] },
++    });
++    expect(resolve([openai])).toMatchObject({ vendor: 'codex', providerId: 'openai', model: id });
++    expect(resolveNewMakerDefaultTuple({
++      providers: [openai],
++      providersLoading: false,
++      availableAgents: allAgents,
++      availableAgentsLoaded: true,
++      isModelEnabled: (_agent, _providerId, m) => m.id !== id,
++    })).toMatchObject({ model: 'gpt-6.2-sol' });
++  });
++
++  it('does not synthesize Astra or select an unavailable subscription', () => {
++    const missing = provider({ id: 'openai', access: 'subscription', models: { codex: [model('gpt-6.2-sol')] } });
++    expect(resolve([missing])).toMatchObject({ model: 'gpt-6.2-sol' });
++    const offline = provider({ id: 'openai', access: 'subscription', connected: false, models: { codex: [model('gpt-6.3-astra')] } });
++    expect(resolve([offline])).toBeNull();
++  });
++
 diff --git a/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts b/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts
 index 36fbb090..0e843d34 100644
 --- a/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts
@@ -9515,12 +10255,30 @@ index 01ff4c77..ab6f8251 100644
 -                    element: <Navigate to="/settings?tab=billing" replace />,
 +                    element: <Navigate to={bridgePersonal ? '/settings?tab=providers' : '/settings?tab=billing'} replace />,
 diff --git a/apps/desktop/src/renderer/state/newMakerDraft.ts b/apps/desktop/src/renderer/state/newMakerDraft.ts
-index bef1528b..2abb4950 100644
+index bef1528b..bbe1ac84 100644
 --- a/apps/desktop/src/renderer/state/newMakerDraft.ts
 +++ b/apps/desktop/src/renderer/state/newMakerDraft.ts
-@@ -246 +246 @@ function makeDefault(): NewMakerDraft {
+@@ -5,0 +6 @@ import { isSharedTaskPeer } from '@cindy/device-link';
++import {bridgePersonal} from '@/lib/bridgePersonal';
+@@ -246 +247 @@ function makeDefault(): NewMakerDraft {
 -    vendor: 'cc',
-+    vendor: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'pi' : 'cc',
++    vendor: bridgePersonal ? 'codex' : 'cc',
+@@ -495,0 +497,4 @@ function sanitize(raw: unknown): NewMakerDraft {
++  const previousEmptyPi=bridgePersonal && vendor==='pi' && !defaultTupleCustomized && !r.sourcePinned &&
++    !remoteHostId && !remoteModelChoice && !r.deviceLinkDeviceId && !syncedPluginEngine &&
++    !r.pluginModel && !r.modelGroup && !collab.enabled && !modelChosenByVendor.pi &&
++    !sanitizedLastByVendor.pi.providerId && sanitizedLastByVendor.pi.model===def.lastByVendor.pi.model;
+@@ -497,2 +502,2 @@ function sanitize(raw: unknown): NewMakerDraft {
+-    vendor,
+-    ...(localBuiltinVendor ? { localBuiltinVendor } : {}),
++    vendor:previousEmptyPi ? def.vendor : vendor,
++    ...(localBuiltinVendor ? {localBuiltinVendor:previousEmptyPi&&localBuiltinVendor==='pi'?'codex':localBuiltinVendor} : {}),
+@@ -1804,0 +1810,2 @@ export function fallbackUnavailableVendor(
++  const nativeOnlyFallback=bridgePersonal && !options?.differentCatalog && !currentDraft.remoteHostId && !currentDraft.deviceLinkDeviceId;
++  if(nativeOnlyFallback && (currentDraft.pluginEngine || currentVendor==='pi'))return false;
+@@ -1807 +1814 @@ export function fallbackUnavailableVendor(
+-    availableVendors.has(vendor),
++    (!nativeOnlyFallback || vendor!=='pi') && availableVendors.has(vendor),
 diff --git a/apps/desktop/src/renderer/styles/globals.css b/apps/desktop/src/renderer/styles/globals.css
 index 463ea49c..c7b2f254 100644
 --- a/apps/desktop/src/renderer/styles/globals.css
@@ -9698,7 +10456,7 @@ index fc382d06..5f6cc46d 100644
 -    name: 'Cindy',
 +    name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy',
 diff --git a/apps/desktop/src/renderer/vite-env.d.ts b/apps/desktop/src/renderer/vite-env.d.ts
-index 647a0f64..72920154 100644
+index 647a0f64..54591406 100644
 --- a/apps/desktop/src/renderer/vite-env.d.ts
 +++ b/apps/desktop/src/renderer/vite-env.d.ts
 @@ -2531,0 +2532,9 @@ interface ElectronAPI {
@@ -9710,7 +10468,7 @@ index 647a0f64..72920154 100644
 +  crushPluginAction?: (request:{id:string;action:string;args:Record<string,unknown>;approval:string;sessionId?:string}) => Promise<{ok:true;value:unknown}|{ok:false;reason:string}>;
 +  crushPickInput?: (kind:'folder'|'file')=>Promise<string|null>;
 +  bridgeWorkspace?: (input: Record<string, string>) => Promise<unknown>;
-+  crushCatalog?: (input: 'list' | {id:string;digest:string}) => Promise<unknown>;
++  crushCatalog?: (input: 'list' | 'optional-pi' | 'retry-pi' | {id:string;digest:string}) => Promise<unknown>;
 diff --git a/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx b/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx
 index 829ea732..2d88c163 100644
 --- a/apps/desktop/src/renderer/voice-input/VoiceInputOverlay.tsx
@@ -9816,13 +10574,16 @@ index 5517f5f1..b701cecb 100644
 +    && __BRIDGE_DESKTOP__ && extension === '.crush'));
 diff --git a/apps/desktop/src/shared/crushCards.ts b/apps/desktop/src/shared/crushCards.ts
 new file mode 100644
-index 00000000..c02ff3cd
+index 00000000..5ab8b735
 --- /dev/null
 +++ b/apps/desktop/src/shared/crushCards.ts
-@@ -0,0 +1,872 @@
+@@ -0,0 +1,875 @@
 +// User-facing labels are kept independent from stable protocol keys.
 +export interface CrushCard {title:string;intro:string;actions:Record<string,string>}
 +export const crushCards: Record<string,CrushCard> = {
++  "crush-pi": {
++    title:"Pi 可选引擎",intro:"独立执行对话和工具调用。在模型选择器中手动选择 Pi 后使用。",actions:{},
++  },
 +  "crush-aegis": {
 +    "title": "工程基线",
 +    "intro": "修改前先记录现状，完成后核对检查结果是否仍然有效。",
@@ -10803,6 +11564,110 @@ index 00000000..5f4fa636
 +  blocking?:number;
 +  nodes?:number;
 +}
+diff --git a/apps/desktop/src/shared/crushRouting.ts b/apps/desktop/src/shared/crushRouting.ts
+new file mode 100644
+index 00000000..f544ab57
+--- /dev/null
++++ b/apps/desktop/src/shared/crushRouting.ts
+@@ -0,0 +1,98 @@
++import {nativePluginId} from './crushNative.js';
++import type {PluginEngineView} from './pluginEngines.js';
++
++export type CrushRouteInput={
++  agent:string;
++  model?:string|null;
++  providerId?:string|null;
++  provider?:{name:string;connected:boolean;access?:{kind:string};auth?:{method:string}}|undefined;
++  engine?:PluginEngineView|null;
++  group?:boolean;
++  remote?:boolean;
++  piEnabled:boolean;
++};
++const names:Record<string,string>={
++  'bridge-codex':'Codex CLI','bridge-gemini':'Gemini CLI','bridge-agy':'Antigravity','bridge-deepseek':'DeepSeek Harness',
++};
++export function nativeFromProvider(providerId?:string|null) {
++  const id=/^acp-plugin:(?:_root__)?(bridge-(?:agy|codex|gemini|deepseek)):(?:agy|codex|gemini|dsh)$/.exec(providerId??'')?.[1];
++  return id??'';
++}
++function plainName(id:string,engine?:PluginEngineView|null){
++  if(!id)return '未选择模型';
++  if(id==='default')return '跟随本机默认';
++  const visible=engine?.models.find(m=>m.id===id)?.displayName;
++  if(visible && !visible.startsWith('['))return visible.replace(/\s*·\s*(桌面登录|API)$/,'');
++  if(id.startsWith('[')){
++    try{
++      const parts=JSON.parse(id);
++      if(Array.isArray(parts)&&typeof parts[1]==='string'&&/^deepseek-[-a-z0-9.]+$/i.test(parts[1]))return parts[1];
++    }catch{}
++    return '本机模型';
++  }
++  return id.replace(/^chatgpt\//,'').replace(/^gpt-(\d+(?:\.\d+)?)-astra$/i,'GPT-$1 Astra').replace(/^gpt-(\d+(?:\.\d+)?)-sol$/i,'GPT-$1 Sol');
++}
++function dshSource(id:string){
++  try{
++    const pair=JSON.parse(id);
++    if(Array.isArray(pair)&&pair.length===2){
++      if(pair[0]==='deepseek-account')return 'DeepSeek 桌面登录';
++      if(pair[0]==='deepseek-official')return 'DeepSeek API · 可能计费';
++    }
++  }catch{}
++  return 'DeepSeek 本机配置';
++}
++export function crushRoute(input:CrushRouteInput){
++  const {provider,engine,agent}=input;
++  const modelId=input.model??'';
++  const model=plainName(modelId,engine);
++  if(input.group)return {engine:'模型组',model:'按规则选择',auth:'发送前由路由决定',warning:''};
++  const native=(engine?nativePluginId(engine.ghostId):'')||nativeFromProvider(input.providerId);
++  let warning='';
++  let runtime='',auth='';
++  if(native || agent==='acp'){
++    runtime=names[native]??engine?.name??'插件引擎';
++    if(native==='bridge-deepseek')auth=dshSource(modelId);
++    else if(native==='bridge-codex')auth='Codex 本机登录';
++    else if(native==='bridge-agy')auth='Antigravity 本机登录';
++    else if(native==='bridge-gemini')auth='Gemini CLI 独立授权';
++    else auth='插件配置';
++    if(engine?.availability.state==='unavailable'||engine?.hidden||engine?.suspended)warning='当前引擎不可用，请检查登录或手动选择其他引擎。';
++    else if(!engine&&!input.remote)warning='等待原引擎连接，请检查插件是否已启用。';
++    if(engine?.availability.reason==='sign-in-required')auth='待登录';
++    if(!engine&&!input.remote)auth='原引擎未连接';
++    if(engine?.availability.reason==='desktop-only')auth='仅检测到桌面应用';
++    if(engine?.availability.state==='unknown')auth='正在检测授权';
++    if(engine&&native&&engine.availability.state==='available' && !['signed-in','session-confirmed','desktop-models'].includes(engine.availability.reason??'') && native!=='bridge-deepseek')
++      auth+=' · 待验证';
++  }else{
++    runtime=agent==='pi'?'Pi':agent==='codex'?'Codex':agent==='cc'||agent==='claude-code'?'Claude Code':'未选择引擎';
++    if(agent==='pi'&&!input.piEnabled&&!input.remote)warning='Pi 已停用，历史已保留。请启用 Pi 或手动选择其他引擎。';
++    if(provider?.access?.kind==='subscription'){
++      auth=input.providerId==='openai'?'ChatGPT 订阅':provider.name+' 订阅';
++    }else if(provider?.auth?.method==='api-key'||provider?.auth?.method==='apiKey')auth=provider.name+' API';
++    else if(provider)auth=provider.name;
++    else if(input.providerId==='openai'&&modelId.startsWith('chatgpt/'))auth='ChatGPT 订阅';
++    else auth=input.providerId?'原服务商':'待选择授权来源';
++    if(provider&&!provider.connected)auth+=' · 未连接';
++  }
++  return {engine:runtime,model,auth:input.remote?'远程 · '+auth:auth,warning};
++}
++
++export function allowNativeDefault(draft:{
++  defaultTupleSelectionCustomized?:boolean;
++  pluginEngine?:unknown;
++  pluginModel?:unknown;
++  modelGroup?:unknown;
++  sourcePinned?:boolean;
++  remoteHostId?:unknown;
++  remoteModelChoice?:unknown;
++  agentDeviceId?:unknown;
++  deviceLinkDeviceId?:unknown;
++  vendor?:string;
++  collab?:{enabled?:boolean};
++}){
++  return !draft.defaultTupleSelectionCustomized && !draft.pluginEngine && !draft.pluginModel &&
++    !draft.modelGroup && !draft.sourcePinned && !draft.remoteHostId && !draft.remoteModelChoice &&
++    !draft.agentDeviceId && !draft.deviceLinkDeviceId && draft.vendor!=='orca' && !draft.collab?.enabled;
++}
 diff --git a/apps/desktop/src/shared/fileTypes.ts b/apps/desktop/src/shared/fileTypes.ts
 index 943e7d80..438a8a33 100644
 --- a/apps/desktop/src/shared/fileTypes.ts
@@ -10846,6 +11711,13 @@ index 3ffb73f8..8a54cd10 100644
 +  networkCaption?:string;
 @@ -332,0 +334 @@ export interface MenubarView {
 +  appearance?: 'light' | 'dark';
+diff --git a/apps/desktop/src/shared/newMakerDefaultTuple.ts b/apps/desktop/src/shared/newMakerDefaultTuple.ts
+index b5b287b4..d65ab2cb 100644
+--- a/apps/desktop/src/shared/newMakerDefaultTuple.ts
++++ b/apps/desktop/src/shared/newMakerDefaultTuple.ts
+@@ -40 +40 @@ const DEFAULT_POLICIES: readonly ProviderDefaultPolicy[] = [
+-    modelIds: ['gpt-6.2-sol', 'chatgpt/gpt-6.2-sol'],
++    modelIds: ['gpt-6.3-astra', 'chatgpt/gpt-6.3-astra', 'gpt-6.2-sol', 'chatgpt/gpt-6.2-sol'],
 diff --git a/apps/desktop/src/shared/projectAutomationPaths.ts b/apps/desktop/src/shared/projectAutomationPaths.ts
 index 1939402f..279abff9 100644
 --- a/apps/desktop/src/shared/projectAutomationPaths.ts
@@ -10897,13 +11769,14 @@ index 4e3b0c3c..cf152044 100644
 -  { id: 'cindy', name: 'Cindy' }, { id: 'default', name: 'Classic' },
 +  { id: 'cindy', name: BRAND_NAME }, { id: 'default', name: 'Classic' },
 diff --git a/apps/desktop/vite.main.config.ts b/apps/desktop/vite.main.config.ts
-index 15dcc6b2..7c8caf47 100644
+index 15dcc6b2..5227b4c9 100644
 --- a/apps/desktop/vite.main.config.ts
 +++ b/apps/desktop/vite.main.config.ts
-@@ -113,0 +114,4 @@ export default defineConfig(({ mode }) => {
+@@ -113,0 +114,5 @@ export default defineConfig(({ mode }) => {
 +      __BRIDGE_DESKTOP__: JSON.stringify(env.VITE_BRIDGE_PERSONAL === '1'),
 +      'process.env.BRIDGE_PERSONAL_BUILD': JSON.stringify(env.VITE_BRIDGE_PERSONAL || ''),
 +      'process.env.BRIDGE_BUILTINS': JSON.stringify(process.env.BRIDGE_BUILTINS || '{}'),
++      'process.env.BRIDGE_OPTIONAL_PI': JSON.stringify(process.env.BRIDGE_OPTIONAL_PI || '{}'),
 +      'process.env.BRIDGE_CONNECTOR_SHA': JSON.stringify(process.env.BRIDGE_CONNECTOR_SHA || ''),
 diff --git a/apps/desktop/vite.renderer.config.ts b/apps/desktop/vite.renderer.config.ts
 index 295aa4f8..7d52163e 100644
@@ -11209,6 +12082,22 @@ index 8b83d149..f1c5fbc6 100644
 @@ -1090 +1090 @@ function translatePiEventInternal(
 -      if (ctx.pendingWorkerDispatches.delete(toolUseId) && toolName === 'cindy_mcp_call_tool'
 +      if (ctx.pendingWorkerDispatches.delete(toolUseId) && (toolName === 'cindy_mcp_call_tool' || toolName === 'crush_mcp_call_tool')
+diff --git a/packages/maker-core/src/maker.ts b/packages/maker-core/src/maker.ts
+index 491c53e9..0502ec6b 100644
+--- a/packages/maker-core/src/maker.ts
++++ b/packages/maker-core/src/maker.ts
+@@ -94,0 +95 @@ export interface MakerDeps {
++  isEngineEnabled?: (kind: EngineKind) => boolean;
+@@ -409,0 +411 @@ export class Maker {
++  private readonly isEngineEnabled: MakerDeps['isEngineEnabled'];
+@@ -437,0 +440 @@ export class Maker {
++    this.isEngineEnabled = deps.isEngineEnabled;
+@@ -1432 +1435,2 @@ export class Maker {
+-    return (Object.keys(this.agents) as EngineKind[]).filter((kind): kind is AgentKind => kind !== 'acp');
++    return (Object.keys(this.agents) as EngineKind[]).filter((kind): kind is AgentKind =>
++      kind !== 'acp' && this.isEngineEnabled?.(kind) !== false);
+@@ -1713,0 +1718 @@ export class Maker {
++    if (this.isEngineEnabled?.(kind) === false) throw new Error(`Engine '${kind}' is disabled`);
 diff --git a/packages/maker-core/src/memory/context.ts b/packages/maker-core/src/memory/context.ts
 index 8156e1df..429dfb26 100644
 --- a/packages/maker-core/src/memory/context.ts

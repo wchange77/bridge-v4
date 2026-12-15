@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 3,
+  "id": "crush-pi",
+  "name": "crush · Pi 可选引擎",
+  "description": "启用后可在新对话中手动选择 Pi 执行。Pi 使用单独的执行环境，可调用所选模型及经授权的本机工具。停用或卸载后保留历史。",
+  "version": "1.0.0",
+  "minCindyVersion": "0.1.174",
+  "entry": "main.js",
+  "launch": "on-demand",
+  "panel": {
+    "title": "Pi 使用说明",
+    "html": "panel.html",
+    "position": "tab"
+  }
+}
