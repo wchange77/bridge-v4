@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { locate,environment,macEntry } = require('./resolve.cjs');
-const {handshake,probeEnvironment}=require('./discovery.cjs');
+const {handshake,probeEnvironment,deepSeekModels}=require('./discovery.cjs');
 const engine = require('./spec.json');
 
 function status(available,reason,message) {
@@ -85,7 +85,7 @@ async function detect(options={}) {
     return {report:status(false,'desktop-only','已识别 Gemini 桌面版。可在 Crush 内打开 Gemini 网页，或选择 Antigravity 进行原生对话。两者分别授权。')};
   }
   if (!command) return {report:status(false,'not-installed','未找到本机原生命令，请先检查安装。')};
-  let canList=false,canProbeAgy=false;
+  let canList=false,canProbeAgy=false,canRedirect=false;
   const checkHelp = attempt=>new Promise(resolve => {
     const processCheck=execFile(command.program,[...command.args,'--help'],{
       env:environment(command.program),cwd:os.tmpdir(),timeout:attempt?3200:7500,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
@@ -99,6 +99,7 @@ async function detect(options={}) {
       if (err) return resolve(false);
       // Profile-based DSH installs ship the ACP app but do not expose an "acp" subcommand.
       if (engine.id === 'dsh' && help.includes('--profile') && bundledDsh(command, help)) {
+        canRedirect=/(?:^|\s)--patch(?:\s|$)/m.test(help);
         command.args.push('--profile');
         return resolve(true);
       }
@@ -116,12 +117,20 @@ async function detect(options={}) {
     return {report:status(false,'desktop-only','已识别 Gemini 桌面版。现有命令行未确认支持原生对话，可在此窗口使用网页或切换到 Antigravity。')};
   if (supported && canList && !options.forLaunch) {
     const models=await geminiModels(command).catch(()=>[]);
-    if (models.length) return {command,report:{...status(true),models,message:'CLI 内置目录 · 会话开始时确认授权和模型'}};
+    if (models.length) return {command,report:{...status(true),models,message:'Gemini CLI 内置候选。登录与桌面、网页分开。个人 Google 登录可使用 Antigravity 或 Gemini 网页。'}};
   }
   if (supported && !options.forLaunch && engine.id==='dsh' && command.args.at(-1)==='--profile') {
-    const test=await handshake(command,engine.argv,{isolated:true,timeout:10500}).catch(()=>({}));
+    const test=await handshake(command,engine.argv,{isolated:true,temporaryLog:canRedirect,timeout:11000}).catch(()=>({}));
     const prefix=command.bundle==='deepseek'?'DeepSeek 桌面内置接口':'DeepSeek Harness';
     if (!test.ready) return {report:status(false,'protocol-unconfirmed',prefix+' 未能完成本地连接，请重新检测。')};
+    if (canRedirect && test.redirected && !options.blocked) {
+      const current=await handshake(command,engine.argv,{temporaryLog:true,timeout:8500,network:options.network}).catch(()=>({}));
+      const live=current.ready&&current.redirected?deepSeekModels(current.models||[]):[];
+      if(live.some(model=>model.group==='桌面登录')){
+        return {command,report:{...status(true),models:live,reason:'desktop-models',
+          message:prefix+' 已找到桌面登录模型。默认优先使用桌面登录，API 选项需要独立配置。'}};
+      }
+    }
     return {command,report:{...status(true),models:test.models||[],reason:'protocol-ready',
       message:prefix+' 已连接。候选模型来自本机内置目录，发送时由本机确认授权。'}};
   }

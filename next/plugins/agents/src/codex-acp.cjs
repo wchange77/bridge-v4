@@ -189,7 +189,7 @@ function start() {
     child.once('error',broken);child.stdin.on('error',broken);
     child.once('close',()=>{if(!closed)broken();});
     lines(child.stdout,native,broken);
-    await agent.request('initialize',{clientInfo:{name:'crush',title:'Crush',version:'0.5.8'}});
+    await agent.request('initialize',{clientInfo:{name:'crush',title:'Crush',version:'0.5.9'}});
     toServer({method:'initialized',params:{}});
     const rows=[];
     let cursor;
@@ -204,7 +204,7 @@ function start() {
     if (!models.length) throw failure('当前 Codex 没有可用模型。');
     const primary=rows.find(x=>x?.isDefault && !x.hidden);
     model=models.find(m=>m.id===(primary?.model||primary?.id))?.id || models[0].id;
-    return {protocolVersion:1,agentInfo:{name:'crush-codex',version:'0.5.8'},
+    return {protocolVersion:1,agentInfo:{name:'crush-codex',version:'0.5.9'},
       agentCapabilities:{loadSession:true,promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]};
   }
   async function open(method,p) {

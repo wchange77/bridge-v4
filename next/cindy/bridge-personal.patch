@@ -956,13 +956,13 @@ index 00000000..b7628467
 +});
 diff --git a/apps/desktop/src/main/__tests__/crushNativeSelection.test.ts b/apps/desktop/src/main/__tests__/crushNativeSelection.test.ts
 new file mode 100644
-index 00000000..11836806
+index 00000000..eb48a3f1
 --- /dev/null
 +++ b/apps/desktop/src/main/__tests__/crushNativeSelection.test.ts
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,50 @@
 +
 +import { describe, expect, it } from 'vitest';
-+import { initialNativeChoice, nativeConnection } from '../../shared/crushNative';
++import { desktopDeepSeekDefault,initialNativeChoice, nativeConnection } from '../../shared/crushNative';
 +import type { PluginEngineView } from '../../shared/pluginEngines';
 +
 +function engine(id:string,reason:string,overrides:Partial<PluginEngineView>={}):PluginEngineView {
@@ -973,6 +973,18 @@ index 00000000..11836806
 +  } as PluginEngineView;
 +}
 +describe('Crush local engine selection',()=>{
++  it('prefers the offered desktop route without inventing or replacing a custom choice',()=>{
++    const api='["deepseek-official","deepseek-v4-flash"]';
++    const desktop='["deepseek-account","deepseek-flash"]';
++    expect(desktopDeepSeekDefault(api,[api,desktop])).toBe(desktop);
++    expect(desktopDeepSeekDefault(api,[api])).toBeUndefined();
++    expect(desktopDeepSeekDefault('custom',[api,desktop])).toBeUndefined();
++    expect(desktopDeepSeekDefault(desktop,[api,desktop])).toBeUndefined();
++    expect(initialNativeChoice([engine('deepseek','desktop-models',{models:[
++      {id:api,displayName:'API'}, {id:desktop,displayName:'Desktop'},
++    ]})])).toEqual({providerId:'test:deepseek',modelId:desktop});
++    expect(initialNativeChoice([engine('deepseek','desktop-models',{models:[{id:api,displayName:'API'}]})])).toBeNull();
++  });
 +  it('offers the newest available Codex model regardless of cache ordering',()=>{
 +    const codex=engine('codex','signed-in',{models:[
 +      {id:'gpt-6-astra',displayName:'GPT-6 Astra'},{id:'gpt-6.3-astra',displayName:'GPT-6.3 Astra'},
@@ -1598,10 +1610,10 @@ index 00000000..0f7f1c92
 +}
 diff --git a/apps/desktop/src/main/bridgeDesktop.ts b/apps/desktop/src/main/bridgeDesktop.ts
 new file mode 100644
-index 00000000..e4abe939
+index 00000000..798ca4f0
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeDesktop.ts
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,351 @@
 +import { app, BrowserWindow, ipcMain, session } from 'electron';
 +import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
 +import { createHash } from 'node:crypto';
@@ -1628,27 +1640,32 @@ index 00000000..e4abe939
 +    "ec5e3c9f177326e5938863b3e25d1a0229291048e1b9c51e3380966171da8e1d",
 +  ],
 +  "bridge-agy": [
++    "0e0b32483fe330a56933d285967d4605b66f94332d8751c16e28023dbd04967b",
 +    "38bb99a7b87fea60838ec12c44548f2d342afb5a2443b1cb8b0e4f835203f067",
 +    "1ca5b0b802f9b8d6ca74dc2f677a7c5a008f60c948a40985bbabd6968a447b37",
 +    "e2fd26a6348d5949f3286a847d82502a866561624dc45a4e56dc4fb520997f59"
 +  ],
 +  "bridge-deepseek": [
++    "83af96629be78033f101cd2aa55c28446aef3e57b54dde26a9414c2bc2f99bb3",
 +    "e2f5144a451b9519a98f379670433386876250ee91a73e338ed61d803e9ddac9",
 +    "783a8f452e71ee692896062c4825960441f6efa8d966b0afd5f206dfa1e9ccc2",
 +    "563831e3530fd3f58fc76aad78198c6b24e5afbc3830d608af3c1a0584b77257"
 +  ],
 +  "bridge-gemini": [
++    "02073c46e6772809c1c8d87fbb05956e71c0e54b34d20d6b07fcb6afc17a6b5c",
 +    "b6f4d4cbb00ac60881d6b579d25a0bf9e03f5cb60eb2c78495c3c46fcfc1908a",
 +    "3eca454eac28a63891afddf3b421006fff376ff3082f7589b26fe4f125794371",
 +    "0e541839cce1d035a1f6ce9fea30a48be39dbfed00019483de95f4b945742415"
 +  ],
 +  "bridge-claude": [
++    "3e4d30384c7bf2b23c26c8766b001dcd23cd93b185991b3894da0b5157ecad4d",
 +    "aa913b42a6fc73cd58c22422ed08bdabc870e86ed6fcd61f9ee9e6d2397a4d54",
 +    "6ceee99864c0b725c198ed2dfd3ce6a264ef5a4ee505b6767aa55619b1d9af47",
 +    "db05dc29baa810bee1eed74107a24099c083bd124eec62e4ca2611e537ff28f7",
 +    "d9feea940dbcee0b15ecb60ba8f532b19b066a7357261c1e356c7d80643b4a04"
 +  ],
-+  "bridge-codex": ["0733bccab93f48af19e1b0ba6dad89a7417a61ea4cf4edcae5f03dc202d8c425"],
++  "bridge-codex": ["0733bccab93f48af19e1b0ba6dad89a7417a61ea4cf4edcae5f03dc202d8c425",
++    "d7e1ea261f2e079f7a1319d1c253b486680defbb7107d09f3740ba8b12aec7dd"],
 +  "bridge-history": [
 +    "ad1758aeaf551b62193e3ccd2bf4c2c9a65876c1241e2be9aea689cc8d957512",
 +    "9d73e400e1f91ecfa2f308a6222d4bafe99f041550819fd9c428f1e828fd265a",
@@ -1665,6 +1682,7 @@ index 00000000..e4abe939
 +let installed = false;
 +let probing:Promise<void>|undefined;
 +let lastProbe=0;
++let readyWindow: BrowserWindow|undefined;
 +async function refreshNative(getManager:()=>GhostManager,manual=false) {
 +  if (!personal || !installed || isAppSessionBoundaryPending() || getActiveAppSession().mode!=='local') return;
 +  if (probing) return probing;
@@ -1685,8 +1703,15 @@ index 00000000..e4abe939
 +      const current=()=>!isAppSessionBoundaryPending() && getActiveAppSession().generation===owner.generation &&
 +        manager.list().some(g=>installedGhostStoragePart(g)===key && g.installedPackageSha256===hash &&
 +          g.enabled && g.approval.state==='approved' && g.approvedHarnesses?.includes(harness)===true);
-+      if (current()) await probeCrushEngine(ghost,current);
++      if (!current()) return;
++      const result=await probeCrushEngine(ghost,current);
++      if (current() && (result==='login-unconfirmed'||result==='protocol-unconfirmed'||result==='probe-failed')) {
++        await new Promise(resolve=>setTimeout(resolve,850));
++        if(current())await probeCrushEngine(ghost,current);
++      }
 +    }));
++    if (readyWindow && !readyWindow.isDestroyed() && !isAppSessionBoundaryPending() &&
++        getActiveAppSession().generation===owner.generation) await writeLocalHealth(getManager,readyWindow);
 +  })().finally(()=>{probing=undefined;});
 +  return probing;
 +}
@@ -1909,6 +1934,19 @@ index 00000000..e4abe939
 +      if (!installed && attempts % 4 === 0) await initializeBridge(getManager);
 +      if (!installed) return;
 +      if (probing && attempts<45) return;
++      await writeLocalHealth(getManager,win);
++      readyWindow=win;
++      clearInterval(timer);
++    } catch { /* The renderer may still be crossing the initial owner boundary. */ }
++  }, 1500);
++  timer.unref();
++}
++
++async function writeLocalHealth(getManager:()=>GhostManager,window:BrowserWindow) {
++      const state=getActiveAppSession();
++      if(state.mode!=='local'||isAppSessionBoundaryPending()||window.isDestroyed())return;
++      const mounted=await window.webContents.executeJavaScript('Boolean(document.querySelector("#root")?.firstElementChild)');
++      if(!mounted)return;
 +      const components = getManager().list().filter(g => g.manifest.id.startsWith('bridge-') || g.manifest.id==='crush-net-kit')
 +        .map(g => ({ id: g.manifest.id, version: g.manifest.version, enabled: g.enabled,
 +          crush: g.manifest.name.startsWith('crush '), approved: g.approval.state === 'approved' }));
@@ -1922,13 +1960,10 @@ index 00000000..e4abe939
 +      });
 +      const {source,configured,blocking,listening,controller}=readCrushNetwork();
 +      const network={source,configured,blocking,listening,controller};
++      if(isAppSessionBoundaryPending()||state.generation!==getActiveAppSession().generation)return;
 +      await fs.writeFile(path.join(app.getPath('userData'), 'bridge-health.json'),
 +        JSON.stringify({ version: app.getVersion(), pid: process.pid, at: Date.now(), local: true, mounted, components,native,network }),
 +        { mode: 0o600 });
-+      clearInterval(timer);
-+    } catch { /* The renderer may still be crossing the initial owner boundary. */ }
-+  }, 1500);
-+  timer.unref();
 +}
 diff --git a/apps/desktop/src/main/bridgeMarketSsh.ts b/apps/desktop/src/main/bridgeMarketSsh.ts
 new file mode 100644
@@ -2175,10 +2210,10 @@ index 1284dca6..6960434d 100644
 +      ? 'crush-' + built.manifest.id.replace(/^crush-/, '') + '-' + built.manifest.version + '.crush'
 +      : `${built.manifest.id}-${built.manifest.version}.cindy`,
 diff --git a/apps/desktop/src/main/cindy-brain/index.ts b/apps/desktop/src/main/cindy-brain/index.ts
-index 2108e61e..eaf3d0ef 100644
+index 2108e61e..9d2b101f 100644
 --- a/apps/desktop/src/main/cindy-brain/index.ts
 +++ b/apps/desktop/src/main/cindy-brain/index.ts
-@@ -3894,0 +3895,24 @@ const publishedHarnessesStore = () => createGhostKvStore({
+@@ -3894,0 +3895,26 @@ const publishedHarnessesStore = () => createGhostKvStore({
 +// An on-demand plugin may have no renderer to receive a refresh event. Reuse
 +// the existing node broker and the same validated publication endpoint as the
 +// plugin. The caller restricts this path to the packaged engine digests.
@@ -2191,7 +2226,7 @@ index 2108e61e..eaf3d0ef 100644
 +    getPluginHarnessRegistry().list().some(row=>row.ghostId===ghostId && row.harnessId===harness?.id);
 +  if (!harness || !isCurrent()) return;
 +  const response=await getGhostNodeRuntimeBroker().handleRequest(ghostId,{
-+    type:'node-request',method:'engine/detect',params:{},timeoutMs:28000,
++    type:'node-request',method:'engine/detect',params:{},timeoutMs:36000,
 +  }).catch(()=>null);
 +  if (!isCurrent()) return;
 +  const publish=(report:unknown)=>handleGhostHarnessesRequest({
@@ -2199,11 +2234,13 @@ index 2108e61e..eaf3d0ef 100644
 +    readBodyText:async()=>JSON.stringify({harnesses:[report]}),store:publishedHarnessesStore(),
 +    onChanged:()=>reconcilePluginHarnesses(),
 +  });
-+  if (response?.ok && (await publish(response.result)).status===200) return;
++  if (response?.ok && (await publish(response.result)).status===200)
++    return (response.result as {reason?:string})?.reason;
 +  await publish({id:harness.id,available:false,reason:'probe-failed',message:'本机检测没有完成，请重新检测。'});
++  return 'probe-failed';
 +}
 +
-@@ -11565 +11589,3 @@ export function registerGhostIpc(
+@@ -11565 +11591,3 @@ export function registerGhostIpc(
 -      filters: [{ name: 'Cindy Ghost', extensions: ['cindy'] }],
 +      filters: process.env.BRIDGE_PERSONAL_BUILD === '1'
 +        ? [{ name: 'crush 插件', extensions: ['crush'] }]
@@ -2217,17 +2254,17 @@ index 49885fc5..9113d225 100644
 @@ -122,0 +124 @@ export class GhostNodeRuntimeBroker extends SharedGhostNodeRuntimeBroker {
 +      prepareLocalHarnessNetwork:deps.prepareLocalHarnessNetwork ?? (deps.spawnChildProcess?undefined:nativeHarnessNetwork),
 diff --git a/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts b/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts
-index bae3a5a0..272d79c8 100644
+index bae3a5a0..2275284b 100644
 --- a/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts
 +++ b/apps/desktop/src/main/cindy-brain/nodeRuntimeBroker.ts
 @@ -172,0 +173 @@ export interface GhostNodeRuntimeBrokerDeps {
 +  prepareLocalHarnessNetwork?: (ghost:InstalledGhost)=>Promise<Record<string,string>|undefined>|undefined;
 @@ -871,0 +873,17 @@ export class GhostNodeRuntimeBroker {
-+      // A signed, bundled Antigravity probe needs the same route as a new
++      // A signed, bundled native probe needs the same route as a new
 +      // harness, even when its on-demand worker predates a network change.
 +      // Never accept a proxy or a route from the requesting renderer.
 +      let params:unknown=request.params ?? null;
-+      if (request.method==='engine/detect' && ghost.manifest.id==='bridge-agy' && ghost.namespace==null &&
++      if (request.method==='engine/detect' && ['bridge-agy','bridge-deepseek'].includes(ghost.manifest.id) && ghost.namespace==null &&
 +          entryRel===ghost.manifest.node.entry) {
 +        if (paramsJson!=='{}'&&paramsJson!=='null') return errorResult('INVALID_REQUEST','本机引擎检测不接受参数。');
 +        params={};
@@ -3183,29 +3220,32 @@ index 00000000..292eab9a
 +  });
 +});
 diff --git a/apps/desktop/src/main/maker-host/acpHostCore.ts b/apps/desktop/src/main/maker-host/acpHostCore.ts
-index 33f44360..cc017fed 100644
+index 33f44360..a14adfea 100644
 --- a/apps/desktop/src/main/maker-host/acpHostCore.ts
 +++ b/apps/desktop/src/main/maker-host/acpHostCore.ts
 @@ -14,0 +15,2 @@ import type { PluginUsageSource } from '@cindy/plugin-protocol';
-+import { nativePluginId } from '../../shared/crushNative.js';
++import { desktopDeepSeekDefault,nativePluginId } from '../../shared/crushNative.js';
 +import { getDataOwnerLifetime } from '../appSessionState.js';
 @@ -19,0 +22,2 @@ import {
 +  recordNativeTurn,
 +  getCachedPluginHarnessModels,
-@@ -147 +151,5 @@ export function buildAcpAgentCore(opts: BuildAcpAgentCoreOpts): AcpAgent {
+@@ -147 +151,8 @@ export function buildAcpAgentCore(opts: BuildAcpAgentCoreOpts): AcpAgent {
 -    clientInfo: { name: 'cindy', title: 'Cindy', version: opts.appVersion },
 +    clientInfo: process.env.BRIDGE_PERSONAL_BUILD==='1'
 +      ? {name:'crush',title:'Crush',version:opts.appVersion}
 +      : { name: 'cindy', title: 'Cindy', version: opts.appVersion },
 +    strictModelChoice:key=>process.env.BRIDGE_PERSONAL_BUILD==='1' && !!nativePluginId(key.split(':')[0]??''),
++    localModelPreference:key=>process.env.BRIDGE_PERSONAL_BUILD==='1' &&
++      nativePluginId(key.split(':')[0]??'')==='bridge-deepseek' && key.endsWith(':dsh')
++      ? {settleMs:1250,choose:desktopDeepSeekDefault}:undefined,
 +    restrictWorkspaceModes:key=>process.env.BRIDGE_PERSONAL_BUILD==='1' && nativePluginId(key.split(':')[0]??'')==='bridge-codex',
-@@ -270,0 +279,3 @@ function withPluginEngineTurnTracking(agent: AcpAgent): AcpAgent {
+@@ -270,0 +282,3 @@ function withPluginEngineTurnTracking(agent: AcpAgent): AcpAgent {
 +          const native=process.env.BRIDGE_PERSONAL_BUILD==='1' && !!nativePluginId(ref.ghostId) &&
 +            !ref.suffix && !ref.hostProviderId && !options.remoteHostId && !options.deviceHosted;
 +          const owner=native ? getDataOwnerLifetime() : 0;
-@@ -283,0 +295 @@ function withPluginEngineTurnTracking(agent: AcpAgent): AcpAgent {
+@@ -283,0 +298 @@ function withPluginEngineTurnTracking(agent: AcpAgent): AcpAgent {
 +            if(native) recordNativeTurn(ref.engineKey,null,owner);
-@@ -307,0 +320,5 @@ function withPluginEngineTurnTracking(agent: AcpAgent): AcpAgent {
+@@ -307,0 +323,5 @@ function withPluginEngineTurnTracking(agent: AcpAgent): AcpAgent {
 +                    if (native && event.type==='done' && (event.data as {status?:string}|null)?.status==='completed') {
 +                      recordNativeTurn(ref.engineKey,getCachedPluginHarnessModels(ref.engineKey),owner);
 +                    } else if (native && event.type==='error' && isTerminalTurnEvent(event)) {
@@ -3553,7 +3593,7 @@ index 6172b165..3ea7f286 100644
 +      ? '\nInspect the exact server and tool with crush_mcp_list_tools, then invoke with crush_mcp_call_tool.'
 +      : '\nFor a named Orca tool, inspect its schema once with cindy_mcp_list_tools using both server and tool, then invoke it with cindy_mcp_call_tool.';
 diff --git a/apps/desktop/src/main/maker-ipc/pluginEnginesIpc.ts b/apps/desktop/src/main/maker-ipc/pluginEnginesIpc.ts
-index 4b1a6dae..f8ff0ad4 100644
+index 4b1a6dae..adf63472 100644
 --- a/apps/desktop/src/main/maker-ipc/pluginEnginesIpc.ts
 +++ b/apps/desktop/src/main/maker-ipc/pluginEnginesIpc.ts
 @@ -17,0 +18 @@ import {
@@ -3583,6 +3623,10 @@ index 4b1a6dae..f8ff0ad4 100644
 +      ...(harness.availability.reason==='signed-in'?{}:{reason:'session-confirmed'}),
 +      message:'本机对话验证成功 · '+new Date(evidence.at).toLocaleString()+(evidence.models.length?' · 原生会话目录':''),
 +    } : harness.availability,
+@@ -195 +214,2 @@ function toView(harness: PluginHarness, key = harness.key, declared = defaultPro
+-    ...(off ? { defaultModelAllowed: false } : {}),
++    ...(off || (nativePluginId(harness.ghostId)==='bridge-deepseek' && harness.availability.reason==='desktop-models')
++      ? { defaultModelAllowed: false } : {}),
 diff --git a/apps/desktop/src/main/maker-ipc/register.ts b/apps/desktop/src/main/maker-ipc/register.ts
 index 24553484..06fc84ce 100644
 --- a/apps/desktop/src/main/maker-ipc/register.ts
@@ -7466,7 +7510,7 @@ index 50897a70..6f52f404 100644
 +            />}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
 new file mode 100644
-index 00000000..63fccf86
+index 00000000..0ee60a44
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
 @@ -0,0 +1,300 @@
@@ -7692,7 +7736,7 @@ index 00000000..63fccf86
 +                {desktop==='gemini'&&agy&&<button type="button" className={cn(button,'w-full justify-start text-left')}
 +                  data-native-switch="agy" onClick={()=>{setProblem('');setSelection(agy.providerId);}}>
 +                  <Orbit size={16}/><span><b className="block text-13">使用 Antigravity · {connection(agy)}</b>通过本机引擎，在 Crush 输入框里对话。</span></button>}
-+                {desktop==='deepseek'&&<p>Crush 使用本机 Harness 的对话接口。桌面版和接口的模型授权可能不同。</p>}
++                {desktop==='deepseek'&&<p>标为「桌面登录」的模型沿用本机授权。「API」需要单独配置，可能按量计费。</p>}
 +                {desktop && machine?.desktopApps?.[desktop] && <button type="button" disabled={connecting} data-native-desktop={desktop}
 +                  className={cn(button,'justify-start')} onClick={()=>void access(async()=>!!await window.electronAPI.bridgeOpenNativeApp?.(desktop))}>
 +                  <Monitor size={14}/>打开 {desktop==='gemini'?'Gemini':'DeepSeek Harness'} 桌面应用<ArrowUpRight size={13}/></button>}
@@ -10650,10 +10694,10 @@ index 00000000..c02ff3cd
 +};
 diff --git a/apps/desktop/src/shared/crushNative.ts b/apps/desktop/src/shared/crushNative.ts
 new file mode 100644
-index 00000000..ffb4a88d
+index 00000000..5f4fa636
 --- /dev/null
 +++ b/apps/desktop/src/shared/crushNative.ts
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,105 @@
 +import type { ImportJobView } from './sessionImport.js';
 +import type { PluginEngineView } from './pluginEngines.js';
 +
@@ -10670,6 +10714,7 @@ index 00000000..ffb4a88d
 +  if (state==='unknown')return '检测中';
 +  switch(reason) {
 +    case 'desktop-only':return '桌面已安装';
++    case 'desktop-models':return '桌面模型可用';
 +    case 'sign-in-required':return '待登录';
 +    case 'network-blocked':return '网络待检查';
 +    case 'not-installed':return '未检测到命令行';
@@ -10682,16 +10727,38 @@ index 00000000..ffb4a88d
 +  return '授权待验证';
 +}
 +
++// The shipped Harness ACP profile starts on its public API even when the
++// desktop account has its own model list. Preserve the account's opaque ID.
++export function desktopDeepSeekDefault(current:string,offered:readonly string[]) {
++  const pair=(id:string):string[]=>{
++    if (id.length>256 || !id.startsWith('[')) return [];
++    try {
++      const value=JSON.parse(id);
++      if (Array.isArray(value) && value.length===2 && value.every(p=>typeof p==='string'))return value;
++    } catch { /* older clients may advertise a flat model name */ }
++    return [];
++  };
++  const [provider,model]=pair(current);
++  if (provider!=='deepseek-official'||model!=='deepseek-v4-flash')return;
++  return offered.find(id=>{
++    const [route,choice]=pair(id);
++    return route==='deepseek-account' && (choice==='deepseek-flash'||choice==='deepseek-v4-flash');
++  });
++}
++
 +// Only choose an authenticated local engine for a blank, unconfigured draft.
 +// Never route an existing conversation, a remote provider or a paid API by default.
 +export function initialNativeChoice(engines:readonly PluginEngineView[]) {
 +  const known=engines.filter(e=>nativePluginId(e.ghostId) && !e.accountProviderOf &&
 +    !e.hidden && !e.suspended && e.availability.state==='available' &&
-+    (e.availability.reason==='signed-in'||e.availability.reason==='session-confirmed'));
++    (e.availability.reason==='signed-in'||e.availability.reason==='session-confirmed'||
++      (nativePluginId(e.ghostId)==='bridge-deepseek'&&e.availability.reason==='desktop-models')));
 +  for (const id of ['bridge-codex','bridge-agy','bridge-gemini','bridge-deepseek']) {
 +    const engine=known.find(e=>nativePluginId(e.ghostId)===id);
 +    if (!engine)continue;
-+    const preferred=id==='bridge-codex'?engine.models.find(m=>m.id==='gpt-6.3-astra')?.id:undefined;
++    const preferred=id==='bridge-codex'?engine.models.find(m=>m.id==='gpt-6.3-astra')?.id:
++      id==='bridge-deepseek'?desktopDeepSeekDefault('["deepseek-official","deepseek-v4-flash"]',engine.models.map(m=>m.id)):undefined;
++    if(id==='bridge-deepseek'&&!preferred&&engine.availability.reason==='desktop-models')continue;
 +    const modelId=preferred??(engine.defaultModelAllowed===false?engine.models[0]?.id:'default');
 +    if (modelId) return {providerId:engine.providerId,modelId};
 +  }
@@ -10885,22 +10952,43 @@ index 4eebcbe8..fb7601e4 100644
 +      ? 'Read this computer’s resource status and authorized online Vessel peers. Presence does not grant SSH or remote control. No remote command is issued.'
 +      : "List the machines on this account right now: every computer signed in to it (with live CPU, available memory, disk, idle time, power and running task count) and the SSH hosts configured on this computer (with live CPU count, load, available memory and disk). Use it first whenever the user asks about their machines or SSH hosts (online status, memory, disk, load), or work may need another computer, more resources, or a different system; it already reads all of them in one call, so do not run ssh or read ~/.ssh yourself for this. Computers that cannot be read stay in the list with an availability reason: offline (if wol.canWake is true, you can call wake_machine with its deviceId to send a LAN Wake-on-LAN packet through an online same-LAN Cindy computer); remote_control_off (that computer has not allowed control: use request_remote_control to ask its user to enable it in a local dialog); control_off (this computer turned off controlling it: turn it on here in Settings > Remote connections); update_required (its Cindy is too old to report); unreachable (online, but it did not answer this time). SSH hosts report availability reachable; unreachable (see errorCode); unreadable (connected, but it cannot run the status command, e.g. Windows); host_key_changed (its key differs from the trusted one and the connection was refused: tell the user to verify the fingerprint through a trusted console, never remove the record or report it as a password problem); unverified (its key has never been trusted, so it was not connected: ask the user before connecting). sameAddressAs lists entries at the same address: one failing does not mean that machine is down, so check them together. Phones are not included. It reports facts and picks nothing: decide yourself which machine fits. To create an ordinary task on a computer use send_to_session with device; use create_worker only for an explicitly requested collaboration Worker; for an SSH host use cindy_ssh ssh_exec.",
 diff --git a/packages/maker-core/src/agents/acp/acp-agent.ts b/packages/maker-core/src/agents/acp/acp-agent.ts
-index 8fa7e242..73b6d5bd 100644
+index 8fa7e242..1b6e18cf 100644
 --- a/packages/maker-core/src/agents/acp/acp-agent.ts
 +++ b/packages/maker-core/src/agents/acp/acp-agent.ts
-@@ -136,0 +137,2 @@ export interface AcpAgentDeps extends AgentDeps {
+@@ -136,0 +137,3 @@ export interface AcpAgentDeps extends AgentDeps {
++  localModelPreference?: (harnessKey:string)=>OpenAcpSessionOptions['localModelPreference'];
 +  strictModelChoice?: (harnessKey:string)=>boolean;
 +  restrictWorkspaceModes?: (harnessKey:string)=>boolean;
-@@ -532 +534,3 @@ export class AcpAgent extends BaseAgent {
+@@ -532 +535,5 @@ export class AcpAgent extends BaseAgent {
 -          ...(!reviewMode && (opts.botRuntimeProfile || hosted) ? { requireSelectedModel: true } : {}),
++          ...(!hosted && !reviewMode && !application && !opts.resumeSessionId && !accountDir &&
++            this.acpDeps.localModelPreference ? {localModelPreference:this.acpDeps.localModelPreference(harnessKey)} : {}),
 +          ...(!reviewMode && (opts.botRuntimeProfile || hosted || this.acpDeps.strictModelChoice?.(harnessKey))
 +            ? { requireSelectedModel: true } : {}),
 +          ...(this.acpDeps.restrictWorkspaceModes?.(harnessKey)?{restrictWorkspaceModes:true}:{}),
 diff --git a/packages/maker-core/src/agents/acp/acp-session.test.ts b/packages/maker-core/src/agents/acp/acp-session.test.ts
-index c686fb9f..d0f8da2b 100644
+index c686fb9f..79e9a35c 100644
 --- a/packages/maker-core/src/agents/acp/acp-session.test.ts
 +++ b/packages/maker-core/src/agents/acp/acp-session.test.ts
-@@ -2266,0 +2267,20 @@ describe('AcpSession model and effort', () => {
+@@ -2266,0 +2267,38 @@ describe('AcpSession model and effort', () => {
++  it.each(['default','api','account'])('resolves an account preference before the first prompt and respects explicit %s',async choice=>{
++    const api='["deepseek-official","deepseek-v4-flash"]',member='["deepseek-account","deepseek-flash"]';
++    const config=(currentValue:string)=>[{id:'model',name:'Model',category:'model',type:'select',currentValue,options:[
++      {group:'deepseek-official',name:'API',options:[{value:api,name:'Flash'}]},
++      {group:'deepseek-account',name:'Desktop',options:[{value:member,name:'Flash'}]},
++    ]}];
++    const agent=createFakeAgent({handlers:{
++      'session/new':()=>({sessionId:'local-choice',configOptions:config(api)}),
++      'session/set_config_option':()=>({configOptions:config(member)}),
++    }});
++    const model=choice==='default'?'default':choice==='api'?api:member;
++    const {session}=await open(agent,{requireSelectedModel:true,model,
++      localModelPreference:{settleMs:0,choose:()=>member}});
++    expect(session.model).toBe(choice==='api'?api:member);
++    expect(agent.sent.filter(m=>m.method==='session/set_config_option')).toHaveLength(choice==='api'?0:1);
++    expect(agent.sent.some(m=>m.method==='session/prompt')).toBe(false);
++    await session.close();
++  });
 +  it('selects and checks an ACP v1 model, keeping modern configuration isolated',async()=>{
 +    const agent=createFakeAgent({handlers:{
 +      'session/new':()=>({sessionId:'legacy-id',models:{currentModelId:'auto',availableModels:[
@@ -10922,12 +11010,25 @@ index c686fb9f..d0f8da2b 100644
 +  });
 +
 diff --git a/packages/maker-core/src/agents/acp/session.ts b/packages/maker-core/src/agents/acp/session.ts
-index e8c63978..a5507c52 100644
+index e8c63978..2614cb11 100644
 --- a/packages/maker-core/src/agents/acp/session.ts
 +++ b/packages/maker-core/src/agents/acp/session.ts
-@@ -241,0 +242 @@ export interface OpenAcpSessionOptions {
+@@ -241,0 +242,6 @@ export interface OpenAcpSessionOptions {
 +  restrictWorkspaceModes?:boolean;
-@@ -604,0 +606,22 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
++  /** Optional per-harness behavior, only for newly created, local sessions. */
++  localModelPreference?: {
++    settleMs: number;
++    choose(current:string,available:readonly string[]): string|undefined;
++  };
+@@ -582,0 +589,7 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
++        // Some clients finish fetching signed-in routes shortly after the
++        // handshake. Do not open several persistent sessions to poll for them.
++        if (opts.localModelPreference && !opts.reviewMode && !opts.hostToolsOnly) {
++          const ms=Math.max(0,Math.min(opts.localModelPreference.settleMs,2000));
++          if (ms) await new Promise(resolve=>setTimeout(resolve,ms));
++          if (connection.closed) throw new AcpConnectionClosedError(connection.closed);
++        }
+@@ -604,0 +618,22 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
 +    const options=normalizeConfigOptions(result.configOptions);
 +    // Some ACP v1 clients (including Gemini CLI) describe the model through
 +    // session.models and require session/set_model. Prefer the newer option
@@ -10950,21 +11051,30 @@ index e8c63978..a5507c52 100644
 +          options:[...entries].map(([value,name])=>({value,name}))});
 +      }
 +    }
-@@ -609 +632,2 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
+@@ -609 +644,2 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
 -      configOptions: normalizeConfigOptions(result.configOptions),
 +      configOptions: options,
 +      legacyModel,
-@@ -773,0 +798 @@ interface AcpSessionInit {
+@@ -623 +659 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
+-      opts.model,
++      opts.model || (opts.localModelPreference && outcome==='new' ? 'default' : undefined),
+@@ -773,0 +810 @@ interface AcpSessionInit {
 +  legacyModel?: boolean;
-@@ -895,0 +921 @@ export class AcpSession {
+@@ -895,0 +933 @@ export class AcpSession {
 +  private legacyModel=false;
-@@ -902,0 +929 @@ export class AcpSession {
+@@ -902,0 +941 @@ export class AcpSession {
 +  private readonly restrictWorkspaceModes:boolean;
-@@ -966,0 +994 @@ export class AcpSession {
+@@ -966,0 +1006 @@ export class AcpSession {
 +    this.legacyModel=init.legacyModel===true;
-@@ -968,0 +997 @@ export class AcpSession {
+@@ -969 +1009,6 @@ export class AcpSession {
+-    this.initialModel = this.model;
 +    this.restrictWorkspaceModes=init.options.restrictWorkspaceModes===true;
-@@ -1372,0 +1402,8 @@ export class AcpSession {
++    const preference=init.resumeOutcome==='new' && this.requireSelectedModel &&
++      !init.options.reviewMode && !init.options.hostToolsOnly ? init.options.localModelPreference : undefined;
++    const offered=findModelOption(init.configOptions)?.options.map(row=>row.value)??[];
++    const preferred=preference?.choose(this.model,offered);
++    this.initialModel = preferred&&offered.includes(preferred)?preferred:this.model;
+@@ -1372,0 +1418,8 @@ export class AcpSession {
 +    if (this.restrictWorkspaceModes) {
 +      const next=mode==='ask'?'default':mode;
 +      if (next!=='default' && next!=='acceptEdits') throw new Error('Only read-only or workspace-write access is supported.');
@@ -10973,22 +11083,22 @@ index e8c63978..a5507c52 100644
 +      this.applyPermissionMode(next);
 +      return;
 +    }
-@@ -1753 +1790,3 @@ export class AcpSession {
+@@ -1753 +1806,3 @@ export class AcpSession {
 -    if (permissionMode === 'auto') {
 +    if (this.restrictWorkspaceModes) {
 +      await this.setPermissionMode(permissionMode==='acceptEdits' && !this.reviewMode?'acceptEdits':'default');
 +    } else if (permissionMode === 'auto') {
-@@ -2583 +2622 @@ export class AcpSession {
+@@ -2583 +2638 @@ export class AcpSession {
 -    this.permissionMode = mode === 'bypassPermissions' ? 'bypassPermissions' : 'ask';
 +    this.permissionMode = !this.restrictWorkspaceModes && mode === 'bypassPermissions' ? 'bypassPermissions' : 'ask';
-@@ -3476,0 +3516 @@ export class AcpSession {
+@@ -3476,0 +3532 @@ export class AcpSession {
 +      const legacy=this.legacyModel && configId==='model';
-@@ -3478,2 +3518,2 @@ export class AcpSession {
+@@ -3478,2 +3534,2 @@ export class AcpSession {
 -        'session/set_config_option',
 -        { sessionId: this.id, configId, value },
 +        legacy?'session/set_model':'session/set_config_option',
 +        legacy?{sessionId:this.id,modelId:value}:{ sessionId: this.id, configId, value },
-@@ -3501 +3541,9 @@ export class AcpSession {
+@@ -3501 +3557,9 @@ export class AcpSession {
 -    this.configOptions = normalizeConfigOptions(raw);
 +    const next=normalizeConfigOptions(raw);
 +    if (this.legacyModel) {
@@ -10999,7 +11109,7 @@ index e8c63978..a5507c52 100644
 +      }
 +    }
 +    this.configOptions = next;
-@@ -3522 +3570,3 @@ export class AcpSession {
+@@ -3522 +3586,3 @@ export class AcpSession {
 -    return buildAcpCapabilities({ ...this.initializeResult, steering: this.steeringOffered }, this.configOptions, this.agentCommands);
 +    const caps=buildAcpCapabilities({ ...this.initializeResult, steering: this.steeringOffered }, this.configOptions, this.agentCommands);
 +    if (!this.restrictWorkspaceModes) return caps;

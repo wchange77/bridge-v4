@@ -7,7 +7,7 @@ function probeOptions(params) {
   if (typeof params!=='object'||Array.isArray(params)) return;
   const keys=Object.keys(params);
   if (!keys.length)return {};
-  if (engine.id!=='agy'||keys.length!==1||keys[0]!=='probeNetwork') return;
+  if (!['agy','dsh'].includes(engine.id)||keys.length!==1||keys[0]!=='probeNetwork') return;
   const network=params.probeNetwork;
   if (network===false)return {blocked:true};
   if (!network || typeof network!=='object'||Array.isArray(network)) return;

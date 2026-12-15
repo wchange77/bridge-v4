@@ -20,7 +20,7 @@ def render(name):
 def build(folder, engine=None):
     node = {'entry': 'node/worker.cjs', 'protocol': 'json-rpc-stdio'}
     manifest = dict(schemaVersion=3, id=folder, minCindyVersion='0.1.174',
-                    version='0.5.8', entry='main.js', launch='on-demand', node=node)
+                    version='0.5.9', entry='main.js', launch='on-demand', node=node)
     mapping = {'node/resolve.cjs': 'resolve.cjs'}
     files = {}
     if engine:

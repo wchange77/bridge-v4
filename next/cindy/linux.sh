@@ -11,7 +11,7 @@ chmod -R go-w "$d/usr"
 chmod 4755 "$d/usr/lib/bridge-vessel/chrome-sandbox"
 cat > "$d/DEBIAN/control" <<'EOF'
 Package: bridge
-Version: 0.5.8
+Version: 0.5.9
 Architecture: amd64
 Maintainer: Bridge
 Section: utils
@@ -33,6 +33,6 @@ StartupWMClass=bridge-vessel
 StartupNotify=true
 EOF
 chmod 755 "$d" "$d/DEBIAN"
-dpkg-deb --root-owner-group -Zzstd -z3 --build "$d" ship/bridge_0.5.8_amd64.deb
-dpkg-deb -c ship/bridge_0.5.8_amd64.deb |grep -E '/(Bridge.desktop|bridge-vessel/bridge-vessel|chrome-sandbox)$'
-dpkg-deb -f ship/bridge_0.5.8_amd64.deb Version
+dpkg-deb --root-owner-group -Zzstd -z3 --build "$d" ship/bridge_0.5.9_amd64.deb
+dpkg-deb -c ship/bridge_0.5.9_amd64.deb |grep -E '/(Bridge.desktop|bridge-vessel/bridge-vessel|chrome-sandbox)$'
+dpkg-deb -f ship/bridge_0.5.9_amd64.deb Version
