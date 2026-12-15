@@ -61,4 +61,25 @@ function verifyImage(folder,name) {
 }
 for (const name of scenes) verifyImage(wallpapers,name);
 verifyImage(path.join(next,"assets"),"crush.png");
+assert.equal(digest(read(path.join(resources,"crush-tray.png"))),
+  digest(read(path.join(next,"assets/crush-tray.png"))));
+assert.equal(digest(read(path.join(resources,"companion-preset-avatars/cindy.png"))),
+  digest(read(path.join(next,"assets/crush.png"))));
+for (const appIcon of ["mark-light.png","mark-dark.png","wordmark-light.png","wordmark-dark.png","cat.png"]) {
+  assert.equal(digest(read(path.join(resources,"app-icons",appIcon))),
+    digest(read(path.join(next,"assets/app-icons",appIcon))), appIcon);
+}
+const menubarDir = path.join(resources,"tools/menubar");
+if (fs.existsSync(menubarDir)) {
+  for (const mode of ["light","dark"]) {
+    assert.equal(digest(read(path.join(menubarDir,`wordmark-${mode}.png`))),
+      digest(read(path.join(next,`assets/menubar/wordmark-${mode}.png`))), `menubar wordmark-${mode}`);
+  }
+  const plist = read(path.join(menubarDir,"xdt-macos-menubar-helper.Info.plist")).toString("utf8");
+  assert(plist.includes("crush Menu Bar") && !/cindy/i.test(plist), "menubar plist must be branded crush");
+}
+const islandMascot = path.join(resources,"tools/agent-island/mascots/cindy.png");
+if (fs.existsSync(islandMascot)) {
+  assert.equal(digest(read(islandMascot)), digest(read(path.join(next,"assets/crush.png"))));
+}
 console.log(platform,app.version,"verified",expected.length,"plugins,",scenes.length,"wallpapers, Pi",manifest.version,digest(read(packagePath)).slice(0,12));

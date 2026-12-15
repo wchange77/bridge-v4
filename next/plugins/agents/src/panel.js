@@ -19,6 +19,7 @@ function finish(rows){
     const note=document.createElement('p');
     name.textContent=item.title;
     badge.textContent=item.detected?'检测到入口':'未检测到';
+    badge.dataset.detected=String(Boolean(item.detected));
     note.textContent=item.detail;
     row.append(name,badge);
     card.append(row,note);

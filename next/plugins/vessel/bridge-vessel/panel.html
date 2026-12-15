@@ -4,23 +4,83 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="panel.css" />
-    <title>舰艇</title>
+    <title>crush · 舰艇</title>
   </head>
   <body>
     <main>
-      <strong style="font-size:18px">舰艇</strong>
-      <div class="actions">
-        <button id="refresh" type="button">读取项目</button>
-        <button id="verify" type="button">设备与权限</button>
-      </div>
+      <header class="crush-header">
+        <div class="crush-brand">
+          <span class="crush-avatar" aria-hidden="true">
+            <svg viewBox="0 0 128 128" class="crush-avatar-svg">
+              <defs>
+                <clipPath id="vFrame"><rect x="2" y="2" width="124" height="124" rx="30"/></clipPath>
+                <clipPath id="vSeal"><path d="M64 38.5C86 38.5 100.5 53.5 101.5 73.5C102.5 92 98.5 108.5 88 116C80 121 48 121 40 116C29.5 108.5 25.5 92 26.5 73.5C27.5 53.5 42 38.5 64 38.5Z"/></clipPath>
+                <radialGradient id="vBg" cx="38%" cy="24%" r="78%"><stop offset="0%" stop-color="#334E72"/><stop offset="54%" stop-color="#24354E"/><stop offset="100%" stop-color="#1B293E"/></radialGradient>
+                <radialGradient id="vAuraW" cx="22%" cy="18%" r="58%"><stop offset="0%" stop-color="#F4A66B" stop-opacity=".5"/><stop offset="100%" stop-color="#F4A66B" stop-opacity="0"/></radialGradient>
+                <radialGradient id="vAuraC" cx="82%" cy="82%" r="60%"><stop offset="0%" stop-color="#5AA8FF" stop-opacity=".5"/><stop offset="100%" stop-color="#5AA8FF" stop-opacity="0"/></radialGradient>
+                <radialGradient id="vBody" cx="42%" cy="30%" r="68%"><stop offset="0%" stop-color="#FFFDF9"/><stop offset="50%" stop-color="#FAF7F0"/><stop offset="100%" stop-color="#D4D0D5"/></radialGradient>
+                <linearGradient id="vCap" x1="25%" y1="10%" x2="78%" y2="90%"><stop offset="0%" stop-color="#415F8A"/><stop offset="55%" stop-color="#243854"/><stop offset="100%" stop-color="#152234"/></linearGradient>
+                <linearGradient id="vGold" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFF0C8"/><stop offset="50%" stop-color="#E5BC74"/><stop offset="100%" stop-color="#C28D42"/></linearGradient>
+                <radialGradient id="vEye" cx="46%" cy="38%" r="60%"><stop offset="0%" stop-color="#1D2D4A"/><stop offset="65%" stop-color="#0E1624"/><stop offset="100%" stop-color="#22457A"/></radialGradient>
+                <radialGradient id="vCheek" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FF8C7E" stop-opacity=".6"/><stop offset="100%" stop-color="#FF8C7E" stop-opacity="0"/></radialGradient>
+                <linearGradient id="vSheen" x1="12%" y1="4%" x2="62%" y2="58%"><stop offset="0%" stop-color="#FFF" stop-opacity=".3"/><stop offset="100%" stop-color="#FFF" stop-opacity="0"/></linearGradient>
+              </defs>
+              <g clip-path="url(#vFrame)">
+                <rect x="2" y="2" width="124" height="124" fill="url(#vBg)"/>
+                <g class="ca-aura"><rect x="2" y="2" width="124" height="124" fill="url(#vAuraW)"/><rect x="2" y="2" width="124" height="124" fill="url(#vAuraC)"/></g>
+                <g class="ca-orbit" transform-origin="64 66"><circle cx="64" cy="66" r="51" fill="none" stroke="url(#vGold)" stroke-opacity=".55" stroke-width=".9" stroke-dasharray="2 5"/><path d="M26 32C26.5 34.4 27.5 35.4 30 36C27.5 36.6 26.5 37.6 26 40C25.5 37.6 24.5 36.6 22 36C24.5 35.4 25.5 34.4 26 32Z" fill="#FFF2D6"/></g>
+                <g class="ca-motes"><circle cx="102" cy="38" r="1.8" fill="#CBE3FF" opacity=".88"/><circle cx="22" cy="60" r="1.4" fill="#FDE5C4" opacity=".72"/><circle cx="106" cy="78" r="1.5" fill="#A9D2FF" opacity=".68"/></g>
+                <g class="ca-body">
+                  <path d="M30 90C22 94 19 105 24 112C29 118 39 118 45 111C48 106 46 94 39 90Z" fill="url(#vBody)"/>
+                  <path d="M64 38.5C86 38.5 100.5 53.5 101.5 73.5C102.5 92 98.5 108.5 88 116C80 121 48 121 40 116C29.5 108.5 25.5 92 26.5 73.5C27.5 53.5 42 38.5 64 38.5Z" fill="url(#vBody)"/>
+                  <g clip-path="url(#vSeal)">
+                    <path d="M24 87C37 99.5 91 99.5 104 87L104 100.5C89 111.5 39 111.5 24 100.5Z" fill="url(#vCap)"/>
+                    <path d="M25 90C38.5 101.5 89.5 101.5 103 90" fill="none" stroke="url(#vGold)" stroke-width="1.2"/>
+                  </g>
+                  <path d="M62 104L55.5 116.5L61.5 115L64 106.5Z M66 104L72.5 116.5L66.5 115L64 106.5Z" fill="#1D2F49"/>
+                  <circle cx="64" cy="103.5" r="4" fill="#17253B" stroke="url(#vGold)" stroke-width="1.1"/>
+                  <path class="ca-wave" d="M89.5 91.5C96.5 83 106.5 78.5 111.5 83C115.5 87 111.5 99.5 101.5 106.5C95 111 88 109 86.5 102.5C85.5 98 86.5 94.5 89.5 91.5Z" fill="url(#vBody)"/>
+                </g>
+                <g class="ca-face">
+                  <ellipse cx="40.5" cy="79" rx="8.5" ry="5" fill="url(#vCheek)"/>
+                  <ellipse cx="87.5" cy="79" rx="8.5" ry="5" fill="url(#vCheek)"/>
+                  <g class="ca-eyes" transform-origin="64 68.5">
+                    <ellipse cx="49" cy="68.5" rx="7" ry="7.8" fill="url(#vEye)"/><ellipse cx="46.8" cy="65.5" rx="2.4" ry="2.7" fill="#FFF"/><circle cx="52" cy="71.5" r="1.1" fill="#DFF0FF"/>
+                    <ellipse cx="79" cy="68.5" rx="7" ry="7.8" fill="url(#vEye)"/><ellipse cx="76.8" cy="65.5" rx="2.4" ry="2.7" fill="#FFF"/><circle cx="82" cy="71.5" r="1.1" fill="#DFF0FF"/>
+                  </g>
+                  <ellipse cx="64" cy="74.8" rx="3.4" ry="2.2" fill="#283446"/>
+                  <path d="M58 79.5C59.5 82 62.5 82 64 80C65.5 82 68.5 82 70 79.5" fill="none" stroke="#2C384B" stroke-width="1.2" stroke-linecap="round"/>
+                  <g transform="rotate(-5.5 64 42)">
+                    <path d="M35.5 39.5C34.5 28 47 19 64 19C81 19 93.5 28 92.5 39.5C87.5 36 40.5 36 35.5 39.5Z" fill="url(#vCap)"/>
+                    <path d="M38.5 38C46 34.5 82 34.5 89.5 38L87 48C78.5 44 49.5 44 41 48Z" fill="#1A2A42"/>
+                    <path d="M40.5 44.5C49.5 41 78.5 41 87.5 44.5" fill="none" stroke="url(#vGold)" stroke-width="1.5" stroke-linecap="round"/>
+                    <circle cx="64" cy="37" r="6" fill="#17253B" stroke="url(#vGold)" stroke-width="1.1"/>
+                    <circle cx="64" cy="37" r="2.2" fill="#FCE5B0"/>
+                  </g>
+                </g>
+                <path class="ca-sheen" d="M7 55C8 19 30 5 66 5C88 5 104 12 114 24C94 20 72 22 52 29C31 36 16 48 7 55Z" fill="url(#vSheen)"/>
+                <rect x="2.6" y="2.6" width="122.8" height="122.8" rx="29.4" fill="none" stroke="#FFF" stroke-opacity=".34" stroke-width="1.2"/>
+              </g>
+            </svg>
+          </span>
+          <div class="crush-titles">
+            <span class="crush-eyebrow">crush · 工作区</span>
+            <strong>舰艇</strong>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="refresh" type="button" class="btn-cta">读取项目</button>
+          <button id="verify" type="button" class="btn-secondary">设备与权限</button>
+        </div>
+      </header>
       <p role="status" id="status">按需读取本机已授权的项目，或核对当前设备的连接和版本。</p>
       <section hidden id="report" aria-label="本机连接">
         <strong id="device"></strong>
         <div id="scope"></div>
         <small id="time"></small>
       </section>
-      <label hidden id="filter"
-        >查找项目
+      <label hidden id="filter" class="search-field"
+        ><span>查找项目</span>
         <input type="search" id="query" maxlength="120" autocomplete="off" placeholder="项目名或仓库名" />
       </label>
       <ul id="projects"></ul>

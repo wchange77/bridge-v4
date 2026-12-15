@@ -1,9 +1,43 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="panel.css"><title>Claude 本机入口</title>
+<link rel="stylesheet" href="panel.css"><title>crush · Claude 本机入口</title>
 </head><body><main>
-<header><strong>Claude 本机入口</strong><button type="button" id="inspect">检测</button></header>
+<header>
+  <div class="brand">
+    <span class="brand-avatar" aria-hidden="true">
+      <svg viewBox="0 0 128 128">
+        <defs>
+          <clipPath id="aFrame"><rect x="2" y="2" width="124" height="124" rx="30"/></clipPath>
+          <clipPath id="aSeal"><path d="M64 38.5C86 38.5 100.5 53.5 101.5 73.5C102.5 92 98.5 108.5 88 116C80 121 48 121 40 116C29.5 108.5 25.5 92 26.5 73.5C27.5 53.5 42 38.5 64 38.5Z"/></clipPath>
+          <radialGradient id="aBg" cx="38%" cy="24%" r="78%"><stop offset="0%" stop-color="#334E72"/><stop offset="54%" stop-color="#24354E"/><stop offset="100%" stop-color="#1B293E"/></radialGradient>
+          <radialGradient id="aBody" cx="42%" cy="30%" r="68%"><stop offset="0%" stop-color="#FFFDF9"/><stop offset="52%" stop-color="#FAF7F0"/><stop offset="100%" stop-color="#D4D0D5"/></radialGradient>
+          <linearGradient id="aCap" x1="25%" y1="10%" x2="78%" y2="90%"><stop offset="0%" stop-color="#415F8A"/><stop offset="55%" stop-color="#243854"/><stop offset="100%" stop-color="#152234"/></linearGradient>
+          <linearGradient id="aGold" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFF0C8"/><stop offset="50%" stop-color="#E5BC74"/><stop offset="100%" stop-color="#C28D42"/></linearGradient>
+          <radialGradient id="aEye" cx="46%" cy="38%" r="60%"><stop offset="0%" stop-color="#1D2D4A"/><stop offset="65%" stop-color="#0E1624"/><stop offset="100%" stop-color="#22457A"/></radialGradient>
+        </defs>
+        <g clip-path="url(#aFrame)">
+          <rect x="2" y="2" width="124" height="124" fill="url(#aBg)"/>
+          <g class="ca-orbit" transform-origin="64 66"><circle cx="64" cy="66" r="51" fill="none" stroke="url(#aGold)" stroke-opacity=".55" stroke-width=".9" stroke-dasharray="2 5"/></g>
+          <g class="ca-body">
+            <path d="M64 38.5C86 38.5 100.5 53.5 101.5 73.5C102.5 92 98.5 108.5 88 116C80 121 48 121 40 116C29.5 108.5 25.5 92 26.5 73.5C27.5 53.5 42 38.5 64 38.5Z" fill="url(#aBody)"/>
+            <g clip-path="url(#aSeal)"><path d="M24 87C37 99.5 91 99.5 104 87L104 100.5C89 111.5 39 111.5 24 100.5Z" fill="url(#aCap)"/><path d="M25 90C38.5 101.5 89.5 101.5 103 90" fill="none" stroke="url(#aGold)" stroke-width="1.2"/></g>
+            <circle cx="64" cy="103.5" r="4" fill="#17253B" stroke="url(#aGold)" stroke-width="1.1"/>
+          </g>
+          <g class="ca-face">
+            <g class="ca-eyes" transform-origin="64 68.5"><ellipse cx="49" cy="68.5" rx="7" ry="7.8" fill="url(#aEye)"/><ellipse cx="46.8" cy="65.5" rx="2.4" ry="2.7" fill="#FFF"/><ellipse cx="79" cy="68.5" rx="7" ry="7.8" fill="url(#aEye)"/><ellipse cx="76.8" cy="65.5" rx="2.4" ry="2.7" fill="#FFF"/></g>
+            <ellipse cx="64" cy="74.8" rx="3.4" ry="2.2" fill="#283446"/>
+            <path d="M58 79.5C59.5 82 62.5 82 64 80C65.5 82 68.5 82 70 79.5" fill="none" stroke="#2C384B" stroke-width="1.2" stroke-linecap="round"/>
+            <g transform="rotate(-5.5 64 42)"><path d="M35.5 39.5C34.5 28 47 19 64 19C81 19 93.5 28 92.5 39.5C87.5 36 40.5 36 35.5 39.5Z" fill="url(#aCap)"/><path d="M38.5 38C46 34.5 82 34.5 89.5 38L87 48C78.5 44 49.5 44 41 48Z" fill="#1A2A42"/><path d="M40.5 44.5C49.5 41 78.5 41 87.5 44.5" fill="none" stroke="url(#aGold)" stroke-width="1.5" stroke-linecap="round"/><circle cx="64" cy="37" r="6" fill="#17253B" stroke="url(#aGold)" stroke-width="1.1"/><circle cx="64" cy="37" r="2.2" fill="#FCE5B0"/></g>
+          </g>
+          <rect x="2.6" y="2.6" width="122.8" height="122.8" rx="29.4" fill="none" stroke="#FFF" stroke-opacity=".34" stroke-width="1.2"/>
+        </g>
+      </svg>
+    </span>
+    <div><span class="eyebrow">crush · 本机工具</span><strong>Claude 本机入口</strong></div>
+  </div>
+  <button type="button" id="inspect">检测</button>
+</header>
 <p role="status" id="status">只查可执行文件。不会读取凭据、启动会话或测试额度。</p>
 <div id="entries"></div>
 </main><script src="panel.js"></script></body></html>

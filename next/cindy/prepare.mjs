@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '3e89db93f0de7f7400e54e945eeb07fbd4836e9a';
-const expectedTree = 'ee39be8b0a240d213515fb2668be775ff391e02c';
+const expectedTree = 'f2f55c6c1e440e8ed12ca8845ece1da135a706fb';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy');
@@ -37,9 +37,34 @@ if (fresh) {
   git('apply', '--check', '--index', '--unidiff-zero', patch);
   git('apply', '--index', '--unidiff-zero', patch);
   const portrait = 'apps/desktop/src/renderer/assets/bot-presets/crush.png';
-  copyFileSync(fileURLToPath(new URL('../assets/crush.png', import.meta.url)),
-    path.join(dest, portrait), constants.COPYFILE_EXCL);
+  const portraitSrc = fileURLToPath(new URL('../assets/crush.png', import.meta.url));
+  copyFileSync(portraitSrc, path.join(dest, portrait), constants.COPYFILE_EXCL);
   git('add', '--', portrait);
+  for (const rel of [
+    'apps/desktop/resources/icon.png',
+    'apps/desktop/resources/icon-dock.png',
+    'apps/desktop/resources/companion-preset-avatars/cindy.png',
+    'apps/desktop/native/agent-island/mascots/cindy.png',
+  ]) {
+    copyFileSync(portraitSrc, path.join(dest, rel));
+    git('add', '--', rel);
+  }
+  const trayIcon = 'apps/desktop/resources/crush-tray.png';
+  copyFileSync(fileURLToPath(new URL('../assets/crush-tray.png', import.meta.url)),
+    path.join(dest, trayIcon), constants.COPYFILE_EXCL);
+  git('add', '--', trayIcon);
+  for (const mode of ['light', 'dark']) {
+    const rel = `apps/desktop/native/menubar/wordmark-${mode}.png`;
+    copyFileSync(fileURLToPath(new URL(`../assets/menubar/wordmark-${mode}.png`, import.meta.url)),
+      path.join(dest, rel));
+    git('add', '--', rel);
+  }
+  for (const icon of ['mark-light', 'mark-dark', 'wordmark-light', 'wordmark-dark', 'cat']) {
+    const rel = `apps/desktop/resources/app-icons/${icon}.png`;
+    copyFileSync(fileURLToPath(new URL(`../assets/app-icons/${icon}.png`, import.meta.url)),
+      path.join(dest, rel));
+    git('add', '--', rel);
+  }
   const scenes = 'apps/desktop/src/renderer/assets/wallpapers/bridge';
   mkdirSync(path.join(dest, scenes), { recursive: true });
   for (const name of ['salt-silk', 'amber-crossing', 'wind-line', 'tide-glass', 'orchid', 'lapis', 'green-river', 'snow-pines', 'riviera', 'after-hours', 'alpine', 'islands', 'eclipse', 'astronomer', 'blue-orbit', 'hour-of-moss']) {

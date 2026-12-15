@@ -1,5 +1,6 @@
 // Assemble a local derivative from Electron, our compiled source and platform dependencies.
-const fs = require("node:fs"),
+const { execFileSync } = require("node:child_process"),
+  fs = require("node:fs"),
   p = require("node:path");
 const { createRequire } = require("node:module");
 process.chdir(p.resolve(__dirname, "../.work"));
@@ -91,10 +92,64 @@ async function prepare() {
   );
   const logo = await sharp(Buffer.from(icon)).resize(512, 512).png().toBuffer();
   fs.writeFileSync(p.join(out, "icon.png"), logo);
+  fs.writeFileSync(p.join(out, "icon-dock.png"), logo);
+  copy(
+    p.join(source, "apps/desktop/resources/crush-tray.png"),
+    p.join(out, "crush-tray.png"),
+  );
   copy(
     p.join(source, "apps/desktop/src/renderer/assets/bot-presets/crush.png"),
     p.join(out, "companion-preset-avatars/cindy.png"),
   );
+  fs.mkdirSync(p.join(out, "app-icons"), { recursive: true });
+  for (const appIcon of ["mark-light.png", "mark-dark.png", "wordmark-light.png", "wordmark-dark.png", "cat.png"]) {
+    copy(
+      p.join(source, "apps/desktop/resources/app-icons", appIcon),
+      p.join(out, "app-icons", appIcon),
+    );
+  }
+  const menubarOut = p.join(out, "tools/menubar");
+  if (fs.existsSync(menubarOut)) {
+    for (const mode of ["light", "dark"]) {
+      copy(
+        p.join(source, `apps/desktop/native/menubar/wordmark-${mode}.png`),
+        p.join(menubarOut, `wordmark-${mode}.png`),
+      );
+    }
+    const plistPath = p.join(menubarOut, "xdt-macos-menubar-helper.Info.plist");
+    const plist = fs.readFileSync(p.join(source, "apps/desktop/native/menubar/Info.plist"), "utf8")
+      .replace("$(PRODUCT_BUNDLE_IDENTIFIER)", "work.bridge.vessel.menubar");
+    fs.writeFileSync(plistPath, plist, "utf8");
+    if (plat === "mac" && process.platform === "darwin") {
+      const helperBin = p.join(menubarOut, "xdt-macos-menubar-helper");
+      execFileSync("swiftc", [
+        "-O", "-parse-as-library", "-target", "arm64-apple-macos14.0",
+        "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", plistPath,
+        p.join(source, "apps/desktop/native/menubar/macos-menubar-helper.swift"),
+        "-o", helperBin,
+      ], { stdio: "inherit" });
+      fs.chmodSync(helperBin, 0o755);
+    }
+  }
+  const islandOut = p.join(out, "tools/agent-island");
+  if (fs.existsSync(islandOut)) {
+    const mascotsDir = p.join(islandOut, "mascots");
+    if (fs.existsSync(mascotsDir)) {
+      copy(
+        p.join(source, "apps/desktop/native/agent-island/mascots/cindy.png"),
+        p.join(mascotsDir, "cindy.png"),
+      );
+    }
+    if (plat === "mac" && process.platform === "darwin") {
+      const islandBin = p.join(islandOut, "xdt-macos-agent-island-helper");
+      execFileSync("swiftc", [
+        "-O", "-target", "arm64-apple-macos14.0",
+        p.join(source, "apps/desktop/native/agent-island/macos-agent-island-helper.swift"),
+        "-o", islandBin,
+      ], { stdio: "inherit" });
+      fs.chmodSync(islandBin, 0o755);
+    }
+  }
   const icons = [16, 32, 48, 64, 128, 256];
   const pngs = await Promise.all(
     icons.map((size) =>

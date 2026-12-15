@@ -53,7 +53,7 @@ function display() {
     if (item.access) {
       const link = document.createElement("button");
       link.type = "button";
-      link.style.cssText = "margin-top:6px;font-size:12px;padding:4px 9px";
+      link.className = "team-pill";
       link.textContent = accessName[item.access] + " · 查看协作";
       link.onclick = () => load("team", item.project_id);
       row.append(link);

@@ -1,14 +1,16 @@
 diff --git a/BRIDGE_PERSONAL.md b/BRIDGE_PERSONAL.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..7005ab5187c06ace63bea8a271603dfc571d829d
+index 00000000..161a1646
 --- /dev/null
 +++ b/BRIDGE_PERSONAL.md
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,40 @@
 +# crush · 舰桥和舰艇
 +
 +## 变更记录 · 0.5.4
 +
 +随包提供校验过的 Pi 运行时，新建对话可直接连接自配的本机模型。聊天只按需查询插件和授权设备。启动前先准备本机草稿，端点配置随应用包分发。移除原厂登录推荐、落单的旧品牌图像和日志回传。市场使用提交号检查更新，支持按工具名和权限筛选。
++
++统一桌面壳与内置插件（舰艇、对话库、本机代理）的 warm-linen / warm-ivory 与 charcoal 视觉体系，采用胶囊按钮、12px 卡片、1px 半透明描边、石墨主按钮与钴蓝状态色，并补齐 macOS / Windows / Linux 三端外壳降级样式。全面替换为原创 crush 弯月星标托盘/Dock 图标组及菜单栏/托盘悬停状态窗品牌，升级为六层动态视差 crush 海豹领航员头像（随状态呼吸、星环旋转、眼神跟随与有机眨眼）。
 +
 +## 变更记录 · 0.5.3
 +
@@ -42,12 +44,176 @@ index 0000000000000000000000000000000000000000..7005ab5187c06ace63bea8a271603dfc
 +不迁移现有账号，不写入第三方同意记录。主机错误、身份切换和凭据错误时不自动接管。不更改官方服务端、付费资格或第三方登录。上游云服务和账号相关代码仍保留。个人版的部分功能依赖网络，内置组件按各自的权限运行。
 +
 +舰艇项目、对话库和本机执行引擎由独立插件接入。保留本地进入能力和单写入者约束。涉及官方账号、市场、设备目录与远程通信的功能单独评估。
+diff --git a/apps/desktop/native/agent-island/macos-agent-island-helper.swift b/apps/desktop/native/agent-island/macos-agent-island-helper.swift
+index eff1b04b..184f2ffe 100644
+--- a/apps/desktop/native/agent-island/macos-agent-island-helper.swift
++++ b/apps/desktop/native/agent-island/macos-agent-island-helper.swift
+@@ -1360 +1360 @@ struct AgentIslandStrings: Codable, Equatable {
+-  var displayAppName: String { appName ?? "Cindy" }
++  var displayAppName: String { appName ?? "crush" }
+@@ -1363 +1363 @@ struct AgentIslandStrings: Codable, Equatable {
+-    appName: "Cindy",
++    appName: "crush",
+diff --git a/apps/desktop/native/menubar/Info.plist b/apps/desktop/native/menubar/Info.plist
+index 50aa8f0b..1c267d60 100644
+--- a/apps/desktop/native/menubar/Info.plist
++++ b/apps/desktop/native/menubar/Info.plist
+@@ -8 +8 @@
+-  <string>Cindy Menu Bar</string>
++  <string>crush Menu Bar</string>
+diff --git a/apps/desktop/native/menubar/macos-menubar-helper.swift b/apps/desktop/native/menubar/macos-menubar-helper.swift
+index 85dbc0c8..d24463e7 100644
+--- a/apps/desktop/native/menubar/macos-menubar-helper.swift
++++ b/apps/desktop/native/menubar/macos-menubar-helper.swift
+@@ -511 +511 @@ enum Palette {
+-  static var brand: Color { shared("brand", Color(nsColor: hex(0xF70121))) }
++  static var brand: Color { shared("brand", Color(nsColor: hex(0x417CDD))) }
+@@ -768,60 +768 @@ enum Logos {
+-    let strand = dark ? "#686868" : "#bdbdbd"
+-    let earring = "M 10.22879,11.96118 L 13.40721,13.91787 L 13.40721,14.65125 L 10.22879,16.60782 L 10.22879,15.50708 L 12.30648,14.28390 L 10.22879,13.06192 L 10.22879,11.96118 Z"
+-    let hairStrands = """
+-    <path fill="\(strand)" fill-opacity="0.58" d="
+-    M 17.700,4.600 L 17.423,4.473 L 17.142,4.366 L 16.861,4.275 L 16.578,4.200 L 16.295,4.139 L 16.012,4.094
+-    L 15.729,4.063 L 15.446,4.047 L 15.164,4.044 L 14.883,4.056 L 14.604,4.081 L 14.327,4.119 L 14.051,4.171
+-    L 13.779,4.235 L 13.509,4.311 L 13.243,4.399 L 12.980,4.498 L 12.721,4.609 L 12.466,4.730 L 12.216,4.862
+-    L 11.970,5.003 L 11.730,5.154 L 11.494,5.314 L 11.264,5.482 L 11.040,5.658 L 10.822,5.843 L 10.610,6.034
+-    L 10.404,6.233 L 10.205,6.438 L 10.012,6.649 L 9.826,6.865 L 9.647,7.087 L 9.476,7.313 L 9.312,7.544 L
+-    9.156,7.779 L 9.007,8.017 L 8.866,8.259 L 8.734,8.503 L 8.611,8.750 L 8.500,9.000 L 8.500,9.000 L
+-    8.651,8.772 L 8.805,8.546 L 8.965,8.321 L 9.129,8.100 L 9.300,7.882 L 9.475,7.668 L 9.656,7.458 L
+-    9.842,7.252 L 10.033,7.051 L 10.229,6.855 L 10.429,6.663 L 10.634,6.477 L 10.842,6.297 L 11.055,6.122 L
+-    11.272,5.954 L 11.493,5.792 L 11.717,5.636 L 11.944,5.488 L 12.175,5.347 L 12.409,5.213 L 12.647,5.088 L
+-    12.887,4.970 L 13.130,4.860 L 13.377,4.760 L 13.626,4.668 L 13.878,4.585 L 14.132,4.512 L 14.390,4.449 L
+-    14.650,4.396 L 14.914,4.353 L 15.180,4.322 L 15.448,4.302 L 15.720,4.294 L 15.994,4.298 L 16.271,4.315 L
+-    16.551,4.345 L 16.834,4.389 L 17.120,4.446 L 17.408,4.517 L 17.700,4.600 Z
+-    "/>
+-    <path fill="\(strand)" fill-opacity="0.48" d="
+-    M 7.600,10.600 L 7.481,10.754 L 7.369,10.910 L 7.262,11.064 L 7.160,11.219 L 7.063,11.372 L 6.971,11.525
+-    L 6.883,11.677 L 6.800,11.829 L 6.722,11.980 L 6.649,12.130 L 6.581,12.280 L 6.519,12.429 L 6.461,12.577
+-    L 6.409,12.724 L 6.362,12.871 L 6.321,13.018 L 6.285,13.163 L 6.255,13.308 L 6.230,13.452 L 6.212,13.595
+-    L 6.199,13.737 L 6.192,13.877 L 6.192,14.017 L 6.197,14.155 L 6.209,14.292 L 6.226,14.428 L 6.250,14.561
+-    L 6.280,14.693 L 6.316,14.823 L 6.357,14.951 L 6.405,15.077 L 6.459,15.200 L 6.519,15.322 L 6.584,15.441
+-    L 6.655,15.557 L 6.732,15.671 L 6.815,15.783 L 6.903,15.892 L 6.998,15.998 L 7.100,16.100 L 7.100,16.100
+-    L 7.028,15.976 L 6.959,15.854 L 6.895,15.732 L 6.837,15.611 L 6.784,15.489 L 6.736,15.368 L 6.693,15.247
+-    L 6.655,15.126 L 6.621,15.005 L 6.593,14.883 L 6.568,14.762 L 6.549,14.640 L 6.533,14.517 L 6.522,14.393
+-    L 6.515,14.269 L 6.512,14.144 L 6.512,14.018 L 6.517,13.890 L 6.526,13.761 L 6.538,13.630 L 6.555,13.498
+-    L 6.575,13.364 L 6.599,13.229 L 6.627,13.091 L 6.658,12.952 L 6.694,12.810 L 6.734,12.667 L 6.777,12.521
+-    L 6.824,12.373 L 6.876,12.223 L 6.931,12.071 L 6.990,11.917 L 7.053,11.760 L 7.120,11.601 L 7.191,11.441
+-    L 7.266,11.277 L 7.345,11.112 L 7.427,10.944 L 7.513,10.774 L 7.600,10.600 Z
+-    "/>
+-    <path fill="\(strand)" fill-opacity="0.36" d="
+-    M 9.500,12.300 L 9.421,12.437 L 9.350,12.576 L 9.284,12.718 L 9.224,12.860 L 9.168,13.003 L 9.118,13.147
+-    L 9.072,13.292 L 9.032,13.438 L 8.996,13.584 L 8.965,13.730 L 8.939,13.876 L 8.919,14.022 L 8.902,14.168
+-    L 8.891,14.313 L 8.885,14.458 L 8.883,14.602 L 8.886,14.745 L 8.894,14.887 L 8.906,15.028 L 8.923,15.168
+-    L 8.945,15.305 L 8.971,15.441 L 9.001,15.576 L 9.036,15.708 L 9.075,15.837 L 9.118,15.965 L 9.165,16.089
+-    L 9.216,16.211 L 9.271,16.331 L 9.329,16.447 L 9.392,16.559 L 9.457,16.669 L 9.527,16.775 L 9.599,16.877
+-    L 9.675,16.975 L 9.754,17.069 L 9.836,17.159 L 9.920,17.245 L 10.008,17.326 L 10.100,17.400 L
+-    10.100,17.400 L 10.030,17.306 L 9.960,17.210 L 9.894,17.113 L 9.829,17.013 L 9.768,16.911 L 9.709,16.806
+-    L 9.653,16.700 L 9.600,16.591 L 9.550,16.479 L 9.502,16.366 L 9.457,16.251 L 9.414,16.133 L 9.375,16.014
+-    L 9.338,15.893 L 9.304,15.770 L 9.273,15.646 L 9.244,15.520 L 9.219,15.392 L 9.196,15.263 L 9.177,15.132
+-    L 9.160,15.000 L 9.146,14.867 L 9.135,14.732 L 9.128,14.596 L 9.124,14.459 L 9.123,14.321 L 9.125,14.182
+-    L 9.131,14.041 L 9.140,13.900 L 9.153,13.758 L 9.170,13.615 L 9.191,13.471 L 9.215,13.327 L 9.244,13.182
+-    L 9.276,13.036 L 9.313,12.890 L 9.354,12.743 L 9.399,12.596 L 9.448,12.449 L 9.500,12.300 Z
+-    "/>
+-    <path fill="\(strand)" fill-opacity="0.52" d="
+-    M 18.000,7.700 L 17.877,7.640 L 17.751,7.591 L 17.621,7.550 L 17.489,7.517 L 17.355,7.493 L 17.220,7.476
+-    L 17.082,7.467 L 16.944,7.465 L 16.805,7.471 L 16.665,7.484 L 16.524,7.504 L 16.384,7.530 L 16.244,7.564
+-    L 16.105,7.603 L 15.966,7.649 L 15.828,7.701 L 15.691,7.758 L 15.555,7.821 L 15.421,7.889 L 15.289,7.962
+-    L 15.158,8.040 L 15.029,8.122 L 14.903,8.209 L 14.779,8.299 L 14.657,8.394 L 14.537,8.491 L 14.420,8.593
+-    L 14.306,8.697 L 14.195,8.804 L 14.087,8.913 L 13.982,9.025 L 13.880,9.139 L 13.782,9.255 L 13.687,9.372
+-    L 13.595,9.491 L 13.507,9.611 L 13.423,9.731 L 13.344,9.853 L 13.268,9.975 L 13.200,10.100 L
+-    13.200,10.100 L 13.300,10.000 L 13.400,9.898 L 13.501,9.795 L 13.604,9.694 L 13.710,9.593 L 13.817,9.492
+-    L 13.926,9.393 L 14.037,9.295 L 14.149,9.198 L 14.263,9.102 L 14.378,9.009 L 14.495,8.917 L 14.613,8.827
+-    L 14.731,8.739 L 14.851,8.653 L 14.972,8.570 L 15.093,8.489 L 15.215,8.411 L 15.338,8.335 L 15.461,8.263
+-    L 15.585,8.194 L 15.709,8.128 L 15.833,8.065 L 15.958,8.006 L 16.083,7.951 L 16.208,7.900 L 16.333,7.853
+-    L 16.459,7.810 L 16.584,7.772 L 16.710,7.738 L 16.837,7.709 L 16.963,7.685 L 17.090,7.666 L 17.218,7.653
+-    L 17.346,7.646 L 17.475,7.644 L 17.604,7.649 L 17.735,7.660 L 17.866,7.678 L 18.000,7.700 Z
+-    "/>
+-    """
++    let starAccent = dark ? "#93C2FF" : "#1F4F9E"
+@@ -834,3 +775,3 @@ enum Logos {
+-      <g transform="translate(-0.765 -0.445) scale(0.8157)">
+-        <path fill="\(silhouette)" fill-rule="evenodd" d="\(cindySilhouettePath) \(earring)"/>
+-        \(hairStrands)
++      <g transform="translate(0.3 0.3) scale(0.725)">
++        <path fill="\(silhouette)" d="\(crushCrescentPath)"/>
++        <path fill="\(starAccent)" d="\(crushStarPath)"/>
+@@ -845 +786 @@ enum Logos {
+-    image.accessibilityDescription = "Cindy"
++    image.accessibilityDescription = "crush"
+@@ -1235 +1176 @@ enum StatusButtonPresentation {
+-    let label = text.isEmpty ? "Cindy" : "Cindy, \(text)"
++    let label = text.isEmpty ? "crush" : "crush, \(text)"
+@@ -1309 +1250 @@ final class StatusController: NSObject, NSWindowDelegate {
+-    statusItem.autosaveName = "cindy.menubar.primary"
++    statusItem.autosaveName = "crush.menubar.primary"
+@@ -1320 +1261,2 @@ final class StatusController: NSObject, NSWindowDelegate {
+-      button.setAccessibilityLabel("Cindy")
++      button.setAccessibilityLabel("crush")
++      button.toolTip = "crush"
+@@ -1867,3 +1809,4 @@ struct BrandPrompt: Shape {
+-    let points: [(CGFloat, CGFloat)] = [
+-      (0, 0), (1, 0.4354), (1, 0.5636), (0, 1), (0, 0.6551), (0.352, 0.4995), (0, 0.3442),
+-    ]
++    let cx = rect.midX
++    let cy = rect.midY
++    let w = rect.width * 0.16
++    let h = rect.height * 0.16
+@@ -1871,4 +1814,5 @@ struct BrandPrompt: Shape {
+-    for (index, point) in points.enumerated() {
+-      let p = CGPoint(x: rect.minX + point.0 * rect.width, y: rect.minY + point.1 * rect.height)
+-      if index == 0 { path.move(to: p) } else { path.addLine(to: p) }
+-    }
++    path.move(to: CGPoint(x: cx, y: rect.minY))
++    path.addQuadCurve(to: CGPoint(x: rect.maxX, y: cy), control: CGPoint(x: cx + w, y: cy - h))
++    path.addQuadCurve(to: CGPoint(x: cx, y: rect.maxY), control: CGPoint(x: cx + w, y: cy + h))
++    path.addQuadCurve(to: CGPoint(x: rect.minX, y: cy), control: CGPoint(x: cx - w, y: cy + h))
++    path.addQuadCurve(to: CGPoint(x: cx, y: rect.minY), control: CGPoint(x: cx - w, y: cy - h))
+@@ -1888 +1832 @@ struct BrandPromptMark: View {
+-      .frame(width: 7, height: 11)
++      .frame(width: 11, height: 11)
+@@ -2536 +2480 @@ struct MainPage: View {
+-        Wordmark().frame(height: 13)
++        Wordmark().frame(height: 15)
+@@ -2659 +2603 @@ struct GatePage: View {
+-      Wordmark().frame(height: 13)
++      Wordmark().frame(height: 15)
+@@ -2716 +2660 @@ struct Wordmark: View {
+-        .accessibilityLabel("Cindy")
++        .accessibilityLabel("crush")
+@@ -2718 +2662 @@ struct Wordmark: View {
+-      Text("Cindy").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
++      Text("crush.").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
+@@ -6320 +6264 @@ struct StatusPreview: View {
+-    .accessibilityLabel(text.isEmpty ? "Cindy" : "Cindy \(text)")
++    .accessibilityLabel(text.isEmpty ? "crush" : "crush \(text)")
+@@ -6680,2 +6624,3 @@ enum MenubarHelperMain {
+-let cindySilhouettePath = "M 18.163,3.549 C 18.561,3.879 18.876,4.238 19.198,4.64 C 19.268,4.71 19.339,4.78 19.411,4.852 C 19.492,4.934 19.574,5.015 19.658,5.099 C 19.707,5.148 19.756,5.196 19.807,5.246 C 20.975,6.474 21.548,8.384 21.521,10.044 C 21.495,10.615 21.368,11.261 20.977,11.697 C 20.936,11.732 20.894,11.768 20.852,11.805 C 20.852,11.562 20.852,11.32 20.852,11.07 C 20.633,11.931 20.637,12.526 20.946,13.369 C 21.317,14.501 21.213,15.792 20.72,16.867 C 20.364,17.549 20.364,17.549 20.025,17.775 C 20.039,17.703 20.054,17.631 20.068,17.557 C 20.077,17.511 20.077,17.511 20.123,17.275 C 20.141,17.183 20.159,17.09 20.178,16.994 C 20.188,16.919 20.198,16.843 20.209,16.764 C 20.178,16.734 20.148,16.704 20.117,16.673 C 20.107,16.753 20.098,16.833 20.088,16.915 C 19.896,17.855 19.189,18.653 18.463,19.244 C 17.965,19.568 17.495,19.757 16.902,19.796 C 17.054,19.644 17.205,19.492 17.361,19.336 C 17.086,19.336 17.086,19.336 16.81,19.428 C 16.621,19.435 16.431,19.436 16.242,19.434 C 16.142,19.433 16.042,19.432 15.939,19.431 C 15.863,19.43 15.787,19.429 15.708,19.428 C 15.799,19.368 15.89,19.307 15.983,19.244 C 15.898,19.247 15.813,19.249 15.725,19.251 C 15.611,19.253 15.498,19.254 15.381,19.256 C 15.269,19.258 15.157,19.26 15.042,19.262 C 14.677,19.243 14.4,19.174 14.055,19.061 C 14.149,18.786 14.248,18.513 14.347,18.24 C 14.374,18.162 14.401,18.084 14.429,18.003 C 14.638,17.438 14.638,17.438 14.908,17.298 C 15.231,17.321 15.513,17.399 15.823,17.494 C 16.353,17.646 16.809,17.746 17.361,17.683 C 17.713,17.485 17.801,17.281 17.918,16.902 C 18.096,16.333 18.096,16.333 18.372,16.122 C 18.432,16.122 18.493,16.122 18.555,16.122 C 18.55,16.051 18.544,15.981 18.538,15.909 C 18.555,15.662 18.555,15.662 18.693,15.533 C 18.87,15.345 18.853,15.256 18.848,15.002 C 18.875,14.596 19.004,14.442 19.302,14.17 C 19.37,14.114 19.439,14.059 19.509,14.002 C 19.658,13.825 19.658,13.825 19.651,13.601 C 19.559,13.348 19.446,13.159 19.29,12.941 C 18.966,12.484 18.91,12.168 18.897,11.606 C 18.895,11.541 18.894,11.477 18.892,11.41 C 18.886,11.203 18.882,10.996 18.877,10.788 C 18.858,9.96 18.837,9.138 18.739,8.314 C 18.678,8.314 18.618,8.314 18.555,8.314 C 18.538,8.426 18.521,8.538 18.504,8.653 C 18.133,10.262 16.849,11.349 15.68,12.413 C 14.855,13.168 14.222,13.835 14.115,14.994 C 14.099,15.675 14.158,16.228 14.422,16.856 C 14.109,16.759 13.87,16.672 13.595,16.489 C 13.563,16.603 13.531,16.716 13.498,16.833 C 13.279,17.493 12.925,18.134 12.467,18.657 C 12.309,18.877 12.309,18.877 12.315,19.07 C 12.413,19.269 12.522,19.396 12.677,19.554 C 12.985,19.893 13.235,20.25 13.481,20.634 C 13.515,20.688 13.55,20.741 13.585,20.797 C 14.146,21.686 14.146,21.686 14.146,22 C 13.75,21.874 13.374,21.722 12.993,21.558 C 11.378,20.9 9.722,20.714 7.992,20.622 C 8.028,20.575 8.064,20.528 8.101,20.479 C 8.37,20.121 8.637,19.761 8.894,19.394 C 8.947,19.317 9.001,19.241 9.056,19.162 C 9.187,18.969 9.187,18.969 9.278,18.785 C 9.245,18.78 9.245,18.78 9.077,18.756 C 8.797,18.688 8.6,18.576 8.36,18.418 C 8.36,18.478 8.36,18.539 8.36,18.602 C 7.479,18.463 6.695,17.922 6.155,17.224 C 5.981,16.926 5.832,16.623 5.696,16.305 C 5.74,16.453 5.784,16.6 5.828,16.747 C 5.853,16.829 5.877,16.911 5.903,16.996 C 5.954,17.164 6.008,17.332 6.064,17.499 C 5.299,17.281 4.772,16.857 4.318,16.213 C 3.714,15.033 3.82,13.901 4.043,12.631 C 3.577,13.432 3.387,14.102 3.308,15.019 C 2.824,14.591 2.572,13.903 2.481,13.274 C 2.397,11.547 3.913,10.126 4.944,8.882 C 5.479,8.227 5.879,7.592 6.224,6.822 C 6.567,6.064 6.997,5.455 7.533,4.824 C 7.593,4.75 7.652,4.675 7.713,4.599 C 10.235,1.556 15.063,1.158 18.163,3.549 Z"
+-let cindyMarkPath = cindySilhouettePath + " M 11.024,12.539 L 13.412,14.009 L 13.412,14.56 L 11.024,16.03 L 11.024,15.203 L 12.585,14.284 L 11.024,13.366 L 11.024,12.539 Z"
++let crushCrescentPath = "M 17.35 6.45 A 8.35 8.35 0 1 0 17.35 17.55 A 1.38 1.38 0 0 0 15.42 15.58 A 5.45 5.45 0 1 1 15.42 8.42 A 1.38 1.38 0 0 0 17.35 6.45 Z"
++let crushStarPath = "M 16.55 7.85 C 16.92 10.2 17.85 11.12 20.2 11.5 C 17.85 11.88 16.92 12.8 16.55 15.15 C 16.18 12.8 15.25 11.88 12.9 11.5 C 15.25 11.12 16.18 10.2 16.55 7.85 Z"
++let cindyMarkPath = crushCrescentPath + " " + crushStarPath
+diff --git a/apps/desktop/native/menubar/status-button.test.swift b/apps/desktop/native/menubar/status-button.test.swift
+index c01a1dd7..afb6711a 100644
+--- a/apps/desktop/native/menubar/status-button.test.swift
++++ b/apps/desktop/native/menubar/status-button.test.swift
+@@ -38 +38 @@ enum StatusButtonTests {
+-      check(button.accessibilityLabel() == "Cindy, 42%", "initial accessibility label")
++      check(button.accessibilityLabel() == "crush, 42%", "initial accessibility label")
+@@ -50 +50 @@ enum StatusButtonTests {
+-      check(button.accessibilityLabel() == "Cindy, 2 · 43%", "accessibility follows title")
++      check(button.accessibilityLabel() == "crush, 2 · 43%", "accessibility follows title")
+@@ -79 +79 @@ enum StatusButtonTests {
+-      check(button.accessibilityLabel() == "Cindy", "icon-only accessibility label")
++      check(button.accessibilityLabel() == "crush", "icon-only accessibility label")
+@@ -90 +90 @@ enum StatusButtonTests {
+-      check(button.toolTip == nil && button.accessibilityLabel() == "Cindy", "empty view clears tooltip and accessibility")
++      check(button.toolTip == nil && button.accessibilityLabel() == "crush", "empty view clears tooltip and accessibility")
 diff --git a/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts b/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6349c53b48367ac2b1eb481dd8d50ce95c1f233c
+index 00000000..3363a552
 --- /dev/null
 +++ b/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,70 @@
 +import { describe, expect, it, vi } from 'vitest';
 +import { randomUUID } from 'node:crypto';
 +import { fileURLToPath } from 'node:url';
@@ -99,6 +265,8 @@ index 0000000000000000000000000000000000000000..6349c53b48367ac2b1eb481dd8d50ce9
 +    expect(bridgeCopy('Cindy · github.com/makecindy/cindy','zh-CN')).toBe('crush · github.com/wchange77/bridge-v4/tree/develop/bridge-vessel/next');
 +    expect(bridgeCopy('feedback@cindy.app','zh-CN')).toContain('本机日志');
 +    expect(bridgeCopy('A.cindy','en')).toBe('A.crush');
++    expect(bridgeCopy('CINDY Light','en')).toBe('crush Light');
++    expect(bridgeCopy('打开 Cindy','zh-CN')).toBe('打开 crush');
 +    expect(bridgeCopy('{{cindyBranches}}','en')).toBe('{{cindyBranches}}');
 +  });
 +  it('keeps the basic session guidance short and independent of vendor accounts',()=>{
@@ -117,7 +285,7 @@ index 0000000000000000000000000000000000000000..6349c53b48367ac2b1eb481dd8d50ce9
 +  });
 +});
 diff --git a/apps/desktop/src/main/__tests__/serverApiClient.test.ts b/apps/desktop/src/main/__tests__/serverApiClient.test.ts
-index 64a8e15070b66bfb490183a4076e998ff425830f..7ab9d9a0e2511d29e9db615d28485dfbcb4eeae7 100644
+index 64a8e150..7ab9d9a0 100644
 --- a/apps/desktop/src/main/__tests__/serverApiClient.test.ts
 +++ b/apps/desktop/src/main/__tests__/serverApiClient.test.ts
 @@ -62,0 +63,16 @@ describe('serverApiFetch', () => {
@@ -138,7 +306,7 @@ index 64a8e15070b66bfb490183a4076e998ff425830f..7ab9d9a0e2511d29e9db615d28485dfb
 +  });
 +
 diff --git a/apps/desktop/src/main/agent-binaries/background-update.ts b/apps/desktop/src/main/agent-binaries/background-update.ts
-index 863b21acdcfcf0a88e5e785d57b9e7295e211dc6..e27cc8448ac6c4b22b55cdef439908f6c5ffa0b0 100644
+index 863b21ac..e27cc844 100644
 --- a/apps/desktop/src/main/agent-binaries/background-update.ts
 +++ b/apps/desktop/src/main/agent-binaries/background-update.ts
 @@ -15 +15 @@ export function startBinaryBackgroundUpdates(): void {
@@ -146,7 +314,7 @@ index 863b21acdcfcf0a88e5e785d57b9e7295e211dc6..e27cc8448ac6c4b22b55cdef439908f6
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1' || unsubscribe || !app.isPackaged || isCindyPersonalRuntime()) return;
 diff --git a/apps/desktop/src/main/agent-binaries/bridge-pi.ts b/apps/desktop/src/main/agent-binaries/bridge-pi.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f89419e452bb6acaec2a27a9e6bea742eebc174
+index 00000000..5f89419e
 --- /dev/null
 +++ b/apps/desktop/src/main/agent-binaries/bridge-pi.ts
 @@ -0,0 +1,37 @@
@@ -188,7 +356,7 @@ index 0000000000000000000000000000000000000000..5f89419e452bb6acaec2a27a9e6bea74
 +  return result.binaryPath;
 +}
 diff --git a/apps/desktop/src/main/agent-binaries/index.ts b/apps/desktop/src/main/agent-binaries/index.ts
-index 2a45c816dbd6a404972cac92f33edb1c671789e4..10051b9bde307973e8a673a201c8aba7221218bc 100644
+index 2a45c816..10051b9b 100644
 --- a/apps/desktop/src/main/agent-binaries/index.ts
 +++ b/apps/desktop/src/main/agent-binaries/index.ts
 @@ -1,0 +2 @@ import { createPiKernelManager, type PiKernelManager } from './pi-kernel-manager
@@ -206,14 +374,14 @@ index 2a45c816dbd6a404972cac92f33edb1c671789e4..10051b9bde307973e8a673a201c8aba7
 +      }
 +    }
 diff --git a/apps/desktop/src/main/agent-island/liveActivity.ts b/apps/desktop/src/main/agent-island/liveActivity.ts
-index 182c507c120d7a7aafb3995894327925a5ba82d5..649c215e2945ae5eaa9bad1722095c4f9aaef4ee 100644
+index 182c507c..649c215e 100644
 --- a/apps/desktop/src/main/agent-island/liveActivity.ts
 +++ b/apps/desktop/src/main/agent-island/liveActivity.ts
 @@ -209 +209 @@ export class AgentIslandLiveActivity {
 -      appName: 'Cindy',
 +      appName: process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush' : 'Cindy',
 diff --git a/apps/desktop/src/main/bootstrap-electron.ts b/apps/desktop/src/main/bootstrap-electron.ts
-index 9f085f689a79311236d7e717a345557a98bab26f..3ba21c6fb0035c9b5adc92d6249693665af0959f 100644
+index 9f085f68..6a415cf3 100644
 --- a/apps/desktop/src/main/bootstrap-electron.ts
 +++ b/apps/desktop/src/main/bootstrap-electron.ts
 @@ -1093,0 +1094 @@ import {
@@ -282,71 +450,89 @@ index 9f085f689a79311236d7e717a345557a98bab26f..3ba21c6fb0035c9b5adc92d624969366
 +          visible: process.env.BRIDGE_PERSONAL_BUILD !== '1',
 @@ -4142,0 +4152 @@ function installApplicationMenu(
 +          visible: process.env.BRIDGE_PERSONAL_BUILD !== '1',
-@@ -5009 +5019 @@ watchCindyVersionStartupResult();
+@@ -4552 +4562,5 @@ const linuxTray = createLinuxTrayController<Menu>({
+-    const iconPath = app.isPackaged
++    const fileName = process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush-tray.png' : 'icon.png';
++    const preferred = app.isPackaged
++      ? path.join(process.resourcesPath, fileName)
++      : path.join(__dirname, '../../resources', fileName);
++    const fallback = app.isPackaged
+@@ -4554,0 +4569 @@ const linuxTray = createLinuxTrayController<Menu>({
++    const iconPath = fs.existsSync(preferred) ? preferred : fallback;
+@@ -4580 +4595,5 @@ function ensureWindowsTray(): boolean {
+-    const iconPath = app.isPackaged
++    const fileName = process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush-tray.png' : 'icon.png';
++    const preferred = app.isPackaged
++      ? path.join(process.resourcesPath, fileName)
++      : path.join(__dirname, '../../resources', fileName);
++    const fallback = app.isPackaged
+@@ -4582,0 +4602 @@ function ensureWindowsTray(): boolean {
++    const iconPath = fs.existsSync(preferred) ? preferred : fallback;
+@@ -5009 +5029 @@ watchCindyVersionStartupResult();
 -if (!isCindyPersonalRuntime()) registerDeepLinkProtocol();
 +if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !isCindyPersonalRuntime()) registerDeepLinkProtocol();
-@@ -5244 +5254 @@ const createWindow = () => {
+@@ -5244 +5264 @@ const createWindow = () => {
 -    title: BRAND_NAME,
 +    title: process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush · 舰桥' : BRAND_NAME,
-@@ -5377,0 +5388 @@ const createWindow = () => {
+@@ -5377,0 +5398 @@ const createWindow = () => {
 +  monitorBridgeWindow(mainWindow, getGhostManager);
-@@ -5479 +5490 @@ const createWindow = () => {
+@@ -5479 +5500 @@ const createWindow = () => {
 -    scheduleStartupBackfill();
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') scheduleStartupBackfill();
-@@ -5676,0 +5688 @@ function syncPluginMarketForActiveOwner(
+@@ -5676,0 +5698 @@ function syncPluginMarketForActiveOwner(
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
-@@ -5937 +5949 @@ const registerIpcHandlers = () => {
+@@ -5937 +5959 @@ const registerIpcHandlers = () => {
 -  if (!authManager.isPassiveSharedUserDataInstance()) {
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !authManager.isPassiveSharedUserDataInstance()) {
-@@ -7788 +7800 @@ const registerIpcHandlers = () => {
+@@ -7788 +7810 @@ const registerIpcHandlers = () => {
 -    startMultiboxAutoUpdate({
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') startMultiboxAutoUpdate({
-@@ -7813 +7825 @@ const registerIpcHandlers = () => {
+@@ -7813 +7835 @@ const registerIpcHandlers = () => {
 -    hasCachedManifest: () => getCachedManifest() !== null,
 +    hasCachedManifest: () => process.env.BRIDGE_PERSONAL_BUILD === '1' || getCachedManifest() !== null,
-@@ -8216 +8228 @@ const registerIpcHandlers = () => {
+@@ -8216 +8238 @@ const registerIpcHandlers = () => {
 -    pluginMarketSyncScheduler.onOwnerScopeChange(
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') pluginMarketSyncScheduler.onOwnerScopeChange(
-@@ -8224 +8236 @@ const registerIpcHandlers = () => {
+@@ -8224 +8246 @@ const registerIpcHandlers = () => {
 -  pluginMarketSyncScheduler.startPeriodic();
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') pluginMarketSyncScheduler.startPeriodic();
-@@ -10222,0 +10235,3 @@ app.on('ready', async () => {
+@@ -10222,0 +10245,3 @@ app.on('ready', async () => {
 +  registerBridgeTools();
 +  registerBridgeLocal(getGhostManager);
 +  registerCrushCatalog(getGhostManager);
-@@ -10286 +10301 @@ app.on('ready', async () => {
+@@ -10286 +10311 @@ app.on('ready', async () => {
 -  if (app.isPackaged && process.platform === 'darwin' && !app.isInApplicationsFolder()) {
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && app.isPackaged && process.platform === 'darwin' && !app.isInApplicationsFolder()) {
-@@ -10306 +10321 @@ app.on('ready', async () => {
+@@ -10306 +10331 @@ app.on('ready', async () => {
 -    void cleanupLegacyDevShortcut().catch((err: unknown) => {
 +    if (process.env.BRIDGE_PERSONAL_BUILD !== '1') void cleanupLegacyDevShortcut().catch((err: unknown) => {
-@@ -10309 +10324 @@ app.on('ready', async () => {
+@@ -10309 +10334 @@ app.on('ready', async () => {
 -    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
 +    app.setAppUserModelId(process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'work.bridge.vessel' : WINDOWS_APP_USER_MODEL_ID);
-@@ -10493,0 +10509 @@ app.on('ready', async () => {
+@@ -10493,0 +10519 @@ app.on('ready', async () => {
 +      await initializeBridge(getGhostManager);
-@@ -10848 +10864 @@ app.on('ready', async () => {
+@@ -10848 +10874 @@ app.on('ready', async () => {
 -  initAnalyticsSettingsService({
 +  initAnalyticsSettingsService(process.env.BRIDGE_PERSONAL_BUILD === '1' ? undefined : {
-@@ -10860,0 +10877,3 @@ app.on('ready', async () => {
+@@ -10860,0 +10887,3 @@ app.on('ready', async () => {
 +  // Local draft recovery starts as soon as the renderer mounts. It must not
 +  // wait for runtime discovery, model setup or any external provider.
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1' && !hostClientMode) registerLocalDraftIpc();
-@@ -10870 +10889 @@ app.on('ready', async () => {
+@@ -10870 +10899 @@ app.on('ready', async () => {
 -  if (!hostClientMode) initHeartbeatService();
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && !hostClientMode) initHeartbeatService();
-@@ -10893 +10912 @@ app.on('ready', async () => {
+@@ -10893 +10922 @@ app.on('ready', async () => {
 -  if (isIndependentRemoteDaemonOptIn()) {
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1' && isIndependentRemoteDaemonOptIn()) {
-@@ -10914 +10933 @@ app.on('ready', async () => {
+@@ -10914 +10943 @@ app.on('ready', async () => {
 -  if (instance) {
 +  if (instance && process.env.BRIDGE_PERSONAL_BUILD !== '1') {
-@@ -10967 +10986 @@ app.on('ready', async () => {
+@@ -10967 +10996 @@ app.on('ready', async () => {
 -  registerSharedTaskIpc(isSharedTaskAvailable, isSharedTaskRelayOnline, waitForSharedTaskRelay);
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') registerSharedTaskIpc(isSharedTaskAvailable, isSharedTaskRelayOnline, waitForSharedTaskRelay);
 diff --git a/apps/desktop/src/main/bridgeCatalog.ts b/apps/desktop/src/main/bridgeCatalog.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0f7f1c926793bda9b41d7f8aa33f580a95118d41
+index 00000000..0f7f1c92
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeCatalog.ts
 @@ -0,0 +1,137 @@
@@ -489,7 +675,7 @@ index 0000000000000000000000000000000000000000..0f7f1c926793bda9b41d7f8aa33f580a
 +}
 diff --git a/apps/desktop/src/main/bridgeDesktop.ts b/apps/desktop/src/main/bridgeDesktop.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b239bef22cff338bb585c015a18488faa9d831f9
+index 00000000..d88e47c4
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeDesktop.ts
 @@ -0,0 +1,177 @@
@@ -508,7 +694,7 @@ index 0000000000000000000000000000000000000000..b239bef22cff338bb585c015a18488fa
 +const engines = new Map([['bridge-agy', 'agy'], ['bridge-gemini', 'gemini'], ['bridge-deepseek', 'dsh']]);
 +let pending = false;
 +// User-visible names are independent of on-disk library identifiers.
-+const shippedRevisions: Record<string, string[]> = {"bridge-agy":["1ca5b0b802f9b8d6ca74dc2f677a7c5a008f60c948a40985bbabd6968a447b37"],"bridge-deepseek":["783a8f452e71ee692896062c4825960441f6efa8d966b0afd5f206dfa1e9ccc2"],"bridge-gemini":["3eca454eac28a63891afddf3b421006fff376ff3082f7589b26fe4f125794371"],"bridge-claude":["6ceee99864c0b725c198ed2dfd3ce6a264ef5a4ee505b6767aa55619b1d9af47"],"bridge-history":["ad1758aeaf551b62193e3ccd2bf4c2c9a65876c1241e2be9aea689cc8d957512"],"bridge-vessel":["a126fbf5b0aa8a1b07084aa6bc6535eb01ba42a32f5fd53a111684bdc2cad602","4c21aa0216850c1082fefd93ad7a8fbfe099ea1ef6a2dec5cec99b423328f8f0","712f2153ae1b502f168e7b0c341f588719538c5ed31fea30b57511421c9ed51e"]};
++const shippedRevisions: Record<string, string[]> = {"bridge-agy":["1ca5b0b802f9b8d6ca74dc2f677a7c5a008f60c948a40985bbabd6968a447b37"],"bridge-deepseek":["783a8f452e71ee692896062c4825960441f6efa8d966b0afd5f206dfa1e9ccc2"],"bridge-gemini":["3eca454eac28a63891afddf3b421006fff376ff3082f7589b26fe4f125794371"],"bridge-claude":["6ceee99864c0b725c198ed2dfd3ce6a264ef5a4ee505b6767aa55619b1d9af47","db05dc29baa810bee1eed74107a24099c083bd124eec62e4ca2611e537ff28f7"],"bridge-history":["ad1758aeaf551b62193e3ccd2bf4c2c9a65876c1241e2be9aea689cc8d957512","9d73e400e1f91ecfa2f308a6222d4bafe99f041550819fd9c428f1e828fd265a"],"bridge-vessel":["a126fbf5b0aa8a1b07084aa6bc6535eb01ba42a32f5fd53a111684bdc2cad602","4c21aa0216850c1082fefd93ad7a8fbfe099ea1ef6a2dec5cec99b423328f8f0","712f2153ae1b502f168e7b0c341f588719538c5ed31fea30b57511421c9ed51e","429cfb9d3b7a54ee1c2f6d2b0454849745b57879ab01642ab29740089953aa5c"]};
 +let installed = false;
 +let presenceReady = false;
 +let peerNames: (() => Promise<string[] | null>) | undefined;
@@ -672,7 +858,7 @@ index 0000000000000000000000000000000000000000..b239bef22cff338bb585c015a18488fa
 +}
 diff --git a/apps/desktop/src/main/bridgeMarketSsh.ts b/apps/desktop/src/main/bridgeMarketSsh.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..84eeae8beba7c7c8b72df4d629fbfa4b11875dd2
+index 00000000..84eeae8b
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeMarketSsh.ts
 @@ -0,0 +1,31 @@
@@ -709,7 +895,7 @@ index 0000000000000000000000000000000000000000..84eeae8beba7c7c8b72df4d629fbfa4b
 +}
 diff --git a/apps/desktop/src/main/bridgeTools.ts b/apps/desktop/src/main/bridgeTools.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..074892371f800421924ae7962504ae0c53490527
+index 00000000..07489237
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeTools.ts
 @@ -0,0 +1,75 @@
@@ -789,7 +975,7 @@ index 0000000000000000000000000000000000000000..074892371f800421924ae7962504ae0c
 +  });
 +}
 diff --git a/apps/desktop/src/main/cindy-brain/GhostManager.ts b/apps/desktop/src/main/cindy-brain/GhostManager.ts
-index 7e758a8bc4744db49ab770efc5fa10a49b7c003c..fe3811a0a5c7d51629d49b2420924e58121c1631 100644
+index 7e758a8b..fe3811a0 100644
 --- a/apps/desktop/src/main/cindy-brain/GhostManager.ts
 +++ b/apps/desktop/src/main/cindy-brain/GhostManager.ts
 @@ -3910 +3910,2 @@ export class GhostManager {
@@ -797,7 +983,7 @@ index 7e758a8bc4744db49ab770efc5fa10a49b7c003c..fe3811a0a5c7d51629d49b2420924e58
 +      return { rejection: { code: 'file-invalid', reason: process.env.BRIDGE_PERSONAL_BUILD === '1'
 +        ? '无效的 crush 插件包' : '不是合法的 .cindy 压缩包' } };
 diff --git a/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts b/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts
-index 2a15a0f5130ffec1a18ad20ce8461ac5d057bb50..942d3992b87810a654356edff65f04f94bf4f042 100644
+index 2a15a0f5..942d3992 100644
 --- a/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts
 +++ b/apps/desktop/src/main/cindy-brain/exportGhostPackage.ts
 @@ -486 +486,4 @@ export async function exportGhostPackage(
@@ -810,7 +996,7 @@ index 2a15a0f5130ffec1a18ad20ce8461ac5d057bb50..942d3992b87810a654356edff65f04f9
 -      filters: [{ name: deps.fileTypeLabel, extensions: ['cindy'] }],
 +      filters: [{ name: crush ? 'crush 插件' : deps.fileTypeLabel, extensions: [crush ? 'crush' : 'cindy'] }],
 diff --git a/apps/desktop/src/main/cindy-brain/forge.ts b/apps/desktop/src/main/cindy-brain/forge.ts
-index 1284dca6849d5e4177ce0b41429a8bc6fb8d17e8..6960434d352446bf8aef5ead167cab8b38a373bf 100644
+index 1284dca6..6960434d 100644
 --- a/apps/desktop/src/main/cindy-brain/forge.ts
 +++ b/apps/desktop/src/main/cindy-brain/forge.ts
 @@ -117,0 +118 @@ function shouldSkip(name: string): boolean {
@@ -821,7 +1007,7 @@ index 1284dca6849d5e4177ce0b41429a8bc6fb8d17e8..6960434d352446bf8aef5ead167cab8b
 +      ? 'crush-' + built.manifest.id.replace(/^crush-/, '') + '-' + built.manifest.version + '.crush'
 +      : `${built.manifest.id}-${built.manifest.version}.cindy`,
 diff --git a/apps/desktop/src/main/cindy-brain/index.ts b/apps/desktop/src/main/cindy-brain/index.ts
-index 2108e61e99d8100617837e330ad898c798ff71e1..0d8f07c7e80d85defeac42ec39c92dfc34f2d930 100644
+index 2108e61e..0d8f07c7 100644
 --- a/apps/desktop/src/main/cindy-brain/index.ts
 +++ b/apps/desktop/src/main/cindy-brain/index.ts
 @@ -11565 +11565,3 @@ export function registerGhostIpc(
@@ -830,14 +1016,16 @@ index 2108e61e99d8100617837e330ad898c798ff71e1..0d8f07c7e80d85defeac42ec39c92dfc
 +        ? [{ name: 'crush 插件', extensions: ['crush'] }]
 +        : [{ name: 'Cindy Ghost', extensions: ['cindy'] }],
 diff --git a/apps/desktop/src/main/clientEndpointsService.ts b/apps/desktop/src/main/clientEndpointsService.ts
-index aa5b492d6a5311bb8f700eb82029f8e892bad66a..17863d50b249be09d97ad8ec7c9ed07199c6515e 100644
+index aa5b492d..ebdbd9e9 100644
 --- a/apps/desktop/src/main/clientEndpointsService.ts
 +++ b/apps/desktop/src/main/clientEndpointsService.ts
-@@ -81,0 +82,3 @@ export function resolveEndpointSource(input: ResolveEndpointSourceInput): Endpoi
+@@ -5,0 +6 @@ import { app, clipboard, dialog, ipcMain, net, netLog } from 'electron';
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -81,0 +83,3 @@ export function resolveEndpointSource(input: ResolveEndpointSourceInput): Endpoi
 +  if (input.isPackaged && process.env.BRIDGE_PERSONAL_BUILD === '1') {
 +    return { kind: 'file', filePath: path.join(app.getAppPath(), 'bridge-endpoint.json') };
 +  }
-@@ -370,0 +374,13 @@ export function promptRetryDialog(
+@@ -370,0 +375,13 @@ export function promptRetryDialog(
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') {
 +    const zh = locale.startsWith('zh');
 +    const choice = dialog.showMessageBoxSync({
@@ -851,19 +1039,31 @@ index aa5b492d6a5311bb8f700eb82029f8e892bad66a..17863d50b249be09d97ad8ec7c9ed071
 +    });
 +    return choice===0 ? 'retry' : 'exit';
 +  }
-@@ -656 +672 @@ export async function initClientEndpoints(): Promise<boolean> {
+@@ -385 +402 @@ export function promptRetryDialog(
+-      title: 'Cindy',
++      title: BRAND_NAME,
+@@ -656 +673 @@ export async function initClientEndpoints(): Promise<boolean> {
 -  const versionSnapshot = getCindyVersionEndpointOverride();
 +  const versionSnapshot = process.env.BRIDGE_PERSONAL_BUILD === '1' ? null : getCindyVersionEndpointOverride();
-@@ -722,0 +739 @@ export async function initClientEndpoints(): Promise<boolean> {
+@@ -722,0 +740 @@ export async function initClientEndpoints(): Promise<boolean> {
 +    process.env.BRIDGE_PERSONAL_BUILD === '1' ||
+diff --git a/apps/desktop/src/main/commands/registry.ts b/apps/desktop/src/main/commands/registry.ts
+index ddd72aa5..fe6c22d8 100644
+--- a/apps/desktop/src/main/commands/registry.ts
++++ b/apps/desktop/src/main/commands/registry.ts
+@@ -1,0 +2 @@ import type { DesktopCommandMeta } from '@cindy/maker-core';
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -37 +38 @@ export class DesktopCommandRegistry {
+-        meta: 'Cindy',
++        meta: BRAND_NAME,
 diff --git a/apps/desktop/src/main/device-link/index.ts b/apps/desktop/src/main/device-link/index.ts
-index c53c90d7d7387176adf5d5318e1a5a89328d5a26..977dfe60a17aac196dd976fac5e96510b571016c 100644
+index c53c90d7..977dfe60 100644
 --- a/apps/desktop/src/main/device-link/index.ts
 +++ b/apps/desktop/src/main/device-link/index.ts
 @@ -1377,0 +1378 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
 diff --git a/apps/desktop/src/main/i18n.ts b/apps/desktop/src/main/i18n.ts
-index efc733aaaab75cecb9e5e342fc0e22fe15fa332e..14d765ec657cd5c9cc3d983a82921ebb0a21b91a 100644
+index efc733aa..14d765ec 100644
 --- a/apps/desktop/src/main/i18n.ts
 +++ b/apps/desktop/src/main/i18n.ts
 @@ -1,0 +2 @@ import fs from 'node:fs';
@@ -875,7 +1075,7 @@ index efc733aaaab75cecb9e5e342fc0e22fe15fa332e..14d765ec657cd5c9cc3d983a82921ebb
 -      if (raw !== null) return raw.replaceAll('{{appName}}', BRAND_NAME);
 +      if (raw !== null) return (process.env.BRIDGE_PERSONAL_BUILD === '1' ? bridgeCopy(raw, loc) : raw).replaceAll('{{appName}}', BRAND_NAME);
 diff --git a/apps/desktop/src/main/im/shared/__tests__/channelToolPolicy.test.ts b/apps/desktop/src/main/im/shared/__tests__/channelToolPolicy.test.ts
-index 140e022a860f1701d4b40e69bde0338119331f06..265e67cb37f67c880f099b5ba108df4dbd14a0a4 100644
+index 140e022a..265e67cb 100644
 --- a/apps/desktop/src/main/im/shared/__tests__/channelToolPolicy.test.ts
 +++ b/apps/desktop/src/main/im/shared/__tests__/channelToolPolicy.test.ts
 @@ -27 +27 @@ describe('production channel policy for Pi management', () => {
@@ -884,14 +1084,14 @@ index 140e022a860f1701d4b40e69bde0338119331f06..265e67cb37f67c880f099b5ba108df4d
 @@ -37,0 +38 @@ describe('production channel policy for Pi management', () => {
 +    expect(channelForceConfirmToolCall('crush_pi_command', { args })).toBe(false);
 diff --git a/apps/desktop/src/main/im/shared/channelToolPolicy.ts b/apps/desktop/src/main/im/shared/channelToolPolicy.ts
-index 96595718e94a48878583e4648fc27cc5ecfded3b..d846d42cda7b1da5a7c9a826137089d166480ed9 100644
+index 96595718..d846d42c 100644
 --- a/apps/desktop/src/main/im/shared/channelToolPolicy.ts
 +++ b/apps/desktop/src/main/im/shared/channelToolPolicy.ts
 @@ -112 +112 @@ function piManagementNeedsConfirmation(toolName: string, input: unknown): boolea
 -  if (name !== 'cindy_pi_command' && name !== 'cindy_pi_extension') return false;
 +  if (name !== 'cindy_pi_command' && name !== 'cindy_pi_extension' && name !== 'crush_pi_command') return false;
 diff --git a/apps/desktop/src/main/index.ts b/apps/desktop/src/main/index.ts
-index 5a7673e4bbeb7e928ee60d3323eefcdc7626e299..3ee8c1fc4557d4fe36818f1aaf1dce1c41b20af4 100644
+index 5a7673e4..3ee8c1fc 100644
 --- a/apps/desktop/src/main/index.ts
 +++ b/apps/desktop/src/main/index.ts
 @@ -51 +51,10 @@ if (isPackagedNativeAbiSmoke()) {
@@ -919,14 +1119,14 @@ index 5a7673e4bbeb7e928ee60d3323eefcdc7626e299..3ee8c1fc4557d4fe36818f1aaf1dce1c
 -    if (await dispatchCindyVersionStartup()) return;
 +    if (!bridgeDesktop && await dispatchCindyVersionStartup()) return;
 diff --git a/apps/desktop/src/main/local-agent/runtime.ts b/apps/desktop/src/main/local-agent/runtime.ts
-index 2f0822bbedc1a1f90e165fdce1d0e7e230633b45..8416f66e83baa89692175055afc57153bde5d087 100644
+index 2f0822bb..8416f66e 100644
 --- a/apps/desktop/src/main/local-agent/runtime.ts
 +++ b/apps/desktop/src/main/local-agent/runtime.ts
 @@ -140 +140 @@ export function createEventProjection(
 -          ['cindy_mcp_call_tool', 'cindy_mcp_list_tools'].includes(name)
 +          ['cindy_mcp_call_tool', 'cindy_mcp_list_tools', 'crush_mcp_call_tool', 'crush_mcp_list_tools'].includes(name)
 diff --git a/apps/desktop/src/main/local-themes/agent.ts b/apps/desktop/src/main/local-themes/agent.ts
-index 907add056438f608d937e7c68f5cde0816db1f7e..6a2ee38e6a0d5ee07992c8b008a002b9d740000e 100644
+index 907add05..6a2ee38e 100644
 --- a/apps/desktop/src/main/local-themes/agent.ts
 +++ b/apps/desktop/src/main/local-themes/agent.ts
 @@ -5 +5 @@ import { LOCAL_THEME_SUFFIX } from '../../shared/local-themes';
@@ -941,7 +1141,7 @@ index 907add056438f608d937e7c68f5cde0816db1f7e..6a2ee38e6a0d5ee07992c8b008a002b9
 -    { mimeForExt: ext => ext === '.cindy' ? 'application/zip' : null });
 +    { mimeForExt: ext => isCindyPackageFilePath('theme' + ext) ? 'application/zip' : null });
 diff --git a/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts b/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts
-index 8015c0a5ea12b5c482ca5eed15aa4ef50f2a947d..0749328abf0f4a9bde9cdc54c51fc8c7a7748f12 100644
+index 8015c0a5..0749328a 100644
 --- a/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts
 +++ b/apps/desktop/src/main/localDb/ipc/botDirectoryCore.ts
 @@ -252 +252 @@ export async function readBotProfileProjection(
@@ -954,7 +1154,7 @@ index 8015c0a5ea12b5c482ca5eed15aa4ef50f2a947d..0749328abf0f4a9bde9cdc54c51fc8c7
 +      ? (version?.identitySource ?? '').replaceAll('Cindy 客户端', '舰桥').replaceAll('Cindy', 'crush')
 +      : version?.identitySource ?? '',
 diff --git a/apps/desktop/src/main/localDb/ipc/bots.ts b/apps/desktop/src/main/localDb/ipc/bots.ts
-index 3f4b50d121e2009204c828fa2d3abe7b2bdfdb4f..037ec3250b57a9700be9dacfbdfc6dd3a66b75a9 100644
+index 3f4b50d1..037ec325 100644
 --- a/apps/desktop/src/main/localDb/ipc/bots.ts
 +++ b/apps/desktop/src/main/localDb/ipc/bots.ts
 @@ -613 +613 @@ async function readBotRemoteResourceSource(
@@ -967,7 +1167,7 @@ index 3f4b50d121e2009204c828fa2d3abe7b2bdfdb4f..037ec3250b57a9700be9dacfbdfc6dd3
 +        avatar: BOT_TEMPLATE_PRESET_AVATARS.cindy, identitySource: process.env.BRIDGE_PERSONAL_BUILD === '1'
 +          ? CINDY_DEFAULT_IDENTITY.replaceAll('Cindy 客户端', '舰桥').replaceAll('Cindy', 'crush') : CINDY_DEFAULT_IDENTITY,
 diff --git a/apps/desktop/src/main/localDb/ipc/historyViewOutline.ts b/apps/desktop/src/main/localDb/ipc/historyViewOutline.ts
-index 374686e419a9183226dc364e3b8e3a32942c61b4..b66c730fb30f4f26987b15579f1a6028e3ae900d 100644
+index 374686e4..b66c730f 100644
 --- a/apps/desktop/src/main/localDb/ipc/historyViewOutline.ts
 +++ b/apps/desktop/src/main/localDb/ipc/historyViewOutline.ts
 @@ -35 +35 @@ export function historyOutlineContent(): SQL<string> {
@@ -980,7 +1180,7 @@ index 374686e419a9183226dc364e3b8e3a32942c61b4..b66c730fb30f4f26987b15579f1a6028
 -      'input', CASE WHEN json_extract(${body}, '$.toolName') = 'cindy_mcp_call_tool'
 +      'input', CASE WHEN json_extract(${body}, '$.toolName') IN ('cindy_mcp_call_tool','crush_mcp_call_tool')
 diff --git a/apps/desktop/src/main/log-upload/index.ts b/apps/desktop/src/main/log-upload/index.ts
-index 3c9915f81e43f565cb33394bb328cc18a27e8d5f..40ff0ef09f38afeaea48d0c46665a52782a7329c 100644
+index 3c9915f8..40ff0ef0 100644
 --- a/apps/desktop/src/main/log-upload/index.ts
 +++ b/apps/desktop/src/main/log-upload/index.ts
 @@ -130,0 +131 @@ function currentTarget(): LogUploadTarget | null {
@@ -990,7 +1190,7 @@ index 3c9915f81e43f565cb33394bb328cc18a27e8d5f..40ff0ef09f38afeaea48d0c46665a527
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') onFatalShutdown(handleFatalShutdown);
 diff --git a/apps/desktop/src/main/maker-host/bridge-prompts.ts b/apps/desktop/src/main/maker-host/bridge-prompts.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad74e87c3dd328d0367888d0eb7f3b545972ecff
+index 00000000..ad74e87c
 --- /dev/null
 +++ b/apps/desktop/src/main/maker-host/bridge-prompts.ts
 @@ -0,0 +1,13 @@
@@ -1008,7 +1208,7 @@ index 0000000000000000000000000000000000000000..ad74e87c3dd328d0367888d0eb7f3b54
 +
 +export const CRUSH_ANSWER = 'Use clear Markdown. For interactive elements, look up get_capabilities with key rich-answers first. Actions require a user click. Never ask for credentials.';
 diff --git a/apps/desktop/src/main/maker-host/createDesktopProviderService.ts b/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
-index 90809158d8ae30af69339e156cf32baa423df109..e0e79216326feb75c2c33c07924ff4d510b23289 100644
+index 90809158..e0e79216 100644
 --- a/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
 +++ b/apps/desktop/src/main/maker-host/createDesktopProviderService.ts
 @@ -240 +240 @@ function buildSource(): CatalogSourceConfig {
@@ -1019,13 +1219,13 @@ index 90809158d8ae30af69339e156cf32baa423df109..e0e79216326feb75c2c33c07924ff4d5
 +    disableFetch: process.env.XDT_DISABLE_MODELS_FETCH === '1'
 +      || (process.env.BRIDGE_PERSONAL_BUILD === '1' && usesBuildRealm && !explicitUrl?.trim()),
 diff --git a/apps/desktop/src/main/maker-host/provider-model-auto-refresh.ts b/apps/desktop/src/main/maker-host/provider-model-auto-refresh.ts
-index 7fae4cbc4abe2426b7d3c941a8e4b57b6d4f8101..51b88173fdb4310dbae6de79fb24a043df6e4deb 100644
+index 7fae4cbc..51b88173 100644
 --- a/apps/desktop/src/main/maker-host/provider-model-auto-refresh.ts
 +++ b/apps/desktop/src/main/maker-host/provider-model-auto-refresh.ts
 @@ -331,0 +332 @@ export async function requestProviderModelAutoRefresh(
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
 diff --git a/apps/desktop/src/main/maker-host/runtimeConfigsCore.ts b/apps/desktop/src/main/maker-host/runtimeConfigsCore.ts
-index 7fd907f36f00442d2bd5ec32093b9ab728922798..600df4a1d84e1357d0414fd5b14d06f24595d143 100644
+index 7fd907f3..600df4a1 100644
 --- a/apps/desktop/src/main/maker-host/runtimeConfigsCore.ts
 +++ b/apps/desktop/src/main/maker-host/runtimeConfigsCore.ts
 @@ -1,0 +2 @@ import { ANSWER_DELIVERY_PROMPT, PI_ANSWER_DELIVERY_PROMPT } from '@cindy/maker-
@@ -1045,13 +1245,13 @@ index 7fd907f36f00442d2bd5ec32093b9ab728922798..600df4a1d84e1357d0414fd5b14d06f2
 -      answerDeliveryPrompt: ANSWER_DELIVERY_PROMPT,
 +      answerDeliveryPrompt: process.env.BRIDGE_PERSONAL_BUILD === '1' ? CRUSH_ANSWER : ANSWER_DELIVERY_PROMPT,
 diff --git a/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts b/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
-index a2911ddb62ba490ba4b2dd8a69ab36dd9a685184..b8892d5016bccd75d8dd1f398310c7d97d3cf3be 100644
+index a2911ddb..b8892d50 100644
 --- a/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
 +++ b/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
 @@ -82,0 +83 @@ export function createSharedGlobalSkillsPreparation(ports: SharedGlobalSkillsPre
 +    if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
 diff --git a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts b/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
-index 6172b165b9a64ef3c5946b347fb2bddd4be7ce09..3ea7f286e208e4d7ed74c2713d6d3f8a307fb0ff 100644
+index 6172b165..3ea7f286 100644
 --- a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
 +++ b/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
 @@ -115 +115,3 @@ export async function synthesizeOrcaVendorOptionsFromDb(
@@ -1065,7 +1265,7 @@ index 6172b165b9a64ef3c5946b347fb2bddd4be7ce09..3ea7f286e208e4d7ed74c2713d6d3f8a
 +      ? '\nInspect the exact server and tool with crush_mcp_list_tools, then invoke with crush_mcp_call_tool.'
 +      : '\nFor a named Orca tool, inspect its schema once with cindy_mcp_list_tools using both server and tool, then invoke it with cindy_mcp_call_tool.';
 diff --git a/apps/desktop/src/main/maker-ipc/register.ts b/apps/desktop/src/main/maker-ipc/register.ts
-index 245534840c755ba794e40f1b0300e24a9c0fb58d..31ffbc32bc68711d6bbae44d5e1bff3f5967161d 100644
+index 24553484..31ffbc32 100644
 --- a/apps/desktop/src/main/maker-ipc/register.ts
 +++ b/apps/desktop/src/main/maker-ipc/register.ts
 @@ -8021,0 +8022,7 @@ export function registerModelVisibilitySyncIpc(): void {
@@ -1085,14 +1285,14 @@ index 245534840c755ba794e40f1b0300e24a9c0fb58d..31ffbc32bc68711d6bbae44d5e1bff3f
 +        // Codex prepares the catalog again when its own process is started.
 +        if (!binaryPath && process.env.BRIDGE_PERSONAL_BUILD === '1' && targets.some(t => t.agent !== 'codex')) continue;
 diff --git a/apps/desktop/src/main/maker-ipc/turnNotificationState.ts b/apps/desktop/src/main/maker-ipc/turnNotificationState.ts
-index e88fe1513d8f60bd92d3491c849ecda76c5ab7e8..af413123e8e2541ae6e2b783f433d8b1f589e51e 100644
+index e88fe151..af413123 100644
 --- a/apps/desktop/src/main/maker-ipc/turnNotificationState.ts
 +++ b/apps/desktop/src/main/maker-ipc/turnNotificationState.ts
 @@ -341 +341 @@ export function buildSilentTurnWireNote(
 -    ? 'cindy_mcp_call_tool，server="cindy_helper"，tool="call_tool"，args={"name":"notify_current_turn","args":{}}'
 +    ? (process.env.BRIDGE_PERSONAL_BUILD === '1' ? 'crush_mcp_call_tool' : 'cindy_mcp_call_tool') + '，server="cindy_helper"，tool="call_tool"，args={"name":"notify_current_turn","args":{}}'
 diff --git a/apps/desktop/src/main/mcp-integrations/mcp-providers.ts b/apps/desktop/src/main/mcp-integrations/mcp-providers.ts
-index b8229838237efb5a28c44c70647b534fde192f63..9ebc096c106cd66533b0d5812d1848169ea71310 100644
+index b8229838..9ebc096c 100644
 --- a/apps/desktop/src/main/mcp-integrations/mcp-providers.ts
 +++ b/apps/desktop/src/main/mcp-integrations/mcp-providers.ts
 @@ -2162,0 +2163 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
@@ -1120,14 +1320,26 @@ index b8229838237efb5a28c44c70647b534fde192f63..9ebc096c106cd66533b0d5812d184816
 -      providerSharing: {
 +      providerSharing: process.env.BRIDGE_PERSONAL_BUILD === '1' ? undefined : {
 diff --git a/apps/desktop/src/main/plugin-market/service.ts b/apps/desktop/src/main/plugin-market/service.ts
-index c66252f032d60a7ed9c521cce11f0b699e76ed24..3d4c3c15f1ecba130e76bc308e85ccf186864553 100644
+index c66252f0..3d4c3c15 100644
 --- a/apps/desktop/src/main/plugin-market/service.ts
 +++ b/apps/desktop/src/main/plugin-market/service.ts
 @@ -2296 +2296 @@ export class PluginMarketService {
 -    if (!endpointConfigured || options.customSourcesOnly) {
 +    if (!endpointConfigured || options.customSourcesOnly || process.env.BRIDGE_PERSONAL_BUILD === '1') {
+diff --git a/apps/desktop/src/main/quota-overview/windowsPanel.ts b/apps/desktop/src/main/quota-overview/windowsPanel.ts
+index fb6c3c6b..15624405 100644
+--- a/apps/desktop/src/main/quota-overview/windowsPanel.ts
++++ b/apps/desktop/src/main/quota-overview/windowsPanel.ts
+@@ -1,0 +2 @@ import { app, ipcMain, screen, type BrowserWindow, type IpcMainEvent, type Recta
++import { BRAND_NAME } from '@cindy/maker-shared/branding';
+@@ -51 +52 @@ export class WindowsQuotaPanel {
+-    resolveNativeTitle: () => 'Cindy',
++    resolveNativeTitle: () => BRAND_NAME,
+@@ -240 +241 @@ export class WindowsQuotaPanel {
+-      title: 'Cindy', preload: 'quotaTrayPreload.js', query: 'quotaTray', hash: '/quota-tray',
++      title: BRAND_NAME, preload: 'quotaTrayPreload.js', query: 'quotaTray', hash: '/quota-tray',
 diff --git a/apps/desktop/src/main/releaseNotesService.ts b/apps/desktop/src/main/releaseNotesService.ts
-index cb54900803a3825eb6a888c7cc687c19c9b78b80..98b40027af39a3b6697a7bb4b8f015b1a33e9611 100644
+index cb549008..98b40027 100644
 --- a/apps/desktop/src/main/releaseNotesService.ts
 +++ b/apps/desktop/src/main/releaseNotesService.ts
 @@ -129,0 +130 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
@@ -1135,14 +1347,14 @@ index cb54900803a3825eb6a888c7cc687c19c9b78b80..98b40027af39a3b6697a7bb4b8f015b1
 @@ -158,0 +160 @@ export async function fetchReleaseNotesIndex(): Promise<string[] | null> {
 +  if (process.env.BRIDGE_PERSONAL_BUILD === '1') return null;
 diff --git a/apps/desktop/src/main/remote-daemon-bridge/index.desktop.ts b/apps/desktop/src/main/remote-daemon-bridge/index.desktop.ts
-index bb3a00f7bcf6af40f9ba93788dbac5c2fb22dd51..a3d7a2b8a3c4dc7baa1bb552e284edfa51d6b949 100644
+index bb3a00f7..a3d7a2b8 100644
 --- a/apps/desktop/src/main/remote-daemon-bridge/index.desktop.ts
 +++ b/apps/desktop/src/main/remote-daemon-bridge/index.desktop.ts
 @@ -260 +260 @@ async function connectDesktopBridge(
 -  const client = new RemoteDaemonBridgeClient({
 +  const client: RemoteDaemonBridgeClient = new RemoteDaemonBridgeClient({
 diff --git a/apps/desktop/src/main/serverApiClient.ts b/apps/desktop/src/main/serverApiClient.ts
-index 581e9a8605cbbe4a08e51fcd4459b84acda60ac4..6a7e1cc92519f17088bc95a05287cd6ccb1aa314 100644
+index 581e9a86..6a7e1cc9 100644
 --- a/apps/desktop/src/main/serverApiClient.ts
 +++ b/apps/desktop/src/main/serverApiClient.ts
 @@ -140,0 +141,6 @@ async function rawFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<RawR
@@ -1153,13 +1365,13 @@ index 581e9a8605cbbe4a08e51fcd4459b84acda60ac4..6a7e1cc92519f17088bc95a05287cd6c
 +    }
 +  }
 diff --git a/apps/desktop/src/main/toolInputRedaction.ts b/apps/desktop/src/main/toolInputRedaction.ts
-index fa0619b6ce4b21fa25b93c89b23fbefc6429140e..516d2df07cb8637ba0f5fd8c0179616ab443857c 100644
+index fa0619b6..516d2df0 100644
 --- a/apps/desktop/src/main/toolInputRedaction.ts
 +++ b/apps/desktop/src/main/toolInputRedaction.ts
 @@ -36,0 +37 @@ const PROXY_SERVER_CARRYING_TOOLS = new Set([
 +  'crush_mcp_call_tool',
 diff --git a/apps/desktop/src/main/updateService.ts b/apps/desktop/src/main/updateService.ts
-index b3d264ef5addd9b7354b0f033610fee0c6752676..a09d3c026ef2b1bc0fea9c8154a5600fe5257ebe 100644
+index b3d264ef..a09d3c02 100644
 --- a/apps/desktop/src/main/updateService.ts
 +++ b/apps/desktop/src/main/updateService.ts
 @@ -6 +6,2 @@ import { spawn } from 'node:child_process';
@@ -1167,7 +1379,7 @@ index b3d264ef5addd9b7354b0f033610fee0c6752676..a09d3c026ef2b1bc0fea9c8154a5600f
 +import { isCindyPersonalRuntime as upstreamPersonalRuntime } from './cindy-make/versionRuntimeIdentity.js';
 +const isCindyPersonalRuntime = () => process.env.BRIDGE_PERSONAL_BUILD === '1' || upstreamPersonalRuntime();
 diff --git a/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts b/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts
-index b35732f77dc897fb8ebecfa424a329af7d1b363e..929b2f5e70e00949eb062db0814a3e02dafd680f 100644
+index b35732f7..929b2f5e 100644
 --- a/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts
 +++ b/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts
 @@ -106,0 +107,12 @@ function getEffectiveAuxiliaryModelChain(custom: readonly string[] = readAuxilia
@@ -1184,7 +1396,7 @@ index b35732f77dc897fb8ebecfa424a329af7d1b363e..929b2f5e70e00949eb062db0814a3e02
 +    return {source: custom.length ? 'custom' : refs.length ? 'env' : 'auto', refs};
 +  }
 diff --git a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts b/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
-index 268b611ca3fb8b7440eb0d5d2f3513c6dec08300..ee4350ae763a7a0a6861132737096ff5a58bf359 100644
+index 268b611c..ee4350ae 100644
 --- a/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
 +++ b/apps/desktop/src/main/voice-input/CodexResponsesTextModelClient.ts
 @@ -19 +19,2 @@ const MAX_ACCUMULATED_CHARS = 64_000;
@@ -1192,7 +1404,7 @@ index 268b611ca3fb8b7440eb0d5d2f3513c6dec08300..ee4350ae763a7a0a6861132737096ff5
 +const DISABLE_PREWARM = process.env.BRIDGE_PERSONAL_BUILD === '1'
 +  || process.env.XDT_VOICE_INPUT_DISABLE_REFINER_PREWARM === '1';
 diff --git a/apps/desktop/src/main/voice-input/VoiceInputModelSelection.ts b/apps/desktop/src/main/voice-input/VoiceInputModelSelection.ts
-index 4194e9bab14d024a48d185829676d79293a49fee..c456354db7b3aa5ec53673b20fdf95f5e9852fb0 100644
+index 4194e9ba..c456354d 100644
 --- a/apps/desktop/src/main/voice-input/VoiceInputModelSelection.ts
 +++ b/apps/desktop/src/main/voice-input/VoiceInputModelSelection.ts
 @@ -9,0 +10 @@ import {
@@ -1219,7 +1431,7 @@ index 4194e9bab14d024a48d185829676d79293a49fee..c456354db7b3aa5ec53673b20fdf95f5
 -      asrProviderChain: asrChain.value,
 +      asrProviderChain: local ? asrChain.value.filter(p=>getVoiceInputAsrProfile(p).source !== 'cindy') : asrChain.value,
 diff --git a/apps/desktop/src/main/voice-input/index.ts b/apps/desktop/src/main/voice-input/index.ts
-index 3f2373dd980e6e6019e4f311cab8f62ff53eda33..97b1eef892524aeb359c60212628f13e0d67e093 100644
+index 3f2373dd..97b1eef8 100644
 --- a/apps/desktop/src/main/voice-input/index.ts
 +++ b/apps/desktop/src/main/voice-input/index.ts
 @@ -1988,2 +1988,3 @@ async function buildVoiceInputModelSelectionIpcResult(
@@ -1229,7 +1441,7 @@ index 3f2373dd980e6e6019e4f311cab8f62ff53eda33..97b1eef892524aeb359c60212628f13e
 +    asrProfiles: getVoiceInputAsrProfiles().filter((profile) => profile.mode !== 'local-offline'
 +      && (process.env.BRIDGE_PERSONAL_BUILD !== '1' || profile.source !== 'cindy')).map((profile) => ({
 diff --git a/apps/desktop/src/main/worktree/WorktreeManager.ts b/apps/desktop/src/main/worktree/WorktreeManager.ts
-index c9d43cf5c8a2c8e0873ff0a87cf140a71072ff0f..59ab3e1a1be03bd2935b32df2db52c9e6a79b2d4 100644
+index c9d43cf5..59ab3e1a 100644
 --- a/apps/desktop/src/main/worktree/WorktreeManager.ts
 +++ b/apps/desktop/src/main/worktree/WorktreeManager.ts
 @@ -507,0 +508,3 @@ async function getTakenNames(baseRepo: string, sources?: WorktreeNameReadSources
@@ -1241,7 +1453,7 @@ index c9d43cf5c8a2c8e0873ff0a87cf140a71072ff0f..59ab3e1a1be03bd2935b32df2db52c9e
 +            hint: process.env.BRIDGE_PERSONAL_BUILD === '1' ? '请检查 .crush/worktree-profiles.json 或改选完整工作区'
 +              : '请检查仓库中的 .cindy/worktree-profiles.json 配置，或改选完整工作区',
 diff --git a/apps/desktop/src/main/worktree/sparseProfiles.ts b/apps/desktop/src/main/worktree/sparseProfiles.ts
-index 636cda2fac6b05f2e646f895be745814ef47f262..67a95c5a7f5c70b0012296c53399a245a32b6bf3 100644
+index 636cda2f..67a95c5a 100644
 --- a/apps/desktop/src/main/worktree/sparseProfiles.ts
 +++ b/apps/desktop/src/main/worktree/sparseProfiles.ts
 @@ -14 +14,2 @@ const log = createLogger('WorktreeSparseProfiles');
@@ -1249,7 +1461,7 @@ index 636cda2fac6b05f2e646f895be745814ef47f262..67a95c5a7f5c70b0012296c53399a245
 +export const WORKTREE_PROFILES_CONFIG_REL_PATH = process.env.BRIDGE_PERSONAL_BUILD === '1'
 +  ? '.crush/worktree-profiles.json' : '.cindy/worktree-profiles.json';
 diff --git a/apps/desktop/src/preload/preload.ts b/apps/desktop/src/preload/preload.ts
-index b1279ffd04984733d8e85b3956c5812e9e5df793..3ed647e130b0bdb06e26e53fc65ab49c87f347bb 100644
+index b1279ffd..3ed647e1 100644
 --- a/apps/desktop/src/preload/preload.ts
 +++ b/apps/desktop/src/preload/preload.ts
 @@ -1217,0 +1218,4 @@ contextBridge.exposeInMainWorld('electronAPI', {
@@ -1259,14 +1471,15 @@ index b1279ffd04984733d8e85b3956c5812e9e5df793..3ed647e130b0bdb06e26e53fc65ab49c
 +  bridgeOpenCodex: () => ipcRenderer.invoke('bridge:open-codex'),
 diff --git a/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d645e0ca8019d0a55c03d916f3e3c35b65937a97
+index 00000000..eaf1103e
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,41 @@
 +import { useEffect, useRef, useState } from 'react';
 +import { useTranslation } from 'react-i18next';
 +import { useAuth } from '@/contexts/AuthContext';
 +import { Button } from '@/components/ui/button';
++import { CrushDynamicAvatar } from '@/components/branding/CrushDynamicAvatar';
 +import { bridgePersonalLabel } from '@/lib/bridgePersonal';
 +
 +export function BridgePersonalStart() {
@@ -1288,12 +1501,16 @@ index 0000000000000000000000000000000000000000..d645e0ca8019d0a55c03d916f3e3c35b
 +  const zh = i18n.language.startsWith('zh');
 +  const unavailable = failed || !available;
 +  return (
-+    <section className="flex h-screen flex-col items-center justify-center gap-4" data-testid="bridge-personal-start">
-+      <h1 className="text-18 font-medium">{bridgePersonalLabel(i18n.language)}</h1>
-+      <p role="status">{unavailable
++    <section
++      className="flex h-screen flex-col items-center justify-center gap-4 bg-[var(--surface)] px-6 text-[var(--text-primary)]"
++      data-testid="bridge-personal-start"
++    >
++      <CrushDynamicAvatar size={68} shape="squircle" state={unavailable ? 'waitingApproval' : 'working'} interactive />
++      <h1 className="text-18 font-medium text-[var(--text-primary-emphasis)]">{bridgePersonalLabel(i18n.language)}</h1>
++      <p role="status" className="text-13 text-[var(--text-secondary)]">{unavailable
 +        ? (zh ? '无法打开本机工作区，请检查本机服务和数据目录。' : 'Local workspace unavailable. Check the host and data directory.')
 +        : (zh ? '正在打开本机工作区…' : 'Opening local workspace…')}</p>
-+      {unavailable && <Button type="button" onClick={() => window.location.reload()}>
++      {unavailable && <Button type="button" variant="cta" onClick={() => window.location.reload()}>
 +        {zh ? '重试' : 'Retry'}
 +      </Button>}
 +    </section>
@@ -1301,7 +1518,7 @@ index 0000000000000000000000000000000000000000..d645e0ca8019d0a55c03d916f3e3c35b
 +}
 diff --git a/apps/desktop/src/renderer/components/auth/__tests__/BridgePersonalStart.test.tsx b/apps/desktop/src/renderer/components/auth/__tests__/BridgePersonalStart.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..4df80822c247f0285679f88f1547ff4229cb2280
+index 00000000..4df80822
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/auth/__tests__/BridgePersonalStart.test.tsx
 @@ -0,0 +1,57 @@
@@ -1364,26 +1581,360 @@ index 0000000000000000000000000000000000000000..4df80822c247f0285679f88f1547ff42
 +});
 diff --git a/apps/desktop/src/renderer/components/branding/BridgeMark.tsx b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3320730cce89ee48ca6b5fc32071203796c65d1
+index 00000000..13fb4147
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
-@@ -0,0 +1,14 @@
-+import portrait from '@/assets/bot-presets/crush.png';
+@@ -0,0 +1,19 @@
 +import { cn } from '@/lib/utils';
++import { CrushDynamicAvatar } from './CrushDynamicAvatar';
 +
 +export function BridgeMark({ className, testId }: { className?: string; testId?: string }) {
 +  return (
 +    <div data-testid={testId} className={cn('flex h-[50px] select-none items-center gap-3', className)}>
-+      <img src={portrait} draggable={false} alt="" className="size-12 rounded-[15px] object-cover shadow-sm" />
-+      <span className="flex flex-col gap-1 leading-none">
-+        <strong className="text-[29px] font-bold tracking-[-0.045em]">crush</strong>
-+        <span className="text-[10px] font-medium tracking-[0.15em] opacity-70">舰桥 · BRIDGE</span>
++      <CrushDynamicAvatar size={50} shape="squircle" interactive />
++      <span className="flex flex-col gap-0.5 leading-none">
++        <span className="inline-flex items-baseline gap-0.5">
++          <strong className="text-[28px] font-semibold tracking-[-0.045em] text-[var(--text-primary-emphasis)]">crush</strong>
++          <svg viewBox="0 0 16 16" className="h-[11px] w-[11px] translate-y-[1px] shrink-0 text-[#417CDD]" aria-hidden="true">
++            <path d="M8 1C8.8 5.2 10.8 7.2 15 8C10.8 8.8 8.8 10.8 8 15C7.2 10.8 5.2 8.8 1 8C5.2 7.2 7.2 5.2 8 1Z" fill="currentColor" />
++          </svg>
++        </span>
++        <span className="text-[10px] font-medium tracking-[0.14em] text-[var(--text-tertiary)]">舰桥 · BRIDGE</span>
 +      </span>
 +    </div>
 +  );
 +}
+diff --git a/apps/desktop/src/renderer/components/branding/CrushDynamicAvatar.tsx b/apps/desktop/src/renderer/components/branding/CrushDynamicAvatar.tsx
+new file mode 100644
+index 00000000..6896ddb8
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/branding/CrushDynamicAvatar.tsx
+@@ -0,0 +1,323 @@
++import { useId, useRef, type CSSProperties, type MouseEvent } from 'react';
++import { CRUSH_CRESCENT_PATH, CRUSH_STAR_PATH } from '../../../shared/brandMarkPaths';
++import { cn } from '@/lib/utils';
++import './crush-avatar.css';
++
++export type CrushAvatarState = 'idle' | 'working' | 'waitingApproval' | 'completed';
++
++export interface CrushDynamicAvatarProps {
++  size?: number | string;
++  shape?: 'squircle' | 'circle';
++  state?: CrushAvatarState;
++  variant?: 'day' | 'nocturne';
++  interactive?: boolean;
++  className?: string;
++}
++
++const SEAL_SILHOUETTE =
++  'M 256 154 C 344 154 402 214 406 294 C 410 368 394 434 352 464 C 320 484 192 484 160 464 C 118 434 102 368 106 294 C 110 214 168 154 256 154 Z';
++
++export function CrushDynamicAvatar({
++  size,
++  shape = 'squircle',
++  state = 'idle',
++  variant = 'day',
++  interactive = false,
++  className,
++}: CrushDynamicAvatarProps) {
++  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
++  const rootRef = useRef<HTMLSpanElement>(null);
++
++  const isNocturne = variant === 'nocturne';
++  const isWaiting = state === 'waitingApproval';
++  const clipRadius = shape === 'circle' ? 248 : 116;
++
++  const bgStop0 = isNocturne ? '#141B29' : '#24354E';
++  const bgStop1 = isNocturne ? '#1E2C44' : '#334E72';
++  const bgStop2 = isNocturne ? '#0F1521' : '#1B293E';
++  const auraWarm = isWaiting ? '#F59A3D' : isNocturne ? '#EA6B17' : '#F4A66B';
++  const auraCool = state === 'completed' ? '#3DD68C' : isNocturne ? '#417CDD' : '#5AA8FF';
++
++  const id = (name: string) => `${uid}-${name}`;
++
++  const handleMove = (event: MouseEvent<HTMLSpanElement>) => {
++    if (!interactive || !rootRef.current) return;
++    const rect = rootRef.current.getBoundingClientRect();
++    if (!rect.width || !rect.height) return;
++    const nx = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
++    const ny = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
++    rootRef.current.style.setProperty('--crush-px', `${(nx * 6).toFixed(2)}px`);
++    rootRef.current.style.setProperty('--crush-py', `${(ny * 5).toFixed(2)}px`);
++  };
++
++  const handleLeave = () => {
++    if (!interactive || !rootRef.current) return;
++    rootRef.current.style.setProperty('--crush-px', '0px');
++    rootRef.current.style.setProperty('--crush-py', '0px');
++  };
++
++  const boxStyle: CSSProperties | undefined = size !== undefined
++    ? { width: typeof size === 'number' ? `${size}px` : size, height: typeof size === 'number' ? `${size}px` : size }
++    : undefined;
++
++  return (
++    <span
++      ref={rootRef}
++      aria-hidden="true"
++      data-state={state}
++      data-interactive={interactive ? 'true' : undefined}
++      onMouseMove={interactive ? handleMove : undefined}
++      onMouseLeave={interactive ? handleLeave : undefined}
++      style={boxStyle}
++      className={cn(
++        'crush-dyn-avatar',
++        shape === 'circle' ? 'rounded-full' : 'rounded-[23%]',
++        size === undefined && 'h-full w-full',
++        className,
++      )}
++    >
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" focusable="false">
++        <defs>
++          <clipPath id={id('frame')}>
++            <rect x="8" y="8" width="496" height="496" rx={clipRadius} ry={clipRadius} />
++          </clipPath>
++          <clipPath id={id('seal')}>
++            <path d={SEAL_SILHOUETTE} />
++          </clipPath>
++          <radialGradient id={id('bg')} cx="38%" cy="24%" r="78%">
++            <stop offset="0%" stopColor={bgStop1} />
++            <stop offset="52%" stopColor={bgStop0} />
++            <stop offset="100%" stopColor={bgStop2} />
++          </radialGradient>
++          <radialGradient id={id('auraW')} cx="22%" cy="18%" r="58%">
++            <stop offset="0%" stopColor={auraWarm} stopOpacity={isWaiting ? '0.62' : '0.48'} />
++            <stop offset="52%" stopColor={auraWarm} stopOpacity="0.14" />
++            <stop offset="100%" stopColor={auraWarm} stopOpacity="0" />
++          </radialGradient>
++          <radialGradient id={id('auraC')} cx="82%" cy="82%" r="60%">
++            <stop offset="0%" stopColor={auraCool} stopOpacity="0.52" />
++            <stop offset="55%" stopColor={auraCool} stopOpacity="0.14" />
++            <stop offset="100%" stopColor={auraCool} stopOpacity="0" />
++          </radialGradient>
++          <radialGradient id={id('halo')} cx="50%" cy="54%" r="45%">
++            <stop offset="0%" stopColor="#FFF5E6" stopOpacity="0.32" />
++            <stop offset="55%" stopColor="#9BC4FF" stopOpacity="0.12" />
++            <stop offset="100%" stopColor="#417CDD" stopOpacity="0" />
++          </radialGradient>
++          <linearGradient id={id('orbit')} x1="15%" y1="10%" x2="88%" y2="88%">
++            <stop offset="0%" stopColor="#FCE6BE" stopOpacity="0.74" />
++            <stop offset="45%" stopColor="#D7A764" stopOpacity="0.28" />
++            <stop offset="100%" stopColor="#87B8FF" stopOpacity="0.64" />
++          </linearGradient>
++          <radialGradient id={id('body')} cx="42%" cy="30%" r="68%">
++            <stop offset="0%" stopColor="#FFFDF9" />
++            <stop offset="42%" stopColor="#FAF7F0" />
++            <stop offset="76%" stopColor="#EAE5DC" />
++            <stop offset="100%" stopColor="#CECAD0" />
++          </radialGradient>
++          <radialGradient id={id('belly')} cx="50%" cy="44%" r="54%">
++            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
++            <stop offset="68%" stopColor="#F6F1E8" stopOpacity="0.68" />
++            <stop offset="100%" stopColor="#E7E0D5" stopOpacity="0" />
++          </radialGradient>
++          <radialGradient id={id('rim')} cx="86%" cy="74%" r="52%">
++            <stop offset="0%" stopColor="#76B2FF" stopOpacity="0.30" />
++            <stop offset="60%" stopColor="#76B2FF" stopOpacity="0.06" />
++            <stop offset="100%" stopColor="#76B2FF" stopOpacity="0" />
++          </radialGradient>
++          <radialGradient id={id('flipper')} cx="35%" cy="26%" r="72%">
++            <stop offset="0%" stopColor="#FFFDF8" />
++            <stop offset="58%" stopColor="#EEEAE1" />
++            <stop offset="100%" stopColor="#D2CED3" />
++          </radialGradient>
++          <linearGradient id={id('scarf')} x1="15%" y1="0%" x2="85%" y2="100%">
++            <stop offset="0%" stopColor="#314A6E" />
++            <stop offset="52%" stopColor="#1E304A" />
++            <stop offset="100%" stopColor="#132033" />
++          </linearGradient>
++          <linearGradient id={id('gold')} x1="0%" y1="0%" x2="100%" y2="100%">
++            <stop offset="0%" stopColor="#FFF0C8" />
++            <stop offset="38%" stopColor="#E7BE76" />
++            <stop offset="72%" stopColor="#C28D42" />
++            <stop offset="100%" stopColor="#F7DDA0" />
++          </linearGradient>
++          <linearGradient id={id('capCrown')} x1="26%" y1="8%" x2="78%" y2="92%">
++            <stop offset="0%" stopColor="#415F8A" />
++            <stop offset="46%" stopColor="#263B58" />
++            <stop offset="100%" stopColor="#162336" />
++          </linearGradient>
++          <linearGradient id={id('capBand')} x1="15%" y1="0%" x2="85%" y2="100%">
++            <stop offset="0%" stopColor="#2D4568" />
++            <stop offset="55%" stopColor="#1C2C44" />
++            <stop offset="100%" stopColor="#121D2E" />
++          </linearGradient>
++          <radialGradient id={id('crest')} cx="50%" cy="50%" r="55%">
++            <stop offset="0%" stopColor="#FFF8E0" />
++            <stop offset="55%" stopColor="#F4C776" />
++            <stop offset="100%" stopColor="#C48938" />
++          </radialGradient>
++          <radialGradient id={id('iris')} cx="46%" cy="38%" r="60%">
++            <stop offset="0%" stopColor="#1A2842" />
++            <stop offset="52%" stopColor="#0F1726" />
++            <stop offset="82%" stopColor="#203E6E" />
++            <stop offset="100%" stopColor="#0B111C" />
++          </radialGradient>
++          <radialGradient id={id('caustic')} cx="52%" cy="82%" r="48%">
++            <stop offset="0%" stopColor="#78BCFF" stopOpacity="0.90" />
++            <stop offset="55%" stopColor="#417CDD" stopOpacity="0.36" />
++            <stop offset="100%" stopColor="#417CDD" stopOpacity="0" />
++          </radialGradient>
++          <radialGradient id={id('cheek')} cx="50%" cy="50%" r="50%">
++            <stop offset="0%" stopColor="#FF8C7E" stopOpacity="0.60" />
++            <stop offset="54%" stopColor="#FFA698" stopOpacity="0.26" />
++            <stop offset="100%" stopColor="#FFB6A8" stopOpacity="0" />
++          </radialGradient>
++          <radialGradient id={id('nose')} cx="38%" cy="30%" r="68%">
++            <stop offset="0%" stopColor="#4D5D75" />
++            <stop offset="55%" stopColor="#283344" />
++            <stop offset="100%" stopColor="#1A222E" />
++          </radialGradient>
++          <linearGradient id={id('sheen')} x1="12%" y1="4%" x2="62%" y2="58%">
++            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.28" />
++            <stop offset="38%" stopColor="#FFFBF2" stopOpacity="0.07" />
++            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
++          </linearGradient>
++          <linearGradient id={id('sweep')} x1="0%" y1="0%" x2="100%" y2="0%">
++            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
++            <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.28" />
++            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
++          </linearGradient>
++          <linearGradient id={id('bevel')} x1="16%" y1="6%" x2="84%" y2="94%">
++            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.52" />
++            <stop offset="48%" stopColor="#FFFFFF" stopOpacity="0.10" />
++            <stop offset="100%" stopColor="#76B2FF" stopOpacity="0.28" />
++          </linearGradient>
++        </defs>
++
++        <g clipPath={`url(#${id('frame')})`}>
++          {/* Layer 0: Deep maritime twilight-celadon jewel backdrop + breathing dual prism aura */}
++          <rect x="8" y="8" width="496" height="496" fill={`url(#${id('bg')})`} />
++          <g className="crush-layer-aura">
++            <g className="crush-anim-aura">
++              <rect x="8" y="8" width="496" height="496" fill={`url(#${id('auraW')})`} />
++              <rect x="8" y="8" width="496" height="496" fill={`url(#${id('auraC')})`} />
++              <circle cx="256" cy="276" r="220" fill={`url(#${id('halo')})`} />
++            </g>
++          </g>
++          <path d="M 8 368 Q 140 340 256 358 T 504 346 L 504 504 L 8 504 Z" fill="#101A2B" fillOpacity="0.24" />
++          <path d="M 8 410 Q 168 388 286 406 T 504 394 L 504 504 L 8 504 Z" fill="#0A1220" fillOpacity="0.28" />
++
++          {/* Layer 1: Rotating celestial astrolabe orbit & compass ticks */}
++          <g className="crush-anim-orbit" opacity="0.92">
++            <circle cx="256" cy="264" r="204" fill="none" stroke={`url(#${id('orbit')})`} strokeWidth="1.6" strokeDasharray="3 9" />
++            <path d="M 86 164 A 196 196 0 0 1 424 156" fill="none" stroke={`url(#${id('orbit')})`} strokeWidth="1.4" strokeLinecap="round" />
++            <path d="M 426 354 A 196 196 0 0 1 108 388" fill="none" stroke={`url(#${id('orbit')})`} strokeWidth="1.2" strokeLinecap="round" opacity="0.65" />
++            <line x1="256" y1="48" x2="256" y2="64" stroke="#F8E2B6" strokeWidth="1.8" strokeLinecap="round" opacity="0.78" />
++            <line x1="450" y1="264" x2="466" y2="264" stroke="#9AC6FF" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
++            <line x1="46" y1="264" x2="62" y2="264" stroke="#F6C89F" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
++          </g>
++
++          {/* Layer 2: Drifting luminous starlight & bokeh pearls */}
++          <g className="crush-anim-motes">
++            <path className="crush-anim-sparkle" d="M 102 126 C 104 136 108 140 118 142 C 108 144 104 148 102 158 C 100 148 96 144 86 142 C 96 140 100 136 102 126 Z" fill="#FFF2D6" />
++            <path className="crush-anim-sparkle" d="M 412 146 C 413.5 153 416.5 156 423.5 157.5 C 416.5 159 413.5 162 412 169 C 410.5 162 407.5 159 400.5 157.5 C 407.5 156 410.5 153 412 146 Z" fill="#CBE3FF" />
++            <path className="crush-anim-sparkle" d="M 428 242 C 429 247 431 249 436 250 C 431 251 429 253 428 258 C 427 253 425 251 420 250 C 425 249 427 247 428 242 Z" fill="#FFE6C2" opacity="0.78" />
++            <circle cx="84" cy="236" r="4.5" fill="#FDE5C4" opacity="0.68" />
++            <circle cx="132" cy="96" r="2.8" fill="#FFFFFF" opacity="0.74" />
++            <circle cx="388" cy="108" r="3.4" fill="#9BC8FF" opacity="0.80" />
++            <circle cx="436" cy="316" r="3.6" fill="#A9D2FF" opacity="0.58" />
++          </g>
++
++          {/* Layer 3: Sculpted porcelain seal body, tailored maritime neckerchief & waving flipper */}
++          <g className="crush-layer-body">
++            <g className="crush-anim-bob">
++              <path d="M 118 358 C 86 374 74 420 96 450 C 114 474 156 472 178 446 C 194 426 184 376 154 358 Z" fill={`url(#${id('flipper')})`} stroke="#1B2A42" strokeOpacity="0.14" strokeWidth="2" />
++              <path d={SEAL_SILHOUETTE} fill={`url(#${id('body')})`} stroke="#1B2A42" strokeOpacity="0.14" strokeWidth="2" />
++              <path d={SEAL_SILHOUETTE} fill={`url(#${id('rim')})`} />
++              <ellipse cx="256" cy="408" rx="94" ry="58" fill={`url(#${id('belly')})`} />
++
++              <g clipPath={`url(#${id('seal')})`}>
++                <path d="M 96 348 C 148 398 364 398 416 348 L 416 402 C 356 446 156 446 96 402 Z" fill={`url(#${id('scarf')})`} />
++                <path d="M 100 359 C 154 406 358 406 412 359" fill="none" stroke={`url(#${id('gold')})`} strokeWidth="2.8" strokeLinecap="round" opacity="0.92" />
++                <path d="M 104 396 C 162 436 350 436 408 396" fill="none" stroke={`url(#${id('gold')})`} strokeWidth="1.8" strokeLinecap="round" opacity="0.62" />
++                <ellipse cx="256" cy="368" rx="76" ry="18" fill="#0B1320" opacity="0.22" />
++              </g>
++
++              <path d="M 248 418 L 222 466 L 246 460 L 256 426 Z" fill="#1E304A" stroke={`url(#${id('gold')})`} strokeWidth="1.2" strokeLinejoin="round" />
++              <path d="M 264 418 L 290 466 L 266 460 L 256 426 Z" fill="#1E304A" stroke={`url(#${id('gold')})`} strokeWidth="1.2" strokeLinejoin="round" />
++              <circle cx="256" cy="414" r="15.5" fill={`url(#${id('capBand')})`} stroke={`url(#${id('gold')})`} strokeWidth="2.8" />
++              <path d="M 256 404 C 257.4 410.5 259.5 412.6 266 414 C 259.5 415.4 257.4 417.5 256 424 C 254.6 417.5 252.5 415.4 246 414 C 252.5 412.6 254.6 410.5 256 404 Z" fill={`url(#${id('crest')})`} />
++
++              <g className="crush-anim-wave">
++                <path d="M 358 366 C 386 332 426 314 446 332 C 462 348 446 398 406 426 C 380 444 352 436 346 410 C 342 392 346 378 358 366 Z" fill={`url(#${id('flipper')})`} stroke="#1B2A42" strokeOpacity="0.14" strokeWidth="2" />
++                <path d="M 380 354 C 400 338 422 330 432 338" fill="none" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" opacity="0.74" />
++              </g>
++            </g>
++          </g>
++
++          {/* Layer 4: Expressive living face (cursor-parallax + organic blink) & maritime captain's beret */}
++          <g className="crush-layer-face">
++            <g className="crush-anim-face-bob">
++              <ellipse cx="162" cy="316" rx="34" ry="20" fill={`url(#${id('cheek')})`} />
++              <ellipse cx="350" cy="316" rx="34" ry="20" fill={`url(#${id('cheek')})`} />
++
++              <g stroke="#6C798C" strokeWidth="2" strokeLinecap="round" opacity="0.38">
++                <path d="M 140 296 Q 114 291 96 297" fill="none" />
++                <path d="M 142 310 Q 114 312 98 322" fill="none" />
++                <path d="M 372 296 Q 398 291 416 297" fill="none" />
++                <path d="M 370 310 Q 398 312 414 322" fill="none" />
++              </g>
++
++              <g className="crush-anim-eyes">
++                <ellipse cx="196" cy="274" rx="28" ry="31" fill={`url(#${id('iris')})`} />
++                <ellipse cx="196" cy="284" rx="21" ry="16" fill={`url(#${id('caustic')})`} />
++                <path d="M 167 265 C 176 244 214 242 225 263" fill="none" stroke="#0F1726" strokeWidth="3.4" strokeLinecap="round" />
++                <ellipse cx="187" cy="262" rx="9.2" ry="10.4" transform="rotate(-14 187 262)" fill="#FFFFFF" opacity="0.96" />
++                <circle cx="208" cy="286" r="4.2" fill="#DFF0FF" opacity="0.88" />
++                <circle cx="199" cy="256" r="2.2" fill="#FFFFFF" opacity="0.75" />
++
++                <ellipse cx="316" cy="274" rx="28" ry="31" fill={`url(#${id('iris')})`} />
++                <ellipse cx="316" cy="284" rx="21" ry="16" fill={`url(#${id('caustic')})`} />
++                <path d="M 287 263 C 298 242 336 244 345 265" fill="none" stroke="#0F1726" strokeWidth="3.4" strokeLinecap="round" />
++                <ellipse cx="307" cy="262" rx="9.2" ry="10.4" transform="rotate(-14 307 262)" fill="#FFFFFF" opacity="0.96" />
++                <circle cx="328" cy="286" r="4.2" fill="#DFF0FF" opacity="0.88" />
++                <circle cx="319" cy="256" r="2.2" fill="#FFFFFF" opacity="0.75" />
++              </g>
++
++              <path d="M 180 232 Q 196 225 212 231" fill="none" stroke="#8F949C" strokeWidth="2.8" strokeLinecap="round" opacity="0.42" />
++              <path d="M 300 231 Q 316 225 332 232" fill="none" stroke="#8F949C" strokeWidth="2.8" strokeLinecap="round" opacity="0.42" />
++
++              <ellipse cx="256" cy="312" rx="34" ry="22" fill="#FFFFFF" opacity="0.62" />
++              <path d="M 242 299 C 242 291 270 291 270 299 C 270 307 261 312 256 312 C 251 312 242 307 242 299 Z" fill={`url(#${id('nose')})`} />
++              <ellipse cx="252" cy="296.5" rx="5.5" ry="2.6" fill="#FFFFFF" opacity="0.42" />
++              <path d="M 256 312 L 256 320" stroke="#2C384B" strokeWidth="3.2" strokeLinecap="round" />
++              <path d="M 232 318 C 237 328 250 328 256 320 C 262 328 275 328 280 318" fill="none" stroke="#2C384B" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
++              <path d="M 247 325 C 251 334 261 334 265 325" fill="#F08C82" opacity="0.86" />
++
++              <g transform="rotate(-5.5 256 168)">
++                <path d="M 142 158 C 138 112 188 76 256 76 C 324 76 374 112 370 158 C 350 144 162 144 142 158 Z" fill={`url(#${id('capCrown')})`} stroke="#0E1726" strokeOpacity="0.35" strokeWidth="1.8" />
++                <path d="M 176 112 C 204 88 264 84 316 96" fill="none" stroke="#A7C8F5" strokeWidth="3.5" strokeLinecap="round" opacity="0.34" />
++                <path d="M 154 152 C 184 138 328 138 358 152 L 348 192 C 314 176 198 176 164 192 Z" fill={`url(#${id('capBand')})`} stroke="#0E1726" strokeOpacity="0.35" strokeWidth="1.8" />
++                <path d="M 162 178 C 198 164 314 164 350 178" fill="none" stroke={`url(#${id('gold')})`} strokeWidth="4.2" strokeLinecap="round" />
++                <path d="M 165 186 C 200 172 312 172 347 186" fill="none" stroke="#FFF4D4" strokeWidth="1.3" strokeLinecap="round" opacity="0.65" />
++                <circle cx="256" cy="148" r="24" fill="#17253B" stroke={`url(#${id('gold')})`} strokeWidth="3.2" />
++                <circle cx="256" cy="148" r="19" fill="none" stroke="#FFFFFF" strokeOpacity="0.16" strokeWidth="1" />
++                <g transform="translate(242 134) scale(1.16)">
++                  <path d={CRUSH_CRESCENT_PATH} fill={`url(#${id('crest')})`} />
++                  <path d={CRUSH_STAR_PATH} fill="#FFFDF6" />
++                </g>
++              </g>
++            </g>
++          </g>
++
++          {/* Layer 5: Frosted silk-glass specular sheen, hover gleam & crisp 1px inner bevel */}
++          <path d="M 28 220 C 32 76 120 20 264 20 C 350 20 416 48 456 96 C 378 82 288 86 206 116 C 122 146 66 190 28 220 Z" fill={`url(#${id('sheen')})`} />
++          <g transform="rotate(24 256 256)">
++            <rect className="crush-layer-sheen-sweep" x="0" y="-80" width="220" height="680" fill={`url(#${id('sweep')})`} />
++          </g>
++          <rect x="9.5" y="9.5" width="493" height="493" rx={clipRadius - 1.5} ry={clipRadius - 1.5} fill="none" stroke={`url(#${id('bevel')})`} strokeWidth="3" />
++        </g>
++      </svg>
++    </span>
++  );
++}
 diff --git a/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx b/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx
-index fd35175434d2dcbe9613f25db2a8262207324e55..673beae4e611de1e128a33dfecf7ed4211e67a53 100644
+index fd351754..673beae4 100644
 --- a/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx
 +++ b/apps/desktop/src/renderer/components/branding/ThemeBrandLockup.tsx
 @@ -2,0 +3,2 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -1391,21 +1942,203 @@ index fd35175434d2dcbe9613f25db2a8262207324e55..673beae4e611de1e128a33dfecf7ed42
 +import { BridgeMark } from './BridgeMark';
 @@ -95,0 +98 @@ export function ThemeBrandLockup({ theme, className, testId }: ThemeBrandLockupP
 +  if (bridgePersonal) return <BridgeMark className={className} testId={testId} />;
+diff --git a/apps/desktop/src/renderer/components/branding/crush-avatar.css b/apps/desktop/src/renderer/components/branding/crush-avatar.css
+new file mode 100644
+index 00000000..3204dda1
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/branding/crush-avatar.css
+@@ -0,0 +1,164 @@
++/* Multi-layer dynamic animations for CrushDynamicAvatar (6 depth layers + 4 reactive states) */
++.crush-dyn-avatar {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  flex-shrink: 0;
++  user-select: none;
++  overflow: hidden;
++  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.16));
++  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), filter 220ms cubic-bezier(0.16, 1, 0.3, 1);
++  --crush-px: 0px;
++  --crush-py: 0px;
++}
++
++.crush-dyn-avatar[data-interactive='true']:hover {
++  transform: translateY(-1px) scale(1.025);
++  filter: drop-shadow(0 5px 12px rgba(24, 38, 62, 0.28));
++}
++
++.crush-dyn-avatar svg {
++  display: block;
++  width: 100%;
++  height: 100%;
++}
++
++.crush-layer-aura {
++  transform: translate(calc(var(--crush-px) * -0.45), calc(var(--crush-py) * -0.45));
++  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
++}
++
++.crush-layer-body {
++  transform: translate(calc(var(--crush-px) * 0.45), calc(var(--crush-py) * 0.45));
++  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
++}
++
++.crush-layer-face {
++  transform: translate(var(--crush-px), var(--crush-py));
++  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
++}
++
++.crush-layer-sheen-sweep {
++  opacity: 0;
++  transform: translateX(-340px);
++  transition: opacity 220ms ease-out;
++}
++
++.crush-dyn-avatar[data-interactive='true']:hover .crush-layer-sheen-sweep {
++  opacity: 1;
++  animation: crush-avatar-sweep 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
++}
++
++@media (prefers-reduced-motion: no-preference) {
++  .crush-anim-aura {
++    animation: crush-avatar-aura 5.8s ease-in-out infinite;
++  }
++  .crush-anim-orbit {
++    transform-origin: 256px 264px;
++    animation: crush-avatar-orbit 26s linear infinite;
++  }
++  .crush-anim-motes {
++    animation: crush-avatar-motes 4.6s ease-in-out infinite;
++  }
++  .crush-anim-bob {
++    animation: crush-avatar-bob 4.2s ease-in-out infinite;
++  }
++  .crush-anim-face-bob {
++    animation: crush-avatar-bob 4.2s ease-in-out 110ms infinite;
++  }
++  .crush-anim-wave {
++    transform-origin: 362px 410px;
++    animation: crush-avatar-wave 4.2s ease-in-out infinite;
++  }
++  .crush-anim-eyes {
++    transform-origin: 256px 274px;
++    animation: crush-avatar-blink 4.8s ease-in-out infinite;
++  }
++  .crush-anim-sparkle {
++    transform-box: fill-box;
++    transform-origin: center;
++    animation: crush-avatar-twinkle 3.2s ease-in-out infinite;
++  }
++
++  /* State: working — accelerated orbit & focused pulse */
++  .crush-dyn-avatar[data-state='working'] .crush-anim-orbit {
++    animation-duration: 6.5s;
++  }
++  .crush-dyn-avatar[data-state='working'] .crush-anim-aura {
++    animation-duration: 2.2s;
++  }
++  .crush-dyn-avatar[data-state='working'] .crush-anim-bob,
++  .crush-dyn-avatar[data-state='working'] .crush-anim-face-bob {
++    animation-duration: 1.9s;
++  }
++  .crush-dyn-avatar[data-state='working'] .crush-anim-wave {
++    animation: crush-avatar-wave-fast 1.4s ease-in-out infinite;
++  }
++
++  /* State: waitingApproval — warm attentive pulse */
++  .crush-dyn-avatar[data-state='waitingApproval'] .crush-anim-aura {
++    animation: crush-avatar-wait-pulse 2.4s ease-in-out infinite;
++  }
++  .crush-dyn-avatar[data-state='waitingApproval'] .crush-anim-bob,
++  .crush-dyn-avatar[data-state='waitingApproval'] .crush-anim-face-bob {
++    animation-duration: 2.8s;
++  }
++
++  /* State: completed — joyful bounce & starlight burst */
++  .crush-dyn-avatar[data-state='completed'] .crush-anim-bob {
++    animation: crush-avatar-joy 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
++  }
++  .crush-dyn-avatar[data-state='completed'] .crush-anim-face-bob {
++    animation: crush-avatar-joy 1.5s cubic-bezier(0.22, 1, 0.36, 1) 70ms infinite;
++  }
++  .crush-dyn-avatar[data-state='completed'] .crush-anim-sparkle {
++    animation-duration: 1.3s;
++  }
++}
++
++@keyframes crush-avatar-aura {
++  0%, 100% { opacity: 0.86; }
++  50% { opacity: 1; }
++}
++@keyframes crush-avatar-wait-pulse {
++  0%, 100% { opacity: 0.72; }
++  50% { opacity: 1; }
++}
++@keyframes crush-avatar-orbit {
++  from { transform: rotate(0deg); }
++  to { transform: rotate(360deg); }
++}
++@keyframes crush-avatar-motes {
++  0%, 100% { transform: translateY(0px); opacity: 0.82; }
++  50% { transform: translateY(-9px); opacity: 1; }
++}
++@keyframes crush-avatar-bob {
++  0%, 100% { transform: translateY(0px); }
++  50% { transform: translateY(-7px); }
++}
++@keyframes crush-avatar-joy {
++  0%, 100% { transform: translateY(0px) scale(1); }
++  35% { transform: translateY(-13px) scale(1.025); }
++  65% { transform: translateY(-4px) scale(0.99); }
++}
++@keyframes crush-avatar-wave {
++  0%, 100% { transform: rotate(0deg); }
++  50% { transform: rotate(-6deg); }
++}
++@keyframes crush-avatar-wave-fast {
++  0%, 100% { transform: rotate(-2deg); }
++  50% { transform: rotate(-11deg); }
++}
++@keyframes crush-avatar-blink {
++  0%, 44%, 48%, 90%, 94%, 98%, 100% { transform: scaleY(1); }
++  46%, 92%, 96% { transform: scaleY(0.08); }
++}
++@keyframes crush-avatar-twinkle {
++  0%, 100% { opacity: 0.72; transform: scale(0.92); }
++  50% { opacity: 1; transform: scale(1.12); }
++}
++@keyframes crush-avatar-sweep {
++  from { transform: translateX(-340px); }
++  to { transform: translateX(560px); }
++}
+diff --git a/apps/desktop/src/renderer/components/chat/MessageStream.tsx b/apps/desktop/src/renderer/components/chat/MessageStream.tsx
+index ad789dfb..4541062f 100644
+--- a/apps/desktop/src/renderer/components/chat/MessageStream.tsx
++++ b/apps/desktop/src/renderer/components/chat/MessageStream.tsx
+@@ -1,0 +2 @@ import { appendPendingQueueItems } from './pendingQueueItems';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -6721 +6722 @@ const MessageItem = memo(function MessageItem({
+-        voiceCallAssistantLabel={simplifiedBotConversation ? undefined : 'Cindy'}
++        voiceCallAssistantLabel={simplifiedBotConversation ? undefined : (bridgePersonal ? 'crush' : 'Cindy')}
+@@ -6796 +6797 @@ const MessageItem = memo(function MessageItem({
+-            voiceCallAssistantLabel={simplifiedBotConversation ? undefined : 'Cindy'}
++            voiceCallAssistantLabel={simplifiedBotConversation ? undefined : (bridgePersonal ? 'crush' : 'Cindy')}
 diff --git a/apps/desktop/src/renderer/components/chat/ShareSelectionBar.tsx b/apps/desktop/src/renderer/components/chat/ShareSelectionBar.tsx
-index ee02eadf13bb88ef5c2300d6d3a618c27020a471..0f23dc009410827f8a58eb755333efe82af698fa 100644
+index ee02eadf..0f23dc00 100644
 --- a/apps/desktop/src/renderer/components/chat/ShareSelectionBar.tsx
 +++ b/apps/desktop/src/renderer/components/chat/ShareSelectionBar.tsx
 @@ -27 +27 @@ import { useBrandLogo } from '@/hooks/useBrandLogo';
 -import shareCharacterSrc from '@/assets/cindy-share-character.jpg';
 +import shareCharacterSrc from '@/assets/bot-presets/crush.png';
 diff --git a/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx b/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx
-index b44b41906d7ae8aec6d4fe8f5eff5ef9226d4063..1ca89fe6c58df21ac00be0579d8df8217d76d1af 100644
+index b44b4190..1ca89fe6 100644
 --- a/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx
 +++ b/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx
 @@ -163,0 +164 @@ export function GlobalDropImportListener({
 +      if (import.meta.env.VITE_BRIDGE_PERSONAL === '1' && path.toLowerCase().endsWith('.crush')) return;
 diff --git a/apps/desktop/src/renderer/components/layout/MainLayout.tsx b/apps/desktop/src/renderer/components/layout/MainLayout.tsx
-index b9d52567a1c03777af702552cf3d61511ab9d4f4..79ab8a531a4d2de865ac68726e970813698f2b2b 100644
+index b9d52567..79ab8a53 100644
 --- a/apps/desktop/src/renderer/components/layout/MainLayout.tsx
 +++ b/apps/desktop/src/renderer/components/layout/MainLayout.tsx
 @@ -6,0 +7 @@ import { FirstRunGuide } from '@/features/first-run-guide/FirstRunGuide';
@@ -1420,7 +2153,7 @@ index b9d52567a1c03777af702552cf3d61511ab9d4f4..79ab8a531a4d2de865ac68726e970813
 -      <FirstRunGuide />
 +      {!bridgePersonal && <FirstRunGuide />}
 diff --git a/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx b/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx
-index 50c4194a0ff9a8ab3f91d2bd6beea311f2614ed5..5bf174217137c80a9cf299937bb74bd8cd10ba1b 100644
+index 50c4194a..5bf17421 100644
 --- a/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx
 +++ b/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx
 @@ -88,0 +89,8 @@ export function UploadLogsActionRow({
@@ -1433,7 +2166,7 @@ index 50c4194a0ff9a8ab3f91d2bd6beea311f2614ed5..5bf174217137c80a9cf299937bb74bd8
 +  presentation = 'settings',
 +  upload,
 diff --git a/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx b/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx
-index e0bf0ce9c040b28098ab08938314f80b9d36a9da..69f9ac17a416b88aff527d4a92b4442fef407b07 100644
+index e0bf0ce9..69f9ac17 100644
 --- a/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx
 +++ b/apps/desktop/src/renderer/components/login/LoginBrandStage.tsx
 @@ -2,0 +3,2 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -1455,7 +2188,7 @@ index e0bf0ce9c040b28098ab08938314f80b9d36a9da..69f9ac17a416b88aff527d4a92b4442f
 +  );
 +
 diff --git a/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx b/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
-index 6b4272118e55ca46eeaf52013cc07c17b9740bf1..13070c9a1428158b2fabbe5c77ff9aaab8098c17 100644
+index 6b427211..13070c9a 100644
 --- a/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
 +++ b/apps/desktop/src/renderer/components/onboarding/ConnectProviderBanner.tsx
 @@ -8,0 +9 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
@@ -1470,7 +2203,7 @@ index 6b4272118e55ca46eeaf52013cc07c17b9740bf1..13070c9a1428158b2fabbe5c77ff9aaa
 -        {cloudMode
 +        {useProviderSettings
 diff --git a/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx b/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
-index b0dd6a120b0d46a6e3ea8e22ec4c5325748f94c1..fc9a0ba22d3f79b6a44f7c323f719f0d7ffa7902 100644
+index b0dd6a12..fc9a0ba2 100644
 --- a/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
 +++ b/apps/desktop/src/renderer/components/onboarding/ConnectProviderCard.tsx
 @@ -16,0 +17 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
@@ -1482,14 +2215,14 @@ index b0dd6a120b0d46a6e3ea8e22ec4c5325748f94c1..fc9a0ba22d3f79b6a44f7c323f719f0d
 -        />
 +        />}
 diff --git a/apps/desktop/src/renderer/components/settings/AboutSection.settings-search.ts b/apps/desktop/src/renderer/components/settings/AboutSection.settings-search.ts
-index c20490e7cdce49c050b86fcc27ef707f7c983a7a..e096ece8a8897eb4d126212a8440710ea3ca6a51 100644
+index c20490e7..e096ece8 100644
 --- a/apps/desktop/src/renderer/components/settings/AboutSection.settings-search.ts
 +++ b/apps/desktop/src/renderer/components/settings/AboutSection.settings-search.ts
 @@ -150 +150 @@ export default {
 -  entries: Object.values(aboutSettings),
 +  entries: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? [aboutSettings.about, aboutSettings.logsDirLabel] : Object.values(aboutSettings),
 diff --git a/apps/desktop/src/renderer/components/settings/AboutSection.tsx b/apps/desktop/src/renderer/components/settings/AboutSection.tsx
-index 6957193967c62f30a8e0f18654ba5f13d13dd82e..835fe910e38249f98b30e6c4bbaa7bb5c9ba9512 100644
+index 69571939..835fe910 100644
 --- a/apps/desktop/src/renderer/components/settings/AboutSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/AboutSection.tsx
 @@ -1,0 +2,2 @@ import { aboutSettings } from './AboutSection.settings-search';
@@ -1498,7 +2231,7 @@ index 6957193967c62f30a8e0f18654ba5f13d13dd82e..835fe910e38249f98b30e6c4bbaa7bb5
 @@ -366,0 +369 @@ export function AboutSection() {
 +  if (bridgePersonal) return <BridgeInfo />;
 diff --git a/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx b/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx
-index 6b100c55f062ada9c680d38bf748d9771a7599f2..cbac2cb388f00dff29ce5491e11a724134c6a02d 100644
+index 6b100c55..cbac2cb3 100644
 --- a/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx
 +++ b/apps/desktop/src/renderer/components/settings/AddProviderWizard.tsx
 @@ -507 +507,2 @@ export function AddProviderWizard({
@@ -1509,14 +2242,21 @@ index 6b100c55f062ada9c680d38bf748d9771a7599f2..cbac2cb388f00dff29ce5491e11a7241
 -                {showOfficialModelPlugins && (matchingPlugins.length > 0 || officialPlugins.failed || officialPlugins.hasMore || officialPlugins.loading) && (
 +                {showUpstreamCatalog && (matchingPlugins.length > 0 || officialPlugins.failed || officialPlugins.hasMore || officialPlugins.loading) && (
 diff --git a/apps/desktop/src/renderer/components/settings/AgentIslandSection.tsx b/apps/desktop/src/renderer/components/settings/AgentIslandSection.tsx
-index 07134b0a12db4d9592be00deb6ed1e77d9c2e70f..2382c2225fac34e454ae3528d30637c8c8fe63af 100644
+index 07134b0a..1263bb96 100644
 --- a/apps/desktop/src/renderer/components/settings/AgentIslandSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/AgentIslandSection.tsx
-@@ -28 +28 @@ import chakuPreviewUrl from '@/assets/agent-island-chaku.png?url';
+@@ -28 +28,3 @@ import chakuPreviewUrl from '@/assets/agent-island-chaku.png?url';
 -import cindyPreviewUrl from '@/assets/agent-island-cindy.png?url';
 +import cindyPreviewUrl from '@/assets/bot-presets/crush.png?url';
++import { CrushDynamicAvatar } from '@/components/branding/CrushDynamicAvatar';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -567 +569,3 @@ function MascotPreview({
+-      {skin === 'pululu' ? (
++      {bridgePersonal && skin === 'cindy' ? (
++        <CrushDynamicAvatar size={40} shape="circle" state={mode} />
++      ) : skin === 'pululu' ? (
 diff --git a/apps/desktop/src/renderer/components/settings/AppearanceSection.settings-search.ts b/apps/desktop/src/renderer/components/settings/AppearanceSection.settings-search.ts
-index a6d86539436552bc6cdd21db4d2344d15e70a964..e3e9da4559b9c0782119837040b9d941cae881c3 100644
+index a6d86539..e3e9da45 100644
 --- a/apps/desktop/src/renderer/components/settings/AppearanceSection.settings-search.ts
 +++ b/apps/desktop/src/renderer/components/settings/AppearanceSection.settings-search.ts
 @@ -2,0 +3,2 @@ import { APP_ICONS, SELECTABLE_WALLPAPER_IDS } from '../../../shared/appearanceS
@@ -1526,7 +2266,7 @@ index a6d86539436552bc6cdd21db4d2344d15e70a964..e3e9da4559b9c0782119837040b9d941
 -    options: SELECTABLE_WALLPAPER_IDS.map((id) => ({
 +    options: (bridgePersonal ? ['none', ...Object.keys(bridgeScenes), 'custom'] : SELECTABLE_WALLPAPER_IDS).map((id) => ({
 diff --git a/apps/desktop/src/renderer/components/settings/AuxiliaryModelSection.tsx b/apps/desktop/src/renderer/components/settings/AuxiliaryModelSection.tsx
-index 68c71c4b8bc40d4d57c01848ff09ce15a6ce755e..d3c647cdd964ab8c6ae70680c23c6a7fb349232a 100644
+index 68c71c4b..d3c647cd 100644
 --- a/apps/desktop/src/renderer/components/settings/AuxiliaryModelSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/AuxiliaryModelSection.tsx
 @@ -6,0 +7 @@ import { useTranslation } from 'react-i18next';
@@ -1555,16 +2295,25 @@ index 68c71c4b8bc40d4d57c01848ff09ce15a6ce755e..d3c647cdd964ab8c6ae70680c23c6a7f
 @@ -442 +443 @@ export function AuxiliaryModelSectionView({
 -            {signInHint ? (
 +            {signInHint && !bridgePersonal ? (
+diff --git a/apps/desktop/src/renderer/components/settings/AwayFromComputerSection.tsx b/apps/desktop/src/renderer/components/settings/AwayFromComputerSection.tsx
+index b3b3faba..158c19d4 100644
+--- a/apps/desktop/src/renderer/components/settings/AwayFromComputerSection.tsx
++++ b/apps/desktop/src/renderer/components/settings/AwayFromComputerSection.tsx
+@@ -3,0 +4 @@ import { useTranslation } from 'react-i18next';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -104 +105 @@ export function AwayFromComputerSection() {
+-        ? t('macControlPermission.review', { app: appPath?.split('/').pop() ?? 'Cindy' })
++        ? t('macControlPermission.review', { app: appPath?.split('/').pop() ?? (bridgePersonal ? 'crush' : 'Cindy') })
 diff --git a/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx b/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..541ad7f8f6506798b6947bff790a0e00205a04aa
+index 00000000..97e53af8
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx
 @@ -0,0 +1,40 @@
 +import { useTranslation } from 'react-i18next';
 +import { SettingsCard, SettingsSection } from '@/components/ui/settings-rows';
 +import { OpenLogsRow } from '@/components/log-support/LogSupportActions';
-+import portrait from '@/assets/bot-presets/crush.png';
++import { CrushDynamicAvatar } from '@/components/branding/CrushDynamicAvatar';
 +
 +export function BridgeInfo({ help = false }: { help?: boolean }) {
 +  const { i18n } = useTranslation();
@@ -1583,19 +2332,19 @@ index 0000000000000000000000000000000000000000..541ad7f8f6506798b6947bff790a0e00
 +  return <SettingsSection variant="page" title={help ? (zh ? '使用帮助' : 'Help') : (zh ? '关于 crush' : 'About crush')}>
 +    <SettingsCard>
 +      <div className="flex items-center gap-4 p-5">
-+        <img alt="crush" src={portrait} className="size-16 rounded-full object-cover" />
++        <CrushDynamicAvatar size={64} shape="squircle" interactive />
 +        <div>
-+          <h2 className="text-[18px] font-semibold">{help ? (zh ? '你好，我是 crush' : 'Hello, I’m crush') : (zh ? 'crush · 舰桥和舰艇' : 'crush · Bridge & Vessel')}</h2>
-+          <p className="mt-1 text-[13px] opacity-70">{help ? (zh ? '从对话开始，按需打开工具。' : 'Start with a conversation.') :
++          <h2 className="text-[18px] font-medium text-[var(--text-primary-emphasis)]">{help ? (zh ? '你好，我是 crush' : 'Hello, I’m crush') : (zh ? 'crush · 舰桥和舰艇' : 'crush · Bridge & Vessel')}</h2>
++          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">{help ? (zh ? '从对话开始，按需打开工具。' : 'Start with a conversation.') :
 +            (zh ? '本机版 · ' : 'Local · ') + window.electronAPI.appDisplayVersion}</p>
 +        </div>
 +      </div>
 +    </SettingsCard>
 +    {help ? <SettingsCard>{steps.map(([title, body]) => <div className="px-5 py-4" key={title}>
-+      <div className="text-[14px] font-medium">{title}</div>
-+      <p className="mt-1 text-[13px] leading-relaxed opacity-75">{body}</p>
++      <div className="text-[14px] font-medium text-[var(--text-primary-emphasis)]">{title}</div>
++      <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-secondary)]">{body}</p>
 +    </div>)}</SettingsCard> : <SettingsCard>
-+      <p className="px-5 py-4 text-[13px] leading-relaxed">{zh ? '对话、网页和终端在同一个窗口中运行。你可以在「插件」里管理舰艇、对话库和本机工具。' :
++      <p className="px-5 py-4 text-[13px] leading-relaxed text-[var(--text-primary)]">{zh ? '对话、网页和终端在同一个窗口中运行。你可以在「插件」里管理舰艇、对话库和本机工具。' :
 +        'Chat, web and terminal in one window. Manage Vessel, your archive and local tools in Plugins.'}</p>
 +      <OpenLogsRow />
 +    </SettingsCard>}
@@ -1603,7 +2352,7 @@ index 0000000000000000000000000000000000000000..541ad7f8f6506798b6947bff790a0e00
 +}
 diff --git a/apps/desktop/src/renderer/components/settings/BridgeShares.tsx b/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a56475d0b5ee651a96048fe8244f27645c269f0
+index 00000000..b5c23f25
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
 @@ -0,0 +1,141 @@
@@ -1616,10 +2365,10 @@ index 0000000000000000000000000000000000000000..5a56475d0b5ee651a96048fe8244f276
 +type Detail = Card & { notes: Note[] };
 +type Inbox = { tasks: Card[]; host: string; seats: number; audience: string };
 +type Result = { ok: boolean; error?: string; data?: unknown; created?: string };
-+const neutral = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-current/15 px-3 py-2 text-[13px] transition hover:bg-current/5 disabled:opacity-40';
-+const primary = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-[13px] font-medium text-white hover:bg-teal-800 disabled:opacity-40';
-+const box = 'w-full rounded-xl border border-current/10 bg-[var(--surface-elevated)] p-4';
-+const field = 'w-full rounded-lg border border-current/15 bg-transparent px-3 py-2 text-[14px] outline-none focus:border-teal-600';
++const neutral = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 hover:bg-[var(--surface-hover)] active:scale-[0.98] disabled:opacity-40';
++const primary = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-cta-bg)] px-4 text-[13px] font-medium text-[var(--accent-pure-cta-fg)] transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.98] disabled:opacity-40';
++const box = 'w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4';
++const field = 'w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated-soft)] px-3.5 py-2 text-[14px] text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--chat-input-border-focus)]';
 +const clock = (t: number) => new Date(t).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 +
 +async function request<T>(input: Record<string, string>) {
@@ -1699,8 +2448,8 @@ index 0000000000000000000000000000000000000000..5a56475d0b5ee651a96048fe8244f276
 +  const visible=inbox?.tasks.filter(t=>filter==='all'||(filter==='done'?t.closed:!t.closed)) || [];
 +  return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4 pb-12 pt-7 text-[var(--text-primary)]" data-testid="bridge-shares">
 +    <div className="flex flex-wrap items-center justify-between gap-3">
-+      <div><h2 className="text-[20px] font-semibold">共享任务</h2>
-+        <p className="mt-1 flex items-center gap-2 text-[12px] opacity-75">
++      <div><h2 className="text-[20px] font-medium text-[var(--text-primary-emphasis)]">共享任务</h2>
++        <p className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
 +          <Network size={15} />crush · 舰艇{inbox ? ' / ' + inbox.host.replace(/\s*·\s*舰艇$/, '') : ''}{inbox && <><Users size={14}/>{inbox.seats} 台已授权设备</>}
 +        </p></div>
 +      <div className="flex gap-2">
@@ -1718,9 +2467,9 @@ index 0000000000000000000000000000000000000000..5a56475d0b5ee651a96048fe8244f276
 +    </div>}
 +    {!draft && detail && <>
 +      <div className={box}>
-+        <h3 className="break-words text-[17px] font-semibold">{detail.title}</h3>
-+        {detail.notes.map((r,i)=><div key={i} className="mt-4 border-t border-current/10 pt-3">
-+          <p className="text-[12px] opacity-65">{r.mine?'本机':r.owner?'发起设备':'参与设备'} · {clock(r.at)}</p>
++        <h3 className="break-words text-[17px] font-medium text-[var(--text-primary-emphasis)]">{detail.title}</h3>
++        {detail.notes.map((r,i)=><div key={i} className="mt-4 border-t border-[var(--border-default)] pt-3">
++          <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">{r.mine?'本机':r.owner?'发起设备':'参与设备'} · {clock(r.at)}</p>
 +          <p className="mt-1.5 whitespace-pre-wrap break-words text-[14px] leading-relaxed">{r.note}</p>
 +        </div>)}
 +      </div>
@@ -1739,17 +2488,17 @@ index 0000000000000000000000000000000000000000..5a56475d0b5ee651a96048fe8244f276
 +      <div className="flex gap-1.5">{(['all','open','done'] as const).map(k=><button className={k===filter?primary:neutral}
 +        key={k} onClick={()=>setFilter(k)}>{({all:'全部',open:'进行中',done:'已完成'})[k]}</button>)}</div>
 +      {visible.length===0 && <div className={box+' py-10 text-center text-[13px] opacity-80'}>还没有符合条件的任务。可在这里新建共享，或从任务菜单选择「共享任务」。</div>}
-+      {visible.map(task=><button key={task.id} className={box+' flex items-center gap-3 text-left hover:border-teal-600'} disabled={busy} onClick={()=>void run(()=>open(task.id))}>
-+        {task.closed?<Check size={17}/>:<CircleDot size={17} className="text-teal-600"/>}
-+        <span className="min-w-0 flex-1 truncate font-medium">{task.title}</span>
-+        <span className="text-[12px] opacity-60">{task.mine?'本机发起':'其他设备'} · {clock(task.updated)}</span>
++      {visible.map(task=><button key={task.id} className={box+' flex items-center gap-3 text-left transition-colors hover:bg-[var(--surface-hover-soft)]'} disabled={busy} onClick={()=>void run(()=>open(task.id))}>
++        {task.closed?<Check size={16} className="shrink-0 text-[#2AAE5B]"/>:<CircleDot size={16} className="shrink-0 text-[#417CDD]"/>}
++        <span className="min-w-0 flex-1 truncate font-medium text-[var(--text-primary-emphasis)]">{task.title}</span>
++        <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">{task.mine?'本机发起':'其他设备'} · {clock(task.updated)}</span>
 +      </button>)}
 +      <small className="text-[12px] opacity-70">只有主动共享的内容会出现在这里。后加入的设备看不到之前的任务。</small>
 +    </>}
 +  </section>;
 +}
 diff --git a/apps/desktop/src/renderer/components/settings/GeneralSettings.settings-search.ts b/apps/desktop/src/renderer/components/settings/GeneralSettings.settings-search.ts
-index 4e1e921a34fded00a712ff21bd0f58f520c5c19a..dc4ef1e2b17d07faae4c8ea21177b846b449d07c 100644
+index 4e1e921a..dc4ef1e2 100644
 --- a/apps/desktop/src/renderer/components/settings/GeneralSettings.settings-search.ts
 +++ b/apps/desktop/src/renderer/components/settings/GeneralSettings.settings-search.ts
 @@ -160 +160,2 @@ export default {
@@ -1757,14 +2506,14 @@ index 4e1e921a34fded00a712ff21bd0f58f520c5c19a..dc4ef1e2b17d07faae4c8ea21177b846
 +  entries: Object.values(generalSettings).filter(entry => import.meta.env.VITE_BRIDGE_PERSONAL !== '1'
 +    || !['general.contactChange','general.myQrCode','general.firstRunGuide','general.setupMigration'].includes(entry.id)),
 diff --git a/apps/desktop/src/renderer/components/settings/HelpSection.settings-search.ts b/apps/desktop/src/renderer/components/settings/HelpSection.settings-search.ts
-index 593f70d4d39cd931ce7b48b43cbb23c4dd9e89dc..fbecd0ebd24147bbfb7416657e80248cdbead75f 100644
+index 593f70d4..fbecd0eb 100644
 --- a/apps/desktop/src/renderer/components/settings/HelpSection.settings-search.ts
 +++ b/apps/desktop/src/renderer/components/settings/HelpSection.settings-search.ts
 @@ -71 +71 @@ export default {
 -  entries: Object.values(helpSettings),
 +  entries: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? [helpSettings.help] : Object.values(helpSettings),
 diff --git a/apps/desktop/src/renderer/components/settings/HelpSection.tsx b/apps/desktop/src/renderer/components/settings/HelpSection.tsx
-index c5e8d6dcfdce446cef5f9e0b9d133f991b60004f..5a968279cc0cb6163dde61acd26f4cd98b234147 100644
+index c5e8d6dc..5a968279 100644
 --- a/apps/desktop/src/renderer/components/settings/HelpSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/HelpSection.tsx
 @@ -1,0 +2,2 @@ import { helpSettings } from './HelpSection.settings-search';
@@ -1772,8 +2521,17 @@ index c5e8d6dcfdce446cef5f9e0b9d133f991b60004f..5a968279cc0cb6163dde61acd26f4cd9
 +import { BridgeInfo } from './BridgeInfo';
 @@ -27,0 +30 @@ export function HelpSection({ onAskHelp }: HelpSectionProps) {
 +  if (bridgePersonal) return <BridgeInfo help />;
+diff --git a/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx b/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx
+index b7e0a7f3..959987d5 100644
+--- a/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx
++++ b/apps/desktop/src/renderer/components/settings/McpDuplicateNotice.tsx
+@@ -2,0 +3 @@ import { useTranslation } from 'react-i18next';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -65 +66 @@ export function McpDuplicateNotice() {
+-            {([['cindy', 'Cindy', cindy], ['claude', 'Claude Code', claude]] as const).map(([source, label, connections]) => (
++            {([['cindy', bridgePersonal ? 'crush' : 'Cindy', cindy], ['claude', 'Claude Code', claude]] as const).map(([source, label, connections]) => (
 diff --git a/apps/desktop/src/renderer/components/settings/ModelAdvancedDrawer.tsx b/apps/desktop/src/renderer/components/settings/ModelAdvancedDrawer.tsx
-index 4f153c9e10c6d163b7994fd8244615476dd075ce..cf7c5667a57be066015c70123c5e29cc33e4a208 100644
+index 4f153c9e..cf7c5667 100644
 --- a/apps/desktop/src/renderer/components/settings/ModelAdvancedDrawer.tsx
 +++ b/apps/desktop/src/renderer/components/settings/ModelAdvancedDrawer.tsx
 @@ -1,0 +2 @@ import { modelImageInputDefault } from '../../../shared/modelImageInputOverride'
@@ -1782,14 +2540,14 @@ index 4f153c9e10c6d163b7994fd8244615476dd075ce..cf7c5667a57be066015c70123c5e29cc
 -  const minimumContextK = isLocalRuntimeBetaProviderId(provider.id)
 +  const minimumContextK = isLocalRuntimeBetaProviderId(provider.id) || (bridgePersonal && provider.source === 'user' && !provider.auth?.native)
 diff --git a/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx b/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx
-index ee1fcaabcbbb9535184de4d3177ee31900e990c0..60d346a73a316dabc45bfce2e3e7b13e07d93df4 100644
+index ee1fcaab..60d346a7 100644
 --- a/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx
 +++ b/apps/desktop/src/renderer/components/settings/PluginEngineProviders.tsx
 @@ -651 +651 @@ export function PluginEngineProviderDetail({
 -        {!engine.suspended && remoteControlEnabled !== null && (
 +        {import.meta.env.VITE_BRIDGE_PERSONAL !== '1' && !engine.suspended && remoteControlEnabled !== null && (
 diff --git a/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx b/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
-index 9ad567aecfcdc539d36818921db3cf692a3c563a..64e628a7694f2b2856bc52dcf9e1263f409b912c 100644
+index 9ad567ae..64e628a7 100644
 --- a/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/ProvidersSection.tsx
 @@ -54,0 +55 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
@@ -1816,7 +2574,7 @@ index 9ad567aecfcdc539d36818921db3cf692a3c563a..64e628a7694f2b2856bc52dcf9e1263f
 -                  {can('remoteAccess') && remoteControlEnabled !== null &&
 +                  {!bridgePersonal && can('remoteAccess') && remoteControlEnabled !== null &&
 diff --git a/apps/desktop/src/renderer/components/settings/RemoteControlSection.tsx b/apps/desktop/src/renderer/components/settings/RemoteControlSection.tsx
-index d3ac43018c91ca7521afa7d2d81b3f0673666c4e..14723b6112129094972e7d2bb330456e26d64015 100644
+index d3ac4301..14723b61 100644
 --- a/apps/desktop/src/renderer/components/settings/RemoteControlSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/RemoteControlSection.tsx
 @@ -185 +185,3 @@ export function RemoteControlSection({ children }: { children?: ReactNode }) {
@@ -1824,8 +2582,17 @@ index d3ac43018c91ca7521afa7d2d81b3f0673666c4e..14723b6112129094972e7d2bb330456e
 +        description={import.meta.env.VITE_BRIDGE_PERSONAL === '1'
 +          ? '通过 SSH 连接已授权的远程主机。异地设备可先接入 Tailscale，任务共享由舰艇管理。'
 +          : t('settings.remoteControl.description')}
+diff --git a/apps/desktop/src/renderer/components/settings/RemoteDesktopPermissions.tsx b/apps/desktop/src/renderer/components/settings/RemoteDesktopPermissions.tsx
+index 2a44ba23..148ac912 100644
+--- a/apps/desktop/src/renderer/components/settings/RemoteDesktopPermissions.tsx
++++ b/apps/desktop/src/renderer/components/settings/RemoteDesktopPermissions.tsx
+@@ -4,0 +5 @@ import { useTranslation } from 'react-i18next';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -106 +107 @@ export function RemoteDesktopPermissions() {
+-                      { app: window.electronAPI.macPermissionAppName ?? 'Cindy' },
++                      { app: window.electronAPI.macPermissionAppName ?? (bridgePersonal ? 'crush' : 'Cindy') },
 diff --git a/apps/desktop/src/renderer/components/settings/SettingsView.tsx b/apps/desktop/src/renderer/components/settings/SettingsView.tsx
-index 06d0677184534eed7738d6d567a8c2afd4a89dd0..e6ed6891a80a9ed2295381ca5c09791479144c4f 100644
+index 06d06771..e6ed6891 100644
 --- a/apps/desktop/src/renderer/components/settings/SettingsView.tsx
 +++ b/apps/desktop/src/renderer/components/settings/SettingsView.tsx
 @@ -1,0 +2,2 @@ import { generalSettings } from './GeneralSettings.settings-search';
@@ -1841,14 +2608,14 @@ index 06d0677184534eed7738d6d567a8c2afd4a89dd0..e6ed6891a80a9ed2295381ca5c097914
 -                <SharedTaskDialog open presentation="settings" onOpenChange={() => undefined} />
 +                {bridgePersonal ? <BridgeShares /> : <SharedTaskDialog open presentation="settings" onOpenChange={() => undefined} />}
 diff --git a/apps/desktop/src/renderer/components/settings/SharedTasks.settings-search.ts b/apps/desktop/src/renderer/components/settings/SharedTasks.settings-search.ts
-index ed11d479648303c149f5d09e5c4d4575a5d08203..711801d748a0276c5fbada2a3dcb16cc972ce634 100644
+index ed11d479..711801d7 100644
 --- a/apps/desktop/src/renderer/components/settings/SharedTasks.settings-search.ts
 +++ b/apps/desktop/src/renderer/components/settings/SharedTasks.settings-search.ts
 @@ -27 +27 @@ export default {
 -  entries: Object.values(sharedTasksSettings),
 +  entries: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? [sharedTasksSettings.sharedTasks] : Object.values(sharedTasksSettings),
 diff --git a/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx b/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx
-index 80d5234300b3a8d0f0b1456c2a30bce27c178e93..b5d9026e96de092309589111ee3feaa47e94440e 100644
+index 80d52343..b5d9026e 100644
 --- a/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx
 +++ b/apps/desktop/src/renderer/components/settings/UserProfileCard.tsx
 @@ -9,0 +10 @@ import { useAuth } from '@/contexts/AuthContext';
@@ -1856,7 +2623,7 @@ index 80d5234300b3a8d0f0b1456c2a30bce27c178e93..b5d9026e96de092309589111ee3feaa4
 @@ -73,0 +75 @@ export function UserProfileCard() {
 +    if (bridgePersonal) return null;
 diff --git a/apps/desktop/src/renderer/components/settings/VoiceInputSection.tsx b/apps/desktop/src/renderer/components/settings/VoiceInputSection.tsx
-index 3600f54f838ea9a5983bb5d621549b06912b51e6..a75dd4fb98e58e5f9a10f3aa37e3bd6ba802c6e0 100644
+index 3600f54f..a0c8b57d 100644
 --- a/apps/desktop/src/renderer/components/settings/VoiceInputSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/VoiceInputSection.tsx
 @@ -13,0 +14 @@ import { useTranslation } from 'react-i18next';
@@ -1876,8 +2643,11 @@ index 3600f54f838ea9a5983bb5d621549b06912b51e6..a75dd4fb98e58e5f9a10f3aa37e3bd6b
 +                : bridgePersonal
 +                  ? (chinese ? '按辅助模型的设置顺序进行润色。' : 'Uses the configured auxiliary models in order.')
 +                  : t('settings.voiceInput.serviceSource.refiner.followHint')
+@@ -2616 +2622 @@ export function VoiceInputSection({ modelSelection }: VoiceInputSectionProps) {
+-                        ? t('macControlPermission.selectApp', { app: window.electronAPI.macPermissionAppName ?? 'Cindy' })
++                        ? t('macControlPermission.selectApp', { app: window.electronAPI.macPermissionAppName ?? (bridgePersonal ? 'crush' : 'Cindy') })
 diff --git a/apps/desktop/src/renderer/components/settings/WallpaperPlaylistCard.tsx b/apps/desktop/src/renderer/components/settings/WallpaperPlaylistCard.tsx
-index 2d8af4c644929073c86bbd94d484d7feac9543d8..aa9230dcc080c87f6532521546be31d7193efbd7 100644
+index 2d8af4c6..aa9230dc 100644
 --- a/apps/desktop/src/renderer/components/settings/WallpaperPlaylistCard.tsx
 +++ b/apps/desktop/src/renderer/components/settings/WallpaperPlaylistCard.tsx
 @@ -11,0 +12,2 @@ import { SELECTABLE_WALLPAPER_IDS } from '@/../shared/appearanceSettings';
@@ -1887,7 +2657,7 @@ index 2d8af4c644929073c86bbd94d484d7feac9543d8..aa9230dcc080c87f6532521546be31d7
 -          options={SELECTABLE_WALLPAPER_IDS.filter(isPlaylistBuiltin).map(id => ({
 +          options={(bridgePersonal ? Object.keys(bridgeScenes) : SELECTABLE_WALLPAPER_IDS).filter(isPlaylistBuiltin).map(id => ({
 diff --git a/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx b/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx
-index 4dad60cabddc6d021e6a14102c21fa960b106d1a..7095caf1954d1e29bb8faa4d92b15d1b5f43ec6d 100644
+index 4dad60ca..4bc1c4b5 100644
 --- a/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx
 @@ -1,0 +2,2 @@ import { WallpaperPlaylistCard } from './WallpaperPlaylistCard';
@@ -1907,41 +2677,43 @@ index 4dad60cabddc6d021e6a14102c21fa960b106d1a..7095caf1954d1e29bb8faa4d92b15d1b
 -  const entryId = focusedTileId ?? (retryable ? wallpaperId : activeTileId) ?? pickerIds[0];
 +  const candidate = focusedTileId ?? (retryable ? wallpaperId : activeTileId);
 +  const entryId = candidate && pickerIds.includes(candidate) ? candidate : pickerIds[0];
-@@ -189,0 +197,9 @@ export function WallpaperPickerCard({
+@@ -189,0 +197,11 @@ export function WallpaperPickerCard({
 +        {bridgePersonal && <div className="flex flex-wrap items-center gap-1.5" aria-label="crush 壁纸系列">
 +          {['全部','银盐摄影','岩彩绘卷','丝网假日','电影概念美术'].map((s,i) =>
 +            <button key={s} type="button" aria-pressed={series === s}
-+              className={cn('rounded-full border border-current/10 px-3 py-1.5 text-[12px] transition',
-+                series===s ? 'bg-teal-700 text-white' : 'hover:bg-current/5')}
++              className={cn('rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors',
++                series===s
++                  ? 'border-transparent bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]'
++                  : 'border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]')}
 +              onClick={()=>{setSeries(s);setFocusedTileId(null);}}>
 +              {i18n?.language?.startsWith('zh') ? s : ['All','Photography','Mineral pigments','Screen print','Concept art'][i]}
 +            </button>)}
 +        </div>}
-@@ -191 +207,2 @@ export function WallpaperPickerCard({
+@@ -191 +209,2 @@ export function WallpaperPickerCard({
 -          className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2"
 +          className={bridgePersonal ? 'grid grid-cols-[repeat(auto-fill,minmax(min(10.5rem,100%),1fr))] gap-3'
 +            : 'grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2'}
-@@ -204 +221,3 @@ export function WallpaperPickerCard({
+@@ -204 +223,3 @@ export function WallpaperPickerCard({
 -              : t('settings.appearance.wallpaper.options.' + id);
 +              : bridgePersonal && isBridgeScene(id)
 +                ? bridgeScenes[id][i18n?.language?.startsWith('zh') ? 'zh' : 'en']
 +                : t('settings.appearance.wallpaper.options.' + id);
 diff --git a/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx b/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx
-index 3238aff70e16f48ec755774a5fdd326b41d11d86..ac875c0d0c16459a82d39b83fb86569a61efe74d 100644
+index 3238aff7..ac875c0d 100644
 --- a/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/usage/UsageHistorySection.tsx
 @@ -164 +164 @@ export function UsageHistorySection(): React.JSX.Element {
 -          description={t('usageHistory.description')}
 +          description={import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? '显示本机记录的模型用量。网页和独立终端的消耗由各服务自行统计。' : t('usageHistory.description')}
 diff --git a/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx b/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx
-index 1581bd00b26be400e6be460551b1484529d91252..65a482d1ba1a57d60fbd910361608e8e2f86a7d5 100644
+index 1581bd00..65a482d1 100644
 --- a/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx
 +++ b/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx
 @@ -7 +7 @@ import * as QRCode from 'qrcode';
 -import cindyIconUrl from '@/../../resources/icon.png?url';
 +import cindyIconUrl from '@/assets/bot-presets/crush.png?url';
 diff --git a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
-index 26c7aaac1f0df0c51b0f5d02aed1e6f471fffa31..0ace29f4fede2888f218625b65ec8379d0fa01d8 100644
+index 26c7aaac..0ace29f4 100644
 --- a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
 +++ b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
 @@ -33,0 +34 @@ import type { DesktopSavedAccount } from '@/lib/authService';
@@ -1966,7 +2738,7 @@ index 26c7aaac1f0df0c51b0f5d02aed1e6f471fffa31..0ace29f4fede2888f218625b65ec8379
 -        {(onOpenUpdateNotice || isFlameReopen) && (
 +        {!bridgePersonal && (onOpenUpdateNotice || isFlameReopen) && (
 diff --git a/apps/desktop/src/renderer/components/title-bar/MenuButton.tsx b/apps/desktop/src/renderer/components/title-bar/MenuButton.tsx
-index b29f22d483816a46d9723bcff0235f9e3c89bca9..ca4777cc6f83d471ba505f7c7b2be8cc75929004 100644
+index b29f22d4..ca4777cc 100644
 --- a/apps/desktop/src/renderer/components/title-bar/MenuButton.tsx
 +++ b/apps/desktop/src/renderer/components/title-bar/MenuButton.tsx
 @@ -1,0 +2 @@ import { Menu } from 'lucide-react';
@@ -1978,42 +2750,60 @@ index b29f22d483816a46d9723bcff0235f9e3c89bca9..ca4777cc6f83d471ba505f7c7b2be8cc
 -        </DropdownMenuItem>
 +        </DropdownMenuItem></>}
 diff --git a/apps/desktop/src/renderer/features/billing/BillingCheckoutDialog.tsx b/apps/desktop/src/renderer/features/billing/BillingCheckoutDialog.tsx
-index f5231f85219fa2de513e0160fdf21c59ffd9d42c..907033bdee11e683594a6fd3106eb0203426c115 100644
+index f5231f85..907033bd 100644
 --- a/apps/desktop/src/renderer/features/billing/BillingCheckoutDialog.tsx
 +++ b/apps/desktop/src/renderer/features/billing/BillingCheckoutDialog.tsx
 @@ -8 +8 @@ import { useTranslation } from 'react-i18next';
 -import cindyIconUrl from '@/../../resources/icon.png?url';
 +import cindyIconUrl from '@/assets/bot-presets/crush.png?url';
 diff --git a/apps/desktop/src/renderer/features/billing/GiftCardFace.tsx b/apps/desktop/src/renderer/features/billing/GiftCardFace.tsx
-index 8408471b2d949a13e2c20adc4e3234c04746e823..253e0a7f58c04b780d889fe9ce40e728d0c36597 100644
+index 8408471b..253e0a7f 100644
 --- a/apps/desktop/src/renderer/features/billing/GiftCardFace.tsx
 +++ b/apps/desktop/src/renderer/features/billing/GiftCardFace.tsx
 @@ -13 +13 @@ import catFace from '@/assets/gift-cards/cat.webp';
 -import cindyFace from '@/assets/gift-cards/cindy.webp';
 +import cindyFace from '@/assets/bot-presets/crush.png';
 diff --git a/apps/desktop/src/renderer/features/bots/BotAvatar.tsx b/apps/desktop/src/renderer/features/bots/BotAvatar.tsx
-index 72c67f6e794f828a13917a00a790ec8d0521d1c8..d76e7e25caff944cdccb93c3a461cda024d06869 100644
+index 72c67f6e..f6261cd5 100644
 --- a/apps/desktop/src/renderer/features/bots/BotAvatar.tsx
 +++ b/apps/desktop/src/renderer/features/bots/BotAvatar.tsx
-@@ -5 +5 @@ import { useEffect, useState } from 'react';
+@@ -5 +5,3 @@ import { useEffect, useState } from 'react';
 -import cindyPresetAvatar from '@/assets/bot-presets/cindy.png';
 +import crushAvatar from '@/assets/bot-presets/crush.png';
-@@ -36 +36 @@ const BUNDLED_AVATAR_BY_SENTINEL: Readonly<Record<string, string>> = {
++import { CrushDynamicAvatar } from '@/components/branding/CrushDynamicAvatar';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -36 +38 @@ const BUNDLED_AVATAR_BY_SENTINEL: Readonly<Record<string, string>> = {
 -  'cindy://avatar/preset/cindy': cindyPresetAvatar,
 +  'cindy://avatar/preset/cindy': crushAvatar,
+@@ -103 +105,3 @@ export function BotAvatar({ bot, size = 'md', className }: BotAvatarProps) {
+-      {visibleArtwork ? (
++      {bridgePersonal && emoji.toLowerCase() === 'cindy://avatar/preset/cindy' ? (
++        <CrushDynamicAvatar shape="circle" interactive={size === 'lg' || size === 'xl'} />
++      ) : visibleArtwork ? (
 diff --git a/apps/desktop/src/renderer/features/bots/BotPortraitPicker.tsx b/apps/desktop/src/renderer/features/bots/BotPortraitPicker.tsx
-index 4418263dd88920591f4094b214210c56a3dfef75..09d0c3e13d3e90dedbff96260eb7f052a918cbe2 100644
+index 4418263d..032e0ccd 100644
 --- a/apps/desktop/src/renderer/features/bots/BotPortraitPicker.tsx
 +++ b/apps/desktop/src/renderer/features/bots/BotPortraitPicker.tsx
-@@ -6 +6,2 @@ import { Camera, Check, ChevronDown, Plus } from 'lucide-react';
+@@ -6 +6,3 @@ import { Camera, Check, ChevronDown, Plus } from 'lucide-react';
 -import cindyPortrait from '@/assets/bot-presets/cindy.png';
 +import cindyPortrait from '@/assets/bot-presets/crush.png';
++import { CrushDynamicAvatar } from '@/components/branding/CrushDynamicAvatar';
 +import { bridgePersonal } from '@/lib/bridgePersonal';
-@@ -231 +232 @@ export function BotPortraitPicker({
+@@ -231 +233 @@ export function BotPortraitPicker({
 -                const label = index === 0 ? 'Cindy' : t('bots.guided.portrait', { number: index });
 +                const label = index === 0 ? (bridgePersonal ? 'crush' : 'Cindy') : t('bots.guided.portrait', { number: index });
+@@ -239,2 +241,2 @@ export function BotPortraitPicker({
+-                      className="aspect-square rounded-full outline-none ring-offset-2 ring-offset-[var(--confirm-bg)] hover:ring-1 hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+-                      style={{
++                      className="aspect-square overflow-hidden rounded-full outline-none ring-offset-2 ring-offset-[var(--confirm-bg)] hover:ring-1 hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
++                      style={bridgePersonal && index === 0 ? undefined : {
+@@ -248 +250,3 @@ export function BotPortraitPicker({
+-                    />
++                    >
++                      {bridgePersonal && index === 0 && <CrushDynamicAvatar shape="circle" />}
++                    </button>
 diff --git a/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx b/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx
-index 514ff3da4f2c743b7c63abb993a8bc48d8889ae6..64cfece098d83c9f2714dbcb1246bab07f895dc7 100644
+index 514ff3da..64cfece0 100644
 --- a/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx
 +++ b/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx
 @@ -112 +112 @@ export function CompanionVoiceToolbar(props: Props) {
@@ -2024,7 +2814,7 @@ index 514ff3da4f2c743b7c63abb993a8bc48d8889ae6..64cfece098d83c9f2714dbcb1246bab0
 +            assistantLabel={isOrdinarySession ? (import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy') : props.bot.name || undefined}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6f8e931d68d3c5c1f043cdd193def419e6abfeda
+index 00000000..1c5300cc
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
 @@ -0,0 +1,115 @@
@@ -2042,7 +2832,7 @@ index 0000000000000000000000000000000000000000..6f8e931d68d3c5c1f043cdd193def419
 +  ['ChatGPT', 'https://chatgpt.com/'],
 +  ['Claude', 'https://claude.ai/'],
 +] as const;
-+const chip = 'inline-flex items-center gap-1.5 rounded-full border border-current/15 px-3 py-1.5 text-[12px] hover:bg-current/5';
++const chip = 'inline-flex h-[30px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 hover:bg-[var(--surface-hover)] active:scale-[0.98]';
 +
 +export function BridgeQuickLinks({ sessionId, zh, showPlugins }: {
 +  sessionId: string;
@@ -2090,9 +2880,9 @@ index 0000000000000000000000000000000000000000..6f8e931d68d3c5c1f043cdd193def419
 +  };
 +  return (
 +    <nav data-bridge-ready aria-label={zh ? '网页与插件' : 'Web and plugins'} className="mb-4 flex flex-wrap justify-start gap-2">
-+      {vessel && <button type="button" className={chip + ' text-teal-700 dark:text-teal-300'}
++      {vessel && <button type="button" className={chip + ' border-transparent bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-hover)]'}
 +        onClick={() => openPanel(vessel)}>
-+        <Ship size={14} aria-hidden />{zh ? '舰艇' : 'Vessel'}
++        <Ship size={14} strokeWidth={1.75} aria-hidden />{zh ? '舰艇' : 'Vessel'}
 +      </button>}
 +      {vessel && <button type="button" className={chip} onClick={() => navigate('/settings?tab=shared-tasks')}>
 +        {zh ? '共享任务' : 'Shared tasks'}
@@ -2112,17 +2902,17 @@ index 0000000000000000000000000000000000000000..6f8e931d68d3c5c1f043cdd193def419
 +      <button type="button" className={chip} onClick={showPlugins}>
 +        <Blocks size={13} aria-hidden />{zh ? '插件' : 'Plugins'}
 +      </button>
-+      {remote && vessel && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-current/10 bg-[var(--surface-elevated)] p-3">
-+        <p className="w-full text-[12px]">局域网与 Tailscale · 选择设备打开 SSH 终端</p>
-+        {peers === null ? <span>正在读取舰艇设备…</span> : !peers.length ? <span className="text-[12px]">暂时没有可用的其他设备，请检查舰艇连接。</span> :
++      {remote && vessel && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-3">
++        <p className="w-full text-[12px] font-medium text-[var(--text-primary)]">局域网与 Tailscale · 选择设备打开 SSH 终端</p>
++        {peers === null ? <span className="text-[12px] text-[var(--text-secondary)]">正在读取舰艇设备…</span> : !peers.length ? <span className="text-[12px] text-[var(--text-secondary)]">暂时没有可用的其他设备，请检查舰艇连接。</span> :
 +          peers.map(peer => <button type="button" key={peer} disabled={!machine?.tools.ssh} className={chip}
 +            onClick={()=>{if(machine) void startBridgeTerminal(sessionId,'ssh',machine,peer)
 +              .then(()=>setRemote(false)).catch(()=>setFailed(true));}}>{peer}</button>)}
 +        <button type="button" className={chip} onClick={()=>navigate('/settings?tab=remote-control')}>SSH 设置</button>
-+        <span className="w-full text-[11px] opacity-70">当前设备组自动互认。终端使用本机已验证的主机和 SSH 授权。</span>
++        <span className="w-full text-[11px] text-[var(--text-tertiary)]">当前设备组自动互认。终端使用本机已验证的主机和 SSH 授权。</span>
 +      </div>}
-+      {show && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-current/10 p-3">
-+        {!machine && !failed && <span className="text-[12px] opacity-65">正在检查本机入口…</span>}
++      {show && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-3">
++        {!machine && !failed && <span className="text-[12px] text-[var(--text-secondary)]">正在检查本机入口…</span>}
 +        {machine && native.map(([name, label]) => {
 +          if (!machine.tools[name]) return null;
 +          if (['claude','reclaude','claude-cage'].includes(name) && !claude) return null;
@@ -2144,14 +2934,14 @@ index 0000000000000000000000000000000000000000..6f8e931d68d3c5c1f043cdd193def419
 +  );
 +}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx b/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
-index 50897a70a1243ffd53a1242940524813f8cdc3c8..efb33ca197773f5d09514bc1d69e86547cb09189 100644
+index 50897a70..efb33ca1 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/CCAgentSessionView.tsx
 @@ -5242 +5242 @@ function CCAgentSessionContent({
 -  const sessionVoiceTargetName = session?.title?.trim() || 'Cindy';
 +  const sessionVoiceTargetName = session?.title?.trim() || (import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy');
 diff --git a/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx b/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
-index 60180a52735cc8e9879e7d0dce398dd0a8ae061a..cee7e054f1432a4f803e6689679a35c7336981e5 100644
+index 60180a52..cee7e054 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/HomeZeroModelAction.tsx
 @@ -7,0 +8 @@ import { useSignInToCindy } from '@/hooks/useSignInToCindy';
@@ -2168,7 +2958,7 @@ index 60180a52735cc8e9879e7d0dce398dd0a8ae061a..cee7e054f1432a4f803e6689679a35c7
 +    );
 +  }
 diff --git a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
-index ca7e9a1302b2735130ee0c7d435ac96d76b9ff9b..33a8eaeb1bc872b940062884c9eb13ede1ebbc20 100644
+index ca7e9a13..33a8eaeb 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx
 @@ -74,0 +75,2 @@ import { ThemeBrandLockup } from '@/components/branding/ThemeBrandLockup';
@@ -2196,7 +2986,7 @@ index ca7e9a1302b2735130ee0c7d435ac96d76b9ff9b..33a8eaeb1bc872b940062884c9eb13ed
 +                      ? (i18n.language.startsWith('zh') ? '想先聊什么？' : 'What would you like to work on?')
 +                      : t('newChat.chatInput.createAgentPlaceholder')}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts b/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
-index 31fba1931e7ea01afd761072d7b00dc1759d06cb..96e97f3f3f1fefe51d2aaf9371fd829564a38c8b 100644
+index 31fba193..96e97f3f 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
 +++ b/apps/desktop/src/renderer/features/cc-agent/newMakerDraftRightSidebar.ts
 @@ -3,0 +4 @@ import { NEW_MAKER_DRAFT_KEY } from './newMakerDraftKeys';
@@ -2206,7 +2996,7 @@ index 31fba1931e7ea01afd761072d7b00dc1759d06cb..96e97f3f3f1fefe51d2aaf9371fd8295
 +    return { available: true, sessionId: NEW_MAKER_DRAFT_KEY, workdir, remoteHostId, deviceLinkDeviceId };
 +  }
 diff --git a/apps/desktop/src/renderer/features/cc-agent/sidebar/SessionTaskMenu.tsx b/apps/desktop/src/renderer/features/cc-agent/sidebar/SessionTaskMenu.tsx
-index 0f1aee33791c59fc253a6b96b854ef6a8d51ee19..887476ee34fd7f80ce93481b80ce4d143339ab59 100644
+index 0f1aee33..887476ee 100644
 --- a/apps/desktop/src/renderer/features/cc-agent/sidebar/SessionTaskMenu.tsx
 +++ b/apps/desktop/src/renderer/features/cc-agent/sidebar/SessionTaskMenu.tsx
 @@ -11,0 +12,2 @@ import { clearSessionAttention } from '@/lib/sessionAttentionStore';
@@ -2224,10 +3014,10 @@ index 0f1aee33791c59fc253a6b96b854ef6a8d51ee19..887476ee34fd7f80ce93481b80ce4d14
 +    }
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx b/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..15093c23a00a66cfae854c90fd4eb2298cc11a06
+index 00000000..14e9832d
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,161 @@
 +import { useEffect, useRef, useState, type ReactNode } from 'react';
 +import { ArrowDownToLine, Blocks, Brush, ChartNoAxesCombined, CodeXml, Cpu, Network, RefreshCw } from 'lucide-react';
 +import { useTranslation } from 'react-i18next';
@@ -2248,7 +3038,7 @@ index 0000000000000000000000000000000000000000..15093c23a00a66cfae854c90fd4eb229
 +}
 +type Item = { id:string; name:string; summary:string; caps:string[]; version:string; tools:number; toolNames?:string[]; bytes:number; digest:string };
 +type Catalog = { ok:boolean; revision:string; items:Item[]; skipped:number; error?:string };
-+const chip = 'rounded-lg px-3 py-1.5 text-[12px] hover:bg-current/5 transition disabled:opacity-50';
++const chip = 'inline-flex h-8 items-center justify-center rounded-full px-3.5 text-[12.5px] font-medium transition-[background-color,color,transform] duration-150 hover:bg-[var(--surface-hover)] active:scale-[0.98] disabled:opacity-45 tabular-nums';
 +export function CrushShelf({query,active,ghosts,group,choose,children}:{
 +  query:string;active:boolean;ghosts:readonly InstalledGhost[];group:string;choose:(group:string)=>void;children:ReactNode;
 +}) {
@@ -2318,25 +3108,27 @@ index 0000000000000000000000000000000000000000..15093c23a00a66cfae854c90fd4eb229
 +  const toolCounts=new Map<string,number>();
 +  for(const item of snapshot?.items??[]) for (const name of item.toolNames??[]) toolCounts.set(name,(toolCounts.get(name)??0)+1);
 +  return <div className="min-w-0" data-testid="crush-catalog">
-+    <div className="flex flex-wrap items-center gap-2 border-b border-current/10 py-3">
-+      <button type="button" onClick={()=>{choose('');setBrowse(false);}} className={chip+(!browse?' bg-teal-700 text-white hover:bg-teal-800':'')}>已安装 · {ghosts.length}</button>
-+      <button type="button" onClick={()=>{choose('');setBrowse(true);}} className={chip+(browse?' bg-teal-700 text-white hover:bg-teal-800':'')}>舰艇市场{snapshot?' · '+snapshot.items.length:''}</button>
-+      {browse && <button type="button" className={chip+' ml-auto flex items-center gap-1.5'} disabled={loading||!!pending} onClick={()=>void refresh()}>
++    <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-default)] py-3">
++      <div className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] p-1">
++        <button type="button" onClick={()=>{choose('');setBrowse(false);}} className={chip+(!browse?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] shadow-[var(--shadow-chip-raised)]':' text-[var(--text-secondary)]')}>已安装 · {ghosts.length}</button>
++        <button type="button" onClick={()=>{choose('');setBrowse(true);}} className={chip+(browse?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] shadow-[var(--shadow-chip-raised)]':' text-[var(--text-secondary)]')}>舰艇市场{snapshot?' · '+snapshot.items.length:''}</button>
++      </div>
++      {browse && <button type="button" className={chip+' ml-auto flex items-center gap-1.5 border border-[var(--border-default)] bg-[var(--surface-elevated)]'} disabled={loading||!!pending} onClick={()=>void refresh()}>
 +        <RefreshCw size={14} className={loading?'animate-spin':''}/>{loading?'同步中':'刷新'}
 +      </button>}
 +    </div>
-+    <div className="flex flex-wrap gap-1 pt-3">
++    <div className="flex flex-wrap gap-1.5 pt-3">
 +      {['',...groups.map(g=>g.title)].filter(title=>!title||title===group||counts(title)>0).map(title=>
 +        <button type="button" key={title} aria-pressed={group===title} onClick={()=>choose(title)}
-+          className={chip+(group===title?' bg-current/10 font-semibold':' opacity-75')}>{title||'全部'} · {counts(title)}</button>)}
++          className={chip+(group===title?' bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-hover)]':' bg-[var(--surface-chip)] text-[var(--text-secondary)]')}>{title||'全部'} · {counts(title)}</button>)}
 +    </div>
 +    {!browse ? children : <>
 +      <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
-+        <p className="opacity-75">按插件名或工具名搜索，展开查看权限。安装前会请你确认。
-+          {snapshot && <span> · 版本 {snapshot.revision.slice(0,7)}{snapshot.skipped?' · 已跳过 '+snapshot.skipped+' 项':''}</span>}
++        <p className="text-[var(--text-secondary)]">按插件名或工具名搜索，展开查看权限。安装前会请你确认。
++          {snapshot && <span className="tabular-nums"> · 版本 {snapshot.revision.slice(0,7)}{snapshot.skipped?' · 已跳过 '+snapshot.skipped+' 项':''}</span>}
 +        </p>
 +        <select aria-label="筛选市场插件" value={filter} onChange={e=>setFilter(e.target.value)}
-+          className="rounded-lg border border-current/15 bg-[var(--surface-elevated)] px-2 py-1.5">
++          className="h-8 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--chat-input-border-focus)]">
 +          <option value="">全部权限与状态</option>
 +          <option value="changes">本次新增或更新 · {Object.keys(change).length}</option>
 +          <option value="uninstalled">尚未安装</option>
@@ -2345,36 +3137,36 @@ index 0000000000000000000000000000000000000000..15093c23a00a66cfae854c90fd4eb229
 +          {['本机进程','外部网络','常驻','技能','自动化','事件','文件'].map(c=><option key={c} value={c}>{c}</option>)}
 +        </select>
 +      </div>
-+      {error && <p role="alert" className="py-4 text-[13px]">{error}</p>}
-+      {!error && snapshot && !visible.length && <p className="py-6">没有匹配的插件。</p>}
++      {error && <p role="alert" className="py-4 text-[13px] text-[var(--text-primary)]">{error}</p>}
++      {!error && snapshot && !visible.length && <p className="py-6 text-[var(--text-secondary)]">没有匹配的插件。</p>}
 +      <div className="space-y-5 pb-7">
 +        {groups.map(category=>{
 +          const rows=visible.filter(i=>crushGroup(i.id,i.name)===category.title);
 +          if (!rows.length) return null;
 +          const Icon=category.icon;
 +          return <section key={category.title} aria-label={category.title}>
-+            <h3 className="my-2.5 flex items-center gap-2 text-[13px] font-medium"><Icon size={16} className="text-teal-700 dark:text-teal-300"/>{category.title}<small className="opacity-60">{rows.length}</small></h3>
-+            <div className="divide-y divide-current/10 rounded-xl border border-current/10 bg-[var(--surface-elevated)]">
++            <h3 className="my-2.5 flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary-emphasis)]"><Icon size={15} strokeWidth={1.75} className="text-[var(--text-secondary)]"/>{category.title}<small className="text-[var(--text-tertiary)] tabular-nums">{rows.length}</small></h3>
++            <div className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
 +          {rows.map(item=>{
 +          const local=installed.get(item.id);
 +          const same=local?.installedPackageSha256===item.digest;
 +          return <article key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
 +            <details className="min-w-0 flex-1 basis-52">
-+              <summary className="cursor-pointer text-[13px] marker:text-teal-700 dark:marker:text-teal-300">
-+                <span className="font-medium">{item.name}</span>
-+                {change[item.id] && <small className="ml-2 text-teal-700 dark:text-teal-300">{change[item.id]}</small>}
-+                <span className="ml-2 text-[11px] opacity-60">{item.version} · {item.tools} 个工具</span>
-+                <span className="ml-2 text-[11px] opacity-80">{item.caps.join(' · ')}</span>
++              <summary className="cursor-pointer text-[13px] marker:text-[var(--text-tertiary)]">
++                <span className="font-medium text-[var(--text-primary-emphasis)]">{item.name}</span>
++                {change[item.id] && <small className="ml-2 font-medium text-[#417CDD]">{change[item.id]}</small>}
++                <span className="ml-2 text-[11px] text-[var(--text-tertiary)] tabular-nums">{item.version} · {item.tools} 个工具</span>
++                <span className="ml-2 text-[11px] text-[var(--text-secondary)]">{item.caps.join(' · ')}</span>
 +              </summary>
-+              <p className="my-2 break-words text-[13px] leading-relaxed opacity-85">{item.summary}</p>
-+              {local && !same && <p className="my-2 text-[12px]">本机 {local.manifest.version} · 市场 {item.version} · 包内容有变化</p>}
-+              <p className="break-all text-[11px] opacity-70">{item.id} · {Math.ceil(item.bytes/1024)} KB</p>
++              <p className="my-2 break-words text-[13px] leading-relaxed text-[var(--text-secondary)]">{item.summary}</p>
++              {local && !same && <p className="my-2 text-[12px] text-[var(--text-primary)] tabular-nums">本机 {local.manifest.version} · 市场 {item.version} · 包内容有变化</p>}
++              <p className="break-all text-[11px] text-[var(--text-tertiary)] tabular-nums">{item.id} · {Math.ceil(item.bytes/1024)} KB</p>
 +              <div className="mt-2 flex flex-wrap gap-1.5">{item.toolNames?.map(name=>
-+                <code key={name} className="break-all rounded-md bg-current/5 px-2 py-1 text-[11px]">{name}{(toolCounts.get(name)??0)>1?' · 多插件同名':''}</code>)}</div>
++                <code key={name} className="break-all rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-[11px]">{name}{(toolCounts.get(name)??0)>1?' · 多插件同名':''}</code>)}</div>
 +            </details>
 +            <div className="shrink-0">
 +              <button type="button" disabled={!!pending||same} onClick={()=>void install(item)}
-+                className={chip+' flex items-center gap-1.5 border border-current/15'}>
++                className={chip+(same?' border border-[var(--border-default)] bg-[var(--surface-chip)] text-[var(--text-secondary)]':' bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-hover)]')+' flex items-center gap-1.5'}>
 +                {!same&&<ArrowDownToLine size={13}/>}{pending===item.id?'正在检查':same?(local?.enabled?'已安装':'已停用'):local?'检查更新':'查看并安装'}
 +              </button>
 +            </div>
@@ -2388,7 +3180,7 @@ index 0000000000000000000000000000000000000000..15093c23a00a66cfae854c90fd4eb229
 +  </div>;
 +}
 diff --git a/apps/desktop/src/renderer/features/plugin/GhostPluginDetailView.tsx b/apps/desktop/src/renderer/features/plugin/GhostPluginDetailView.tsx
-index f538ee9017895c3cf457a803a796f0c6668b0381..2524988fea6f6db5830645fd387aa6a419886654 100644
+index f538ee90..2524988f 100644
 --- a/apps/desktop/src/renderer/features/plugin/GhostPluginDetailView.tsx
 +++ b/apps/desktop/src/renderer/features/plugin/GhostPluginDetailView.tsx
 @@ -4,0 +5 @@ import { PluginShareButton } from './PluginShareButton';
@@ -2407,7 +3199,7 @@ index f538ee9017895c3cf457a803a796f0c6668b0381..2524988fea6f6db5830645fd387aa6a4
 -        {publishingSection}
 +        {!bridgePersonal && publishingSection}
 diff --git a/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx b/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx
-index 827019e391e8209bd2a7e4d5c7adf2a687300e66..9f8f7bc210c9526a9f6f60cfa9235af3fc8cad38 100644
+index 827019e3..9f8f7bc2 100644
 --- a/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx
 +++ b/apps/desktop/src/renderer/features/plugin/GhostPluginPage.tsx
 @@ -11,0 +12,2 @@ import { localPublishingUnavailableKey, teamPublishingUnavailableKey } from './l
@@ -2449,9 +3241,18 @@ index 827019e391e8209bd2a7e4d5c7adf2a687300e66..9f8f7bc210c9526a9f6f60cfa9235af3
 @@ -2955 +2961 @@ export function GhostPluginCard({
 -    ? t('settings.ghosts.page.agentInvoked') : null;
 +    ? bridgePersonal ? '已启用' : t('settings.ghosts.page.agentInvoked') : null;
+diff --git a/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx b/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx
+index 2929c96c..baccdbd4 100644
+--- a/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx
++++ b/apps/desktop/src/renderer/features/region-screenshot/ScreenshotToolbar.tsx
+@@ -2,0 +3 @@ import { useTranslation } from 'react-i18next';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -253 +254 @@ export function ScreenshotAiMenu(props: ScreenshotAiMenuProps) {
+-      onClick={props.onToggleAiMenu}><Sparkles size={14} className="text-[var(--warning-fg)]" />Cindy</Button>
++      onClick={props.onToggleAiMenu}><Sparkles size={14} className="text-[var(--warning-fg)]" />{bridgePersonal ? 'crush' : 'Cindy'}</Button>
 diff --git a/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts b/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fdf479ac6bf283bd515ff90c163e6149cc395bd
+index 00000000..3fdf479a
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/right-sidebar/lib/bridgeTerminal.ts
 @@ -0,0 +1,42 @@
@@ -2498,7 +3299,7 @@ index 0000000000000000000000000000000000000000..3fdf479ac6bf283bd515ff90c163e614
 +  return prefix + '"' + file + '"' + args[name] + '\r';
 +}
 diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx
-index 481a13947048e74e879146dcc42627dc90be2483..3ab5a99fda80abaccdfd9f8ca953fe519632ef55 100644
+index 481a1394..3ab5a99f 100644
 --- a/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx
 +++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/terminal/TerminalTabBody.tsx
 @@ -1,0 +2 @@ import { Button } from '@/components/ui/button';
@@ -2514,7 +3315,7 @@ index 481a13947048e74e879146dcc42627dc90be2483..3ab5a99fda80abaccdfd9f8ca953fe51
 +          });
 +        }
 diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx
-index 19297244601f0135d3675fe14a742cf3220682a3..7c6e9234e973ae0d8fdc9d43167439137d2867d8 100644
+index 19297244..7c6e9234 100644
 --- a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx
 +++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserChrome.tsx
 @@ -20,0 +21 @@ import {
@@ -2527,7 +3328,7 @@ index 19297244601f0135d3675fe14a742cf3220682a3..7c6e9234e973ae0d8fdc9d4316743913
 +        {onSaveSelection && <ChromeIconButton visible={visible} icon={BookmarkPlus}
 +          onClick={onSaveSelection} tooltip="保存选文到对话库" />}
 diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
-index 05649533518a72e51a086c32b4fd760f7bed010b..6c58965f4836c9e10ffc897972a66fb55b21a3ed 100644
+index 05649533..6c58965f 100644
 --- a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
 +++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
 @@ -14,0 +15,5 @@ import { toast } from '@/lib/toast';
@@ -2570,8 +3371,17 @@ index 05649533518a72e51a086c32b4fd760f7bed010b..6c58965f4836c9e10ffc897972a66fb5
 +      </section>}
 @@ -394,0 +429 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
 +        style={clip && historyPlugin ? {display:'none'} : undefined}
+diff --git a/apps/desktop/src/renderer/features/scheduler/components/RunHistoryPane.tsx b/apps/desktop/src/renderer/features/scheduler/components/RunHistoryPane.tsx
+index 7ced45de..a9998728 100644
+--- a/apps/desktop/src/renderer/features/scheduler/components/RunHistoryPane.tsx
++++ b/apps/desktop/src/renderer/features/scheduler/components/RunHistoryPane.tsx
+@@ -19,0 +20 @@ import { useTranslation } from 'react-i18next';
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -545 +546 @@ export function RunHistoryPane({
+-                  sender: localGroupPreview.senderName || 'Cindy',
++                  sender: localGroupPreview.senderName || (bridgePersonal ? 'crush' : 'Cindy'),
 diff --git a/apps/desktop/src/renderer/features/skillhub/SkillhubHomeView.tsx b/apps/desktop/src/renderer/features/skillhub/SkillhubHomeView.tsx
-index eaec830511cb8dc2ad1f95e95d724e3d4cd8926f..21a2c423cbbbfe8415bfa9a2f15ec8a44ce92968 100644
+index eaec8305..21a2c423 100644
 --- a/apps/desktop/src/renderer/features/skillhub/SkillhubHomeView.tsx
 +++ b/apps/desktop/src/renderer/features/skillhub/SkillhubHomeView.tsx
 @@ -130 +130,3 @@ export function SkillhubHomeContent({
@@ -2586,7 +3396,7 @@ index eaec830511cb8dc2ad1f95e95d724e3d4cd8926f..21a2c423cbbbfe8415bfa9a2f15ec8a4
 -            </div>
 +            </div>}
 diff --git a/apps/desktop/src/renderer/hooks/useSignInToCindy.ts b/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
-index 48577f4e890d89c3acb349802f2c8884e5226240..61b22c072a60bdf76c86de9b306c2226317a300e 100644
+index 48577f4e..61b22c07 100644
 --- a/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
 +++ b/apps/desktop/src/renderer/hooks/useSignInToCindy.ts
 @@ -4,0 +5 @@ import { useAuth } from '@/contexts/AuthContext';
@@ -2597,7 +3407,7 @@ index 48577f4e890d89c3acb349802f2c8884e5226240..61b22c072a60bdf76c86de9b306c2226
 +      return;
 +    }
 diff --git a/apps/desktop/src/renderer/i18n/index.ts b/apps/desktop/src/renderer/i18n/index.ts
-index b39fdc8c29d8f96f664e6e598f2e631525bc1384..6b2f0a460f0e0200530d6b5a0d0c4d94be210b81 100644
+index b39fdc8c..0f474d98 100644
 --- a/apps/desktop/src/renderer/i18n/index.ts
 +++ b/apps/desktop/src/renderer/i18n/index.ts
 @@ -3,0 +4,3 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -2616,7 +3426,7 @@ index b39fdc8c29d8f96f664e6e598f2e631525bc1384..6b2f0a460f0e0200530d6b5a0d0c4d94
 +  return value;
 +}
 +
-@@ -96,0 +111,19 @@ function withLocaleOverrides(
+@@ -96,0 +111,23 @@ function withLocaleOverrides(
 +  if (bridgePersonal) {
 +    bundle = bridgeLocaleCopy(bundle, locale) as Record<string, unknown>;
 +    // Gallery, rotation, teammate preferences and search all share one label map.
@@ -2625,6 +3435,10 @@ index b39fdc8c29d8f96f664e6e598f2e631525bc1384..6b2f0a460f0e0200530d6b5a0d0c4d94
 +      for (const [id, scene] of Object.entries(bridgeScenes)) {
 +        Object.assign(options, { [id]: locale.startsWith('zh') ? scene.zh : scene.en });
 +      }
++    }
++    const appIconOptions = (bundle as Partial<typeof enCommon>).settings?.appearance?.appIcon?.options;
++    if (appIconOptions) {
++      Object.assign(appIconOptions, { cat: locale.startsWith('zh') ? '夜航徽章' : 'Nocturne' });
 +    }
 +    const suggestions = (bundle as Partial<typeof enCommon>).newChat?.homeSuggestions;
 +    if (suggestions) {
@@ -2636,11 +3450,11 @@ index b39fdc8c29d8f96f664e6e598f2e631525bc1384..6b2f0a460f0e0200530d6b5a0d0c4d94
 +      });
 +    }
 +  }
-@@ -146 +179 @@ const initialize = () => {
+@@ -146 +183 @@ const initialize = () => {
 -          appName: BRAND_NAME,
 +          appName: bridgePersonal ? 'crush' : BRAND_NAME,
 diff --git a/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts b/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts
-index 36fbb090371eb6e0d69cae51a6495bd061170275..0e843d34db95dfa63717a0bb5a392a3dfea7dc10 100644
+index 36fbb090..0e843d34 100644
 --- a/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts
 +++ b/apps/desktop/src/renderer/lib/agent-actions/actionPresentation.ts
 @@ -67 +67,3 @@ export function extractDisplayParam(
@@ -2657,7 +3471,7 @@ index 36fbb090371eb6e0d69cae51a6495bd061170275..0e843d34db95dfa63717a0bb5a392a3d
 +    }
 diff --git a/apps/desktop/src/renderer/lib/bridgePersonal.ts b/apps/desktop/src/renderer/lib/bridgePersonal.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6fc569144d5f2584ab71d57ab7111f0689ccf260
+index 00000000..6fc56914
 --- /dev/null
 +++ b/apps/desktop/src/renderer/lib/bridgePersonal.ts
 @@ -0,0 +1,5 @@
@@ -2668,7 +3482,7 @@ index 0000000000000000000000000000000000000000..6fc569144d5f2584ab71d57ab7111f06
 +}
 diff --git a/apps/desktop/src/renderer/lib/bridgeScenes.ts b/apps/desktop/src/renderer/lib/bridgeScenes.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..83fcdcf18dc4d7f0c7775c2865d13ad81fa15ba0
+index 00000000..83fcdcf1
 --- /dev/null
 +++ b/apps/desktop/src/renderer/lib/bridgeScenes.ts
 @@ -0,0 +1,39 @@
@@ -2712,7 +3526,7 @@ index 0000000000000000000000000000000000000000..83fcdcf18dc4d7f0c7775c2865d13ad8
 +  return Object.hasOwn(bridgeScenes, id);
 +}
 diff --git a/apps/desktop/src/renderer/lib/wallpaper.ts b/apps/desktop/src/renderer/lib/wallpaper.ts
-index b3aaa380c05018258c668fab2232772f85106be7..d4400a09a4225b8ff5ca5689f533f96efbe2e3f4 100644
+index b3aaa380..d4400a09 100644
 --- a/apps/desktop/src/renderer/lib/wallpaper.ts
 +++ b/apps/desktop/src/renderer/lib/wallpaper.ts
 @@ -1,0 +2,2 @@ import type { WallpaperId } from '@/../shared/appearanceSettings';
@@ -2762,8 +3576,46 @@ index b3aaa380c05018258c668fab2232772f85106be7..d4400a09a4225b8ff5ca5689f533f96e
 @@ -54 +23 @@ export function getBuiltinWallpaperBackground(id: WallpaperId): string | undefin
 -  return BUILTIN_WALLPAPER_BACKGROUNDS[id];
 +  return isBridgeScene(id) ? 'url("' + bridgeScenes[id].file + '")' : undefined;
+diff --git a/apps/desktop/src/renderer/quota-tray-pages.tsx b/apps/desktop/src/renderer/quota-tray-pages.tsx
+index c6cc3faf..ad4a91a8 100644
+--- a/apps/desktop/src/renderer/quota-tray-pages.tsx
++++ b/apps/desktop/src/renderer/quota-tray-pages.tsx
+@@ -4,0 +5,2 @@ import { CINDY_MARK_PATH, CINDY_MARK_TRANSFORM } from '@cindy/model-providers/br
++import { CRUSH_MARK_PATH } from '../shared/brandMarkPaths';
++import { bridgePersonal } from './lib/bridgePersonal';
+@@ -69 +71,3 @@ export function Logo({ svg }: { svg: string }) {
+-    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path transform="${CINDY_MARK_TRANSFORM}" d="${CINDY_MARK_PATH}"/></svg>`
++    ? (bridgePersonal
++      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${CRUSH_MARK_PATH}"/></svg>`
++      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path transform="${CINDY_MARK_TRANSFORM}" d="${CINDY_MARK_PATH}"/></svg>`)
+diff --git a/apps/desktop/src/renderer/quota-tray-panel.tsx b/apps/desktop/src/renderer/quota-tray-panel.tsx
+index d4a6ea88..1a254c4f 100644
+--- a/apps/desktop/src/renderer/quota-tray-panel.tsx
++++ b/apps/desktop/src/renderer/quota-tray-panel.tsx
+@@ -4,0 +5 @@ import wordmarkDark from '../../native/menubar/wordmark-dark.png';
++import { CRUSH_CRESCENT_PATH, CRUSH_STAR_PATH } from '../shared/brandMarkPaths';
+@@ -7,0 +9 @@ import type { QuotaTrayBridge } from '../shared/quotaTray';
++import { bridgePersonal } from './lib/bridgePersonal';
+@@ -243 +245 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
+-      {currentPage === 'main' ? <><picture><source media="(prefers-color-scheme: dark)" srcSet={wordmarkDark}/><img className="wordmark" src={wordmarkLight} alt="Cindy"/></picture>
++      {currentPage === 'main' ? <><picture><source media="(prefers-color-scheme: dark)" srcSet={wordmarkDark}/><img className="wordmark" src={wordmarkLight} alt={bridgePersonal ? 'crush' : 'Cindy'}/></picture>
+@@ -259,2 +261,9 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
+-        <svg viewBox="0 0 1 1" aria-hidden="true"><polygon points="0,0 1,.4354 1,.5636 0,1 0,.6551 .352,.4995 0,.3442"/></svg>
+-        {s.openApp}<kbd>Ctrl O</kbd>
++        {bridgePersonal ? (
++          <svg className="crush-mark" viewBox="0 0 24 24" aria-hidden="true">
++            <path d={CRUSH_CRESCENT_PATH} fill="currentColor"/>
++            <path d={CRUSH_STAR_PATH} fill="var(--brand)"/>
++          </svg>
++        ) : (
++          <svg viewBox="0 0 1 1" aria-hidden="true"><polygon points="0,0 1,.4354 1,.5636 0,1 0,.6551 .352,.4995 0,.3442"/></svg>
++        )}
++        {s.openApp}<kbd>{/Mac/i.test(navigator.platform) ? '⌘ O' : 'Ctrl O'}</kbd>
+@@ -287 +296 @@ export function QuotaTray() {
+-  return view ? <Card key={generation} view={view} now={now} hidden={hidden}/> : <header aria-busy="true"><strong>CINDY.</strong><progress/></header>;
++  return view ? <Card key={generation} view={view} now={now} hidden={hidden}/> : <header aria-busy="true"><strong>{bridgePersonal ? 'crush.' : 'CINDY.'}</strong><progress/></header>;
 diff --git a/apps/desktop/src/renderer/router.tsx b/apps/desktop/src/renderer/router.tsx
-index 01ff4c7797e96197b32fb51ab2f71bd48e7b3baa..ab6f8251801baf86ab98dda53a4b10f777b66693 100644
+index 01ff4c77..ab6f8251 100644
 --- a/apps/desktop/src/renderer/router.tsx
 +++ b/apps/desktop/src/renderer/router.tsx
 @@ -7,0 +8,2 @@ import { GuestRoute } from '@/components/auth/GuestRoute';
@@ -2794,35 +3646,93 @@ index 01ff4c7797e96197b32fb51ab2f71bd48e7b3baa..ab6f8251801baf86ab98dda53a4b10f7
 -                    element: <Navigate to="/settings?tab=billing" replace />,
 +                    element: <Navigate to={bridgePersonal ? '/settings?tab=providers' : '/settings?tab=billing'} replace />,
 diff --git a/apps/desktop/src/renderer/state/newMakerDraft.ts b/apps/desktop/src/renderer/state/newMakerDraft.ts
-index bef1528b91e33d771dcadfc664fa08be0de215a7..2abb4950f9056a2e134bc0f5b121cac04a365853 100644
+index bef1528b..2abb4950 100644
 --- a/apps/desktop/src/renderer/state/newMakerDraft.ts
 +++ b/apps/desktop/src/renderer/state/newMakerDraft.ts
 @@ -246 +246 @@ function makeDefault(): NewMakerDraft {
 -    vendor: 'cc',
 +    vendor: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'pi' : 'cc',
+diff --git a/apps/desktop/src/renderer/styles/globals.css b/apps/desktop/src/renderer/styles/globals.css
+index 463ea49c..ccad5b44 100644
+--- a/apps/desktop/src/renderer/styles/globals.css
++++ b/apps/desktop/src/renderer/styles/globals.css
+@@ -3361 +3361,3 @@ html[data-plugin-ui-hidden~='windowControls'] [data-plugin-ui-element='windowCon
+-[data-platform='win32'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\] {
++[data-platform='win32'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\],
++[data-platform='linux'][data-theme='cindy-light'] .bg-\[var\(--cmd-palette-bg\)\],
++[data-platform='linux'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\] {
+@@ -3365,0 +3368,12 @@ html[data-plugin-ui-hidden~='windowControls'] [data-plugin-ui-element='windowCon
++[data-platform='linux'][data-theme='cindy-light'] aside.bg-sidebar > .sidebar-frost,
++[data-platform='linux'][data-theme='cindy-light'] aside.bg-sidebar[data-sidebar-peek-drawer] > .sidebar-frost {
++  background: #eaeae4;
++  backdrop-filter: none;
++  -webkit-backdrop-filter: none;
++}
++[data-platform='linux'][data-theme='cindy-dark'] aside.bg-sidebar > .sidebar-frost,
++[data-platform='linux'][data-theme='cindy-dark'] aside.bg-sidebar[data-sidebar-peek-drawer] > .sidebar-frost {
++  background: #141414;
++  backdrop-filter: none;
++  -webkit-backdrop-filter: none;
++}
+@@ -3419 +3433,3 @@ body[style*='pointer-events: none'] > [data-toast-container] * {
+-  [data-platform='win32'] .modal-scrim {
++  [data-platform='win32'] .modal-scrim,
++  [data-platform='linux'] .mcp-app-fullscreen::backdrop,
++  [data-platform='linux'] .modal-scrim {
+@@ -3440 +3456,3 @@ body[style*='pointer-events: none'] > [data-toast-container] * {
+-[data-platform='win32'][data-theme='cindy-dark'] {
++[data-platform='win32'][data-theme='cindy-dark'],
++[data-platform='linux'][data-theme='cindy-light'],
++[data-platform='linux'][data-theme='cindy-dark'] {
+@@ -3449 +3467,3 @@ body[style*='pointer-events: none'] > [data-toast-container] * {
+-[data-platform='win32'][data-theme='cindy-dark'] [data-menu-surface] {
++[data-platform='win32'][data-theme='cindy-dark'] [data-menu-surface],
++[data-platform='linux'][data-theme='cindy-light'] [data-menu-surface],
++[data-platform='linux'][data-theme='cindy-dark'] [data-menu-surface] {
+diff --git a/apps/desktop/src/renderer/styles/quota-tray.css b/apps/desktop/src/renderer/styles/quota-tray.css
+index a2e49624..2e385e8d 100644
+--- a/apps/desktop/src/renderer/styles/quota-tray.css
++++ b/apps/desktop/src/renderer/styles/quota-tray.css
+@@ -9 +9 @@
+-  font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
++  font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif;
+@@ -28 +28 @@ header small { font-size: 11px; }
+-.wordmark { width: 40px; height: auto; display: block; }
++.wordmark { width: 48px; height: auto; display: block; }
+@@ -225 +225 @@ footer[hidden] { display: none; }
+-.open-app { display: flex; align-items: center; gap: 8px; height: 30px; }
++.open-app { display: flex; align-items: center; gap: 7px; height: 30px; }
+@@ -226,0 +227 @@ footer[hidden] { display: none; }
++.open-app > svg.crush-mark { width: 14px; height: 14px; fill: none; }
 diff --git a/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts b/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
-index abcc5aa7b6c783b97175e99c50dceeab6102d319..a464879e8fd1eadea53c000fac7ff1999f33dccf 100644
+index abcc5aa7..b62d2f2a 100644
 --- a/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
 +++ b/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
 @@ -2 +2 @@ import type { Theme } from '../types';
 -import cindyLogoDark from '../../assets/cindy-logo-dark.png';
 +import cindyLogoDark from '@/assets/bot-presets/crush.png';
+@@ -188 +188 @@ export const cindyDark: Theme = {
+-  name: 'CINDY Dark',
++  name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush Dark' : 'CINDY Dark',
 diff --git a/apps/desktop/src/renderer/themes/builtin/cindy-light.ts b/apps/desktop/src/renderer/themes/builtin/cindy-light.ts
-index f230d0aafba44cadcc1bdd839dd61d73314b9212..bbde4db60b478f921ea53761bc0a86d46999b70d 100644
+index f230d0aa..878d026d 100644
 --- a/apps/desktop/src/renderer/themes/builtin/cindy-light.ts
 +++ b/apps/desktop/src/renderer/themes/builtin/cindy-light.ts
 @@ -2 +2 @@ import type { Theme } from '../types';
 -import cindyLogoLight from '../../assets/cindy-logo-light.png';
 +import cindyLogoLight from '@/assets/bot-presets/crush.png';
+@@ -188 +188 @@ export const cindyLight: Theme = {
+-  name: 'CINDY Light',
++  name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush Light' : 'CINDY Light',
 diff --git a/apps/desktop/src/renderer/themes/families.ts b/apps/desktop/src/renderer/themes/families.ts
-index fc382d068aa47a9057784df6107fd133d6cdb594..5f6cc46d26dff52be404abb07ce5d606d7dc1704 100644
+index fc382d06..5f6cc46d 100644
 --- a/apps/desktop/src/renderer/themes/families.ts
 +++ b/apps/desktop/src/renderer/themes/families.ts
 @@ -28 +28 @@ const BUILTIN_FAMILIES: ThemeFamily[] = [
 -    name: 'Cindy',
 +    name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy',
 diff --git a/apps/desktop/src/renderer/vite-env.d.ts b/apps/desktop/src/renderer/vite-env.d.ts
-index 647a0f6456a59f0776f5b3eed4c35c6f64d7d835..c45f3a13085b02a360902362f4b83ababbd8e483 100644
+index 647a0f64..c45f3a13 100644
 --- a/apps/desktop/src/renderer/vite-env.d.ts
 +++ b/apps/desktop/src/renderer/vite-env.d.ts
 @@ -2531,0 +2532,4 @@ interface ElectronAPI {
@@ -2830,9 +3740,22 @@ index 647a0f6456a59f0776f5b3eed4c35c6f64d7d835..c45f3a13085b02a360902362f4b83aba
 +  bridgeOpenCodex?: () => Promise<boolean>;
 +  bridgeWorkspace?: (input: Record<string, string>) => Promise<unknown>;
 +  crushCatalog?: (input: 'list' | {id:string;digest:string}) => Promise<unknown>;
+diff --git a/apps/desktop/src/shared/brandMarkPaths.ts b/apps/desktop/src/shared/brandMarkPaths.ts
+index 6f832b86..f9f724c6 100644
+--- a/apps/desktop/src/shared/brandMarkPaths.ts
++++ b/apps/desktop/src/shared/brandMarkPaths.ts
+@@ -14,0 +15,8 @@ export const CODEX_PROMPT_GLYPHS =
++
++export const CRUSH_CRESCENT_PATH =
++  'M 17.35 6.45 A 8.35 8.35 0 1 0 17.35 17.55 A 1.38 1.38 0 0 0 15.42 15.58 A 5.45 5.45 0 1 1 15.42 8.42 A 1.38 1.38 0 0 0 17.35 6.45 Z';
++
++export const CRUSH_STAR_PATH =
++  'M 16.55 7.85 C 16.92 10.2 17.85 11.12 20.2 11.5 C 17.85 11.88 16.92 12.8 16.55 15.15 C 16.18 12.8 15.25 11.88 12.9 11.5 C 15.25 11.12 16.18 10.2 16.55 7.85 Z';
++
++export const CRUSH_MARK_PATH = `${CRUSH_CRESCENT_PATH} ${CRUSH_STAR_PATH}`;
 diff --git a/apps/desktop/src/shared/bridgeCopy.ts b/apps/desktop/src/shared/bridgeCopy.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..81282023f500ee8eaf5c1aa7d7cd6865948e226d
+index 00000000..342d8610
 --- /dev/null
 +++ b/apps/desktop/src/shared/bridgeCopy.ts
 @@ -0,0 +1,14 @@
@@ -2848,10 +3771,10 @@ index 0000000000000000000000000000000000000000..81282023f500ee8eaf5c1aa7d7cd6865
 +    .replaceAll('github.com/makecindy/cindy', 'github.com/wchange77/bridge-v4/tree/develop/bridge-vessel/next')
 +    .replace(/\.cindy\b(?![./])/g, '.crush')
 +    .replaceAll('cindy/*', 'crush/*')
-+    .replace(/\bCindy(?=s\b|\b)/g, 'crush');
++    .replace(/\b(?:Cindy|CINDY)(?=s\b|\b)/g, 'crush');
 +}
 diff --git a/apps/desktop/src/shared/cindyFile.ts b/apps/desktop/src/shared/cindyFile.ts
-index 5517f5f1c806d67344b7d4abb9c9239a3619412d..b701cecbec303b4ac68d179ef7c2a0354532e7ce 100644
+index 5517f5f1..b701cecb 100644
 --- a/apps/desktop/src/shared/cindyFile.ts
 +++ b/apps/desktop/src/shared/cindyFile.ts
 @@ -4,0 +5 @@ export const CINDY_PACKAGE_MANIFEST = 'cindy.json';
@@ -2862,7 +3785,7 @@ index 5517f5f1c806d67344b7d4abb9c9239a3619412d..b701cecbec303b4ac68d179ef7c2a035
 +  return dot > 0 && (extension === '.cindy' || (typeof __BRIDGE_DESKTOP__ !== 'undefined'
 +    && __BRIDGE_DESKTOP__ && extension === '.crush'));
 diff --git a/apps/desktop/src/shared/fileTypes.ts b/apps/desktop/src/shared/fileTypes.ts
-index 943e7d80c449963bbb70c6c2204363f2ae34ec4d..438a8a3363839ab800eedcd43557211c5a5517a9 100644
+index 943e7d80..438a8a33 100644
 --- a/apps/desktop/src/shared/fileTypes.ts
 +++ b/apps/desktop/src/shared/fileTypes.ts
 @@ -1 +1,3 @@
@@ -2874,7 +3797,7 @@ index 943e7d80c449963bbb70c6c2204363f2ae34ec4d..438a8a3363839ab800eedcd43557211c
 -export const CINDY_FILE_EXT = '.cindy';
 +export const CINDY_FILE_EXT = local ? '.crush' : '.cindy';
 diff --git a/apps/desktop/src/shared/ghost.ts b/apps/desktop/src/shared/ghost.ts
-index ea89e47304bf8b2aa5f01242bdbfd63e9d9f9da0..28c28d75ce9080e9cea80d7dac2187675cedfbca 100644
+index ea89e473..28c28d75 100644
 --- a/apps/desktop/src/shared/ghost.ts
 +++ b/apps/desktop/src/shared/ghost.ts
 @@ -67 +67,2 @@ export { GHOST_MANIFEST_SUMMARY_MAX_CHARS };
@@ -2882,7 +3805,7 @@ index ea89e47304bf8b2aa5f01242bdbfd63e9d9f9da0..28c28d75ce9080e9cea80d7dac218767
 +declare const __BRIDGE_DESKTOP__: boolean;
 +export const CINDY_FILE_EXT = typeof __BRIDGE_DESKTOP__ !== 'undefined' && __BRIDGE_DESKTOP__ ? '.crush' : '.cindy';
 diff --git a/apps/desktop/src/shared/managedWorktreeBranches.ts b/apps/desktop/src/shared/managedWorktreeBranches.ts
-index 4b5b3f4735724006257d5f4702ee51d123ee1730..bd75daeddeb2b3e4058c693e322a0ef5ec88dede 100644
+index 4b5b3f47..bd75daed 100644
 --- a/apps/desktop/src/shared/managedWorktreeBranches.ts
 +++ b/apps/desktop/src/shared/managedWorktreeBranches.ts
 @@ -1 +1,3 @@
@@ -2897,7 +3820,7 @@ index 4b5b3f4735724006257d5f4702ee51d123ee1730..bd75daeddeb2b3e4058c693e322a0ef5
 -  if (branch.startsWith(legacyMarker)) {
 +  if (!personal && branch.startsWith(legacyMarker)) {
 diff --git a/apps/desktop/src/shared/projectAutomationPaths.ts b/apps/desktop/src/shared/projectAutomationPaths.ts
-index 1939402f80a9ffc2af970bc53724b7bfc70ca38b..279abff9398c974dffe25bed15abc04892f07e4a 100644
+index 1939402f..279abff9 100644
 --- a/apps/desktop/src/shared/projectAutomationPaths.ts
 +++ b/apps/desktop/src/shared/projectAutomationPaths.ts
 @@ -1 +1,5 @@
@@ -2907,8 +3830,15 @@ index 1939402f80a9ffc2af970bc53724b7bfc70ca38b..279abff9398c974dffe25bed15abc048
 +  typeof __BRIDGE_DESKTOP__ !== 'undefined' && __BRIDGE_DESKTOP__ ? '.crush' : '.cindy',
 +  'automations', 'schedules.json',
 +] as const;
+diff --git a/apps/desktop/src/shared/quotaPanelDesign.ts b/apps/desktop/src/shared/quotaPanelDesign.ts
+index 6ee5ad5b..d2d6ceba 100644
+--- a/apps/desktop/src/shared/quotaPanelDesign.ts
++++ b/apps/desktop/src/shared/quotaPanelDesign.ts
+@@ -34 +34 @@ export const QUOTA_PANEL_DESIGN = {
+-    brand: ['#f70121', '#f70121'],
++    brand: ['#417cdd', '#75a8ff'],
 diff --git a/apps/desktop/vite.main.config.ts b/apps/desktop/vite.main.config.ts
-index 15dcc6b229c5348ace02ff94a1b4d84e8645f2a3..7c8caf4741fc1dc969b457b7b516d63226d296ae 100644
+index 15dcc6b2..7c8caf47 100644
 --- a/apps/desktop/vite.main.config.ts
 +++ b/apps/desktop/vite.main.config.ts
 @@ -113,0 +114,4 @@ export default defineConfig(({ mode }) => {
@@ -2917,7 +3847,7 @@ index 15dcc6b229c5348ace02ff94a1b4d84e8645f2a3..7c8caf4741fc1dc969b457b7b516d632
 +      'process.env.BRIDGE_BUILTINS': JSON.stringify(process.env.BRIDGE_BUILTINS || '{}'),
 +      'process.env.BRIDGE_CONNECTOR_SHA': JSON.stringify(process.env.BRIDGE_CONNECTOR_SHA || ''),
 diff --git a/apps/desktop/vite.renderer.config.ts b/apps/desktop/vite.renderer.config.ts
-index 295aa4f8d13a25049393d1f9e01919176fe75c0c..9c127bd27ed5ab176d9e01d15d21fa625c73efb6 100644
+index 295aa4f8..9c127bd2 100644
 --- a/apps/desktop/vite.renderer.config.ts
 +++ b/apps/desktop/vite.renderer.config.ts
 @@ -300 +300,9 @@ const rendererConfig = {
@@ -2932,7 +3862,7 @@ index 295aa4f8d13a25049393d1f9e01919176fe75c0c..9c127bd27ed5ab176d9e01d15d21fa62
 +    },
 +  }],
 diff --git a/packages/lizi-mcps/src/xdt-helper/list_machines.ts b/packages/lizi-mcps/src/xdt-helper/list_machines.ts
-index 4eebcbe86cee8a31f7c7bbc0b2dbc1e37ace3175..fb7601e4232f15cc125d7a1f1cc17772e4b5a995 100644
+index 4eebcbe8..fb7601e4 100644
 --- a/packages/lizi-mcps/src/xdt-helper/list_machines.ts
 +++ b/packages/lizi-mcps/src/xdt-helper/list_machines.ts
 @@ -23 +23,3 @@ export function registerListMachinesTool(
@@ -2941,7 +3871,7 @@ index 4eebcbe86cee8a31f7c7bbc0b2dbc1e37ace3175..fb7601e4232f15cc125d7a1f1cc17772
 +      ? 'Read this computer’s resource status and authorized online Vessel peers. Presence does not grant SSH or remote control. No remote command is issued.'
 +      : "List the machines on this account right now: every computer signed in to it (with live CPU, available memory, disk, idle time, power and running task count) and the SSH hosts configured on this computer (with live CPU count, load, available memory and disk). Use it first whenever the user asks about their machines or SSH hosts (online status, memory, disk, load), or work may need another computer, more resources, or a different system; it already reads all of them in one call, so do not run ssh or read ~/.ssh yourself for this. Computers that cannot be read stay in the list with an availability reason: offline (if wol.canWake is true, you can call wake_machine with its deviceId to send a LAN Wake-on-LAN packet through an online same-LAN Cindy computer); remote_control_off (that computer has not allowed control: use request_remote_control to ask its user to enable it in a local dialog); control_off (this computer turned off controlling it: turn it on here in Settings > Remote connections); update_required (its Cindy is too old to report); unreachable (online, but it did not answer this time). SSH hosts report availability reachable; unreachable (see errorCode); unreadable (connected, but it cannot run the status command, e.g. Windows); host_key_changed (its key differs from the trusted one and the connection was refused: tell the user to verify the fingerprint through a trusted console, never remove the record or report it as a password problem); unverified (its key has never been trusted, so it was not connected: ask the user before connecting). sameAddressAs lists entries at the same address: one failing does not mean that machine is down, so check them together. Phones are not included. It reports facts and picks nothing: decide yourself which machine fits. To create an ordinary task on a computer use send_to_session with device; use create_worker only for an explicitly requested collaboration Worker; for an SSH host use cindy_ssh ssh_exec.",
 diff --git a/packages/maker-core/src/agents/pi/cindy-bridge-source.ts b/packages/maker-core/src/agents/pi/cindy-bridge-source.ts
-index a4a8ce03c37d5a3c78a540512888158b511b66d8..c91181c93b58b9c21c91604d01277b7f22a6bde7 100644
+index a4a8ce03..c91181c9 100644
 --- a/packages/maker-core/src/agents/pi/cindy-bridge-source.ts
 +++ b/packages/maker-core/src/agents/pi/cindy-bridge-source.ts
 @@ -25 +25 @@ import { shellInputRedirectionParserSource } from "../shared/shell-input-redirec
@@ -2983,7 +3913,7 @@ index a4a8ce03c37d5a3c78a540512888158b511b66d8..c91181c93b58b9c21c91604d01277b7f
 +  .replaceAll('cindy_pi_command', PI_PACKAGE_TOOL)
 +  .replace(/\bCindy\b/g, 'crush');
 diff --git a/packages/maker-core/src/agents/pi/cindy-subagent-source.ts b/packages/maker-core/src/agents/pi/cindy-subagent-source.ts
-index 20a31977546ed67540000f3fa8f3d1f9c07380c4..b69edc20588969acf3f90e1eac4358a99cf3fea6 100644
+index 20a31977..b69edc20 100644
 --- a/packages/maker-core/src/agents/pi/cindy-subagent-source.ts
 +++ b/packages/maker-core/src/agents/pi/cindy-subagent-source.ts
 @@ -1 +1 @@
@@ -3002,7 +3932,7 @@ index 20a31977546ed67540000f3fa8f3d1f9c07380c4..b69edc20588969acf3f90e1eac4358a9
 +  (CRUSH_DESKTOP ? CINDY_SUBAGENT_EXTENSION_BODY.replace(/\bCindy\b/g, 'crush') : CINDY_SUBAGENT_EXTENSION_BODY)
 +  + CINDY_SUBAGENT_PARENT_WATCHDOG_SOURCE;
 diff --git a/packages/maker-core/src/agents/pi/index.ts b/packages/maker-core/src/agents/pi/index.ts
-index 1100e1e51c8ed48e62d2bfd2e46bdf7984de9383..624ce90c5c1d83d3ccf4d4f1671265bca659358d 100644
+index 1100e1e5..624ce90c 100644
 --- a/packages/maker-core/src/agents/pi/index.ts
 +++ b/packages/maker-core/src/agents/pi/index.ts
 @@ -1 +1 @@
@@ -3026,7 +3956,7 @@ index 1100e1e51c8ed48e62d2bfd2e46bdf7984de9383..624ce90c5c1d83d3ccf4d4f1671265bc
 -          const action = mcpTarget || toolName === 'cindy_pi_extension' || toolName === 'cindy_pi_command'
 +          const action = mcpTarget || toolName === 'cindy_pi_extension' || toolName === 'cindy_pi_command' || toolName === PI_PACKAGE_TOOL
 diff --git a/packages/maker-core/src/agents/pi/translator.ts b/packages/maker-core/src/agents/pi/translator.ts
-index 8b83d149dbeaf18812059fffbf5a8c9da02f0a0b..f1c5fbc61ab07479c5de078b430e52f30651e1ed 100644
+index 8b83d149..f1c5fbc6 100644
 --- a/packages/maker-core/src/agents/pi/translator.ts
 +++ b/packages/maker-core/src/agents/pi/translator.ts
 @@ -992 +992 @@ function translatePiEventInternal(
@@ -3036,7 +3966,7 @@ index 8b83d149dbeaf18812059fffbf5a8c9da02f0a0b..f1c5fbc61ab07479c5de078b430e52f3
 -      if (ctx.pendingWorkerDispatches.delete(toolUseId) && toolName === 'cindy_mcp_call_tool'
 +      if (ctx.pendingWorkerDispatches.delete(toolUseId) && (toolName === 'cindy_mcp_call_tool' || toolName === 'crush_mcp_call_tool')
 diff --git a/packages/maker-core/src/memory/context.ts b/packages/maker-core/src/memory/context.ts
-index 8156e1dfee95e1f7ed0e33e399a0a7ef664701ea..429dfb26ed59f30a9c72983ef339dcf876bae95b 100644
+index 8156e1df..429dfb26 100644
 --- a/packages/maker-core/src/memory/context.ts
 +++ b/packages/maker-core/src/memory/context.ts
 @@ -8,0 +9,5 @@ const LEGACY_EMPTY_INDEX_MARKER = '_(empty — no memories saved yet for this wo
@@ -3060,7 +3990,7 @@ index 8156e1dfee95e1f7ed0e33e399a0a7ef664701ea..429dfb26ed59f30a9c72983ef339dcf8
 +      ? index.slice(0, 2300).replace(/\n[^\n]*$/, '') + '\n[Partial index. Search memory for the relevant entry.]'
 +      : index,
 diff --git a/packages/maker-shared/src/agentInputProjection.ts b/packages/maker-shared/src/agentInputProjection.ts
-index fb1e45cebb13b07e96db95b09a4593a9b2f49410..fe5bbc0c45c190c532c2740a56a282b079938abc 100644
+index fb1e45ce..fe5bbc0c 100644
 --- a/packages/maker-shared/src/agentInputProjection.ts
 +++ b/packages/maker-shared/src/agentInputProjection.ts
 @@ -2,0 +3 @@ import { stripChatQuoteMarkerLines } from './chatQuotes.js';
@@ -3075,7 +4005,7 @@ index fb1e45cebb13b07e96db95b09a4593a9b2f49410..fe5bbc0c45c190c532c2740a56a282b0
 -    ? `call cindy_mcp_call_tool with server="cindy_helper", tool="call_tool", and args={"name":"send_to_session","args":{"target_session_id":${JSON.stringify(targetSessionId)},"message":"<message>"}}`
 +    ? `call ${PI_MCP_CALL_NAME} with server="cindy_helper", tool="call_tool", and args={"name":"send_to_session","args":{"target_session_id":${JSON.stringify(targetSessionId)},"message":"<message>"}}`
 diff --git a/packages/maker-shared/src/agentTask.ts b/packages/maker-shared/src/agentTask.ts
-index 3c2ec2a26e237cb537030276c548db7d4d5bff1f..72793bc8a16884b87b4aa0cea801bdf02fb150ff 100644
+index 3c2ec2a2..72793bc8 100644
 --- a/packages/maker-shared/src/agentTask.ts
 +++ b/packages/maker-shared/src/agentTask.ts
 @@ -323 +323,6 @@ export const PI_SUBAGENT_TOOL_NAME = 'subagent';
@@ -3087,7 +4017,7 @@ index 3c2ec2a26e237cb537030276c548db7d4d5bff1f..72793bc8a16884b87b4aa0cea801bdf0
 +export const PI_MCP_LIST_NAME = CRUSH_DESKTOP ? 'crush_mcp_list_tools' : 'cindy_mcp_list_tools';
 +export const PI_PACKAGE_TOOL = CRUSH_DESKTOP ? 'crush_pi_command' : 'cindy_pi_command';
 diff --git a/packages/maker-shared/src/botGroupChat.ts b/packages/maker-shared/src/botGroupChat.ts
-index 279666ca561e6b20ee5f3c801ca8c62fd86c3fed..2efa697f087587fb54e22d94e1f01539e2690d42 100644
+index 279666ca..2efa697f 100644
 --- a/packages/maker-shared/src/botGroupChat.ts
 +++ b/packages/maker-shared/src/botGroupChat.ts
 @@ -1324 +1324,2 @@ export const BOT_GROUP_CLIENT_ID = {
@@ -3095,7 +4025,7 @@ index 279666ca561e6b20ee5f3c801ca8c62fd86c3fed..2efa697f087587fb54e22d94e1f01539
 +declare const __BRIDGE_DESKTOP__: boolean;
 +export const BOT_GROUP_ASSISTANT_NAME = typeof __BRIDGE_DESKTOP__ !== 'undefined' && __BRIDGE_DESKTOP__ ? 'crush' : 'Cindy';
 diff --git a/packages/maker-shared/src/branding.ts b/packages/maker-shared/src/branding.ts
-index 95154b568cf70c9284819db00800e124890e5919..46857752fd17538e24fc98e47e1860c15b41b73c 100644
+index 95154b56..46857752 100644
 --- a/packages/maker-shared/src/branding.ts
 +++ b/packages/maker-shared/src/branding.ts
 @@ -1 +1,2 @@
@@ -3103,7 +4033,7 @@ index 95154b568cf70c9284819db00800e124890e5919..46857752fd17538e24fc98e47e1860c1
 +declare const __BRIDGE_DESKTOP__: boolean;
 +export const BRAND_NAME = typeof __BRIDGE_DESKTOP__ !== 'undefined' && __BRIDGE_DESKTOP__ ? 'crush' : 'Cindy';
 diff --git a/packages/maker-shared/src/messageNormalize.ts b/packages/maker-shared/src/messageNormalize.ts
-index 2e77ed814ad61919dabb6e8f31a5a80d4035285a..5b3f3d666c83516fcad16c60db1dc0f4a8253c51 100644
+index 2e77ed81..5b3f3d66 100644
 --- a/packages/maker-shared/src/messageNormalize.ts
 +++ b/packages/maker-shared/src/messageNormalize.ts
 @@ -107,2 +107,2 @@ export function parseMessageToolUse(message: MessageNormalizeSourceMessageLike):
@@ -3112,7 +4042,7 @@ index 2e77ed814ad61919dabb6e8f31a5a80d4035285a..5b3f3d666c83516fcad16c60db1dc0f4
 +  if (toolName === PI_SUBAGENT_RUNTIME_TOOL_NAME || toolName === 'cindy_subagent' || toolName === 'crush_subagent') toolName = PI_SUBAGENT_TOOL_NAME;
 +  if (toolName === 'cindy_mcp_call_tool' || toolName === 'crush_mcp_call_tool') {
 diff --git a/packages/maker-shared/src/messageSource.ts b/packages/maker-shared/src/messageSource.ts
-index 0cd29336ae5c7a00be7c59b47f25c8f52794148f..ad57b3de6cff9ce74f0320fda52babc43fc7f85b 100644
+index 0cd29336..ad57b3de 100644
 --- a/packages/maker-shared/src/messageSource.ts
 +++ b/packages/maker-shared/src/messageSource.ts
 @@ -1,0 +2 @@ export { forwardedRequestDisplayText, forwardedRequestPreviewText } from './forw
@@ -3121,7 +4051,7 @@ index 0cd29336ae5c7a00be7c59b47f25c8f52794148f..ad57b3de6cff9ce74f0320fda52babc4
 -    return `需要回复时再用 cindy_mcp_call_tool，server="cindy_helper"，tool="call_tool"，args={"name":"send_to_session","args":{"target_session_id":${target},"message":"<回复内容>"}}。只有用户要求你回复，或确实需要回复时才这样做；不要主动只为说“收到”或“好的”回复，避免会话来回刷屏。${initiatorNote}`;
 +    return `需要回复时再用 ${PI_MCP_CALL_NAME}，server="cindy_helper"，tool="call_tool"，args={"name":"send_to_session","args":{"target_session_id":${target},"message":"<回复内容>"}}。只有用户要求你回复，或确实需要回复时才这样做；不要主动只为说“收到”或“好的”回复，避免会话来回刷屏。${initiatorNote}`;
 diff --git a/packages/maker-shared/src/toolUseDescriptor.ts b/packages/maker-shared/src/toolUseDescriptor.ts
-index 530fe1adc1bccd69aee749789510811fe64d51da..3af867fc1d65df7639004bf487306eba91f4e391 100644
+index 530fe1ad..3af867fc 100644
 --- a/packages/maker-shared/src/toolUseDescriptor.ts
 +++ b/packages/maker-shared/src/toolUseDescriptor.ts
 @@ -1,0 +2 @@ import { basenameRemotePath } from './filePreview.js';
@@ -3130,7 +4060,7 @@ index 530fe1adc1bccd69aee749789510811fe64d51da..3af867fc1d65df7639004bf487306eba
 -      serverLabel: parsed.server,
 +      serverLabel: CRUSH_DESKTOP ? parsed.server.replace(/^cindy(?=_|$)/, 'crush') : parsed.server,
 diff --git a/packages/maker-shared/src/worktreePaths.ts b/packages/maker-shared/src/worktreePaths.ts
-index 459858f6b49113c3779433a8f93a66503df88312..32abbcf6eee028e6f39d158db0a6433374aaa2ba 100644
+index 459858f6..32abbcf6 100644
 --- a/packages/maker-shared/src/worktreePaths.ts
 +++ b/packages/maker-shared/src/worktreePaths.ts
 @@ -1 +1,3 @@
