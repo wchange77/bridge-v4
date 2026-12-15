@@ -739,6 +739,30 @@ index c01a1dd7..afb6711a 100644
 @@ -90 +90 @@ enum StatusButtonTests {
 -      check(button.toolTip == nil && button.accessibilityLabel() == "Cindy", "empty view clears tooltip and accessibility")
 +      check(button.toolTip == nil && button.accessibilityLabel() == "crush", "empty view clears tooltip and accessibility")
+diff --git a/apps/desktop/scripts/generate-app-icons.mjs b/apps/desktop/scripts/generate-app-icons.mjs
+index 4b363a3f..1a33a013 100644
+--- a/apps/desktop/scripts/generate-app-icons.mjs
++++ b/apps/desktop/scripts/generate-app-icons.mjs
+@@ -107,0 +108,5 @@ function mobileSource(icons) {
++// The fork has separate, finished desktop icons. Keep upstream mobile masters
++// and desktop artwork independent when regenerating previews.
++const crushStems = new Set(['mark-light', 'mark-dark', 'wordmark-light', 'wordmark-dark', 'cat']);
++const desktopArtwork = (stem) => SOURCE_DIR + '/crush/' + stem + '.png';
++
+@@ -109 +114 @@ function sourceFiles(icons) {
+-  return [MANIFEST, ...artworkStems(icons).map((stem) => `${SOURCE_DIR}/${stem}.png`), MOBILE_DEFAULT_ICON];
++  return [MANIFEST, ...artworkStems(icons).map((stem) => `${SOURCE_DIR}/${stem}.png`), MOBILE_DEFAULT_ICON, ...artworkStems(icons).filter(stem=>crushStems.has(stem)).map(desktopArtwork)];
+@@ -115 +120,2 @@ function imageOutputs(icons) {
+-    ...stems.map((stem) => ({ file: `${DESKTOP_DIR}/${stem}.png`, kind: 'dock', source: `${SOURCE_DIR}/${stem}.png` })),
++    ...stems.map((stem) => ({ file: `${DESKTOP_DIR}/${stem}.png`, kind: crushStems.has(stem) ? 'crush' : 'dock',
++      source: crushStems.has(stem) ? desktopArtwork(stem) : SOURCE_DIR + '/' + stem + '.png' })),
+@@ -212 +218,5 @@ async function generate(root) {
+-    const data = await render[kind](path.join(root, source));
++    const data = kind === 'crush' ? read(root, source) : await render[kind](path.join(root, source));
++    if (kind === 'crush') {
++      const meta = await sharp(data).metadata();
++      if (meta.format !== 'png' || meta.width !== DOCK_SIZE || meta.height !== DOCK_SIZE) throw Error('Unexpected Crush icon size');
++    }
 diff --git a/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts b/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts
 new file mode 100644
 index 00000000..3363a552
@@ -815,6 +839,63 @@ index 00000000..3363a552
 +    expect(JSON.stringify(redactToolInputForUntrustedBoundary(name,request))).not.toContain(marker);
 +  });
 +});
+diff --git a/apps/desktop/src/main/__tests__/crushNetPanel.test.ts b/apps/desktop/src/main/__tests__/crushNetPanel.test.ts
+new file mode 100644
+index 00000000..9767a3f8
+--- /dev/null
++++ b/apps/desktop/src/main/__tests__/crushNetPanel.test.ts
+@@ -0,0 +1,51 @@
++import {createServer, type Server} from 'node:http';
++import {once} from 'node:events';
++import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
++import {netPanelRequest, registerNetPanel} from '../crushNetPanel';
++import type {InstalledGhost} from '../../shared/ghost';
++
++const kit={manifest:{id:'crush-net-kit'}} as InstalledGhost;
++const ordinary={manifest:{id:'crush-workbench'}} as InstalledGhost;
++const request=(path:string)=>new Request('cindy-ghost://crush-net-kit/'+path);
++const current=()=>true;
++let server:Server|undefined;
++
++describe('Crush network panel dispatch',()=>{
++  beforeEach(()=>{vi.stubEnv('BRIDGE_PERSONAL_BUILD','1');});
++  afterEach(async()=>{
++    vi.unstubAllEnvs();
++    if(server){
++      const closing=once(server,'close');
++      server.close();server.closeAllConnections();await closing;
++      server=undefined;
++    }
++  });
++  it('returns synchronously to the general handler for other plugins and ordinary paths',()=>{
++    const open=vi.fn();registerNetPanel(open);
++    expect(netPanelRequest(ordinary,'other',current,request('api/health'))).toBeUndefined();
++    expect(netPanelRequest(kit,'kit',current,request('agent-models'))).toBeUndefined();
++    expect(netPanelRequest(kit,'kit',current,request('panel.html'))).toBeUndefined();
++    expect(open).not.toHaveBeenCalled();
++  });
++  it('stops if the installation changed before the service was ready',async()=>{
++    let active=true;
++    registerNetPanel(async()=>{active=false;return {port:1,current};});
++    const reply=await netPanelRequest(kit,'kit',()=>active,request('api/health'));
++    expect(reply?.status).toBe(403);
++  });
++  it('serves a local summary only while the same owner remains active',async()=>{
++    let active=true;
++    server=createServer((req,res)=>{
++      if(req.url==='/api/status')active=false;
++      res.writeHead(200,{'Content-Type':'application/json'});res.end('{"ready":true}');
++    });
++    server.listen(0,'127.0.0.1');await once(server,'listening');
++    const binding=server.address();
++    if(!binding||typeof binding==='string')throw Error('test server did not bind');
++    registerNetPanel(async()=>({port:binding.port,current:()=>active}));
++    const summary=await netPanelRequest(kit,'kit',current,request('api/health'));
++    expect(await summary?.json()).toEqual({ready:true});
++    const stale=await netPanelRequest(kit,'kit',current,request('api/status'));
++    expect(stale?.status).toBe(403);expect(await stale?.json()).toEqual({ok:false});
++  });
++});
 diff --git a/apps/desktop/src/main/__tests__/crushNetwork.test.ts b/apps/desktop/src/main/__tests__/crushNetwork.test.ts
 new file mode 100644
 index 00000000..e30306c1
@@ -881,7 +962,7 @@ index 64a8e150..7ab9d9a0 100644
 +  });
 +
 diff --git a/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts b/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts
-index deabb1a9..636b9e6c 100644
+index deabb1a9..6f198bfe 100644
 --- a/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts
 +++ b/apps/desktop/src/main/__tests__/windowsIconAssets.test.ts
 @@ -89,3 +89,3 @@ describe('Windows icon assets', () => {
@@ -891,6 +972,25 @@ index deabb1a9..636b9e6c 100644
 +      expect(mainIco.equals(fs.readFileSync(generatedIcoPath)), 'generated taskbar icon').toBe(true);
 +      expect(mainIco.equals(fs.readFileSync(updaterIcoPath)), 'updater taskbar icon').toBe(true);
 +      expect(fs.readFileSync(mainPngPath).equals(fs.readFileSync(updaterPngPath)), 'updater PNG').toBe(true);
+@@ -109,0 +110,3 @@ describe('Windows icon assets', () => {
++      // The Crush seal artwork has an eight-pixel optical inset on the PNG.
++      // The platform's 24px executable icon is checked independently above.
++      expect([png.info.width,png.info.height]).toEqual([512,512]);
+@@ -111,4 +114 @@ describe('Windows icon assets', () => {
+-        x: 0,
+-        y: 0,
+-        width: 512,
+-        height: 512,
++        x: 8, y: 8, width: 496, height: 496,
+@@ -116,2 +116,6 @@ describe('Windows icon assets', () => {
+-      expect(alphaAt(png.data, 512, 0, 0)).toBeLessThan(128);
+-      expect(alphaAt(png.data, 512, 256, 0)).toBeGreaterThanOrEqual(128);
++      expect(alphaAt(png.data,512,0,0)).toBeLessThan(128);
++      expect(alphaAt(png.data,512,256,0)).toBeLessThan(128);
++      expect(alphaAt(png.data,512,256,8)).toBeGreaterThanOrEqual(128);
++      expect(fs.readFileSync(mainPngPath).equals(fs.readFileSync(
++        path.join(desktopRoot,'src/renderer/assets/bot-presets/crush.png'),
++      ))).toBe(true);
 diff --git a/apps/desktop/src/main/agent-binaries/background-update.ts b/apps/desktop/src/main/agent-binaries/background-update.ts
 index 863b21ac..e27cc844 100644
 --- a/apps/desktop/src/main/agent-binaries/background-update.ts
@@ -1836,15 +1936,16 @@ index bae3a5a0..4a636a7c 100644
 -        ghost.manifest.node?.inheritEnv === true, harnessProxy, resolveExtraEnv, hostModelEnv);
 +        ghost.manifest.node?.inheritEnv === true, harnessProxy, resolveExtraEnv, {...nativeEnv,...hostModelEnv});
 diff --git a/apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts b/apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts
-index 504049b5..f551176b 100644
+index 504049b5..db129e7c 100644
 --- a/apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts
 +++ b/apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts
 @@ -27,0 +28 @@ import { handleGhostKvRequest, readBoundedBodyText } from './ghostKvEndpoint.js'
 +import { netPanelRequest } from '../../crushNetPanel.js';
-@@ -452 +453,2 @@ function registerGhostProtocol(
+@@ -452 +453,3 @@ function registerGhostProtocol(
 -    const response = await handleRequest(request);
-+    const response = (await netPanelRequest(ghost,binding.storagePart,isRegistrationCurrent,request)) ??
-+      await handleRequest(request);
++    // Capture the original request target before yielding, including non-network
++    // pages whose provider or installation receipt may change on the next tick.
++    const response = await (netPanelRequest(ghost,binding.storagePart,isRegistrationCurrent,request) ?? handleRequest(request));
 diff --git a/apps/desktop/src/main/clientEndpointsService.ts b/apps/desktop/src/main/clientEndpointsService.ts
 index aa5b492d..ebdbd9e9 100644
 --- a/apps/desktop/src/main/clientEndpointsService.ts
@@ -2018,10 +2119,10 @@ index 00000000..4cc96cb4
 +}
 diff --git a/apps/desktop/src/main/crushNetPanel.ts b/apps/desktop/src/main/crushNetPanel.ts
 new file mode 100644
-index 00000000..cbdc1f59
+index 00000000..b0739f47
 --- /dev/null
 +++ b/apps/desktop/src/main/crushNetPanel.ts
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,81 @@
 +import {request as httpRequest} from 'node:http';
 +import type {InstalledGhost} from '../shared/ghost.js';
 +
@@ -2042,10 +2143,13 @@ index 00000000..cbdc1f59
 +// Embedded Ward UI requests travel exclusively within its approved partition.
 +// The browser and worker retain the upstream CSRF challenge/confirmation flow.
 +// Do not expose the service port to the renderer or the session data to agents.
-+export async function netPanelRequest(ghost:InstalledGhost,instance:string,current:()=>boolean,req:Request):Promise<Response|undefined> {
++export function netPanelRequest(ghost:InstalledGhost,instance:string,current:()=>boolean,req:Request):Promise<Response>|undefined {
 +  if (ghost.manifest.id!=='crush-net-kit' || process.env.BRIDGE_PERSONAL_BUILD!=='1') return;
 +  const url=new URL(req.url);
 +  if (!url.pathname.startsWith('/api/')) return;
++  return requestPanelData(ghost,instance,current,req,url);
++}
++async function requestPanelData(ghost:InstalledGhost,instance:string,current:()=>boolean,req:Request,url:URL):Promise<Response> {
 +  const origin=req.headers.get('origin');
 +  if (!current() || !launch || url.username || url.password || url.host!==ghost.manifest.id ||
 +      (origin && origin!==url.protocol+'//'+url.host)) return denied(403);
@@ -2706,6 +2810,20 @@ index a2911ddb..b8892d50 100644
 +++ b/apps/desktop/src/main/maker-host/sharedGlobalSkillsPreparationCore.ts
 @@ -82,0 +83 @@ export function createSharedGlobalSkillsPreparation(ports: SharedGlobalSkillsPre
 +    if (process.env.BRIDGE_PERSONAL_BUILD === '1') return;
+diff --git a/apps/desktop/src/main/maker-ipc/__tests__/agent-input-coordinator.test.ts b/apps/desktop/src/main/maker-ipc/__tests__/agent-input-coordinator.test.ts
+index 6d66f2f2..9f036292 100644
+--- a/apps/desktop/src/main/maker-ipc/__tests__/agent-input-coordinator.test.ts
++++ b/apps/desktop/src/main/maker-ipc/__tests__/agent-input-coordinator.test.ts
+@@ -5018 +5018 @@ describe('AgentInputCoordinator send transaction', () => {
+-  it('keeps the wait bound to its message: reorder clears it, removing another item does not', async () => {
++  it('keeps the wait bound to its message: reorder clears it, removing another item does not', async ({onTestFinished}) => {
+@@ -5020,0 +5021 @@ describe('AgentInputCoordinator send transaction', () => {
++    onTestFinished(() => { h.coordinator.clearSession(sid); });
+@@ -5092 +5093 @@ describe('AgentInputCoordinator send transaction', () => {
+-  it('clears a displaced credential-switch wait when continue is prepended ahead of the waited head', async () => {
++  it('clears a displaced credential-switch wait when continue is prepended ahead of the waited head', async ({onTestFinished}) => {
+@@ -5094,0 +5096 @@ describe('AgentInputCoordinator send transaction', () => {
++    onTestFinished(() => { h.coordinator.clearSession(sid); });
 diff --git a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts b/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
 index 6172b165..3ea7f286 100644
 --- a/apps/desktop/src/main/maker-ipc/orcaSessionStartOptions.ts
@@ -3692,8 +3810,20 @@ index 9bc8d86b..2b1b4db5 100644
 @@ -133 +133 @@ describe('agent island settings', () => {
 -    expect(getAgentIslandEnabled()).toBe(false);
 +    expect(getAgentIslandEnabled()).toBe(import.meta.env.VITE_BRIDGE_PERSONAL === '1');
+diff --git a/apps/desktop/src/renderer/__tests__/mobileDownloadDialog.test.tsx b/apps/desktop/src/renderer/__tests__/mobileDownloadDialog.test.tsx
+index eeaadea2..9bace2d4 100644
+--- a/apps/desktop/src/renderer/__tests__/mobileDownloadDialog.test.tsx
++++ b/apps/desktop/src/renderer/__tests__/mobileDownloadDialog.test.tsx
+@@ -645,2 +645,2 @@ describe('MobileDownloadDialog', () => {
+-  it('uses the official Cindy artwork and the shared dialog tokens', () => {
+-    expect(source).toContain('@/../../resources/icon.png?url');
++  it('uses the Crush desktop artwork and the shared dialog tokens', () => {
++    expect(source).toContain('@/assets/bot-presets/crush.png?url');
+@@ -721 +721 @@ describe('MobileDownloadDialog', () => {
+-    expect(source.match(/cindyIconUrl/g)).toHaveLength(2);
++    expect(source.match(/crushIconUrl/g)).toHaveLength(2);
 diff --git a/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx b/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx
-index 89769cbc..f3fd34ef 100644
+index 89769cbc..8d19ce83 100644
 --- a/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx
 +++ b/apps/desktop/src/renderer/cindy-brain/PluginUiContributions.tsx
 @@ -4,0 +5,3 @@ import { useTranslation } from 'react-i18next';
@@ -3708,7 +3838,7 @@ index 89769cbc..f3fd34ef 100644
 +    <span className="font-semibold">{entry.ghost.manifest.name}</span>
 +    {net && <CrushNetworkLine compact/>}
 +    <span>{summary || (net?'本机体检、离线验证和设备状态':title)}</span>
-+    <span className="text-[11px] opacity-80">{net?'点击查看网络摘要，也可从顶部灵动岛进入右侧面板。':'点击查看详情 · '+entry.ghost.manifest.version}</span>
++    <span className="text-11 opacity-80">{net?'点击查看网络摘要，也可从顶部灵动岛进入右侧面板。':'点击查看详情 · '+entry.ghost.manifest.version}</span>
 +  </span>;
 +}
 +
@@ -3839,7 +3969,7 @@ index 00000000..4df80822
 +});
 diff --git a/apps/desktop/src/renderer/components/branding/BridgeMark.tsx b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
 new file mode 100644
-index 00000000..13fb4147
+index 00000000..cc4b03d4
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/BridgeMark.tsx
 @@ -0,0 +1,19 @@
@@ -3852,12 +3982,12 @@ index 00000000..13fb4147
 +      <CrushDynamicAvatar size={50} shape="squircle" interactive />
 +      <span className="flex flex-col gap-0.5 leading-none">
 +        <span className="inline-flex items-baseline gap-0.5">
-+          <strong className="text-[28px] font-semibold tracking-[-0.045em] text-[var(--text-primary-emphasis)]">crush</strong>
++          <strong className="text-28 font-semibold tracking-[-0.045em] text-[var(--text-primary-emphasis)]">crush</strong>
 +          <svg viewBox="0 0 16 16" className="h-[11px] w-[11px] translate-y-[1px] shrink-0 text-[#417CDD]" aria-hidden="true">
 +            <path d="M8 1C8.8 5.2 10.8 7.2 15 8C10.8 8.8 8.8 10.8 8 15C7.2 10.8 5.2 8.8 1 8C5.2 7.2 7.2 5.2 8 1Z" fill="currentColor" />
 +          </svg>
 +        </span>
-+        <span className="text-[10px] font-medium tracking-[0.14em] text-[var(--text-tertiary)]">舰桥 · BRIDGE</span>
++        <span className="text-10 font-medium tracking-[0.14em] text-[var(--text-tertiary)]">舰桥 · BRIDGE</span>
 +      </span>
 +    </div>
 +  );
@@ -4193,7 +4323,7 @@ index 00000000..6896ddb8
 +}
 diff --git a/apps/desktop/src/renderer/components/branding/CrushNetworkLine.tsx b/apps/desktop/src/renderer/components/branding/CrushNetworkLine.tsx
 new file mode 100644
-index 00000000..9879af31
+index 00000000..4b7b31bc
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/CrushNetworkLine.tsx
 @@ -0,0 +1,45 @@
@@ -4228,14 +4358,14 @@ index 00000000..9879af31
 +  const label=<span className="flex min-w-0 flex-col gap-1 text-left" data-crush-network={view?.source||'loading'}>
 +    <span className="flex items-center gap-1.5 font-medium"><span className={cn('inline-block size-1.5 rounded-full',
 +      issue?'bg-amber-500':stale||!view?.configured?'bg-zinc-400':'bg-emerald-500')}/>{route}</span>
-+    {metrics && <span className="text-[11px] font-normal leading-4 opacity-80">{metrics}</span>}
-+    {view?.checks && <span className="text-[10px] font-normal opacity-75">
++    {metrics && <span className="text-11 font-normal leading-[1.46] opacity-80">{metrics}</span>}
++    {view?.checks && <span className="text-10 font-normal opacity-75">
 +      {stale?'上次验证':'验证时间'} · {new Date(view.at).toLocaleTimeString()}
 +    </span>}
 +  </span>;
 +  if(compact)return label;
 +  return <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] px-3 py-2 text-xs text-[var(--text-primary)]">
-+    {onOpen?<button className="min-w-0 rounded-lg focus-visible:outline-2" onClick={onOpen} type="button">{label}</button>:label}
++    {onOpen?<button className="min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]" onClick={onOpen} type="button">{label}</button>:label}
 +    <button type="button" disabled={busy} className="shrink-0 rounded-lg bg-[var(--surface-chip)] px-2 py-1.5 hover:bg-[var(--surface-hover)]"
 +      onClick={()=>{setBusy(true);void api.network(true).then(v=>{setView(v);redrawNetworkHints();}).catch(()=>setView(undefined)).finally(()=>setBusy(false));}}>
 +      {busy?'验证中':'重新验证'}
@@ -4244,7 +4374,7 @@ index 00000000..9879af31
 +}
 diff --git a/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx b/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx
 new file mode 100644
-index 00000000..ee7a629a
+index 00000000..ce8707e3
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx
 @@ -0,0 +1,144 @@
@@ -4263,7 +4393,7 @@ index 00000000..ee7a629a
 +import { CrushNetworkLine } from './CrushNetworkLine';
 +
 +const PluginView = lazy(() => import('@/cindy-brain/PluginUiView').then(m=>({default:m.PluginUiView})));
-+const rowStyle = 'rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] px-3 py-2 hover:bg-[var(--surface-hover)] focus-visible:outline focus-visible:outline-2';
++const rowStyle = 'rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] px-3 py-2 hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
 +const strip = (name:string) => name.replace(/^crush\s*[·:—-]?\s*/i,'').trim();
 +
 +export function CrushStatusTabs({children, peers, sessionId, close, deviceMenu=false, connected}: {
@@ -4318,7 +4448,7 @@ index 00000000..ee7a629a
 +        aria-controls={base+'-pane'} aria-selected={current===item.key} tabIndex={current===item.key?0:-1}
 +        onMouseEnter={()=>setHover(item.key)} onMouseLeave={()=>setHover('')}
 +        onClick={()=>setSelection(item.key)}
-+        className={cn('max-w-36 shrink-0 truncate rounded-lg px-3 py-1.5 text-xs focus-visible:outline focus-visible:outline-2',
++        className={cn('max-w-36 shrink-0 truncate rounded-lg px-3 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
 +          current===item.key?'bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] text-[var(--text-primary)]':'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]')}
 +      >{item.label}</button>)}
 +    </div>
@@ -4360,7 +4490,7 @@ index 00000000..ee7a629a
 +              else navigate('/plugins?tool='+encodeURIComponent(id));
 +            }}>
 +            <span className="min-w-0 truncate font-medium">{crushCards[g.manifest.id]?.title||strip(g.manifest.name)}</span>
-+            <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">{detail}</span>
++            <span className="shrink-0 text-11 text-[var(--text-secondary)]">{detail}</span>
 +          </button>;
 +        })}
 +      </div>}
@@ -4394,7 +4524,7 @@ index 00000000..ee7a629a
 +}
 diff --git a/apps/desktop/src/renderer/components/branding/CrushTopbarControls.tsx b/apps/desktop/src/renderer/components/branding/CrushTopbarControls.tsx
 new file mode 100644
-index 00000000..b22c4eea
+index 00000000..38d50cf4
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/CrushTopbarControls.tsx
 @@ -0,0 +1,672 @@
@@ -4706,7 +4836,7 @@ index 00000000..b22c4eea
 +        style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
 +        className={cn(
 +          'inline-flex h-[26px] items-center gap-2 rounded-full px-2.5 text-xs font-medium transition-all',
-+          'border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[shadow:var(--shadow-chip-raised)] hover:bg-[var(--surface-hover)]',
++          'border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]',
 +        )}
 +      >
 +        <CrushDynamicAvatar
@@ -5081,10 +5211,10 @@ index fd351754..673beae4 100644
 +  if (bridgePersonal) return <BridgeMark className={className} testId={testId} />;
 diff --git a/apps/desktop/src/renderer/components/branding/crush-avatar.css b/apps/desktop/src/renderer/components/branding/crush-avatar.css
 new file mode 100644
-index 00000000..3204dda1
+index 00000000..e53fab72
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/crush-avatar.css
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,162 @@
 +/* Multi-layer dynamic animations for CrushDynamicAvatar (6 depth layers + 4 reactive states) */
 +.crush-dyn-avatar {
 +  position: relative;
@@ -5094,15 +5224,13 @@ index 00000000..3204dda1
 +  flex-shrink: 0;
 +  user-select: none;
 +  overflow: hidden;
-+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.16));
-+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), filter 220ms cubic-bezier(0.16, 1, 0.3, 1);
++  transition: transform var(--motion-base) var(--motion-ease-out);
 +  --crush-px: 0px;
 +  --crush-py: 0px;
 +}
 +
 +.crush-dyn-avatar[data-interactive='true']:hover {
 +  transform: translateY(-1px) scale(1.025);
-+  filter: drop-shadow(0 5px 12px rgba(24, 38, 62, 0.28));
 +}
 +
 +.crush-dyn-avatar svg {
@@ -5519,7 +5647,7 @@ index b3b3faba..158c19d4 100644
 +        ? t('macControlPermission.review', { app: appPath?.split('/').pop() ?? (bridgePersonal ? 'crush' : 'Cindy') })
 diff --git a/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx b/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx
 new file mode 100644
-index 00000000..53154ff4
+index 00000000..519960b9
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/settings/BridgeInfo.tsx
 @@ -0,0 +1,47 @@
@@ -5551,8 +5679,8 @@ index 00000000..53154ff4
 +      <div className="flex items-center gap-4 p-5">
 +        <CrushDynamicAvatar size={64} shape="squircle" interactive />
 +        <div>
-+          <h2 className="text-[18px] font-medium text-[var(--text-primary-emphasis)]">{help ? (zh ? '你好，我是 crush' : 'Hello, I’m crush') : (zh ? 'crush · 舰桥和舰艇' : 'crush · Bridge & Vessel')}</h2>
-+          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">{help ? (zh ? '从对话开始，按需打开工具。' : 'Start with a conversation.') :
++          <h2 className="text-18 font-medium text-[var(--text-primary-emphasis)]">{help ? (zh ? '你好，我是 crush' : 'Hello, I’m crush') : (zh ? 'crush · 舰桥和舰艇' : 'crush · Bridge & Vessel')}</h2>
++          <p className="mt-1 text-13 text-[var(--text-secondary)]">{help ? (zh ? '从对话开始，按需打开工具。' : 'Start with a conversation.') :
 +            (zh ? '本机版 · ' : 'Local · ') + window.electronAPI.appDisplayVersion}</p>
 +          {!help && window.electronAPI.appDisplayVersionDetail!==window.electronAPI.appDisplayVersion &&
 +            <p data-crush-build className="mt-1 text-xs tabular-nums text-[var(--text-secondary)]">
@@ -5561,10 +5689,10 @@ index 00000000..53154ff4
 +      </div>
 +    </SettingsCard>
 +    {help ? <SettingsCard>{steps.map(([title, body]) => <div className="px-5 py-4" key={title}>
-+      <div className="text-[14px] font-medium text-[var(--text-primary-emphasis)]">{title}</div>
-+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-secondary)]">{body}</p>
++      <div className="text-14 font-medium text-[var(--text-primary-emphasis)]">{title}</div>
++      <p className="mt-1 text-13 leading-relaxed text-[var(--text-secondary)]">{body}</p>
 +    </div>)}</SettingsCard> : <SettingsCard>
-+      <p className="px-5 py-4 text-[13px] leading-relaxed text-[var(--text-primary)]">{zh ? '对话、网页和终端在同一个窗口中运行。你可以在「插件」里管理舰艇、对话库和本机工具。' :
++      <p className="px-5 py-4 text-13 leading-relaxed text-[var(--text-primary)]">{zh ? '对话、网页和终端在同一个窗口中运行。你可以在「插件」里管理舰艇、对话库和本机工具。' :
 +        'Chat, web and terminal in one window. Manage Vessel, your archive and local tools in Plugins.'}</p>
 +      <OpenLogsRow />
 +    </SettingsCard>}
@@ -5572,7 +5700,7 @@ index 00000000..53154ff4
 +}
 diff --git a/apps/desktop/src/renderer/components/settings/BridgeShares.tsx b/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
 new file mode 100644
-index 00000000..b5c23f25
+index 00000000..3d8d3115
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
 @@ -0,0 +1,141 @@
@@ -5585,10 +5713,10 @@ index 00000000..b5c23f25
 +type Detail = Card & { notes: Note[] };
 +type Inbox = { tasks: Card[]; host: string; seats: number; audience: string };
 +type Result = { ok: boolean; error?: string; data?: unknown; created?: string };
-+const neutral = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 hover:bg-[var(--surface-hover)] active:scale-[0.98] disabled:opacity-40';
-+const primary = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-cta-bg)] px-4 text-[13px] font-medium text-[var(--accent-pure-cta-fg)] transition-[background-color,transform] duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.98] disabled:opacity-40';
++const neutral = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3.5 text-13 font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-[var(--motion-fast)] hover:bg-[var(--surface-hover)] active:scale-[0.98] disabled:opacity-40';
++const primary = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-[var(--accent-cta-bg)] px-4 text-13 font-medium text-[var(--accent-pure-cta-fg)] transition-[background-color,transform] duration-[var(--motion-fast)] hover:bg-[var(--accent-hover)] active:scale-[0.98] disabled:opacity-40';
 +const box = 'w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-4';
-+const field = 'w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated-soft)] px-3.5 py-2 text-[14px] text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--chat-input-border-focus)]';
++const field = 'w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated-soft)] px-3.5 py-2 text-14 text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--chat-input-border-focus)]';
 +const clock = (t: number) => new Date(t).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 +
 +async function request<T>(input: Record<string, string>) {
@@ -5668,8 +5796,8 @@ index 00000000..b5c23f25
 +  const visible=inbox?.tasks.filter(t=>filter==='all'||(filter==='done'?t.closed:!t.closed)) || [];
 +  return <section className="mx-auto flex w-full max-w-[860px] flex-col gap-4 pb-12 pt-7 text-[var(--text-primary)]" data-testid="bridge-shares">
 +    <div className="flex flex-wrap items-center justify-between gap-3">
-+      <div><h2 className="text-[20px] font-medium text-[var(--text-primary-emphasis)]">共享任务</h2>
-+        <p className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
++      <div><h2 className="text-20 font-medium text-[var(--text-primary-emphasis)]">共享任务</h2>
++        <p className="mt-1 flex items-center gap-2 text-12 text-[var(--text-secondary)] tabular-nums">
 +          <Network size={15} />crush · 舰艇{inbox ? ' / ' + inbox.host.replace(/\s*·\s*舰艇$/, '') : ''}{inbox && <><Users size={14}/>{inbox.seats} 台已授权设备</>}
 +        </p></div>
 +      <div className="flex gap-2">
@@ -5682,15 +5810,15 @@ index 00000000..b5c23f25
 +    {draft && <div className={box+' flex flex-col gap-3'}>
 +      <label>任务名称<input className={field+' mt-1.5'} maxLength={120} placeholder="需要一起处理的事情" value={title} onChange={e=>setTitle(e.target.value)}/></label>
 +      <label>给其他设备的说明<textarea className={field+' mt-1.5 min-h-[130px] resize-y'} maxLength={1200} placeholder="填写目标、当前进度或需要接续的工作" value={note} onChange={e=>setNote(e.target.value)}/></label>
-+      <p className="text-[12px] leading-relaxed opacity-75">只发送上面两项，保存在舰艇。不会自动上传原对话、文件、终端或账号。内容仅向发布时已获准的设备开放，不会自动执行。请不要填写密钥和私密信息。</p>
++      <p className="text-12 leading-relaxed opacity-75">只发送上面两项，保存在舰艇。不会自动上传原对话、文件、终端或账号。内容仅向发布时已获准的设备开放，不会自动执行。请不要填写密钥和私密信息。</p>
 +      <button className={primary+' self-end'} disabled={busy || !inbox || !title.trim() || !note.trim()} onClick={publish}><Send size={15}/>确认共享给 {inbox?.seats || 0} 台设备</button>
 +    </div>}
 +    {!draft && detail && <>
 +      <div className={box}>
-+        <h3 className="break-words text-[17px] font-medium text-[var(--text-primary-emphasis)]">{detail.title}</h3>
++        <h3 className="break-words text-18 font-medium text-[var(--text-primary-emphasis)]">{detail.title}</h3>
 +        {detail.notes.map((r,i)=><div key={i} className="mt-4 border-t border-[var(--border-default)] pt-3">
-+          <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">{r.mine?'本机':r.owner?'发起设备':'参与设备'} · {clock(r.at)}</p>
-+          <p className="mt-1.5 whitespace-pre-wrap break-words text-[14px] leading-relaxed">{r.note}</p>
++          <p className="text-12 text-[var(--text-secondary)] tabular-nums">{r.mine?'本机':r.owner?'发起设备':'参与设备'} · {clock(r.at)}</p>
++          <p className="mt-1.5 whitespace-pre-wrap break-words text-14 leading-relaxed">{r.note}</p>
 +        </div>)}
 +      </div>
 +      {!detail.closed && <label className="flex flex-col gap-2">
@@ -5699,7 +5827,7 @@ index 00000000..b5c23f25
 +      </label>}
 +      {detail.mine && <div className="flex flex-wrap items-center gap-2">
 +        <button disabled={busy} className={neutral} onClick={()=>change(detail.closed?'reopen':'finish')}>{detail.closed?'重新打开':'标记完成'}</button>
-+        {confirming && <span className="text-[12px]">将删除舰艇上的共享记录与回复。</span>}
++        {confirming && <span className="text-12">将删除舰艇上的共享记录与回复。</span>}
 +        <button disabled={busy} className={neutral+' text-red-600'} onClick={()=>confirming?change('withdraw'):setConfirming(true)}>{confirming?'确认撤回':'撤回共享'}</button>
 +        {confirming && <button className={neutral} onClick={()=>setConfirming(false)}>取消</button>}
 +      </div>}
@@ -5707,19 +5835,19 @@ index 00000000..b5c23f25
 +    {!draft && !detail && inbox && <>
 +      <div className="flex gap-1.5">{(['all','open','done'] as const).map(k=><button className={k===filter?primary:neutral}
 +        key={k} onClick={()=>setFilter(k)}>{({all:'全部',open:'进行中',done:'已完成'})[k]}</button>)}</div>
-+      {visible.length===0 && <div className={box+' py-10 text-center text-[13px] opacity-80'}>还没有符合条件的任务。可在这里新建共享，或从任务菜单选择「共享任务」。</div>}
++      {visible.length===0 && <div className={box+' py-10 text-center text-13 opacity-80'}>还没有符合条件的任务。可在这里新建共享，或从任务菜单选择「共享任务」。</div>}
 +      {visible.map(task=><button key={task.id} className={box+' flex items-center gap-3 text-left transition-colors hover:bg-[var(--surface-hover-soft)]'} disabled={busy} onClick={()=>void run(()=>open(task.id))}>
 +        {task.closed?<Check size={16} className="shrink-0 text-[#2AAE5B]"/>:<CircleDot size={16} className="shrink-0 text-[#417CDD]"/>}
 +        <span className="min-w-0 flex-1 truncate font-medium text-[var(--text-primary-emphasis)]">{task.title}</span>
-+        <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">{task.mine?'本机发起':'其他设备'} · {clock(task.updated)}</span>
++        <span className="text-12 text-[var(--text-tertiary)] tabular-nums">{task.mine?'本机发起':'其他设备'} · {clock(task.updated)}</span>
 +      </button>)}
-+      <small className="text-[12px] opacity-70">只有主动共享的内容会出现在这里。后加入的设备看不到之前的任务。</small>
++      <small className="text-12 opacity-70">只有主动共享的内容会出现在这里。后加入的设备看不到之前的任务。</small>
 +    </>}
 +  </section>;
 +}
 diff --git a/apps/desktop/src/renderer/components/settings/CrushThemeStudio.tsx b/apps/desktop/src/renderer/components/settings/CrushThemeStudio.tsx
 new file mode 100644
-index 00000000..a114a93f
+index 00000000..e6a202f2
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/settings/CrushThemeStudio.tsx
 @@ -0,0 +1,96 @@
@@ -5783,8 +5911,8 @@ index 00000000..a114a93f
 +  };
 +  return <Dialog.Root open onOpenChange={open=>{if(!open&&!busy)onClose();}}>
 +    <Dialog.Portal>
-+      <Dialog.Overlay className="fixed inset-0 z-[490] bg-black/30 backdrop-blur-[2px]"/>
-+      <Dialog.Content data-crush-theme className="fixed left-1/2 top-1/2 z-[491] max-h-[85vh] w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-5 text-sm text-[var(--text-primary)] shadow-2xl">
++      <Dialog.Overlay className="modal-scrim fixed inset-0 z-[490]"/>
++      <Dialog.Content onPointerDownOutside={e=>e.preventDefault()} data-crush-theme className="modal-panel fixed left-1/2 top-1/2 z-[491] max-h-[85vh] w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-y-auto p-5 text-sm text-[var(--text-primary)]">
 +        <div className="flex items-center justify-between">
 +          <Dialog.Title className="text-base font-semibold">制作主题</Dialog.Title>
 +          <Dialog.Close disabled={busy} aria-label="关闭" className="rounded p-1 hover:bg-[var(--surface-hover)]"><X size={16}/></Dialog.Close>
@@ -5807,7 +5935,7 @@ index 00000000..a114a93f
 +          </div>
 +        </div>
 +        <div className="space-y-3 rounded-xl border border-[var(--border-default)] p-4" style={{background:colors.surface,color:dark?'#eeeeef':'#242529'}}>
-+          <div className="truncate text-[15px] font-semibold">{name || '主题预览'}</div>
++          <div className="truncate text-15 font-semibold">{name || '主题预览'}</div>
 +          <div className="flex items-center justify-between rounded-xl p-3" style={{background:colors['surface-elevated']}}>
 +            想先聊什么？<span className="rounded-full px-3 py-1 text-xs" style={{background:accent,color:colors['accent-pure-cta-fg']}}>发送</span>
 +          </div>
@@ -5979,7 +6107,7 @@ index 2d8af4c6..aa9230dc 100644
 -          options={SELECTABLE_WALLPAPER_IDS.filter(isPlaylistBuiltin).map(id => ({
 +          options={(bridgePersonal ? Object.keys(bridgeScenes) : SELECTABLE_WALLPAPER_IDS).filter(isPlaylistBuiltin).map(id => ({
 diff --git a/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx b/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx
-index 4dad60ca..4bc1c4b5 100644
+index 4dad60ca..fe35be67 100644
 --- a/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx
 +++ b/apps/desktop/src/renderer/components/settings/WallpaperSection.tsx
 @@ -1,0 +2,2 @@ import { WallpaperPlaylistCard } from './WallpaperPlaylistCard';
@@ -6003,7 +6131,7 @@ index 4dad60ca..4bc1c4b5 100644
 +        {bridgePersonal && <div className="flex flex-wrap items-center gap-1.5" aria-label="crush 壁纸系列">
 +          {['全部','银盐摄影','岩彩绘卷','丝网假日','电影概念美术'].map((s,i) =>
 +            <button key={s} type="button" aria-pressed={series === s}
-+              className={cn('rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors',
++              className={cn('rounded-full border px-3 py-1.5 text-12 font-medium transition-colors',
 +                series===s
 +                  ? 'border-transparent bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)]'
 +                  : 'border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]')}
@@ -6028,12 +6156,15 @@ index 3238aff7..ac875c0d 100644
 -          description={t('usageHistory.description')}
 +          description={import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? '显示本机记录的模型用量。网页和独立终端的消耗由各服务自行统计。' : t('usageHistory.description')}
 diff --git a/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx b/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx
-index 1581bd00..65a482d1 100644
+index 1581bd00..5611358b 100644
 --- a/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx
 +++ b/apps/desktop/src/renderer/components/sidebar/MobileDownloadDialog.tsx
 @@ -7 +7 @@ import * as QRCode from 'qrcode';
 -import cindyIconUrl from '@/../../resources/icon.png?url';
-+import cindyIconUrl from '@/assets/bot-presets/crush.png?url';
++import crushIconUrl from '@/assets/bot-presets/crush.png?url';
+@@ -421 +421 @@ export function MobileDownloadDialog({
+-              src={cindyIconUrl}
++              src={crushIconUrl}
 diff --git a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
 index 26c7aaac..5111a979 100644
 --- a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
@@ -6241,6 +6372,23 @@ index 4418263d..032e0ccd 100644
 +                    >
 +                      {bridgePersonal && index === 0 && <CrushDynamicAvatar shape="circle" />}
 +                    </button>
+diff --git a/apps/desktop/src/renderer/features/bots/__tests__/botPortraitPicker.test.tsx b/apps/desktop/src/renderer/features/bots/__tests__/botPortraitPicker.test.tsx
+index fa5fdc4b..b98f21f2 100644
+--- a/apps/desktop/src/renderer/features/bots/__tests__/botPortraitPicker.test.tsx
++++ b/apps/desktop/src/renderer/features/bots/__tests__/botPortraitPicker.test.tsx
+@@ -73 +73 @@ describe('shared teammate portrait gallery', () => {
+-    expect(drawImage.mock.calls[0][0].src).toContain('cindy.png');
++    expect(drawImage.mock.calls[0][0].src).toContain('crush.png');
+@@ -142 +142 @@ it.each(['cindy://avatar/preset/cindy', '🤖', '👩🏽‍💻'])(
+-      expect(trigger.querySelector('img')?.getAttribute('src')).toContain('cindy.png');
++      expect(trigger.querySelector('img')?.getAttribute('src')).toContain('crush.png');
+diff --git a/apps/desktop/src/renderer/features/bots/__tests__/remoteBotSettings.test.tsx b/apps/desktop/src/renderer/features/bots/__tests__/remoteBotSettings.test.tsx
+index 5eb3533b..913ef720 100644
+--- a/apps/desktop/src/renderer/features/bots/__tests__/remoteBotSettings.test.tsx
++++ b/apps/desktop/src/renderer/features/bots/__tests__/remoteBotSettings.test.tsx
+@@ -688 +688 @@ it.each([
+-  { value: 'cindy://avatar/preset/cindy', kind: 'media', image: 'cindy.png' },
++  { value: 'cindy://avatar/preset/cindy', kind: 'media', image: 'crush.png' },
 diff --git a/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx b/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx
 index 514ff3da..64cfece0 100644
 --- a/apps/desktop/src/renderer/features/bots/voice/CompanionVoiceToolbar.tsx
@@ -6253,7 +6401,7 @@ index 514ff3da..64cfece0 100644
 +            assistantLabel={isOrdinarySession ? (import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush' : 'Cindy') : props.bot.name || undefined}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
 new file mode 100644
-index 00000000..1c5300cc
+index 00000000..a542768b
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/BridgeQuickLinks.tsx
 @@ -0,0 +1,115 @@
@@ -6271,7 +6419,7 @@ index 00000000..1c5300cc
 +  ['ChatGPT', 'https://chatgpt.com/'],
 +  ['Claude', 'https://claude.ai/'],
 +] as const;
-+const chip = 'inline-flex h-[30px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 hover:bg-[var(--surface-hover)] active:scale-[0.98]';
++const chip = 'inline-flex h-[30px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--composer-pill-bg)] px-3 text-12 font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-[var(--motion-fast)] hover:bg-[var(--surface-hover)] active:scale-[0.98]';
 +
 +export function BridgeQuickLinks({ sessionId, zh, showPlugins }: {
 +  sessionId: string;
@@ -6342,16 +6490,16 @@ index 00000000..1c5300cc
 +        <Blocks size={13} aria-hidden />{zh ? '插件' : 'Plugins'}
 +      </button>
 +      {remote && vessel && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-3">
-+        <p className="w-full text-[12px] font-medium text-[var(--text-primary)]">局域网与 Tailscale · 选择设备打开 SSH 终端</p>
-+        {peers === null ? <span className="text-[12px] text-[var(--text-secondary)]">正在读取舰艇设备…</span> : !peers.length ? <span className="text-[12px] text-[var(--text-secondary)]">暂时没有可用的其他设备，请检查舰艇连接。</span> :
++        <p className="w-full text-12 font-medium text-[var(--text-primary)]">局域网与 Tailscale · 选择设备打开 SSH 终端</p>
++        {peers === null ? <span className="text-12 text-[var(--text-secondary)]">正在读取舰艇设备…</span> : !peers.length ? <span className="text-12 text-[var(--text-secondary)]">暂时没有可用的其他设备，请检查舰艇连接。</span> :
 +          peers.map(peer => <button type="button" key={peer} disabled={!machine?.tools.ssh} className={chip}
 +            onClick={()=>{if(machine) void startBridgeTerminal(sessionId,'ssh',machine,peer)
 +              .then(()=>setRemote(false)).catch(()=>setFailed(true));}}>{peer}</button>)}
 +        <button type="button" className={chip} onClick={()=>navigate('/settings?tab=remote-control')}>SSH 设置</button>
-+        <span className="w-full text-[11px] text-[var(--text-tertiary)]">当前设备组自动互认。终端使用本机已验证的主机和 SSH 授权。</span>
++        <span className="w-full text-11 text-[var(--text-tertiary)]">当前设备组自动互认。终端使用本机已验证的主机和 SSH 授权。</span>
 +      </div>}
 +      {show && <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-3">
-+        {!machine && !failed && <span className="text-[12px] text-[var(--text-secondary)]">正在检查本机入口…</span>}
++        {!machine && !failed && <span className="text-12 text-[var(--text-secondary)]">正在检查本机入口…</span>}
 +        {machine && native.map(([name, label]) => {
 +          if (!machine.tools[name]) return null;
 +          if (['claude','reclaude','claude-cage'].includes(name) && !claude) return null;
@@ -6364,9 +6512,9 @@ index 00000000..1c5300cc
 +          onClick={() => void window.electronAPI.bridgeOpenCodex?.().catch(() => setFailed(true))}>Codex Desktop ↗</button>}
 +        {claude && <button type="button" className={chip} onClick={() => openPanel(claude)}>
 +          Claude / FFSB · 检测</button>}
-+        <span className="w-full text-[11px] opacity-65">命令在当前项目的内置终端运行。登录、网络和工具权限沿用本机设置。</span>
++        <span className="w-full text-11 opacity-65">命令在当前项目的内置终端运行。登录、网络和工具权限沿用本机设置。</span>
 +      </div>}
-+      {failed && <span role="alert" className="w-full text-center text-[12px]">
++      {failed && <span role="alert" className="w-full text-center text-12">
 +        {zh ? '入口暂不可用，请检查插件与本机工具。' : 'Unable to open this tool.'}
 +      </span>}
 +    </nav>
@@ -6387,7 +6535,7 @@ index 50897a70..d54c73c6 100644
 +            />}
 diff --git a/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
 new file mode 100644
-index 00000000..8ad3a921
+index 00000000..b025be6a
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/cc-agent/CrushNativeShelf.tsx
 @@ -0,0 +1,244 @@
@@ -6407,7 +6555,7 @@ index 00000000..8ad3a921
 +const names:Record<string,string>={codex:'Codex',gemini:'Gemini',deepseek:'DeepSeek',claude:'Claude',antigravity:'Antigravity'};
 +const sourceName=(e:NativeEntry)=>names[e.source]+(e.independent?' · 独立':'');
 +const label=(v:PluginEngineView)=>names[nativePluginId(v.ghostId).slice(7)] || v.name;
-+const button='inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 disabled:opacity-50';
++const button='inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50';
 +const date=(ms:number)=>new Date(ms).toLocaleString(undefined,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 +const empty:NativeShelf={entries:[],incomplete:[],at:0};
 +function connection(e:PluginEngineView) {
@@ -6521,11 +6669,11 @@ index 00000000..8ad3a921
 +  const row=(entry:NativeEntry)=>(
 +    <button type="button" data-native-item={entry.source} key={entry.key} onClick={()=>setSelection(entry.key)}
 +      className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--surface-hover)]">
-+      <span className="max-w-[29%] shrink-0 truncate text-[11px] font-medium text-[var(--text-secondary)]">{sourceName(entry)}</span>
++      <span className="max-w-[29%] shrink-0 truncate text-11 font-medium text-[var(--text-secondary)]">{sourceName(entry)}</span>
 +      <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-primary)]">{entry.title}</span>
 +      {entry.existing && <Check size={13} aria-label="已在 Crush 中"/>}
-+      {entry.project && <span className="max-w-[18%] truncate text-[11px] text-[var(--text-tertiary)]">{entry.project}</span>}
-+      <time className="shrink-0 text-[11px] tabular-nums text-[var(--text-secondary)]">{date(entry.updatedAt)}</time>
++      {entry.project && <span className="max-w-[18%] truncate text-11 text-[var(--text-tertiary)]">{entry.project}</span>}
++      <time className="shrink-0 text-11 tabular-nums text-[var(--text-secondary)]">{date(entry.updatedAt)}</time>
 +    </button>
 +  );
 +  const visible=native.filter(e=>!['not-installed','not-supported'].includes(e.availability.reason??''));
@@ -6543,7 +6691,7 @@ index 00000000..8ad3a921
 +            <span className={cn('size-1.5 rounded-full',e.availability.reason==='signed-in'?'bg-emerald-500':
 +              e.availability.state==='available'?'bg-sky-500':'bg-amber-500')}/>
 +            <span className="font-semibold">{label(e)}</span>
-+            <span className="max-w-32 truncate text-[11px]">{chosen&&displayed?displayed:connection(e)}</span><ChevronDown size={12}/>
++            <span className="max-w-32 truncate text-11">{chosen&&displayed?displayed:connection(e)}</span><ChevronDown size={12}/>
 +          </button>;
 +        })}
 +        {!seen.length && <span className="px-2 text-xs text-[var(--text-secondary)]">
@@ -6559,13 +6707,13 @@ index 00000000..8ad3a921
 +      {state==='error' && <p role="status" className="px-2 text-xs text-[var(--text-secondary)]">本机会话暂不可用，请刷新重试。</p>}</div>}
 +    <Dialog.Root open={isHistory||!!picked} onOpenChange={value=>{if(!value)close();}}>
 +      <Dialog.Portal>
-+        <Dialog.Overlay className="fixed inset-0 z-[490] bg-black/30 backdrop-blur-[2px]"/>
-+        <Dialog.Content data-native-dialog onOpenAutoFocus={event=>{if(current)event.preventDefault();}}
-+          className="fixed left-1/2 top-1/2 z-[491] flex max-h-[78vh] w-[min(92vw,630px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-5 text-[var(--text-primary)] shadow-2xl outline-none">
++        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[490]"/>
++        <Dialog.Content onPointerDownOutside={e=>e.preventDefault()} data-native-dialog onOpenAutoFocus={event=>{if(current)event.preventDefault();}}
++          className="modal-panel fixed left-1/2 top-1/2 z-[491] flex max-h-[78vh] w-[min(92vw,630px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 p-5 text-[var(--text-primary)] outline-none">
 +          <div className="flex items-start justify-between gap-3">
 +            <div className="min-w-0">
-+              <Dialog.Title className="truncate text-[16px] font-semibold">{picked?label(picked)+' · 本机':current?.title||'最近会话'}</Dialog.Title>
-+              <Dialog.Description className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">
++              <Dialog.Title className="truncate text-16 font-semibold">{picked?label(picked)+' · 本机':current?.title||'最近会话'}</Dialog.Title>
++              <Dialog.Description className="mt-1 text-xs leading-[1.55] text-[var(--text-secondary)]">
 +                {picked?picked.availability.message||connection(picked):current?
 +                  sourceName(current)+' · '+date(current.updatedAt)+' · 只读预览':'本机可见。每个来源最多展示最近 24 条，点击标题预览。'}
 +              </Dialog.Description>
@@ -6616,8 +6764,8 @@ index 00000000..8ad3a921
 +              {!preview&&!problem&&<LoaderCircle aria-label="读取中" className="mx-auto animate-spin" size={16}/>}
 +              {preview?.limited&&<p className="text-xs text-[var(--text-secondary)]">仅展示部分文字，导入后可查看完整记录。</p>}
 +              {preview&&!preview.messages.length&&!preview.limited&&<p className="text-xs">未找到可显示的文字消息。</p>}
-+              {preview?.messages.map((m,i)=><div key={i} className="text-[13px] leading-6">
-+                <p className="text-[11px] font-medium text-[var(--text-secondary)]">{m.role==='user'?'你':names[current.source]}</p>
++              {preview?.messages.map((m,i)=><div key={i} className="text-13 leading-[1.68]">
++                <p className="text-11 font-medium text-[var(--text-secondary)]">{m.role==='user'?'你':names[current.source]}</p>
 +                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.text}</div>
 +              </div>)}
 +            </div>
@@ -6753,7 +6901,7 @@ index 0f1aee33..887476ee 100644
 +    }
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushActionForm.tsx b/apps/desktop/src/renderer/features/plugin/CrushActionForm.tsx
 new file mode 100644
-index 00000000..8410617d
+index 00000000..29b3f8b0
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushActionForm.tsx
 @@ -0,0 +1,470 @@
@@ -6770,7 +6918,7 @@ index 00000000..8410617d
 +  default?:unknown;minimum?:number;maximum?:number;minItems?:number;maxItems?:number;maxLength?:number;format?:string};
 +type ValueMap=Record<string,unknown>;
 +const isMap=(v:unknown):v is ValueMap=>!!v&&typeof v==='object'&&!Array.isArray(v);
-+const input='w-full min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--text-secondary)] focus:ring-2 focus:ring-[var(--surface-chip)]';
++const input='w-full min-w-0 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2 text-13 text-[var(--text-primary)] outline-none focus:border-[var(--text-secondary)] focus:ring-2 focus:ring-[var(--surface-chip)]';
 +const minor='inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--surface-chip)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--surface-hover)] disabled:opacity-50';
 +const label=(name:string)=>Object.hasOwn(fieldLabels,name)?fieldLabels[name]:'填写内容';
 +const choice=(value:unknown)=>Object.hasOwn(choiceLabels,String(value))?choiceLabels[String(value)]:String(value);
@@ -6782,7 +6930,7 @@ index 00000000..8410617d
 +  return <div className="grid grid-cols-3 gap-2">{Object.entries(templates).map(([key,[title,Icon]])=>{
 +    const url='open-artifacts://type/'+key;
 +    return <button type="button" data-template={key} key={key} onClick={()=>set(url)} aria-pressed={value===url}
-+      className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] p-1 text-[13px] hover:bg-[var(--surface-chip)] aria-pressed:border-teal-500 aria-pressed:bg-teal-500/10">
++      className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] p-1 text-13 hover:bg-[var(--surface-chip)] aria-pressed:border-teal-500 aria-pressed:bg-teal-500/10">
 +      <Icon size={21} strokeWidth={1.6}/>{title}
 +    </button>;
 +  })}</div>;
@@ -6873,7 +7021,7 @@ index 00000000..8410617d
 +      schema.minimum!==undefined&&schema.maximum!==undefined?schema.minimum+' 至 '+schema.maximum:schema.minimum!=null?'最小值 '+schema.minimum:'填写数字'}
 +    onChange={e=>set(e.target.value===''?undefined:Number(e.target.value))}/>;
 +  else if (['draft','content','message','summary','note','notes','text','context','source','markdown','original','candidate','optimized','input','taskPrompt','fix','reason','goal','description','summaryPlain'].includes(name)) element=
-+    <textarea aria-label={title} className={cn(input,'min-h-24 resize-y leading-6')} placeholder={placeholders[name]||'输入'+title} maxLength={schema.maxLength??100000} value={String(value??'')} onChange={e=>set(e.target.value)}/>;
++    <textarea aria-label={title} className={cn(input,'min-h-24 resize-y leading-[1.68]')} placeholder={placeholders[name]||'输入'+title} maxLength={schema.maxLength??100000} value={String(value??'')} onChange={e=>set(e.target.value)}/>;
 +  else {
 +    const folder=schema.format==='local-folder'||['folder','projectDir','worktreePath','root'].includes(name);
 +    const file=['file_path','path','out_file','files','paths','allowedPaths'].includes(name);
@@ -6887,7 +7035,7 @@ index 00000000..8410617d
 +    </div>;
 +  }
 +  return <div className="min-w-0 space-y-1.5" data-crush-field={name}>
-+    <div className="flex items-center justify-between text-[13px] font-medium">{title}
++    <div className="flex items-center justify-between text-13 font-medium">{title}
 +      {required&&<span className="text-xs font-normal text-[var(--text-secondary)]">必填</span>}
 +    </div>
 +    {element}
@@ -6974,7 +7122,7 @@ index 00000000..8410617d
 +  if(value===undefined||value===null||value==='')return <span className="text-xs text-[var(--text-tertiary)]">暂无数据</span>;
 +  if (typeof value==='boolean')return <span className={cn('inline-flex items-center gap-1 text-xs',value?'text-emerald-600 dark:text-emerald-400':'text-[var(--text-secondary)]')}>
 +    {value?<CheckCircle2 size={14}/>:<AlertCircle size={14}/>}{value?'是':'否'}</span>;
-+  if (typeof value==='number')return <strong className="text-[15px] tabular-nums">{value.toLocaleString()}</strong>;
++  if (typeof value==='number')return <strong className="text-15 tabular-nums">{value.toLocaleString()}</strong>;
 +  if (typeof value==='string') {
 +    const v=value.trim();
 +    if (v.length<65000&&depth<6&&(v.startsWith('{')||v.startsWith('['))) {
@@ -7001,7 +7149,7 @@ index 00000000..8410617d
 +      'No meaningful independent slices to parallelize.':'暂时没有可以单独完成的步骤。',
 +      'Fixed repeatable steps belong in a script/check pipeline rather than an open-ended agent loop.':'流程固定且可重复，适合用脚本执行。',
 +    };
-+    return <span className="whitespace-pre-wrap text-[13px] leading-6 [overflow-wrap:anywhere]">{Object.hasOwn(words,key)?words[key]:
++    return <span className="whitespace-pre-wrap text-13 leading-[1.68] [overflow-wrap:anywhere]">{Object.hasOwn(words,key)?words[key]:
 +      Object.hasOwn(cues,v)?cues[v]:resultText(v)}</span>;
 +  }
 +  const entries=Array.isArray(value)?value.map((v,i)=>['第 '+(i+1)+' 项',v] as const):isMap(value)?Object.entries(value):[];
@@ -7019,7 +7167,7 @@ index 00000000..8410617d
 +        </div>;
 +      }
 +      if (k==='score' && typeof v==='number' && v>=0 && v<=100)
-+        return <div className="space-y-2 pb-1" key={k}><div className="flex items-center justify-between text-xs">评分<strong className="text-[17px]">{v} / 100</strong></div>
++        return <div className="space-y-2 pb-1" key={k}><div className="flex items-center justify-between text-xs">评分<strong className="text-18">{v} / 100</strong></div>
 +          <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-chip)]"><div className="h-full rounded-full bg-emerald-600" style={{width:v+'%'}}/></div></div>;
 +      return typeof v==='object' && v!==null?<details key={k} open={depth===0&&k!=='详细数据'&&(entries.length<6||k==='summary'||k==='apps')} className="rounded-lg bg-[var(--surface-chip)] px-3 py-2">
 +        <summary className="cursor-pointer break-words text-xs font-medium">{key} · {Object.keys(v).length}</summary>
@@ -7104,32 +7252,32 @@ index 00000000..8410617d
 +    return ()=>{alive=false;};
 +  },[reload]);
 +  return <div className="space-y-2 rounded-xl bg-[var(--surface-chip)] p-3">
-+    <div className="flex items-center justify-between gap-2"><label htmlFor="crush-project-task" className="text-[13px] font-medium">本机项目任务{required?' · 必选':' · 可选'}</label>
++    <div className="flex items-center justify-between gap-2"><label htmlFor="crush-project-task" className="text-13 font-medium">本机项目任务{required?' · 必选':' · 可选'}</label>
 +      <button type="button" className={minor} onClick={()=>{choose('');setReload(v=>v+1);}}>刷新</button></div>
 +    <select id="crush-project-task" className={input} value={value} onChange={e=>choose(e.target.value)}>
 +      <option value="">{!projects?'正在读取本机任务…':required?'选择要使用的任务':'不关联项目'}</option>
 +      {projects?.map(s=><option value={s.id} key={s.id}>{s.text}</option>)}
 +    </select>
-+    <p className="text-xs leading-5 text-[var(--text-secondary)]">{projects?.length===0?'没有可用项目，请先在「新建」中选择本机文件夹，创建可写的项目任务。':
++    <p className="text-xs leading-[1.55] text-[var(--text-secondary)]">{projects?.length===0?'没有可用项目，请先在「新建」中选择本机文件夹，创建可写的项目任务。':
 +      '只列出近期本机项目。插件将使用所选任务的工作目录和原有权限。'}</p>
 +  </div>;
 +}
 +function WorkspaceReport({value,choose,visit}:{value:unknown;choose:(next:ValueMap)=>void;visit:()=>void}){
 +  if(!isMap(value))return <Report value={value}/>;
 +  if(Array.isArray(value.types))return <div className="space-y-3">
-+    <p className="text-[13px]">选择一类作品开始制作，文件保存在所选项目中。</p>
++    <p className="text-13">选择一类作品开始制作，文件保存在所选项目中。</p>
 +    <Templates value={null} set={type_url=>choose({action:'publish',type_url})}/>
 +  </div>;
 +  const rows=Array.isArray(value.artifacts)?value.artifacts:typeof value.url==='string'?[value]:null;
 +  if(!rows)return <Report value={value}/>;
 +  const entries=rows.filter(isMap);
 +  return <div className="space-y-2">
-+    {!entries.length&&<p className="py-2 text-[13px]">此任务中还没有作品。</p>}
++    {!entries.length&&<p className="py-2 text-13">此任务中还没有作品。</p>}
 +    {entries.map((row,i)=>{
 +      const type=String(row.type??row.type_url??'').split('/').pop()||'';
 +      const [label,Icon]=Object.hasOwn(templates,type)?templates[type]:['本机作品',FileText];
 +      return <div key={i} className="space-y-2 rounded-xl bg-[var(--surface-chip)] p-3">
-+        <div className="flex items-center gap-2 text-[13px]"><Icon className="shrink-0" size={18}/><strong className="break-all">{String(row.title??label)}</strong></div>
++        <div className="flex items-center gap-2 text-13"><Icon className="shrink-0" size={18}/><strong className="break-all">{String(row.title??label)}</strong></div>
 +        <p className="text-xs text-[var(--text-secondary)]">{row.executionStatus==='completed'?'已保存到当前项目':label}</p>
 +        {typeof row.url==='string'&&<div className="flex flex-wrap gap-2">
 +          <button type="button" className={minor} onClick={()=>choose({action:'open',url:row.url})}>选择预览</button>
@@ -7191,7 +7339,7 @@ index 00000000..8410617d
 +  };
 +  return <div className="space-y-4" data-crush-form={action}>
 +    <div className="flex items-center justify-between gap-3">
-+      <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">{title}</h3>
++      <h3 className="text-16 font-semibold text-[var(--text-primary)]">{title}</h3>
 +      <button type="button" onClick={settings} className={minor}>配置与权限<ChevronRight size={13}/></button>
 +    </div>
 +    <fieldset disabled={pending} className="min-w-0 space-y-3.5">
@@ -7199,12 +7347,12 @@ index 00000000..8410617d
 +        <ProjectPicker required={artifact} value={sessionId} choose={id=>{setSessionId(id);setReport(undefined);setError('');}}/>}
 +      {openIn?<div className="space-y-3">
 +        <Field name="path" schema={schema.properties?.path??{}} required value={data.path} depth={0} set={path=>choose(update(data,'path',path))}/>
-+        <div className="flex items-center justify-between gap-2 text-[13px] font-medium">用哪个应用打开
++        <div className="flex items-center justify-between gap-2 text-13 font-medium">用哪个应用打开
 +          <button type="button" className={minor} onClick={()=>{setRecheck(n=>n+1);choose(update(data,'app',undefined));}}>重新检测</button></div>
 +        {apps?.length?<div className="grid grid-cols-2 gap-2">{apps.map(app=><button key={app.id} data-open-in-app={app.id} aria-pressed={data.app===app.id}
-+          onClick={()=>choose({...data,app:app.id})} className="flex items-center gap-2 rounded-xl border border-[var(--border-default)] px-3 py-3 text-[13px] hover:bg-[var(--surface-chip)] aria-pressed:border-teal-500 aria-pressed:bg-teal-500/10" type="button">
++          onClick={()=>choose({...data,app:app.id})} className="flex items-center gap-2 rounded-xl border border-[var(--border-default)] px-3 py-3 text-13 hover:bg-[var(--surface-chip)] aria-pressed:border-teal-500 aria-pressed:bg-teal-500/10" type="button">
 +          <FolderOpen size={16}/>{app.label}</button>)}</div>:<p className="text-xs">{apps?'没有检测到支持的程序，请确认已安装编辑器或文件管理器。':'正在检测本机应用…'}</p>}
-+      </div>:action==='net_apply_safe'?<p className="text-[13px] leading-6 text-[var(--text-secondary)]">请进入巡线台，在配置向导中核对文件变化和恢复步骤。</p>:
++      </div>:action==='net_apply_safe'?<p className="text-13 leading-[1.68] text-[var(--text-secondary)]">请进入巡线台，在配置向导中核对文件变化和恢复步骤。</p>:
 +        <Fields schema={schema} data={data} set={next=>{
 +          const filtered=actionSchema(action,original,next).properties??{};
 +          setData(Object.fromEntries(Object.entries(next).filter(([k])=>Object.hasOwn(filtered,k))));
@@ -7212,12 +7360,12 @@ index 00000000..8410617d
 +        }}/>}
 +    </fieldset>
 +    <div className="flex flex-wrap items-center gap-2">
-+      <button type="button" data-run-action={action} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--accent-cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--accent-pure-cta-fg)] disabled:opacity-60" disabled={pending} onClick={()=>void submit()}>
++      <button type="button" data-run-action={action} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--accent-cta-bg)] px-4 py-2 text-13 font-medium text-[var(--accent-pure-cta-fg)] disabled:opacity-60" disabled={pending} onClick={()=>void submit()}>
 +        {pending?<><LoaderCircle size={14} className="animate-spin"/>正在处理…</>:action==='net_apply_safe'?'进入配置向导':title}
 +      </button>
 +      {!!Object.keys(data).length&&<button type="button" disabled={pending} className={minor} onClick={()=>{setData({});setReport(undefined);setError('');}}>重置</button>}
 +    </div>
-+    {error&&<div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] leading-5" role="alert">
++    {error&&<div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-13 leading-[1.55]" role="alert">
 +      <AlertCircle className="shrink-0" size={14}/><span className="min-w-[150px] flex-1">{error}</span>
 +      {ghost.manifest.settingsHtml&&<button className={minor} type="button" onClick={configure}>打开插件设置</button>}
 +    </div>}
@@ -7229,7 +7377,7 @@ index 00000000..8410617d
 +}
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx b/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx
 new file mode 100644
-index 00000000..e3a709ab
+index 00000000..bac27ac7
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushShelf.tsx
 @@ -0,0 +1,174 @@
@@ -7257,7 +7405,7 @@ index 00000000..e3a709ab
 +}
 +type Item = { id:string; name:string; summary:string; caps:string[]; version:string; tools:number; toolNames?:string[]; bytes:number; digest:string };
 +type Catalog = { ok:boolean; revision:string; items:Item[]; skipped:number; error?:string };
-+const chip = 'inline-flex h-8 items-center justify-center rounded-full px-3.5 text-[12.5px] font-medium transition-[background-color,color,transform] duration-150 hover:bg-[var(--surface-hover)] active:scale-[0.98] disabled:opacity-45 tabular-nums';
++const chip = 'inline-flex h-8 items-center justify-center rounded-full px-3.5 text-13 font-medium transition-[background-color,color,transform] duration-[var(--motion-fast)] hover:bg-[var(--surface-hover)] active:scale-[0.98] disabled:opacity-45 tabular-nums';
 +export function CrushShelf({query,active,ghosts,group,choose,children,manage,useInChat}:{
 +  manage:(id:string)=>void;useInChat:(id:string,name:string)=>void;
 +  query:string;active:boolean;ghosts:readonly InstalledGhost[];group:string;choose:(group:string)=>void;children:ReactNode;
@@ -7335,9 +7483,9 @@ index 00000000..e3a709ab
 +  return <div className="min-w-0" data-testid="crush-catalog">
 +    <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-default)] py-3">
 +      <div className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-chip)] p-1">
-+        <button type="button" onClick={()=>{choose('');setBrowse(false);setAdmin(false);}} className={chip+(!browse&&!admin?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] shadow-[shadow:var(--shadow-chip-raised)]':' text-[var(--text-secondary)]')}>工具台 · {ghosts.length}</button>
-+        <button type="button" onClick={()=>{choose('');setBrowse(false);setAdmin(true);}} className={chip+(!browse&&admin?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] shadow-[shadow:var(--shadow-chip-raised)]':' text-[var(--text-secondary)]')}>管理</button>
-+        <button type="button" onClick={()=>{choose('');setBrowse(true);}} className={chip+(browse?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] shadow-[var(--shadow-chip-raised)]':' text-[var(--text-secondary)]')}>舰艇市场{snapshot?' · '+snapshot.items.length:''}</button>
++        <button type="button" onClick={()=>{choose('');setBrowse(false);setAdmin(false);}} className={chip+(!browse&&!admin?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] ring-1 ring-inset ring-[var(--border-default)]':' text-[var(--text-secondary)]')}>工具台 · {ghosts.length}</button>
++        <button type="button" onClick={()=>{choose('');setBrowse(false);setAdmin(true);}} className={chip+(!browse&&admin?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] ring-1 ring-inset ring-[var(--border-default)]':' text-[var(--text-secondary)]')}>管理</button>
++        <button type="button" onClick={()=>{choose('');setBrowse(true);}} className={chip+(browse?' bg-[var(--segmented-selected-bg)] text-[var(--text-primary-emphasis)] ring-1 ring-inset ring-[var(--border-default)]':' text-[var(--text-secondary)]')}>舰艇市场{snapshot?' · '+snapshot.items.length:''}</button>
 +      </div>
 +      {browse && <button type="button" className={chip+' ml-auto flex items-center gap-1.5 border border-[var(--border-default)] bg-[var(--surface-elevated)]'} disabled={loading||!!pending} onClick={()=>void refresh()}>
 +        <RefreshCw size={14} className={loading?'animate-spin':''}/>{loading?'同步中':'刷新'}
@@ -7350,12 +7498,12 @@ index 00000000..e3a709ab
 +    </div>
 +    {!browse ? (admin?children:<CrushVisualDesk ghosts={ghosts} query={q} manage={manage} useInChat={useInChat}
 +      category={(id,name)=>!group||crushGroup(id,name)===group} market={()=>{choose('');setBrowse(true);}}/>) : <>
-+      <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-[12px]">
++      <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-12">
 +        <p className="text-[var(--text-secondary)]">按插件名或工具名搜索，展开查看权限。安装前会请你确认。
 +          {snapshot && <span className="tabular-nums"> · 版本 {snapshot.revision.slice(0,7)}{snapshot.skipped?' · 已跳过 '+snapshot.skipped+' 项':''}</span>}
 +        </p>
 +        <select aria-label="筛选市场插件" value={filter} onChange={e=>setFilter(e.target.value)}
-+          className="h-8 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--chat-input-border-focus)]">
++          className="h-8 rounded-full border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 text-12 text-[var(--text-primary)] outline-none focus:border-[var(--chat-input-border-focus)]">
 +          <option value="">全部权限与状态</option>
 +          <option value="changes">本次新增或更新 · {Object.keys(change).length}</option>
 +          <option value="uninstalled">尚未安装</option>
@@ -7364,7 +7512,7 @@ index 00000000..e3a709ab
 +          {['本机进程','外部网络','常驻','技能','自动化','事件','文件'].map(c=><option key={c} value={c}>{c}</option>)}
 +        </select>
 +      </div>
-+      {error && <p role="alert" className="py-4 text-[13px] text-[var(--text-primary)]">{error}</p>}
++      {error && <p role="alert" className="py-4 text-13 text-[var(--text-primary)]">{error}</p>}
 +      {!error && snapshot && !visible.length && <p className="py-6 text-[var(--text-secondary)]">没有匹配的插件。</p>}
 +      <div className="space-y-5 pb-7">
 +        {groups.map(category=>{
@@ -7372,25 +7520,25 @@ index 00000000..e3a709ab
 +          if (!rows.length) return null;
 +          const Icon=category.icon;
 +          return <section key={category.title} aria-label={category.title}>
-+            <h3 className="my-2.5 flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary-emphasis)]"><Icon size={15} strokeWidth={1.75} className="text-[var(--text-secondary)]"/>{category.title}<small className="text-[var(--text-tertiary)] tabular-nums">{rows.length}</small></h3>
++            <h3 className="my-2.5 flex items-center gap-2 text-13 font-medium text-[var(--text-primary-emphasis)]"><Icon size={15} strokeWidth={1.75} className="text-[var(--text-secondary)]"/>{category.title}<small className="text-[var(--text-tertiary)] tabular-nums">{rows.length}</small></h3>
 +            <div className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)]">
 +          {rows.map(item=>{
 +          const local=installed.get(item.id);
 +          const same=local?.installedPackageSha256===item.digest;
 +          return <article key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
 +            <details className="min-w-0 flex-1 basis-52">
-+              <summary className="cursor-pointer text-[13px] marker:text-[var(--text-tertiary)]">
++              <summary className="cursor-pointer text-13 marker:text-[var(--text-tertiary)]">
 +                <span className="font-medium text-[var(--text-primary-emphasis)]">{cardOf(item.id,item.name).title}</span>
 +                {change[item.id] && <small className="ml-2 font-medium text-[#417CDD]">{change[item.id]}</small>}
-+                <span className="ml-2 text-[11px] text-[var(--text-tertiary)] tabular-nums">{item.version} · {item.tools} 个工具</span>
-+                <span className="ml-2 text-[11px] text-[var(--text-secondary)]">{item.caps.join(' · ')}</span>
++                <span className="ml-2 text-11 text-[var(--text-tertiary)] tabular-nums">{item.version} · {item.tools} 个工具</span>
++                <span className="ml-2 text-11 text-[var(--text-secondary)]">{item.caps.join(' · ')}</span>
 +              </summary>
-+              <p className="my-2 break-words text-[13px] leading-relaxed text-[var(--text-secondary)]">{cardOf(item.id,item.name).intro}</p>
-+              {local && !same && <p className="my-2 text-[12px] text-[var(--text-primary)] tabular-nums">本机 {local.manifest.version} · 市场 {item.version} · 包内容有变化</p>}
-+              <p className="break-all text-[11px] text-[var(--text-tertiary)] tabular-nums">{item.id} · {Math.ceil(item.bytes/1024)} KB</p>
++              <p className="my-2 break-words text-13 leading-relaxed text-[var(--text-secondary)]">{cardOf(item.id,item.name).intro}</p>
++              {local && !same && <p className="my-2 text-12 text-[var(--text-primary)] tabular-nums">本机 {local.manifest.version} · 市场 {item.version} · 包内容有变化</p>}
++              <p className="break-all text-11 text-[var(--text-tertiary)] tabular-nums">{item.id} · {Math.ceil(item.bytes/1024)} KB</p>
 +              <div className="mt-2 flex flex-wrap gap-1.5">{item.toolNames?.map(name=>
-+                <span key={name} className="break-all rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-[11px]">{cardOf(item.id,item.name).actions[name]??name}{(toolCounts.get(name)??0)>1?' · 多插件同名':''}</span>)}</div>
-+              <details><summary className="mt-2 cursor-pointer text-xs text-[var(--text-tertiary)]">技术说明</summary><p className="py-1 text-xs leading-5">{item.summary}</p></details>
++                <span key={name} className="break-all rounded-full bg-[var(--surface-chip)] px-2.5 py-0.5 text-11">{cardOf(item.id,item.name).actions[name]??name}{(toolCounts.get(name)??0)>1?' · 多插件同名':''}</span>)}</div>
++              <details><summary className="mt-2 cursor-pointer text-xs text-[var(--text-tertiary)]">技术说明</summary><p className="py-1 text-xs leading-[1.55]">{item.summary}</p></details>
 +            </details>
 +            <div className="shrink-0">
 +              <button type="button" disabled={!!pending||same} onClick={()=>void install(item)}
@@ -7409,7 +7557,7 @@ index 00000000..e3a709ab
 +}
 diff --git a/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx b/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx
 new file mode 100644
-index 00000000..e4a8dea5
+index 00000000..a2583bf3
 --- /dev/null
 +++ b/apps/desktop/src/renderer/features/plugin/CrushVisualDesk.tsx
 @@ -0,0 +1,213 @@
@@ -7533,14 +7681,14 @@ index 00000000..e4a8dea5
 +          <button type="button" data-open-card className="flex w-full min-w-0 flex-1 flex-col text-left" onClick={start}>
 +            <span className="flex w-full items-center gap-3"><Icon ghost={g}/>
 +              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{c.title}</span>
-+                <span className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
++                <span className="mt-0.5 flex items-center gap-1 text-11 text-[var(--text-secondary)]">
 +                  <span className={cn('size-1.5 rounded-full',!available?'bg-zinc-400':engine&&engine.availability.state!=='available'?'bg-amber-500':'bg-emerald-500')}/>{status}
 +                  {list.length>0&&<> · {list.length} 项操作</>}
 +                </span>
 +              </span>
 +              <ChevronRight size={15} className="shrink-0 text-[var(--text-tertiary)]"/>
 +            </span>
-+            <span className="my-3 block text-[13px] leading-5 text-[var(--text-secondary)]">{c.intro}</span>
++            <span className="my-3 block text-13 leading-[1.55] text-[var(--text-secondary)]">{c.intro}</span>
 +          </button>
 +          {g.manifest.id==='crush-net-kit'&&available&&<div className="mb-3 rounded-xl bg-[var(--surface-chip)] p-2.5 text-xs"><CrushNetworkLine compact/></div>}
 +          <div className="mt-auto flex flex-wrap items-center justify-between gap-1">
@@ -7555,13 +7703,13 @@ index 00000000..e4a8dea5
 +    {!filtered.length&&<div className="rounded-xl border border-dashed border-[var(--border-default)] p-8 text-center text-sm text-[var(--text-secondary)]">没有匹配的已安装插件，可以到舰艇市场查找。</div>}
 +    <Dialog.Root open={!!ghost} onOpenChange={v=>{if(!v)close();}}>
 +      {ghost&&card&&<Dialog.Portal>
-+        <Dialog.Overlay className="fixed inset-0 z-[495] bg-black/30 backdrop-blur-[2px]"/>
-+        <Dialog.Content data-crush-detail={ghost.manifest.id} className="fixed left-1/2 top-1/2 z-[496] flex max-h-[86vh] w-[min(94vw,790px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-2xl outline-none">
++        <Dialog.Overlay className="modal-scrim fixed inset-0 z-[495]"/>
++        <Dialog.Content onPointerDownOutside={e=>e.preventDefault()} data-crush-detail={ghost.manifest.id} className="modal-panel fixed left-1/2 top-1/2 z-[496] flex max-h-[86vh] w-[min(94vw,790px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden text-[var(--text-primary)] outline-none">
 +          <header className="flex items-center gap-3 border-b border-[var(--border-default)] p-5">
 +            <Icon ghost={ghost}/>
 +            <div className="min-w-0 flex-1">
-+              <Dialog.Title className="text-[17px] font-semibold">{card.title}</Dialog.Title>
-+              <Dialog.Description className="mt-1 text-[13px] leading-5 text-[var(--text-secondary)]">{card.intro}</Dialog.Description>
++              <Dialog.Title className="text-18 font-semibold">{card.title}</Dialog.Title>
++              <Dialog.Description className="mt-1 text-13 leading-[1.55] text-[var(--text-secondary)]">{card.intro}</Dialog.Description>
 +            </div>
 +            <Dialog.Close aria-label="关闭" className={action}><X size={15}/></Dialog.Close>
 +          </header>
@@ -7570,7 +7718,7 @@ index 00000000..e4a8dea5
 +            <nav aria-label="插件操作" className="flex shrink-0 gap-1 overflow-x-auto bg-[var(--surface)] p-3 md:w-52 md:flex-col md:overflow-y-auto">
 +              {[[ '', '开始使用'],...tools.map(t=>[t.name,card.actions[t.name]]),...(ghost.manifest.settingsHtml?[['settings','插件设置']]:[])].map(([id,text])=>
 +                <button type="button" data-crush-task={id||'home'} key={id} onClick={()=>setSelected(id)} aria-pressed={id===selected}
-+                 className="flex min-h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-left text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--surface-elevated)] aria-pressed:font-semibold aria-pressed:text-[var(--text-primary)]">
++                 className="flex min-h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-left text-13 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--surface-elevated)] aria-pressed:font-semibold aria-pressed:text-[var(--text-primary)]">
 +                  {!id?<Home size={15}/>:id==='settings'?<SlidersHorizontal size={15}/>:<ChevronRight size={13}/>}{text}
 +                </button>)}
 +            </nav>
@@ -7584,14 +7732,14 @@ index 00000000..e4a8dea5
 +                      <button data-launch-view className={cn(action,accent)} onClick={()=>void native(ghost)}><PanelRight size={14}/>{mainLabel(ghost)}</button>
 +                      {ghost.manifest.panel&&ghost.manifest.mainView&&<button data-launch-compact className={action} onClick={()=>void native(ghost,true)}>打开简版面板</button>}
 +                    </div>
-+                    {isKit&&<p className="text-xs leading-5 text-[var(--text-secondary)]">先看六项读数，再点异常项查原因。配置向导和设备管理都在巡线台内。</p>}
++                    {isKit&&<p className="text-xs leading-[1.55] text-[var(--text-secondary)]">先看六项读数，再点异常项查原因。配置向导和设备管理都在巡线台内。</p>}
 +                  </div>}
 +                  {engine&&<div className="space-y-2">
 +                    <h3 className="flex items-center justify-between gap-2 font-semibold">本机模型
 +                      {engine.availability.reason!=='not-supported'&&<button className={action} onClick={()=>requestPluginEnginesRefresh(picked)}><RefreshCw size={13}/>重新检测</button>}</h3>
 +                    <p className="text-xs text-[var(--text-secondary)]">{engine.availability.message||'打开本机对话后由原生工具验证授权。'}</p>
 +                    {engine.availability.state==='unavailable'&&engine.availability.reason!=='not-supported'&&
-+                      <ol className="list-inside list-decimal space-y-1 rounded-xl bg-[var(--surface-chip)] p-3 text-[13px] leading-6">
++                      <ol className="list-inside list-decimal space-y-1 rounded-xl bg-[var(--surface-chip)] p-3 text-13 leading-[1.68]">
 +                        <li>在这台电脑上安装或更新 {engine.name} 的命令行程序。</li>
 +                        <li>在原程序中完成首次设置和登录。</li>
 +                        <li>返回这里点「重新检测」，再选模型开始对话。</li>
@@ -7606,7 +7754,7 @@ index 00000000..e4a8dea5
 +                    <h3 className="text-sm font-semibold">选择要做的事</h3>
 +                    <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))]">
 +                      {tools.map(t=><button key={t.name} data-action-card={t.name} onClick={()=>setSelected(t.name)}
-+                        className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-[var(--border-default)] p-3 text-left text-[13px] hover:bg-[var(--surface-hover)]">
++                        className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-[var(--border-default)] p-3 text-left text-13 hover:bg-[var(--surface-hover)]">
 +                        {card.actions[t.name]}<ChevronRight size={13}/>
 +                      </button>)}
 +                    </div>
@@ -7794,7 +7942,7 @@ index 19297244..7c6e9234 100644
 +        {onSaveSelection && <ChromeIconButton visible={visible} icon={BookmarkPlus}
 +          onClick={onSaveSelection} tooltip="保存选文到对话库" />}
 diff --git a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
-index 05649533..6c58965f 100644
+index 05649533..c321e05e 100644
 --- a/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
 +++ b/apps/desktop/src/renderer/features/right-sidebar/plugins/web-browser/BrowserTabBody.tsx
 @@ -14,0 +15,5 @@ import { toast } from '@/lib/toast';
@@ -7830,7 +7978,7 @@ index 05649533..6c58965f 100644
 +        onSaveSelection={bridgePersonal && historyPlugin && browser.webview && !clip ? captureSelection : undefined}
 @@ -392,0 +421,6 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
 +      {clip && historyPlugin && <section className="flex min-h-0 flex-1 flex-col overflow-auto">
-+        <button className="self-start p-2 text-[12px]" type="button" onClick={() => setClip(null)}>← 返回网页</button>
++        <button className="self-start p-2 text-12" type="button" onClick={() => setClip(null)}>← 返回网页</button>
 +        <Suspense fallback={null}>
 +          <BridgeArchiveView ghost={historyPlugin} viewId="history" sessionId={null} input={clip} chrome="panel" sizing="fill" />
 +        </Suspense>
@@ -8293,14 +8441,12 @@ index bef1528b..2abb4950 100644
 -    vendor: 'cc',
 +    vendor: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'pi' : 'cc',
 diff --git a/apps/desktop/src/renderer/styles/globals.css b/apps/desktop/src/renderer/styles/globals.css
-index 463ea49c..ccad5b44 100644
+index 463ea49c..c7b2f254 100644
 --- a/apps/desktop/src/renderer/styles/globals.css
 +++ b/apps/desktop/src/renderer/styles/globals.css
-@@ -3361 +3361,3 @@ html[data-plugin-ui-hidden~='windowControls'] [data-plugin-ui-element='windowCon
--[data-platform='win32'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\] {
-+[data-platform='win32'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\],
+@@ -3359,0 +3360,2 @@ html[data-plugin-ui-hidden~='windowControls'] [data-plugin-ui-element='windowCon
 +[data-platform='linux'][data-theme='cindy-light'] .bg-\[var\(--cmd-palette-bg\)\],
-+[data-platform='linux'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\] {
++[data-platform='linux'][data-theme='cindy-dark'] .bg-\[var\(--cmd-palette-bg\)\],
 @@ -3365,0 +3368,12 @@ html[data-plugin-ui-hidden~='windowControls'] [data-plugin-ui-element='windowCon
 +[data-platform='linux'][data-theme='cindy-light'] aside.bg-sidebar > .sidebar-frost,
 +[data-platform='linux'][data-theme='cindy-light'] aside.bg-sidebar[data-sidebar-peek-drawer] > .sidebar-frost {
@@ -8314,11 +8460,9 @@ index 463ea49c..ccad5b44 100644
 +  backdrop-filter: none;
 +  -webkit-backdrop-filter: none;
 +}
-@@ -3419 +3433,3 @@ body[style*='pointer-events: none'] > [data-toast-container] * {
--  [data-platform='win32'] .modal-scrim {
-+  [data-platform='win32'] .modal-scrim,
+@@ -3417,0 +3432,2 @@ body[style*='pointer-events: none'] > [data-toast-container] * {
 +  [data-platform='linux'] .mcp-app-fullscreen::backdrop,
-+  [data-platform='linux'] .modal-scrim {
++  [data-platform='linux'] .modal-scrim,
 @@ -3440 +3456,3 @@ body[style*='pointer-events: none'] > [data-toast-container] * {
 -[data-platform='win32'][data-theme='cindy-dark'] {
 +[data-platform='win32'][data-theme='cindy-dark'],
@@ -8330,7 +8474,7 @@ index 463ea49c..ccad5b44 100644
 +[data-platform='linux'][data-theme='cindy-light'] [data-menu-surface],
 +[data-platform='linux'][data-theme='cindy-dark'] [data-menu-surface] {
 diff --git a/apps/desktop/src/renderer/styles/quota-tray.css b/apps/desktop/src/renderer/styles/quota-tray.css
-index a2e49624..f5fdb1c0 100644
+index a2e49624..b33f7449 100644
 --- a/apps/desktop/src/renderer/styles/quota-tray.css
 +++ b/apps/desktop/src/renderer/styles/quota-tray.css
 @@ -9 +9 @@
@@ -8349,7 +8493,7 @@ index a2e49624..f5fdb1c0 100644
 +.crush-fleet-tube { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px 0; }
 +.crush-fleet-tube:hover { background: none; }
 +.crush-fleet-state { font-size: 11px; font-weight: 600; color: var(--ink); line-height: 1; }
-+.crush-fleet-well { position: relative; width: 38px; height: 68px; border-radius: 11px; background: linear-gradient(var(--wellTop), var(--wellBottom)); box-shadow: inset 0 0 0 .5px var(--ink4), inset 0 1px 3px var(--wellShade); overflow: hidden; display: block; }
++.crush-fleet-well { position: relative; width: 38px; height: 68px; border-radius: 11px; box-shadow: inset 0 0 0 .5px var(--ink4), inset 0 1px 3px var(--wellShade); overflow: hidden; display: block; }
 +.crush-fleet-well[data-self=true] { box-shadow: inset 0 0 0 1px var(--ink2), inset 0 1px 3px var(--wellShade); }
 +.crush-fleet-well > i { position: absolute; inset: auto 3px 3px 3px; border-radius: 7px; background: var(--liquid); display: block; }
 +.crush-fleet-well[data-self=true] > i { background: var(--spare); }
@@ -8362,11 +8506,66 @@ index a2e49624..f5fdb1c0 100644
 +.crush-local-sub { margin: 0; font-size: 11.5px; color: var(--ink3); line-height: 1.4; }
 +.crush-local-action { display: inline-flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px; border-radius: 10px; background: var(--ink5); font-size: 12px; font-weight: 500; color: var(--ink); }
 +.crush-local-action:hover { background: var(--ink4); }
+@@ -77 +98 @@ button:disabled { opacity: .3; cursor: default; }
+-.tube, .quota-bar { background: linear-gradient(var(--wellTop), var(--wellBottom)); }
++.crush-fleet-well, .tube, .quota-bar { background: linear-gradient(var(--wellTop), var(--wellBottom)); }
 @@ -225 +246 @@ footer[hidden] { display: none; }
 -.open-app { display: flex; align-items: center; gap: 8px; height: 30px; }
 +.open-app { display: flex; align-items: center; gap: 7px; height: 30px; }
 @@ -226,0 +248 @@ footer[hidden] { display: none; }
 +.open-app > svg.crush-mark { width: 14px; height: 14px; fill: none; }
+diff --git a/apps/desktop/src/renderer/themes/__tests__/cindyDecisionData.ts b/apps/desktop/src/renderer/themes/__tests__/cindyDecisionData.ts
+index dda9d160..53cd5268 100644
+--- a/apps/desktop/src/renderer/themes/__tests__/cindyDecisionData.ts
++++ b/apps/desktop/src/renderer/themes/__tests__/cindyDecisionData.ts
+@@ -185 +185,5 @@ export const HSL_FORMAT_IDS = [
+-export const CINDY_EXPECTED_VALUES: Record<string, { light: string; dark: string }> = {
++// Crush keeps the internal palette keys for saved themes. Its light table header
++// overrides the base once, while dark mode inherits the registered surface.
++export const CINDY_EXPECTED_VALUES: Record<string, { light: string; dark: string | undefined }> = {
++  'msg-table-header-bg': { light: '#F2F2ED', dark: undefined },
++  'sidebar-user-card-bg': { light: 'rgba(255, 255, 255, 0.25)', dark: 'rgba(255, 255, 255, 0.05)' },
+@@ -220 +224 @@ export const CINDY_EXPECTED_VALUES: Record<string, { light: string; dark: string
+-  'slider-track': { light: '#A3A39E', dark: '#626262' },
++  'slider-track': { light: '#D5D5CE', dark: '#4E4E4E' },
+@@ -270,2 +274,2 @@ export const CINDY_EXPECTED_VALUES: Record<string, { light: string; dark: string
+-  'send-btn-disabled-bg': { light: '#444242', dark: '#323232' },
+-  'send-btn-disabled-icon': { light: '#585555', dark: '#464646' },
++  'send-btn-disabled-bg': { light: '#E6E6E0', dark: '#323232' },
++  'send-btn-disabled-icon': { light: 'rgba(0, 0, 0, 0.32)', dark: '#5A5A5A' },
+@@ -301 +305 @@ export const CINDY_EXPECTED_VALUES: Record<string, { light: string; dark: string
+-  'tooltip-bg': { light: '#3C3F43', dark: '#181818' },
++  'tooltip-bg': { light: '#3C3F43', dark: '#111111' },
+diff --git a/apps/desktop/src/renderer/themes/__tests__/fixtures/builtin-theme-overrides.json b/apps/desktop/src/renderer/themes/__tests__/fixtures/builtin-theme-overrides.json
+index 6cb5d705..8fea3d20 100644
+--- a/apps/desktop/src/renderer/themes/__tests__/fixtures/builtin-theme-overrides.json
++++ b/apps/desktop/src/renderer/themes/__tests__/fixtures/builtin-theme-overrides.json
+@@ -400,2 +400,2 @@
+-        "send-btn-disabled-bg": "#444242",
+-        "send-btn-disabled-icon": "#585555",
++        "send-btn-disabled-bg": "#E6E6E0",
++        "send-btn-disabled-icon": "rgba(0, 0, 0, 0.32)",
+@@ -432 +432 @@
+-        "slider-track": "#A3A39E",
++        "slider-track": "#D5D5CE",
+@@ -439 +439,3 @@
+-        "update-btn-pressed": "oklch(from var(--update-btn-bg) calc(sign(max(0, l - 0.25)) * (l - 0.085) + (1 - sign(max(0, l - 0.25))) * 0.355) c h)"
++        "update-btn-pressed": "oklch(from var(--update-btn-bg) calc(sign(max(0, l - 0.25)) * (l - 0.085) + (1 - sign(max(0, l - 0.25))) * 0.355) c h)",
++        "msg-table-header-bg": "#F2F2ED",
++        "sidebar-user-card-bg": "rgba(255, 255, 255, 0.25)"
+@@ -553 +555 @@
+-        "tooltip-bg": "#181818",
++        "tooltip-bg": "#111111",
+@@ -587 +589 @@
+-        "send-btn-disabled-icon": "#464646",
++        "send-btn-disabled-icon": "#5A5A5A",
+@@ -615 +617 @@
+-        "slider-track": "#626262",
++        "slider-track": "#4E4E4E",
+@@ -622 +624,2 @@
+-        "update-btn-pressed": "oklch(from var(--update-btn-bg) calc(sign(max(0, l - 0.25)) * (l - 0.085) + (1 - sign(max(0, l - 0.25))) * 0.355) c h)"
++        "update-btn-pressed": "oklch(from var(--update-btn-bg) calc(sign(max(0, l - 0.25)) * (l - 0.085) + (1 - sign(max(0, l - 0.25))) * 0.355) c h)",
++        "sidebar-user-card-bg": "rgba(255, 255, 255, 0.05)"
 diff --git a/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts b/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
 index abcc5aa7..d454373b 100644
 --- a/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
@@ -9781,6 +9980,29 @@ index 8156e1df..429dfb26 100644
 +    index: local && index.length > 2400
 +      ? index.slice(0, 2300).replace(/\n[^\n]*$/, '') + '\n[Partial index. Search memory for the relevant entry.]'
 +      : index,
+diff --git a/packages/maker-shared/app-icons/generated.json b/packages/maker-shared/app-icons/generated.json
+index 006be581..f6c122d3 100644
+--- a/packages/maker-shared/app-icons/generated.json
++++ b/packages/maker-shared/app-icons/generated.json
+@@ -9 +9,6 @@
+-    "apps/mobile/assets/icon.png": "f954fa4b955bdb828f0c18745123175d9244f5a0337091ddf51e7922f08ecc42"
++    "apps/mobile/assets/icon.png": "f954fa4b955bdb828f0c18745123175d9244f5a0337091ddf51e7922f08ecc42",
++    "packages/maker-shared/app-icons/crush/mark-light.png": "a82e07cdd7a6ba8211e42a0b3a7a6d16f654c8723fc2953bc075dcfe6518e460",
++    "packages/maker-shared/app-icons/crush/mark-dark.png": "fcc127c0fbed7c394fed844811613c5ec59be1cc5b3a93044a90ddcecfc002ca",
++    "packages/maker-shared/app-icons/crush/wordmark-light.png": "42457b456dc6a8a6ca626a1fcd661eaac13831fd149560275e33ee825333743f",
++    "packages/maker-shared/app-icons/crush/wordmark-dark.png": "19842e8ebea912ebc0feb0eafb470a3a4377b8b9a1a7ade93b1bd7ba6594dbcb",
++    "packages/maker-shared/app-icons/crush/cat.png": "26dfdbe7934a5c605ce098700cf39177835a9b4bd58da010d9744264ae83f0d4"
+@@ -12,5 +17,5 @@
+-    "apps/desktop/resources/app-icons/cat.png": "5e931cd7d3d1523aabf3353038eb7b444dd304e5e06dd11dd47dc3a7cd514afe",
+-    "apps/desktop/resources/app-icons/wordmark-light.png": "b22e044da4c5b6cac75d7e110d19241c6a84823aeb93dc6fc4e8fea82e89364a",
+-    "apps/desktop/resources/app-icons/wordmark-dark.png": "013e3982ae4cd8d109b66e1070857ec63c6483306c98f2480a11f007d347536f",
+-    "apps/desktop/resources/app-icons/mark-light.png": "2f0a83e14c3030251516a439e9b7a9b244195a3628cd903011a5a2441b010473",
+-    "apps/desktop/resources/app-icons/mark-dark.png": "6c3bd6ccb99b3b13ebe4fdc1a76635a8f737a3b1f2bb369aba5a7acbeb84037a",
++    "apps/desktop/resources/app-icons/cat.png": "26dfdbe7934a5c605ce098700cf39177835a9b4bd58da010d9744264ae83f0d4",
++    "apps/desktop/resources/app-icons/wordmark-light.png": "42457b456dc6a8a6ca626a1fcd661eaac13831fd149560275e33ee825333743f",
++    "apps/desktop/resources/app-icons/wordmark-dark.png": "19842e8ebea912ebc0feb0eafb470a3a4377b8b9a1a7ade93b1bd7ba6594dbcb",
++    "apps/desktop/resources/app-icons/mark-light.png": "a82e07cdd7a6ba8211e42a0b3a7a6d16f654c8723fc2953bc075dcfe6518e460",
++    "apps/desktop/resources/app-icons/mark-dark.png": "fcc127c0fbed7c394fed844811613c5ec59be1cc5b3a93044a90ddcecfc002ca",
 diff --git a/packages/maker-shared/src/agentInputProjection.ts b/packages/maker-shared/src/agentInputProjection.ts
 index fb1e45ce..fe5bbc0c 100644
 --- a/packages/maker-shared/src/agentInputProjection.ts

@@ -210,7 +210,7 @@ async function prepare() {
     name: "bridge-vessel",
     productName: "crush",
     description: "crush · 舰桥和舰艇",
-    version: "0.5.6",
+    version: "0.5.7",
     main: plat === "mac" ? ".vite/build/index.js" : "local-dictionaries.cjs",
     private: true,
   };

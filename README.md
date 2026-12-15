@@ -10,7 +10,7 @@
 
 [开始使用和构建](next/README.md) · [局域网协作](next/docs/LAN.md) · [插件市场](next/catalog/README.md) · [功能核对表](next/reports/feature-check.tsv) · [验证结果](next/reports/2026-12-15-lan.md)
 
-[桌面 0.5.6 测试范围与结果](next/reports/2026-12-15-crush-056.md)
+[桌面 0.5.7 测试范围与结果](next/reports/2026-12-15-crush-057.md)
 
 ## 来源
 

@@ -1,4 +1,4 @@
-# crush · 桌面 0.5.6
+# crush · 桌面 0.5.7
 
 舰桥是桌面，舰艇是局域网服务。首次启动进入本机工作区，没有产品账号或云主机选项。已有工作区、已安装插件及对话库使用稳定的存储标识。系统的 SSH 授权和模型服务的第三方登录仍由原工具管理。
 
@@ -48,4 +48,4 @@ bash next/cindy/desktop.sh
 
 `next/out/` 默认生成八个 `crush-*.crush` 文件，可单独从「添加插件 → 从文件安装」导入。开发启动与系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
 
-[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-crush-056.md)
+[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-crush-057.md)

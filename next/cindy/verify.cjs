@@ -17,7 +17,7 @@ const packagePath=path.join(resources,"app.asar");
 const file = name => asar.extractFile(packagePath,name);
 const app = JSON.parse(file("package.json"));
 assert.equal(app.productName,"crush");
-assert.equal(app.version,"0.5.6");
+assert.equal(app.version,"0.5.7");
 assert.match(app.crushBuild.id,/^[a-f0-9]{12}$/);
 assert(Number.isFinite(Date.parse(app.crushBuild.created)));
 if (platform === "mac") {

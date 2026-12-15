@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '3e89db93f0de7f7400e54e945eeb07fbd4836e9a';
-const expectedTree = '96d973182de5d030ebc116c627c7c0a818326b06';
+const expectedTree = '09a64c0c4ae0147708de1e53f2dfe78f0d6dd7c0';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy');
@@ -60,10 +60,15 @@ if (fresh) {
       path.join(dest, rel));
     git('add', '--', rel);
   }
+  const desktopArtwork = 'packages/maker-shared/app-icons/crush';
+  mkdirSync(path.join(dest, desktopArtwork), { recursive: true });
   for (const icon of ['mark-light', 'mark-dark', 'wordmark-light', 'wordmark-dark', 'cat']) {
     const rel = `apps/desktop/resources/app-icons/${icon}.png`;
     copyFileSync(fileURLToPath(new URL(`../assets/app-icons/${icon}.png`, import.meta.url)),
       path.join(dest, rel));
+    const master = `${desktopArtwork}/${icon}.png`;
+    copyFileSync(path.join(dest, rel), path.join(dest, master), constants.COPYFILE_EXCL);
+    git('add', '--', master);
     git('add', '--', rel);
   }
   const scenes = 'apps/desktop/src/renderer/assets/wallpapers/bridge';
