@@ -45,7 +45,7 @@ index 00000000..161a1646
 +
 +舰艇项目、对话库和本机执行引擎由独立插件接入。保留本地进入能力和单写入者约束。涉及官方账号、市场、设备目录与远程通信的功能单独评估。
 diff --git a/apps/desktop/native/agent-island/macos-agent-island-helper.swift b/apps/desktop/native/agent-island/macos-agent-island-helper.swift
-index eff1b04b..184f2ffe 100644
+index eff1b04b..5fa175cb 100644
 --- a/apps/desktop/native/agent-island/macos-agent-island-helper.swift
 +++ b/apps/desktop/native/agent-island/macos-agent-island-helper.swift
 @@ -1360 +1360 @@ struct AgentIslandStrings: Codable, Equatable {
@@ -54,6 +54,32 @@ index eff1b04b..184f2ffe 100644
 @@ -1363 +1363 @@ struct AgentIslandStrings: Codable, Equatable {
 -    appName: "Cindy",
 +    appName: "crush",
+@@ -1580 +1580 @@ private let expandedIslandBottomPadding: CGFloat = 16
+-private let compactIslandBaseWidth: CGFloat = 210
++private let compactIslandBaseWidth: CGFloat = 154
+@@ -1593,2 +1593,2 @@ private let expandedIslandCarrierExpandedInset: CGFloat = 80
+-private let expandedIslandMinContentWidth: CGFloat = 360
+-private let expandedIslandDefaultContentWidth: CGFloat = 440
++private let expandedIslandMinContentWidth: CGFloat = 356
++private let expandedIslandDefaultContentWidth: CGFloat = 360
+@@ -2097 +2097 @@ struct AgentIslandLayout: Equatable {
+-    let idleExpandedWidth: CGFloat = 340
++    let idleExpandedWidth: CGFloat = 356
+@@ -2868,2 +2868,2 @@ struct IdleIslandView: View {
+-          .font(.system(size: 10, weight: .semibold, design: .monospaced))
+-          .foregroundColor(Color.white.opacity(0.24))
++          .font(.system(size: 11.5, weight: .semibold, design: .rounded))
++          .foregroundColor(Color.white.opacity(0.92))
+@@ -2872,0 +2873,4 @@ struct IdleIslandView: View {
++        Circle()
++          .fill(Color(red: 0.165, green: 0.682, blue: 0.357))
++          .frame(width: 6, height: 6)
++          .opacity(textOpacity)
+@@ -3025,2 +3029,2 @@ struct ExpandedIslandTopBar: View {
+-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+-            .foregroundColor(Color.white.opacity(0.34))
++            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
++            .foregroundColor(Color.white.opacity(0.90))
 diff --git a/apps/desktop/native/menubar/Info.plist b/apps/desktop/native/menubar/Info.plist
 index 50aa8f0b..1c267d60 100644
 --- a/apps/desktop/native/menubar/Info.plist
@@ -62,13 +88,32 @@ index 50aa8f0b..1c267d60 100644
 -  <string>Cindy Menu Bar</string>
 +  <string>crush Menu Bar</string>
 diff --git a/apps/desktop/native/menubar/macos-menubar-helper.swift b/apps/desktop/native/menubar/macos-menubar-helper.swift
-index 85dbc0c8..d87a8454 100644
+index 85dbc0c8..9c330c30 100644
 --- a/apps/desktop/native/menubar/macos-menubar-helper.swift
 +++ b/apps/desktop/native/menubar/macos-menubar-helper.swift
-@@ -511 +511 @@ enum Palette {
+@@ -387,0 +388 @@ struct MBView: Decodable, Equatable {
++  let appearance: String?
+@@ -503,7 +504,7 @@ enum Palette {
+-  static var panelTint: Color { shared("panelTint", dynamic(hex(0xF8F7F3, 0.5), hex(0x1A1918, 0.54))) }
+-  static var glassScrim: Color { shared("glassScrim", dynamic(hex(0xF8F7F3, 0.3), hex(0x1A1918, 0.5))) }
+-  static var panelGlow: Color { shared("panelGlow", dynamic(hex(0xEA6B17, 0.09), hex(0xEA6B17, 0.12))) }
+-  static var panelGlow2: Color { shared("panelGlow2", dynamic(NSColor(white: 1, alpha: 0.55), hex(0xFFF4E4, 0.04))) }
+-  static var wellTop: Color { shared("wellTop", dynamic(NSColor(white: 1, alpha: 0.7), hex(warmWhite, 0.07))) }
+-  static var wellBottom: Color { shared("wellBottom", dynamic(NSColor(white: 1, alpha: 0.5), hex(warmWhite, 0.025))) }
+-  static var wellShade: Color { shared("wellShade", dynamic(NSColor(white: 0, alpha: 0.06), NSColor(white: 0, alpha: 0.34))) }
++  static var panelTint: Color { shared("panelTint", dynamic(hex(0xF8F7F3, 0.65), hex(0x1A1918, 0.60))) }
++  static var glassScrim: Color { shared("glassScrim", dynamic(hex(0xF8F7F3, 0.35), hex(0x1A1918, 0.52))) }
++  static var panelGlow: Color { shared("panelGlow", dynamic(hex(0xEA6B17, 0.11), hex(0xEA6B17, 0.14))) }
++  static var panelGlow2: Color { shared("panelGlow2", dynamic(NSColor(white: 1, alpha: 0.59), hex(0xFFF4E4, 0.05))) }
++  static var wellTop: Color { shared("wellTop", dynamic(NSColor(white: 1, alpha: 0.7), hex(warmWhite, 0.08))) }
++  static var wellBottom: Color { shared("wellBottom", dynamic(NSColor(white: 1, alpha: 0.5), hex(warmWhite, 0.03))) }
++  static var wellShade: Color { shared("wellShade", dynamic(NSColor(white: 0, alpha: 0.07), NSColor(white: 0, alpha: 0.36))) }
+@@ -511 +512 @@ enum Palette {
 -  static var brand: Color { shared("brand", Color(nsColor: hex(0xF70121))) }
 +  static var brand: Color { shared("brand", Color(nsColor: hex(0x417CDD))) }
-@@ -768,60 +768 @@ enum Logos {
+@@ -696,0 +698 @@ enum Fmt {
++      output = output.replacingOccurrences(of: "{\(key)}", with: value)
+@@ -768,60 +770 @@ enum Logos {
 -    let strand = dark ? "#686868" : "#bdbdbd"
 -    let earring = "M 10.22879,11.96118 L 13.40721,13.91787 L 13.40721,14.65125 L 10.22879,16.60782 L 10.22879,15.50708 L 12.30648,14.28390 L 10.22879,13.06192 L 10.22879,11.96118 Z"
 -    let hairStrands = """
@@ -130,72 +175,116 @@ index 85dbc0c8..d87a8454 100644
 -    "/>
 -    """
 +    let starAccent = dark ? "#93C2FF" : "#1F4F9E"
-@@ -834,3 +775,3 @@ enum Logos {
+@@ -834,3 +777,3 @@ enum Logos {
 -      <g transform="translate(-0.765 -0.445) scale(0.8157)">
 -        <path fill="\(silhouette)" fill-rule="evenodd" d="\(cindySilhouettePath) \(earring)"/>
 -        \(hairStrands)
 +      <g transform="translate(0.3 0.3) scale(0.725)">
 +        <path fill="\(silhouette)" d="\(crushCrescentPath)"/>
 +        <path fill="\(starAccent)" d="\(crushStarPath)"/>
-@@ -845 +786 @@ enum Logos {
+@@ -845 +788 @@ enum Logos {
 -    image.accessibilityDescription = "Cindy"
 +    image.accessibilityDescription = "crush"
-@@ -1235 +1176 @@ enum StatusButtonPresentation {
+@@ -909,0 +853,2 @@ final class MenubarStore: ObservableObject {
++  @Published var pinned = false
++  @Published var taskTab: String = "ongoing"
+@@ -971,0 +917,12 @@ final class MenubarStore: ObservableObject {
++    #if !MENUBAR_TEST
++    if let appearance = next.appearance {
++      let target: NSAppearance? = appearance == "dark"
++        ? NSAppearance(named: .darkAqua)
++        : appearance == "light"
++          ? NSAppearance(named: .aqua)
++          : nil
++      if NSApp.appearance?.name != target?.name {
++        NSApp.appearance = target
++      }
++    }
++    #endif
+@@ -1235 +1192 @@ enum StatusButtonPresentation {
 -    let label = text.isEmpty ? "Cindy" : "Cindy, \(text)"
 +    let label = text.isEmpty ? "crush" : "crush, \(text)"
-@@ -1278,0 +1220,32 @@ final class PanelBackgroundView: NSVisualEffectView {
-+@MainActor
-+private final class StatusHoverRelayView: NSView {
-+  var onHoverEnter: (() -> Void)?
-+  var onHoverExit: (() -> Void)?
-+  private var tracking: NSTrackingArea?
-+
-+  override func updateTrackingAreas() {
-+    super.updateTrackingAreas()
-+    if let tracking { removeTrackingArea(tracking) }
-+    let area = NSTrackingArea(
-+      rect: .zero,
-+      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-+      owner: self,
-+      userInfo: nil
-+    )
-+    addTrackingArea(area)
-+    tracking = area
-+  }
-+
-+  override func mouseEntered(with event: NSEvent) {
-+    onHoverEnter?()
-+  }
-+
-+  override func mouseExited(with event: NSEvent) {
-+    onHoverExit?()
-+  }
-+
-+  override func hitTest(_ point: NSPoint) -> NSView? {
-+    nil
-+  }
-+}
-+
-@@ -1303,0 +1277,5 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1297,0 +1255,4 @@ final class StatusController: NSObject, NSWindowDelegate {
++  private var hoverMoveMonitor: Any?
++  private var hoverLocalMoveMonitor: Any?
++  private var hoverIdlePollTimer: Timer?
++  private var pointerOnStatus = false
+@@ -1303,0 +1265,4 @@ final class StatusController: NSObject, NSWindowDelegate {
 +  private var hoverOpened = false
 +  private var hoverOpenTask: DispatchWorkItem?
 +  private var hoverWatchTimer: Timer?
 +  private var hoverLeftSince: TimeInterval?
-+  private var hoverRelay: StatusHoverRelayView?
-@@ -1309 +1287 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1309 +1274 @@ final class StatusController: NSObject, NSWindowDelegate {
 -    statusItem.autosaveName = "cindy.menubar.primary"
 +    statusItem.autosaveName = "crush.menubar.primary"
-@@ -1320 +1298,8 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1320 +1285,2 @@ final class StatusController: NSObject, NSWindowDelegate {
 -      button.setAccessibilityLabel("Cindy")
 +      button.setAccessibilityLabel("crush")
 +      button.toolTip = "crush"
-+      let relay = StatusHoverRelayView(frame: button.bounds)
-+      relay.autoresizingMask = [.width, .height]
-+      relay.onHoverEnter = { [weak self] in self?.handleStatusHoverEnter() }
-+      relay.onHoverExit = { [weak self] in self?.handleStatusHoverExit() }
-+      button.addSubview(relay)
-+      hoverRelay = relay
-@@ -1396,0 +1382,65 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1321,0 +1288,3 @@ final class StatusController: NSObject, NSWindowDelegate {
++    #if !MENUBAR_TEST
++    installHoverTriggers()
++    #endif
+@@ -1396,0 +1366,130 @@ final class StatusController: NSObject, NSWindowDelegate {
++  private func installHoverTriggers() {
++    hoverMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
++      Task { @MainActor in
++        self?.evaluateHoverTrigger()
++      }
++    }
++    hoverLocalMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
++      self?.evaluateHoverTrigger()
++      return event
++    }
++    let timer = Timer(timeInterval: 0.16, repeats: true) { [weak self] _ in
++      Task { @MainActor in
++        self?.evaluateHoverTrigger()
++      }
++    }
++    RunLoop.main.add(timer, forMode: .common)
++    hoverIdlePollTimer = timer
++  }
++
++  private func statusHitRect() -> NSRect? {
++    guard let anchor = statusAnchor() else { return nil }
++    let r = anchor.rect
++    let topY = anchor.screen.frame.maxY
++    let minY = min(r.minY - 6, topY - 36)
++    let maxY = max(r.maxY + 6, topY + 4)
++    return NSRect(x: r.minX - 6, y: minY, width: r.width + 12, height: maxY - minY)
++  }
++
++  private func evaluateHoverTrigger() {
++    guard !isOpen else { return }
++    let mouse = NSEvent.mouseLocation
++    let nearMenuBar = NSScreen.screens.contains { mouse.y >= $0.frame.maxY - 48 }
++    guard nearMenuBar else {
++      if pointerOnStatus {
++        pointerOnStatus = false
++        handleStatusHoverExit()
++      }
++      return
++    }
++    let inside = statusHitRect()?.contains(mouse) == true
++    if inside && !pointerOnStatus {
++      pointerOnStatus = true
++      handleStatusHoverEnter()
++    } else if !inside && pointerOnStatus {
++      pointerOnStatus = false
++      handleStatusHoverExit()
++    }
++  }
++
++  func togglePin() {
++    pinned.toggle()
++    store.pinned = pinned
++    if pinned {
++      hoverOpened = false
++      stopHoverWatch()
++      panel?.makeKeyAndOrderFront(nil)
++    }
++  }
++
 +  private func handleStatusHoverEnter() {
 +    hoverLeftSince = nil
 +    guard !isOpen else { return }
@@ -203,13 +292,13 @@ index 85dbc0c8..d87a8454 100644
 +    let task = DispatchWorkItem { [weak self] in
 +      Task { @MainActor in
 +        guard let self, !self.isOpen else { return }
-+        if self.statusAnchor()?.rect.insetBy(dx: -6, dy: -6).contains(NSEvent.mouseLocation) == true {
++        if self.statusHitRect()?.contains(NSEvent.mouseLocation) == true {
 +          self.open(fromHover: true)
 +        }
 +      }
 +    }
 +    hoverOpenTask = task
-+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: task)
++    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: task)
 +  }
 +
 +  private func handleStatusHoverExit() {
@@ -220,7 +309,7 @@ index 85dbc0c8..d87a8454 100644
 +  private func startHoverWatch() {
 +    hoverWatchTimer?.invalidate()
 +    hoverLeftSince = nil
-+    let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
++    let timer = Timer(timeInterval: 0.10, repeats: true) { [weak self] _ in
 +      Task { @MainActor in
 +        self?.checkHoverBounds()
 +      }
@@ -241,19 +330,25 @@ index 85dbc0c8..d87a8454 100644
 +      return
 +    }
 +    let mouse = NSEvent.mouseLocation
-+    let onButton = statusAnchor()?.rect.insetBy(dx: -10, dy: -10).contains(mouse) == true
-+    let onPanel: Bool = {
-+      guard let frame = panel?.frame else { return false }
-+      let expanded = NSRect(x: frame.minX - 12, y: frame.minY - 12, width: frame.width + 24, height: frame.height + 28)
-+      return expanded.contains(mouse)
++    let buttonRect = statusAnchor()?.rect.insetBy(dx: -12, dy: -10)
++    let panelRect = panel?.frame.insetBy(dx: -14, dy: -14)
++    let onButton = buttonRect?.contains(mouse) == true
++    let onPanel = panelRect?.contains(mouse) == true
++    let onBridge: Bool = {
++      guard let b = buttonRect, let p = panelRect else { return false }
++      let minX = min(b.minX, p.minX) - 16
++      let maxX = max(b.maxX, p.maxX) + 16
++      let minY = min(b.minY, p.minY)
++      let maxY = max(b.maxY, p.maxY)
++      return NSRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).contains(mouse)
 +    }()
-+    if onButton || onPanel {
++    if onButton || onPanel || onBridge {
 +      hoverLeftSince = nil
 +      return
 +    }
 +    let now = ProcessInfo.processInfo.systemUptime
 +    if let left = hoverLeftSince {
-+      if now - left >= 0.28 {
++      if now - left >= 0.35 {
 +        close()
 +      }
 +    } else {
@@ -261,10 +356,10 @@ index 85dbc0c8..d87a8454 100644
 +    }
 +  }
 +
-@@ -1397,0 +1448,2 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1397,0 +1497,2 @@ final class StatusController: NSObject, NSWindowDelegate {
 +    hoverOpenTask?.cancel()
 +    hoverOpenTask = nil
-@@ -1402 +1454,7 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1402 +1503,7 @@ final class StatusController: NSObject, NSWindowDelegate {
 -    isOpen ? close() : open()
 +    if isOpen && hoverOpened {
 +      hoverOpened = false
@@ -273,15 +368,15 @@ index 85dbc0c8..d87a8454 100644
 +      return
 +    }
 +    isOpen ? close() : open(fromHover: false)
-@@ -1405 +1463 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1405 +1512 @@ final class StatusController: NSObject, NSWindowDelegate {
 -  func open() {
 +  func open(fromHover: Bool = false) {
-@@ -1409 +1467 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1409 +1516 @@ final class StatusController: NSObject, NSWindowDelegate {
 -      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.open() }
 +      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.open(fromHover: fromHover) }
-@@ -1413,0 +1472 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1413,0 +1521 @@ final class StatusController: NSObject, NSWindowDelegate {
 +    hoverOpened = fromHover
-@@ -1436 +1495,6 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1436 +1544,6 @@ final class StatusController: NSObject, NSWindowDelegate {
 -    panel.makeKeyAndOrderFront(nil)
 +    if fromHover {
 +      panel.orderFrontRegardless()
@@ -289,12 +384,22 @@ index 85dbc0c8..d87a8454 100644
 +    } else {
 +      panel.makeKeyAndOrderFront(nil)
 +    }
-@@ -1455,0 +1520,4 @@ final class StatusController: NSObject, NSWindowDelegate {
+@@ -1455,0 +1569,7 @@ final class StatusController: NSObject, NSWindowDelegate {
 +    hoverOpenTask?.cancel()
 +    hoverOpenTask = nil
 +    stopHoverWatch()
 +    hoverOpened = false
-@@ -1867,3 +1935,4 @@ struct BrandPrompt: Shape {
++    pointerOnStatus = false
++    pinned = false
++    store.pinned = false
+@@ -1780,0 +1901 @@ struct IconButton: View {
++  var active: Bool = false
+@@ -1790,2 +1911,2 @@ struct IconButton: View {
+-        .foregroundStyle(hovering ? Palette.ink : Palette.ink2)
+-        .glassBacking(in: Circle(), interactive: true) { Circle().fill(hovering ? Palette.ink5 : .clear) }
++        .foregroundStyle(hovering || active ? Palette.ink : Palette.ink2)
++        .glassBacking(in: Circle(), interactive: true) { Circle().fill(hovering || active ? Palette.ink5 : .clear) }
+@@ -1867,3 +1988,4 @@ struct BrandPrompt: Shape {
 -    let points: [(CGFloat, CGFloat)] = [
 -      (0, 0), (1, 0.4354), (1, 0.5636), (0, 1), (0, 0.6551), (0.352, 0.4995), (0, 0.3442),
 -    ]
@@ -302,7 +407,7 @@ index 85dbc0c8..d87a8454 100644
 +    let cy = rect.midY
 +    let w = rect.width * 0.16
 +    let h = rect.height * 0.16
-@@ -1871,4 +1940,5 @@ struct BrandPrompt: Shape {
+@@ -1871,4 +1993,5 @@ struct BrandPrompt: Shape {
 -    for (index, point) in points.enumerated() {
 -      let p = CGPoint(x: rect.minX + point.0 * rect.width, y: rect.minY + point.1 * rect.height)
 -      if index == 0 { path.move(to: p) } else { path.addLine(to: p) }
@@ -312,25 +417,282 @@ index 85dbc0c8..d87a8454 100644
 +    path.addQuadCurve(to: CGPoint(x: cx, y: rect.maxY), control: CGPoint(x: cx + w, y: cy + h))
 +    path.addQuadCurve(to: CGPoint(x: rect.minX, y: cy), control: CGPoint(x: cx - w, y: cy + h))
 +    path.addQuadCurve(to: CGPoint(x: cx, y: rect.minY), control: CGPoint(x: cx - w, y: cy - h))
-@@ -1888 +1958 @@ struct BrandPromptMark: View {
+@@ -1888 +2011 @@ struct BrandPromptMark: View {
 -      .frame(width: 7, height: 11)
 +      .frame(width: 11, height: 11)
-@@ -2536 +2606 @@ struct MainPage: View {
+@@ -2507,0 +2631 @@ struct MainPage: View {
++  @State private var refreshRotation: Double = 0
+@@ -2535,2 +2659,2 @@ struct MainPage: View {
+-      HStack(spacing: 0) {
 -        Wordmark().frame(height: 13)
++      HStack(spacing: 2) {
 +        Wordmark().frame(height: 15)
-@@ -2659 +2729 @@ struct GatePage: View {
+@@ -2547,0 +2672,20 @@ struct MainPage: View {
++        IconButton(
++          systemName: "arrow.clockwise",
++          label: store.s("refresh"),
++          help: store.s("refresh") + " ⌘R",
++          rotation: refreshRotation
++        ) {
++          withAnimation(.timingCurve(0.4, 0.1, 0.3, 1.0, duration: 0.85)) {
++            refreshRotation += 360
++          }
++          store.fillToken += 1
++          store.refresh()
++        }
++        IconButton(
++          systemName: store.pinned ? "pin.fill" : "pin",
++          label: store.pinned ? "取消固定" : "固定状态窗",
++          help: store.pinned ? "取消固定状态窗" : "固定状态窗",
++          active: store.pinned
++        ) {
++          controller.togglePin()
++        }
+@@ -2554,2 +2697,0 @@ struct MainPage: View {
+-  private static let staleAfter: TimeInterval = 600
+-
+@@ -2557 +2699 @@ struct MainPage: View {
+-    guard let updated = view.updatedAtMs else { return "" }
++    guard let updated = view.updatedAtMs else { return store.locale.hasPrefix("zh") ? "刚刚更新" : "Just now" }
+@@ -2559 +2701 @@ struct MainPage: View {
+-    if seconds < Self.staleAfter { return "" }
++    if seconds < 60 { return store.locale.hasPrefix("zh") ? "刚刚更新" : "Just now" }
+@@ -2608,8 +2750,82 @@ struct MainPage: View {
+-            VStack(alignment: .leading, spacing: 3) {
+-              Text(view.headlinePrimary)
+-                .font(.system(size: 12.5, weight: .medium))
+-                .foregroundStyle(Palette.ink2)
+-              if let secondary = view.headlineSecondary, !secondary.isEmpty {
+-                Text(secondary)
+-                  .font(.system(size: 11.5))
+-                  .foregroundStyle(Palette.ink3)
++            let devices = view.devices ?? []
++            let onlineDevices = devices.filter(\.online)
++            VStack(alignment: .leading, spacing: 10) {
++              if !onlineDevices.isEmpty {
++                HStack(alignment: .top, spacing: 8) {
++                  ForEach(Array(onlineDevices.prefix(4))) { dev in
++                    Button { store.go(.devices) } label: {
++                      VStack(spacing: 5) {
++                        Text(dev.isSelf ? "本机" : "在线")
++                          .font(.system(size: 11, weight: .semibold))
++                          .foregroundStyle(Palette.ink)
++                          .lineLimit(1)
++                        ZStack(alignment: .bottom) {
++                          RoundedRectangle(cornerRadius: 11, style: .continuous)
++                            .fill(LinearGradient(colors: [Palette.wellTop, Palette.wellBottom], startPoint: .top, endPoint: .bottom))
++                            .overlay(
++                              RoundedRectangle(cornerRadius: 11, style: .continuous)
++                                .strokeBorder(dev.isSelf ? Palette.ink2 : Palette.ink4, lineWidth: dev.isSelf ? 0.9 : 0.5)
++                            )
++                          RoundedRectangle(cornerRadius: 8, style: .continuous)
++                            .fill(dev.isSelf ? Palette.spare : Palette.liquid)
++                            .frame(height: dev.isSelf ? 52 : 44)
++                            .padding(3)
++                        }
++                        .frame(width: 38, height: 68)
++                        HStack(spacing: 3) {
++                          Image(systemName: dev.symbol)
++                            .font(.system(size: 10, weight: .medium))
++                            .foregroundStyle(Palette.ink2)
++                        }
++                        Text(dev.name)
++                          .font(.system(size: 10.5, weight: .medium))
++                          .foregroundStyle(Palette.ink2)
++                          .lineLimit(1)
++                          .truncationMode(.tail)
++                      }
++                      .frame(maxWidth: .infinity)
++                    }
++                    .buttonStyle(.plain)
++                  }
++                }
++                .padding(.top, 2)
++              }
++
++              VStack(alignment: .leading, spacing: 7) {
++                HStack(spacing: 8) {
++                  Text(view.headlinePrimary.isEmpty ? "crush 舰桥就绪" : view.headlinePrimary)
++                    .font(.system(size: 12, weight: .semibold))
++                    .foregroundStyle(Palette.ink)
++                    .lineLimit(1)
++                  Spacer(minLength: 4)
++                  if !onlineDevices.isEmpty {
++                    HStack(spacing: 4) {
++                      Circle().fill(Palette.spare).frame(width: 6, height: 6)
++                      Text("\(onlineDevices.count) 台在线")
++                        .font(.system(size: 10.5, weight: .semibold))
++                        .monospacedDigit()
++                    }
++                    .foregroundStyle(Palette.spare)
++                    .padding(.horizontal, 7)
++                    .padding(.vertical, 2.5)
++                    .background(Palette.spare.opacity(0.12), in: Capsule())
++                  }
++                }
++                Button {
++                  controller.emitAndClose(["type": "open-provider-settings"])
++                } label: {
++                  HStack(spacing: 6) {
++                    Text(store.locale.hasPrefix("zh") ? "连接模型配额来源（Claude / Codex / Gemini）" : "Connect model quota sources")
++                      .font(.system(size: 11.5, weight: .medium))
++                      .lineLimit(1)
++                    Spacer(minLength: 4)
++                    Image(systemName: "chevron.right")
++                      .font(.system(size: 10, weight: .semibold))
++                      .foregroundStyle(Palette.ink3)
++                  }
++                  .foregroundStyle(Palette.ink)
++                  .padding(.horizontal, 10)
++                  .padding(.vertical, 6.5)
++                  .background(Palette.ink5, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
++                }
++                .buttonStyle(.plain)
+@@ -2616,0 +2833,6 @@ struct MainPage: View {
++              .padding(10)
++              .background(Palette.tile, in: RoundedRectangle(cornerRadius: PanelDesign.metric("tileRadius", 14), style: .continuous))
++              .overlay(
++                RoundedRectangle(cornerRadius: PanelDesign.metric("tileRadius", 14), style: .continuous)
++                  .strokeBorder(Palette.line, lineWidth: 0.5)
++              )
+@@ -2618,2 +2840 @@ struct MainPage: View {
+-            .fixedSize(horizontal: false, vertical: true)
+-            .padding(EdgeInsets(top: 10, leading: 18, bottom: 4, trailing: 18))
++            .padding(EdgeInsets(top: 8, leading: 14, bottom: 4, trailing: 14))
+@@ -2659 +2880 @@ struct GatePage: View {
 -      Wordmark().frame(height: 13)
 +      Wordmark().frame(height: 15)
-@@ -2716 +2786 @@ struct Wordmark: View {
+@@ -2716 +2937 @@ struct Wordmark: View {
 -        .accessibilityLabel("Cindy")
 +        .accessibilityLabel("crush")
-@@ -2718 +2788 @@ struct Wordmark: View {
+@@ -2718 +2939 @@ struct Wordmark: View {
 -      Text("Cindy").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
 +      Text("crush.").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.ink)
-@@ -6320 +6390 @@ struct StatusPreview: View {
+@@ -4476,0 +4698,2 @@ struct TaskZone: View {
++    let allUnread = waiting + unread
++    let allOngoing = waiting + running
+@@ -4478,17 +4701,32 @@ struct TaskZone: View {
+-    let shownUnread = store.tasksExpanded ? unread : Array(unread.prefix(limit))
+-    VStack(alignment: .leading, spacing: 0) {
+-      if !waiting.isEmpty {
+-        VerdictLine(
+-          text: store.counted("needsInput", waiting.count, legacy: "activityWaiting"),
+-          side: unread.isEmpty ? nil : store.counted("unreadCount", unread.count, legacy: "tabUnread")
+-        )
+-      } else if !unread.isEmpty {
+-        VerdictLine(text: store.counted("unreadCount", unread.count, legacy: "tabUnread"))
+-      } else {
+-        VerdictLine(text: store.s("noUnread"), quiet: true)
+-      }
+-      ForEach(waiting) { row in
+-        TaskLine(store: store, activity: row, glyph: .waiting) { open(row) }
+-      }
+-      ForEach(shownUnread) { row in
+-        TaskLine(store: store, activity: row, glyph: row.phase == "error" ? .failed : row.phase == "running" ? .running : .done) { open(row) }
++    let tabs: [(id: String, label: String, count: Int)] = [
++      ("unread", store.s("tabUnread"), allUnread.count),
++      ("ongoing", store.s("tabOngoing"), allOngoing.count),
++      ("usage", store.s("tabUsage"), view.tasks.count),
++    ]
++    VStack(alignment: .leading, spacing: 4) {
++      HStack(spacing: 14) {
++        ForEach(tabs, id: \.id) { tab in
++          let selected = store.taskTab == tab.id
++          Button {
++            store.taskTab = tab.id
++            store.tasksExpanded = false
++          } label: {
++            VStack(alignment: .leading, spacing: 3) {
++              HStack(spacing: 4) {
++                Text(tab.label)
++                  .font(.system(size: 12, weight: selected ? .semibold : .medium))
++                if tab.count > 0 && tab.id != "usage" {
++                  Text(String(tab.count))
++                    .font(.system(size: 11, weight: .medium))
++                    .monospacedDigit()
++                }
++              }
++              .foregroundStyle(selected ? Palette.ink : Palette.ink3)
++              Capsule()
++                .fill(selected ? Palette.ink2 : Color.clear)
++                .frame(width: 14, height: 1.5)
++            }
++          }
++          .buttonStyle(.plain)
++        }
++        Spacer(minLength: 0)
+@@ -4496,3 +4734,28 @@ struct TaskZone: View {
+-      if unread.count > limit {
+-        MoreRow(label: store.s(store.tasksExpanded ? "collapseTasks" : "allTasks"), value: String(unread.count)) {
+-          store.tasksExpanded.toggle()
++      .padding(.horizontal, 4)
++      .padding(.bottom, 2)
++
++      if store.taskTab == "usage" {
++        if view.tasks.isEmpty {
++          VerdictLine(text: store.s("noTasksToday"), quiet: true)
++        } else {
++          let shown = store.tasksExpanded ? view.tasks : Array(view.tasks.prefix(limit))
++          ForEach(shown) { task in
++            Button {
++              controller.emitAndClose(["type": "open-session", "sessionId": task.sessionId])
++            } label: {
++              HStack(spacing: 8) {
++                Text(task.title)
++                  .font(.system(size: 12, weight: .medium))
++                  .foregroundStyle(Palette.ink)
++                  .lineLimit(1)
++                Spacer(minLength: 6)
++                Text(task.tokens > 0 ? Fmt.tokens(task.tokens) : Fmt.money(task.value, symbol: Fmt.taskSymbol))
++                  .font(.system(size: 11, weight: .medium))
++                  .foregroundStyle(Palette.ink3)
++                  .monospacedDigit()
++              }
++              .padding(.horizontal, 6)
++              .padding(.vertical, 5)
++            }
++            .buttonStyle(.plain)
++          }
+@@ -4500,16 +4763,19 @@ struct TaskZone: View {
+-        .padding(.leading, 4 + 16 + 8)
+-        .padding(.trailing, 4)
+-      }
+-      if running.count == 1, let only = running.first {
+-        TaskLine(store: store, activity: only, glyph: .running) { open(only) }
+-      } else if let first = running.first {
+-        RunningFold(
+-          title: first.title,
+-          more: store.strings["moreRunning"] != nil ? store.s("moreRunning", ["n": String(running.count - 1)]) : "+\(running.count - 1)",
+-          count: store.counted("runningCount", running.count, legacy: "activityRunning"),
+-          open: store.runningExpanded,
+-          hint: store.s(store.runningExpanded ? "collapseTasks" : "expand")
+-        ) { store.runningExpanded.toggle() }
+-        if store.runningExpanded {
+-          ForEach(running) { row in
+-            TaskLine(store: store, activity: row, glyph: .none) { open(row) }
++      } else {
++        let list = store.taskTab == "unread" ? allUnread : allOngoing
++        let shown = store.tasksExpanded ? list : Array(list.prefix(limit))
++        if list.isEmpty {
++          VerdictLine(text: store.s(store.taskTab == "unread" ? "noUnread" : "noOngoing"), quiet: true)
++        } else {
++          ForEach(shown) { row in
++            TaskLine(
++              store: store,
++              activity: row,
++              glyph: row.phase == "needs-interaction" ? .waiting : row.phase == "error" ? .failed : row.phase == "running" ? .running : .done
++            ) { open(row) }
++          }
++          if list.count > limit {
++            MoreRow(label: store.s(store.tasksExpanded ? "collapseTasks" : "allTasks"), value: String(list.count)) {
++              store.tasksExpanded.toggle()
++            }
++            .padding(.leading, 4 + 16 + 8)
++            .padding(.trailing, 4)
+@@ -6320 +6586 @@ struct StatusPreview: View {
 -    .accessibilityLabel(text.isEmpty ? "Cindy" : "Cindy \(text)")
 +    .accessibilityLabel(text.isEmpty ? "crush" : "crush \(text)")
-@@ -6680,2 +6750,3 @@ enum MenubarHelperMain {
+@@ -6680,2 +6946,3 @@ enum MenubarHelperMain {
 -let cindySilhouettePath = "M 18.163,3.549 C 18.561,3.879 18.876,4.238 19.198,4.64 C 19.268,4.71 19.339,4.78 19.411,4.852 C 19.492,4.934 19.574,5.015 19.658,5.099 C 19.707,5.148 19.756,5.196 19.807,5.246 C 20.975,6.474 21.548,8.384 21.521,10.044 C 21.495,10.615 21.368,11.261 20.977,11.697 C 20.936,11.732 20.894,11.768 20.852,11.805 C 20.852,11.562 20.852,11.32 20.852,11.07 C 20.633,11.931 20.637,12.526 20.946,13.369 C 21.317,14.501 21.213,15.792 20.72,16.867 C 20.364,17.549 20.364,17.549 20.025,17.775 C 20.039,17.703 20.054,17.631 20.068,17.557 C 20.077,17.511 20.077,17.511 20.123,17.275 C 20.141,17.183 20.159,17.09 20.178,16.994 C 20.188,16.919 20.198,16.843 20.209,16.764 C 20.178,16.734 20.148,16.704 20.117,16.673 C 20.107,16.753 20.098,16.833 20.088,16.915 C 19.896,17.855 19.189,18.653 18.463,19.244 C 17.965,19.568 17.495,19.757 16.902,19.796 C 17.054,19.644 17.205,19.492 17.361,19.336 C 17.086,19.336 17.086,19.336 16.81,19.428 C 16.621,19.435 16.431,19.436 16.242,19.434 C 16.142,19.433 16.042,19.432 15.939,19.431 C 15.863,19.43 15.787,19.429 15.708,19.428 C 15.799,19.368 15.89,19.307 15.983,19.244 C 15.898,19.247 15.813,19.249 15.725,19.251 C 15.611,19.253 15.498,19.254 15.381,19.256 C 15.269,19.258 15.157,19.26 15.042,19.262 C 14.677,19.243 14.4,19.174 14.055,19.061 C 14.149,18.786 14.248,18.513 14.347,18.24 C 14.374,18.162 14.401,18.084 14.429,18.003 C 14.638,17.438 14.638,17.438 14.908,17.298 C 15.231,17.321 15.513,17.399 15.823,17.494 C 16.353,17.646 16.809,17.746 17.361,17.683 C 17.713,17.485 17.801,17.281 17.918,16.902 C 18.096,16.333 18.096,16.333 18.372,16.122 C 18.432,16.122 18.493,16.122 18.555,16.122 C 18.55,16.051 18.544,15.981 18.538,15.909 C 18.555,15.662 18.555,15.662 18.693,15.533 C 18.87,15.345 18.853,15.256 18.848,15.002 C 18.875,14.596 19.004,14.442 19.302,14.17 C 19.37,14.114 19.439,14.059 19.509,14.002 C 19.658,13.825 19.658,13.825 19.651,13.601 C 19.559,13.348 19.446,13.159 19.29,12.941 C 18.966,12.484 18.91,12.168 18.897,11.606 C 18.895,11.541 18.894,11.477 18.892,11.41 C 18.886,11.203 18.882,10.996 18.877,10.788 C 18.858,9.96 18.837,9.138 18.739,8.314 C 18.678,8.314 18.618,8.314 18.555,8.314 C 18.538,8.426 18.521,8.538 18.504,8.653 C 18.133,10.262 16.849,11.349 15.68,12.413 C 14.855,13.168 14.222,13.835 14.115,14.994 C 14.099,15.675 14.158,16.228 14.422,16.856 C 14.109,16.759 13.87,16.672 13.595,16.489 C 13.563,16.603 13.531,16.716 13.498,16.833 C 13.279,17.493 12.925,18.134 12.467,18.657 C 12.309,18.877 12.309,18.877 12.315,19.07 C 12.413,19.269 12.522,19.396 12.677,19.554 C 12.985,19.893 13.235,20.25 13.481,20.634 C 13.515,20.688 13.55,20.741 13.585,20.797 C 14.146,21.686 14.146,21.686 14.146,22 C 13.75,21.874 13.374,21.722 12.993,21.558 C 11.378,20.9 9.722,20.714 7.992,20.622 C 8.028,20.575 8.064,20.528 8.101,20.479 C 8.37,20.121 8.637,19.761 8.894,19.394 C 8.947,19.317 9.001,19.241 9.056,19.162 C 9.187,18.969 9.187,18.969 9.278,18.785 C 9.245,18.78 9.245,18.78 9.077,18.756 C 8.797,18.688 8.6,18.576 8.36,18.418 C 8.36,18.478 8.36,18.539 8.36,18.602 C 7.479,18.463 6.695,17.922 6.155,17.224 C 5.981,16.926 5.832,16.623 5.696,16.305 C 5.74,16.453 5.784,16.6 5.828,16.747 C 5.853,16.829 5.877,16.911 5.903,16.996 C 5.954,17.164 6.008,17.332 6.064,17.499 C 5.299,17.281 4.772,16.857 4.318,16.213 C 3.714,15.033 3.82,13.901 4.043,12.631 C 3.577,13.432 3.387,14.102 3.308,15.019 C 2.824,14.591 2.572,13.903 2.481,13.274 C 2.397,11.547 3.913,10.126 4.944,8.882 C 5.479,8.227 5.879,7.592 6.224,6.822 C 6.567,6.064 6.997,5.455 7.533,4.824 C 7.593,4.75 7.652,4.675 7.713,4.599 C 10.235,1.556 15.063,1.158 18.163,3.549 Z"
 -let cindyMarkPath = cindySilhouettePath + " M 11.024,12.539 L 13.412,14.009 L 13.412,14.56 L 11.024,16.03 L 11.024,15.203 L 12.585,14.284 L 11.024,13.366 L 11.024,12.539 Z"
 +let crushCrescentPath = "M 17.35 6.45 A 8.35 8.35 0 1 0 17.35 17.55 A 1.38 1.38 0 0 0 15.42 15.58 A 5.45 5.45 0 1 1 15.42 8.42 A 1.38 1.38 0 0 0 17.35 6.45 Z"
@@ -1470,6 +1832,53 @@ index c66252f0..3d4c3c15 100644
 @@ -2296 +2296 @@ export class PluginMarketService {
 -    if (!endpointConfigured || options.customSourcesOnly) {
 +    if (!endpointConfigured || options.customSourcesOnly || process.env.BRIDGE_PERSONAL_BUILD === '1') {
+diff --git a/apps/desktop/src/main/quota-overview/panelController.ts b/apps/desktop/src/main/quota-overview/panelController.ts
+index 417da082..19e940e2 100644
+--- a/apps/desktop/src/main/quota-overview/panelController.ts
++++ b/apps/desktop/src/main/quota-overview/panelController.ts
+@@ -1 +1 @@
+-import { app, Notification } from 'electron';
++import { app, nativeTheme, Notification } from 'electron';
+@@ -65,0 +66,7 @@ const running = new Set<QuotaPanelController>();
++let appPanelAppearance: 'light' | 'dark' | null = null;
++
++export function setQuotaPanelsAppearance(appearance: 'light' | 'dark'): void {
++  if (appPanelAppearance === appearance) return;
++  appPanelAppearance = appearance;
++  for (const panel of running) panel.refreshAppearance();
++}
+@@ -228 +235,24 @@ export class QuotaPanelController {
+-    this.lastView = { ...view, presentation: QUOTA_PANEL_DESIGN };
++    const appearance: 'light' | 'dark' =
++      appPanelAppearance ?? (nativeTheme?.shouldUseDarkColors ? 'dark' : 'light');
++    let nextView: MenubarView = { ...view, presentation: QUOTA_PANEL_DESIGN, appearance };
++    if (
++      process.env.BRIDGE_PERSONAL_BUILD === '1' &&
++      !nextView.gate &&
++      nextView.sources.length === 0 &&
++      nextView.settings.statusText !== 'icon'
++    ) {
++      const online = (nextView.devices ?? []).filter((d) => d.online).length;
++      const fallbackText = online > 0
++        ? (nextView.locale.startsWith('zh') ? `${online} 在线` : `${online} on`)
++        : (nextView.locale.startsWith('zh') ? '就绪' : 'Ready');
++      if (!nextView.statusTextByMode[nextView.settings.statusText]) {
++        nextView = {
++          ...nextView,
++          statusTextByMode: {
++            ...nextView.statusTextByMode,
++            [nextView.settings.statusText]: fallbackText,
++          },
++        };
++      }
++    }
++    this.lastView = nextView;
+@@ -229,0 +260,5 @@ export class QuotaPanelController {
++  }
++
++  refreshAppearance(): void {
++    if (!this.started || !this.lastView) return;
++    this.show(this.lastView);
 diff --git a/apps/desktop/src/main/quota-overview/service.ts b/apps/desktop/src/main/quota-overview/service.ts
 index ffd9fa4b..c90f8d4f 100644
 --- a/apps/desktop/src/main/quota-overview/service.ts
@@ -1539,17 +1948,64 @@ index ffd9fa4b..c90f8d4f 100644
 +      }
 +    }
 diff --git a/apps/desktop/src/main/quota-overview/windowsPanel.ts b/apps/desktop/src/main/quota-overview/windowsPanel.ts
-index fb6c3c6b..15624405 100644
+index fb6c3c6b..b2648e72 100644
 --- a/apps/desktop/src/main/quota-overview/windowsPanel.ts
 +++ b/apps/desktop/src/main/quota-overview/windowsPanel.ts
 @@ -1,0 +2 @@ import { app, ipcMain, screen, type BrowserWindow, type IpcMainEvent, type Recta
 +import { BRAND_NAME } from '@cindy/maker-shared/branding';
-@@ -51 +52 @@ export class WindowsQuotaPanel {
+@@ -38,0 +40 @@ export class WindowsQuotaPanel {
++  private pinned = false;
+@@ -51 +53 @@ export class WindowsQuotaPanel {
 -    resolveNativeTitle: () => 'Cindy',
 +    resolveNativeTitle: () => BRAND_NAME,
-@@ -240 +241 @@ export class WindowsQuotaPanel {
+@@ -133,0 +136,4 @@ export class WindowsQuotaPanel {
++      if (this.pinned) {
++        outsideSince = 0;
++        return;
++      }
+@@ -136 +142,5 @@ export class WindowsQuotaPanel {
+-      if (this.contains(anchor, cursor) || (win?.isVisible() && this.contains(win.getBounds(), cursor))) {
++      const winBounds = win?.isVisible() ? win.getBounds() : null;
++      const inAnchor = this.contains(this.inflate(anchor, 8, 8), cursor);
++      const inWin = winBounds ? this.contains(this.inflate(winBounds, 10, 10), cursor) : false;
++      const inBridge = winBounds ? this.contains(this.bridgeRect(anchor, winBounds), cursor) : false;
++      if (inAnchor || inWin || inBridge) {
+@@ -139,2 +149,19 @@ export class WindowsQuotaPanel {
+-      else if (Date.now() - outsideSince >= 350) this.dismiss();
+-    }, 120);
++      else if (Date.now() - outsideSince >= 420) this.dismiss();
++    }, 100);
++  }
++
++  private inflate(bounds: Rectangle, dx: number, dy: number): Rectangle {
++    return {
++      x: bounds.x - dx,
++      y: bounds.y - dy,
++      width: bounds.width + dx * 2,
++      height: bounds.height + dy * 2,
++    };
++  }
++
++  private bridgeRect(anchor: Rectangle, card: Rectangle): Rectangle {
++    const left = Math.min(anchor.x, card.x) - 14;
++    const right = Math.max(anchor.x + anchor.width, card.x + card.width) + 14;
++    const top = Math.min(anchor.y, card.y);
++    const bottom = Math.max(anchor.y + anchor.height, card.y + card.height);
++    return { x: left, y: top, width: right - left, height: bottom - top };
+@@ -155,0 +183 @@ export class WindowsQuotaPanel {
++    this.pinned = false;
+@@ -216,0 +245,3 @@ export class WindowsQuotaPanel {
++      } else if (action === 'pin') {
++        this.pinned = Boolean(id);
++        if (this.pinned) this.clearHover();
+@@ -240 +271 @@ export class WindowsQuotaPanel {
 -      title: 'Cindy', preload: 'quotaTrayPreload.js', query: 'quotaTray', hash: '/quota-tray',
 +      title: BRAND_NAME, preload: 'quotaTrayPreload.js', query: 'quotaTray', hash: '/quota-tray',
+@@ -248,0 +280 @@ export class WindowsQuotaPanel {
++      this.pinned = false;
+@@ -253 +285 @@ export class WindowsQuotaPanel {
+-      if (win.isVisible() && !win.isFocused()) this.controller.hideWithOwner();
++      if (win.isVisible() && !win.isFocused() && !this.pinned) this.controller.hideWithOwner();
 diff --git a/apps/desktop/src/main/releaseNotesService.ts b/apps/desktop/src/main/releaseNotesService.ts
 index cb549008..98b40027 100644
 --- a/apps/desktop/src/main/releaseNotesService.ts
@@ -1583,13 +2039,27 @@ index fa0619b6..516d2df0 100644
 @@ -36,0 +37 @@ const PROXY_SERVER_CARRYING_TOOLS = new Set([
 +  'crush_mcp_call_tool',
 diff --git a/apps/desktop/src/main/updateService.ts b/apps/desktop/src/main/updateService.ts
-index b3d264ef..a09d3c02 100644
+index b3d264ef..bb254256 100644
 --- a/apps/desktop/src/main/updateService.ts
 +++ b/apps/desktop/src/main/updateService.ts
-@@ -6 +6,2 @@ import { spawn } from 'node:child_process';
+@@ -2 +2,2 @@ import { holdSleepDecision, isSleepWorkHeld } from './sleepAware.js';
+-import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
++import { app, BrowserWindow, ipcMain, nativeTheme, powerMonitor } from 'electron';
++import { setQuotaPanelsAppearance } from './quota-overview/panelController.js';
+@@ -6 +7,2 @@ import { spawn } from 'node:child_process';
 -import { isCindyPersonalRuntime } from './cindy-make/versionRuntimeIdentity.js';
 +import { isCindyPersonalRuntime as upstreamPersonalRuntime } from './cindy-make/versionRuntimeIdentity.js';
 +const isCindyPersonalRuntime = () => process.env.BRIDGE_PERSONAL_BUILD === '1' || upstreamPersonalRuntime();
+@@ -2382,0 +2385,9 @@ export function initUpdateService({
++      if (process.env.BRIDGE_PERSONAL_BUILD === '1') {
++        try {
++          if (nativeTheme && nativeTheme.themeSource !== theme) {
++            nativeTheme.themeSource = theme;
++          }
++        } catch {
++        }
++        setQuotaPanelsAppearance(theme);
++      }
 diff --git a/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts b/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts
 index b35732f7..929b2f5e 100644
 --- a/apps/desktop/src/main/utility-model/resolveAuxiliaryModelChainCore.ts
@@ -1681,6 +2151,28 @@ index b1279ffd..3ed647e1 100644
 +  bridgeWorkspace: (input: unknown) => ipcRenderer.invoke('bridge:workspace', input),
 +  crushCatalog: (input: 'list' | {id:string;digest:string}) => ipcRenderer.invoke('crush:catalog',input),
 +  bridgeOpenCodex: () => ipcRenderer.invoke('bridge:open-codex'),
+diff --git a/apps/desktop/src/preload/quotaTrayPreload.ts b/apps/desktop/src/preload/quotaTrayPreload.ts
+index 54b7354d..2632c8ff 100644
+--- a/apps/desktop/src/preload/quotaTrayPreload.ts
++++ b/apps/desktop/src/preload/quotaTrayPreload.ts
+@@ -18,0 +19 @@ const bridge: QuotaTrayBridge = {
++  setPinned: pinned => ipcRenderer.send(TRAY_EVENT, 'pin', pinned),
+diff --git a/apps/desktop/src/renderer/App.tsx b/apps/desktop/src/renderer/App.tsx
+index 6beb9e2f..392b94ba 100644
+--- a/apps/desktop/src/renderer/App.tsx
++++ b/apps/desktop/src/renderer/App.tsx
+@@ -80,0 +81 @@ import { useResyncAgentIslandSettingsAfterLogin } from '@/hooks/useAgentIslandSe
++import { bridgePersonal } from '@/lib/bridgePersonal';
+@@ -193 +194 @@ function MakerBootstrap() {
+-  useResyncAgentIslandSettingsAfterLogin(isAuthenticated);
++  useResyncAgentIslandSettingsAfterLogin(isAuthenticated || (bridgePersonal && canEnterApp));
+diff --git a/apps/desktop/src/renderer/__tests__/agentIslandSettings.test.ts b/apps/desktop/src/renderer/__tests__/agentIslandSettings.test.ts
+index 9bc8d86b..2b1b4db5 100644
+--- a/apps/desktop/src/renderer/__tests__/agentIslandSettings.test.ts
++++ b/apps/desktop/src/renderer/__tests__/agentIslandSettings.test.ts
+@@ -133 +133 @@ describe('agent island settings', () => {
+-    expect(getAgentIslandEnabled()).toBe(false);
++    expect(getAgentIslandEnabled()).toBe(import.meta.env.VITE_BRIDGE_PERSONAL === '1');
 diff --git a/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx b/apps/desktop/src/renderer/components/auth/BridgePersonalStart.tsx
 new file mode 100644
 index 00000000..eaf1103e
@@ -2147,13 +2639,28 @@ index 00000000..6896ddb8
 +}
 diff --git a/apps/desktop/src/renderer/components/branding/CrushTopbarControls.tsx b/apps/desktop/src/renderer/components/branding/CrushTopbarControls.tsx
 new file mode 100644
-index 00000000..ef962e89
+index 00000000..32701233
 --- /dev/null
 +++ b/apps/desktop/src/renderer/components/branding/CrushTopbarControls.tsx
-@@ -0,0 +1,298 @@
-+import { useMemo, useRef, useState, type CSSProperties } from 'react';
+@@ -0,0 +1,671 @@
++import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
++import { createPortal } from 'react-dom';
 +import { useNavigate } from 'react-router-dom';
-+import { CirclePlus, ExternalLink, Laptop, Moon, Settings, ShieldAlert, Sun } from 'lucide-react';
++import {
++  Archive,
++  Check,
++  CirclePlus,
++  ExternalLink,
++  Image as ImageIcon,
++  ImageOff,
++  Laptop,
++  Moon,
++  Settings,
++  ShieldAlert,
++  Sun,
++  Volume2,
++  VolumeX,
++} from 'lucide-react';
 +import { cn } from '@/lib/utils';
 +import { CrushDynamicAvatar, type CrushAvatarState } from './CrushDynamicAvatar';
 +import { Tip } from '@/components/ui/tooltip';
@@ -2161,6 +2668,9 @@ index 00000000..ef962e89
 +import { useAgentIslandActivityMap } from '@/state/agentIslandActivity';
 +import { useCCSessions } from '@/hooks/useCCSessions';
 +import { useBridgeVesselPeers } from '@/hooks/useBridgeVesselPeers';
++import { useAgentIslandSettings } from '@/hooks/useAgentIslandSettings';
++import type { AgentIslandMascotSkin } from '../../../shared/agentIsland';
++import type { WallpaperId } from '../../../shared/appearanceSettings';
 +
 +interface IslandTaskRow {
 +  sessionId: string;
@@ -2169,16 +2679,126 @@ index 00000000..ef962e89
 +  phase: 'waiting' | 'running' | 'unread' | 'done';
 +}
 +
-+export function CrushTopbarControls({ className }: { className?: string }) {
++interface CrushSkinOption {
++  id: AgentIslandMascotSkin;
++  name: string;
++  avatarVariant: 'day' | 'nocturne';
++  accent: string;
++}
++
++const CRUSH_ISLAND_SKINS: readonly CrushSkinOption[] = [
++  { id: 'cindy', name: 'crush 瓷海豹', avatarVariant: 'day', accent: '#5AA8FF' },
++  { id: 'blackcat', name: 'crush 夜航', avatarVariant: 'nocturne', accent: '#EA6B17' },
++  { id: 'whitesnow', name: '极光白瓷', avatarVariant: 'day', accent: '#19D2C1' },
++  { id: 'pululu', name: '晨曦海湾', avatarVariant: 'day', accent: '#2AAE5B' },
++  { id: 'tarara', name: '琥珀灯塔', avatarVariant: 'nocturne', accent: '#F3A115' },
++  { id: 'muffin', name: '霜雪暖灯', avatarVariant: 'day', accent: '#F4A66B' },
++];
++
++const PANEL_WIDTH = 356;
++
++export function CrushAgentIslandPill({ className }: { className?: string }) {
 +  const navigate = useNavigate();
-+  const { theme, setTheme } = useTheme();
-+  const isDark = resolveIsDark(theme);
 +  const activityMap = useAgentIslandActivityMap();
 +  const { sessions } = useCCSessions();
 +  const { peers } = useBridgeVesselPeers();
++  const islandSettings = useAgentIslandSettings();
++
++  const platform = window.electronAPI?.platform ?? 'darwin';
++  const isLinux = platform === 'linux';
 +
 +  const [islandOpen, setIslandOpen] = useState(false);
++  const [pinned, setPinned] = useState(false);
++  const [showSettings, setShowSettings] = useState(false);
++  const [localSkin, setLocalSkin] = useState<AgentIslandMascotSkin>(() => {
++    try {
++      const saved = localStorage.getItem('crush.island.skin') as AgentIslandMascotSkin | null;
++      if (saved && CRUSH_ISLAND_SKINS.some((s) => s.id === saved)) return saved;
++    } catch {
++    }
++    return 'cindy';
++  });
++  const [localSoundEnabled, setLocalSoundEnabled] = useState<boolean>(() => {
++    try {
++      const saved = localStorage.getItem('crush.island.soundEnabled');
++      if (saved === 'false') return false;
++    } catch {
++    }
++    return true;
++  });
++  const [localSubtleReminders, setLocalSubtleReminders] = useState<boolean>(() => {
++    try {
++      return localStorage.getItem('crush.island.subtleReminders') === 'true';
++    } catch {
++      return false;
++    }
++  });
++  const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
++  const [archivedIds, setArchivedIds] = useState<Set<string>>(() => new Set());
++  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
++
++  const pillRef = useRef<HTMLButtonElement>(null);
++  const popoverRef = useRef<HTMLDivElement>(null);
 +  const closeTimerRef = useRef<number | null>(null);
++
++  const cancelCloseTimer = useCallback(() => {
++    if (closeTimerRef.current !== null) {
++      window.clearTimeout(closeTimerRef.current);
++      closeTimerRef.current = null;
++    }
++  }, []);
++
++  const syncAnchor = useCallback(() => {
++    if (!pillRef.current) return;
++    setAnchorRect(pillRef.current.getBoundingClientRect());
++  }, []);
++
++  const openHover = useCallback(() => {
++    cancelCloseTimer();
++    syncAnchor();
++    setIslandOpen(true);
++  }, [cancelCloseTimer, syncAnchor]);
++
++  const scheduleClose = useCallback(() => {
++    if (pinned) return;
++    cancelCloseTimer();
++    closeTimerRef.current = window.setTimeout(() => {
++      setIslandOpen(false);
++      setShowSettings(false);
++    }, 340);
++  }, [pinned, cancelCloseTimer]);
++
++  const closeAll = useCallback(() => {
++    cancelCloseTimer();
++    setPinned(false);
++    setIslandOpen(false);
++    setShowSettings(false);
++  }, [cancelCloseTimer]);
++
++  useEffect(() => () => cancelCloseTimer(), [cancelCloseTimer]);
++
++  useEffect(() => {
++    if (!islandOpen) return;
++    syncAnchor();
++    const onResize = () => syncAnchor();
++    const onKey = (e: KeyboardEvent) => {
++      if (e.key === 'Escape') closeAll();
++    };
++    const onDown = (e: MouseEvent) => {
++      const target = e.target as Node | null;
++      if (!target) return;
++      if (pillRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
++      closeAll();
++    };
++    window.addEventListener('resize', onResize);
++    window.addEventListener('keydown', onKey);
++    window.addEventListener('mousedown', onDown);
++    return () => {
++      window.removeEventListener('resize', onResize);
++      window.removeEventListener('keydown', onKey);
++      window.removeEventListener('mousedown', onDown);
++    };
++  }, [islandOpen, syncAnchor, closeAll]);
 +
 +  const sessionById = useMemo(() => {
 +    const map = new Map<string, { title?: string | null; updatedAt?: string | null }>();
@@ -2194,14 +2814,18 @@ index 00000000..ef962e89
 +    const unread: IslandTaskRow[] = [];
 +
 +    for (const [sessionId, act] of activityMap.entries()) {
++      if (archivedIds.has(sessionId)) continue;
 +      const meta = sessionById.get(sessionId);
 +      const title = meta?.title?.trim() || sessionId.slice(0, 12);
-+      const preview = act.compactDetail || act.currentActionSummary || (act.phase === 'running' ? '正在执行任务…' : '已完成');
++      const preview =
++        act.compactDetail ||
++        act.currentActionSummary ||
++        (act.phase === 'running' ? '正在执行任务…' : '已完成');
 +      if (act.phase === 'needs-interaction') {
 +        waiting.push({ sessionId, title, preview, phase: 'waiting' });
 +      } else if (act.phase === 'running') {
 +        running.push({ sessionId, title, preview, phase: 'running' });
-+      } else if (act.attention) {
++      } else if (act.attention && !readIds.has(sessionId)) {
 +        unread.push({ sessionId, title, preview, phase: 'unread' });
 +      }
 +    }
@@ -2211,7 +2835,7 @@ index 00000000..ef962e89
 +      const seen = new Set(combined.map((r) => r.sessionId));
 +      for (const s of sessions) {
 +        if (combined.length >= 3) break;
-+        if (seen.has(s.id)) continue;
++        if (seen.has(s.id) || archivedIds.has(s.id)) continue;
 +        combined.push({
 +          sessionId: s.id,
 +          title: s.title?.trim() || '本地会话',
@@ -2227,7 +2851,45 @@ index 00000000..ef962e89
 +      runningCount: running.length,
 +      unreadCount: unread.length,
 +    };
-+  }, [activityMap, sessionById, sessions]);
++  }, [activityMap, sessionById, sessions, readIds, archivedIds]);
++
++  const effectiveSkinId = islandSettings.supported ? islandSettings.mascotSkin : localSkin;
++  const activeSkin =
++    CRUSH_ISLAND_SKINS.find((s) => s.id === effectiveSkinId) ?? CRUSH_ISLAND_SKINS[0];
++  const soundEnabled = islandSettings.supported
++    ? islandSettings.soundSettings.enabled
++    : localSoundEnabled;
++  const subtleReminders = islandSettings.supported
++    ? islandSettings.subtleReminders
++    : localSubtleReminders;
++
++  const handleToggleSound = () => {
++    const next = !soundEnabled;
++    if (islandSettings.supported) {
++      islandSettings.setSoundEnabled(next);
++    } else {
++      setLocalSoundEnabled(next);
++      try { localStorage.setItem('crush.island.soundEnabled', String(next)); } catch {}
++    }
++  };
++
++  const handleSelectSkin = (skinId: AgentIslandMascotSkin) => {
++    if (islandSettings.supported) {
++      islandSettings.setMascotSkin(skinId);
++    } else {
++      setLocalSkin(skinId);
++      try { localStorage.setItem('crush.island.skin', skinId); } catch {}
++    }
++  };
++
++  const handleToggleSubtleReminders = (next: boolean) => {
++    if (islandSettings.supported) {
++      void islandSettings.setSubtleReminders(next);
++    } else {
++      setLocalSubtleReminders(next);
++      try { localStorage.setItem('crush.island.subtleReminders', String(next)); } catch {}
++    }
++  };
 +
 +  const avatarState: CrushAvatarState = waitingRows.length > 0
 +    ? 'waitingApproval'
@@ -2253,190 +2915,381 @@ index 00000000..ef962e89
 +        ? `${unreadCount} 个未读结果`
 +        : peers.length > 0
 +          ? `crush · ${peers.length} 台在线`
-+          : 'crush 就绪';
-+
-+  const openHover = () => {
-+    if (closeTimerRef.current !== null) {
-+      window.clearTimeout(closeTimerRef.current);
-+      closeTimerRef.current = null;
-+    }
-+    setIslandOpen(true);
-+  };
-+
-+  const closeHover = () => {
-+    closeTimerRef.current = window.setTimeout(() => {
-+      setIslandOpen(false);
-+    }, 240);
-+  };
++          : '任务胶囊待机中';
 +
 +  const openSession = (sessionId: string) => {
-+    setIslandOpen(false);
++    closeAll();
 +    navigate(`/cc-agent/${encodeURIComponent(sessionId)}`);
++  };
++
++  const popoverLeft = anchorRect
++    ? Math.max(12, Math.min(anchorRect.left + anchorRect.width / 2 - PANEL_WIDTH / 2, window.innerWidth - PANEL_WIDTH - 12))
++    : 12;
++  const popoverTop = anchorRect ? Math.max(0, anchorRect.bottom - 2) : 44;
++
++  return (
++    <div
++      className={cn('relative flex items-center', className)}
++      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
++      onMouseEnter={openHover}
++      onMouseLeave={scheduleClose}
++    >
++      <button
++        ref={pillRef}
++        type="button"
++        onClick={() => {
++          if (islandOpen && pinned) {
++            closeAll();
++          } else {
++            syncAnchor();
++            setPinned(true);
++            setIslandOpen(true);
++          }
++        }}
++        aria-expanded={islandOpen}
++        aria-label="crush 灵动岛任务胶囊"
++        style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
++        className={cn(
++          'inline-flex h-[26px] items-center gap-2 rounded-full px-2.5 text-[11.5px] font-medium transition-all',
++          isLinux
++            ? 'border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[var(--shadow-chip-raised)] hover:bg-[var(--surface-hover)]'
++            : 'bg-[#111112]/94 text-white/92 shadow-[0_6px_20px_rgba(0,0,0,0.24)] ring-1 ring-white/15 backdrop-blur-xl hover:bg-[#1a1a1e] hover:ring-white/25',
++        )}
++      >
++        <CrushDynamicAvatar
++          size={18}
++          shape="circle"
++          state={avatarState}
++          variant={activeSkin.avatarVariant}
++        />
++        <span className="max-w-[144px] truncate">{pillText}</span>
++        <span
++          className="h-1.5 w-1.5 shrink-0 rounded-full"
++          style={{ backgroundColor: statusColor }}
++        />
++      </button>
++
++      {islandOpen &&
++        anchorRect &&
++        createPortal(
++          <div
++            ref={popoverRef}
++            onMouseEnter={openHover}
++            onMouseLeave={scheduleClose}
++            style={
++              {
++                position: 'fixed',
++                top: popoverTop,
++                left: popoverLeft,
++                width: PANEL_WIDTH,
++                paddingTop: 10,
++                zIndex: 10060,
++                WebkitAppRegion: 'no-drag',
++              } as CSSProperties
++            }
++          >
++            <div
++              role="dialog"
++              aria-label="crush 灵动岛状态窗"
++              className="overflow-hidden rounded-[22px] border border-white/15 bg-[#141416]/96 text-white/90 shadow-[0_20px_50px_rgba(0,0,0,0.48)] backdrop-blur-2xl"
++              style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
++            >
++              {/* Dynamic Island Header */}
++              <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
++                <div className="flex min-w-0 items-center gap-2.5">
++                  <CrushDynamicAvatar
++                    size={30}
++                    shape="circle"
++                    state={avatarState}
++                    variant={activeSkin.avatarVariant}
++                    interactive
++                  />
++                  <div className="min-w-0">
++                    <div className="truncate text-[12.5px] font-semibold text-white">
++                      {activeSkin.name} · 任务胶囊
++                    </div>
++                    <div className="truncate text-[11px] text-white/55">
++                      {waitingRows.length > 0
++                        ? '等待授权 · 点击下方按钮立即处理'
++                        : runningCount > 0
++                          ? `正在调用工具… (${runningCount} 个进行中)`
++                          : peers.length > 0
++                            ? `全部任务状态正常 · ${peers.length} 台舰艇在线`
++                            : '全部任务状态正常'}
++                    </div>
++                  </div>
++                </div>
++
++                <div className="flex shrink-0 items-center gap-1">
++                  <button
++                    type="button"
++                    onClick={handleToggleSound}
++                    title={soundEnabled ? '关闭任务胶囊声音' : '开启任务胶囊声音'}
++                    className="flex h-7 w-7 items-center justify-center rounded-full text-white/65 transition-colors hover:bg-white/10 hover:text-white"
++                  >
++                    {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
++                  </button>
++                  <button
++                    type="button"
++                    title="新建任务"
++                    onClick={() => {
++                      closeAll();
++                      navigate('/cc-agent/new');
++                    }}
++                    className="flex h-7 w-7 items-center justify-center rounded-full text-white/65 transition-colors hover:bg-white/10 hover:text-white"
++                  >
++                    <CirclePlus size={14} />
++                  </button>
++                  <button
++                    type="button"
++                    title="任务胶囊设置（切换角色皮肤与轻提醒）"
++                    onClick={() => setShowSettings((s) => !s)}
++                    className="flex h-7 w-7 items-center justify-center rounded-full text-white/65 transition-colors hover:bg-white/10 hover:text-white"
++                    style={
++                      showSettings
++                        ? { background: 'rgba(255,255,255,0.14)', color: '#fff' }
++                        : undefined
++                    }
++                  >
++                    <Settings size={14} />
++                  </button>
++                </div>
++              </div>
++
++              {/* Inline Settings Drawer (matching web prototype 1:1) */}
++              {showSettings ? (
++                <div className="space-y-3 p-3.5">
++                  <div className="text-[11px] font-medium text-white/55">选择灵动岛角色形象</div>
++                  <div className="grid grid-cols-3 gap-1.5">
++                    {CRUSH_ISLAND_SKINS.map((skin) => {
++                      const sel = skin.id === activeSkin.id;
++                      return (
++                        <button
++                          key={skin.id}
++                          type="button"
++                          onClick={() => handleSelectSkin(skin.id)}
++                          className="flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[11px] transition-colors"
++                          style={{
++                            borderColor: sel ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.08)',
++                            background: sel ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.03)',
++                          }}
++                        >
++                          <CrushDynamicAvatar
++                            size={18}
++                            shape="circle"
++                            state="idle"
++                            variant={skin.avatarVariant}
++                          />
++                          <span className="truncate">{skin.name}</span>
++                        </button>
++                      );
++                    })}
++                  </div>
++                  <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-[12px]">
++                    <span>轻提醒（仅变化图标，不向下弹出通知）</span>
++                    <input
++                      type="checkbox"
++                      checked={subtleReminders}
++                      onChange={(e) => handleToggleSubtleReminders(e.target.checked)}
++                      className="h-4 w-4 accent-[#417CDD]"
++                    />
++                  </label>
++                  {islandSettings.supported && (
++                    <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3 py-2 text-[12px]">
++                      <span>系统顶部原生灵动岛</span>
++                      <input
++                        type="checkbox"
++                        checked={islandSettings.enabled}
++                        onChange={(e) => islandSettings.setEnabled(e.target.checked)}
++                        className="h-4 w-4 accent-[#417CDD]"
++                      />
++                    </label>
++                  )}
++                  <button
++                    type="button"
++                    onClick={() => {
++                      closeAll();
++                      navigate('/settings?tab=notifications');
++                    }}
++                    className="flex w-full items-center justify-between rounded-xl bg-white/[0.06] px-3 py-2 text-[11.5px] font-medium text-white/85 transition-colors hover:bg-white/[0.12]"
++                  >
++                    <span>打开完整通知与声音设置</span>
++                    <ExternalLink size={12} />
++                  </button>
++                </div>
++              ) : (
++                <div className="space-y-2.5 p-3">
++                  {/* Pending Approval Highlight Card */}
++                  {waitingRows[0] && (
++                    <div className="rounded-2xl border border-[#EA6B17]/35 bg-[#EA6B17]/12 p-3">
++                      <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#FDBA74]">
++                        <ShieldAlert size={14} />
++                        <span className="truncate">{waitingRows[0].title}</span>
++                      </div>
++                      <code className="mt-1.5 block truncate rounded-lg bg-black/35 px-2.5 py-1.5 font-mono text-[11px] text-white/80">
++                        {waitingRows[0].preview}
++                      </code>
++                      <div className="mt-2.5 flex items-center gap-1.5">
++                        <button
++                          type="button"
++                          onClick={() => openSession(waitingRows[0].sessionId)}
++                          className="flex-1 rounded-full bg-white py-1 text-[11.5px] font-semibold text-[#151515] transition-colors hover:bg-white/90"
++                        >
++                          立即进入处理
++                        </button>
++                      </div>
++                    </div>
++                  )}
++
++                  {/* Live & Recent Tasks List */}
++                  <div className="space-y-1">
++                    {rows.length > 0 ? (
++                      rows.map((row) => (
++                        <div
++                          key={row.sessionId}
++                          className="group flex items-center gap-2.5 rounded-xl bg-white/[0.04] px-2.5 py-2 transition-colors hover:bg-white/[0.08]"
++                        >
++                          <span
++                            className="h-2 w-2 shrink-0 rounded-full"
++                            style={{
++                              backgroundColor:
++                                row.phase === 'waiting'
++                                  ? '#EA6B17'
++                                  : row.phase === 'running'
++                                    ? '#19D2C1'
++                                    : row.phase === 'unread'
++                                      ? '#417CDD'
++                                      : '#2AAE5B',
++                            }}
++                          />
++                          <div className="min-w-0 flex-1">
++                            <div className="truncate text-[12px] font-medium text-white/90">
++                              {row.title}
++                            </div>
++                            <div className="truncate text-[11px] text-white/50">{row.preview}</div>
++                          </div>
++                          <div className="flex shrink-0 items-center gap-1">
++                            <button
++                              type="button"
++                              onClick={() => openSession(row.sessionId)}
++                              title="查看会话"
++                              className="inline-flex h-6 items-center gap-1 rounded-full bg-white/10 px-2 text-[10.5px] text-white/85 transition-colors hover:bg-white/20"
++                            >
++                              <span>查看</span>
++                              <ExternalLink size={10} />
++                            </button>
++                            {row.phase === 'unread' && (
++                              <button
++                                type="button"
++                                onClick={() =>
++                                  setReadIds((prev) => new Set(prev).add(row.sessionId))
++                                }
++                                title="标为已读"
++                                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-white/20"
++                              >
++                                <Check size={11} />
++                              </button>
++                            )}
++                            <button
++                              type="button"
++                              onClick={() =>
++                                setArchivedIds((prev) => new Set(prev).add(row.sessionId))
++                              }
++                              title="暂时隐藏"
++                              className="flex h-6 w-6 items-center justify-center rounded-full text-white/45 transition-colors hover:bg-white/10 hover:text-white/85"
++                            >
++                              <Archive size={11} />
++                            </button>
++                          </div>
++                        </div>
++                      ))
++                    ) : (
++                      <div className="rounded-xl bg-white/[0.03] px-3 py-2.5 text-center text-[11.5px] text-white/50">
++                        暂无进行中的任务，点击右上角「+」发起新对话
++                      </div>
++                    )}
++                  </div>
++
++                  {/* Online Bridge Vessel Fleet Strip */}
++                  {peers.length > 0 && (
++                    <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px]">
++                      <span className="inline-flex min-w-0 items-center gap-1.5 text-white/75">
++                        <Laptop size={12} className="shrink-0 text-[#75A8FF]" />
++                        <span className="truncate">{peers.join(' · ')}</span>
++                      </span>
++                      <span className="shrink-0 rounded-full bg-[#2AAE5B]/20 px-2 py-0.5 font-medium text-[#6EE7B7] tabular-nums">
++                        {peers.length} 在线
++                      </span>
++                    </div>
++                  )}
++                </div>
++              )}
++            </div>
++          </div>,
++          document.body,
++        )}
++    </div>
++  );
++}
++
++export function CrushTopbarActions({ className }: { className?: string }) {
++  const { theme, setTheme } = useTheme();
++  const isDark = resolveIsDark(theme);
++
++  const [wallpaperId, setWallpaperId] = useState<WallpaperId>(() => {
++    const raw = window.electronAPI?.appearanceSettings?.getSync?.()?.wallpaperId;
++    return (raw as WallpaperId | undefined) ?? 'none';
++  });
++  const lastWallpaperRef = useRef<WallpaperId>('rose-quartz');
++
++  useEffect(() => {
++    if (wallpaperId !== 'none') lastWallpaperRef.current = wallpaperId;
++  }, [wallpaperId]);
++
++  useEffect(() => {
++    const off = window.electronAPI?.appearanceSettings?.onChanged?.((next) => {
++      if (next?.wallpaperId) setWallpaperId(next.wallpaperId as WallpaperId);
++    });
++    return () => off?.();
++  }, []);
++
++  const hasWallpaper = wallpaperId !== 'none';
++
++  const toggleWallpaperCanvas = () => {
++    const next: WallpaperId = hasWallpaper ? 'none' : lastWallpaperRef.current;
++    setWallpaperId(next);
++    void window.electronAPI?.appearanceSettings?.setPatch?.({ wallpaperId: next });
 +  };
 +
 +  return (
 +    <div
-+      className={cn('mr-2 flex items-center gap-1.5', className)}
++      className={cn('mr-2 flex items-center gap-1', className)}
 +      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
 +    >
-+      {/* Tri-platform Crush Dynamic Island Capsule (macOS / Windows / Linux) */}
-+      <div
-+        className="relative flex items-center"
-+        onMouseEnter={openHover}
-+        onMouseLeave={closeHover}
++      <Tip
++        text={
++          hasWallpaper
++            ? '关闭壁纸，恢复 crush 暖亚麻/碳灰素净底色'
++            : '开启背景壁纸'
++        }
++        side="bottom"
 +      >
 +        <button
 +          type="button"
-+          onClick={() => setIslandOpen((v) => !v)}
-+          aria-expanded={islandOpen}
-+          aria-label="crush 灵动岛任务胶囊"
++          onClick={toggleWallpaperCanvas}
++          aria-label={hasWallpaper ? '恢复素净底色' : '开启壁纸'}
 +          className={cn(
-+            'inline-flex h-[28px] items-center gap-2 rounded-full border px-2.5 text-[11.5px] font-medium transition-all',
-+            'border-[var(--border-default)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[var(--shadow-chip-raised)]',
-+            'hover:bg-[var(--surface-hover)]',
++            'inline-flex h-[28px] w-[28px] items-center justify-center rounded-full transition-colors',
++            hasWallpaper
++              ? 'bg-[var(--surface-chip)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
++              : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
 +          )}
 +        >
-+          <CrushDynamicAvatar size={18} shape="circle" state={avatarState} />
-+          <span className="max-w-[140px] truncate">{pillText}</span>
-+          <span
-+            className="h-1.5 w-1.5 shrink-0 rounded-full"
-+            style={{ backgroundColor: statusColor }}
-+          />
++          {hasWallpaper ? <ImageOff size={14} /> : <ImageIcon size={14} />}
 +        </button>
++      </Tip>
 +
-+        {islandOpen && (
-+          <div
-+            role="dialog"
-+            aria-label="crush 灵动岛状态窗"
-+            className="absolute right-0 top-full z-[10060] mt-2 w-[356px] overflow-hidden rounded-[22px] border border-white/15 bg-[#141416]/95 text-white/90 shadow-[0_20px_50px_rgba(0,0,0,0.45)] backdrop-blur-2xl"
-+          >
-+            {/* Dynamic Island Header */}
-+            <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
-+              <div className="flex min-w-0 items-center gap-2.5">
-+                <CrushDynamicAvatar size={30} shape="circle" state={avatarState} interactive />
-+                <div className="min-w-0">
-+                  <div className="truncate text-[12.5px] font-semibold text-white">
-+                    crush · 灵动岛任务胶囊
-+                  </div>
-+                  <div className="truncate text-[11px] text-white/55">
-+                    {waitingRows.length > 0
-+                      ? '有任务等待你确认或授权'
-+                      : runningCount > 0
-+                        ? `正在执行工具… (${runningCount} 个进行中)`
-+                        : peers.length > 0
-+                          ? `全部任务状态正常 · ${peers.length} 台舰艇在线`
-+                          : '全部任务状态正常'}
-+                  </div>
-+                </div>
-+              </div>
-+              <div className="flex shrink-0 items-center gap-1">
-+                <button
-+                  type="button"
-+                  title="新建对话"
-+                  onClick={() => {
-+                    setIslandOpen(false);
-+                    navigate('/cc-agent/new');
-+                  }}
-+                  className="flex h-7 w-7 items-center justify-center rounded-full text-white/65 transition-colors hover:bg-white/10 hover:text-white"
-+                >
-+                  <CirclePlus size={14} />
-+                </button>
-+                <button
-+                  type="button"
-+                  title="灵动岛与通知设置"
-+                  onClick={() => {
-+                    setIslandOpen(false);
-+                    navigate('/settings?tab=notifications');
-+                  }}
-+                  className="flex h-7 w-7 items-center justify-center rounded-full text-white/65 transition-colors hover:bg-white/10 hover:text-white"
-+                >
-+                  <Settings size={14} />
-+                </button>
-+              </div>
-+            </div>
-+
-+            <div className="space-y-2.5 p-3">
-+              {/* Pending Approval Highlight Card */}
-+              {waitingRows[0] && (
-+                <div className="rounded-2xl border border-[#EA6B17]/35 bg-[#EA6B17]/12 p-3">
-+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#FDBA74]">
-+                    <ShieldAlert size={14} />
-+                    <span className="truncate">{waitingRows[0].title}</span>
-+                  </div>
-+                  <p className="mt-1 truncate text-[11px] text-white/75">{waitingRows[0].preview}</p>
-+                  <button
-+                    type="button"
-+                    onClick={() => openSession(waitingRows[0].sessionId)}
-+                    className="mt-2.5 w-full rounded-full bg-white py-1 text-[11.5px] font-semibold text-[#151515] transition-colors hover:bg-white/90"
-+                  >
-+                    立即进入会话处理
-+                  </button>
-+                </div>
-+              )}
-+
-+              {/* Live & Recent Tasks */}
-+              <div className="space-y-1">
-+                {rows.length > 0 ? (
-+                  rows.map((row) => (
-+                    <div
-+                      key={row.sessionId}
-+                      className="flex items-center gap-2.5 rounded-xl bg-white/[0.04] px-2.5 py-2 transition-colors hover:bg-white/[0.08]"
-+                    >
-+                      <span
-+                        className="h-2 w-2 shrink-0 rounded-full"
-+                        style={{
-+                          backgroundColor:
-+                            row.phase === 'waiting'
-+                              ? '#EA6B17'
-+                              : row.phase === 'running'
-+                                ? '#19D2C1'
-+                                : row.phase === 'unread'
-+                                  ? '#417CDD'
-+                                  : '#2AAE5B',
-+                        }}
-+                      />
-+                      <div className="min-w-0 flex-1">
-+                        <div className="truncate text-[12px] font-medium text-white/90">
-+                          {row.title}
-+                        </div>
-+                        <div className="truncate text-[11px] text-white/50">{row.preview}</div>
-+                      </div>
-+                      <button
-+                        type="button"
-+                        onClick={() => openSession(row.sessionId)}
-+                        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[10.5px] text-white/85 transition-colors hover:bg-white/20"
-+                      >
-+                        <span>查看</span>
-+                        <ExternalLink size={10} />
-+                      </button>
-+                    </div>
-+                  ))
-+                ) : (
-+                  <div className="rounded-xl bg-white/[0.03] px-3 py-2.5 text-center text-[11.5px] text-white/50">
-+                    暂无进行中的任务，点击右上角「+」发起新对话
-+                  </div>
-+                )}
-+              </div>
-+
-+              {/* Online Bridge Vessel Fleet Strip */}
-+              {peers.length > 0 && (
-+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px]">
-+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-white/75">
-+                    <Laptop size={12} className="shrink-0 text-[#75A8FF]" />
-+                    <span className="truncate">{peers.join(' · ')}</span>
-+                  </span>
-+                  <span className="shrink-0 rounded-full bg-[#2AAE5B]/20 px-2 py-0.5 font-medium text-[#6EE7B7] tabular-nums">
-+                    {peers.length} 在线
-+                  </span>
-+                </div>
-+              )}
-+            </div>
-+          </div>
-+        )}
-+      </div>
-+
-+      {/* 1-Click Light / Dark Theme Toggle (28x28 rounded-full) */}
-+      <Tip text={isDark ? '切换到 crush Light（浅色）' : '切换到 crush Dark（深色）'} side="bottom">
++      <Tip text={isDark ? '切换到 crush Light（暖亚麻浅色）' : '切换到 crush Dark（碳灰深色）'} side="bottom">
 +        <button
 +          type="button"
 +          onClick={() => setTheme(isDark ? 'light' : 'dark')}
@@ -2446,6 +3299,18 @@ index 00000000..ef962e89
 +          {isDark ? <Sun size={15} /> : <Moon size={15} />}
 +        </button>
 +      </Tip>
++    </div>
++  );
++}
++
++export function CrushTopbarControls({ className }: { className?: string }) {
++  return (
++    <div
++      className={cn('flex items-center gap-1.5', className)}
++      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
++    >
++      <CrushAgentIslandPill />
++      <CrushTopbarActions />
 +    </div>
 +  );
 +}
@@ -2647,6 +3512,45 @@ index ee02eadf..0f23dc00 100644
 @@ -27 +27 @@ import { useBrandLogo } from '@/hooks/useBrandLogo';
 -import shareCharacterSrc from '@/assets/cindy-share-character.jpg';
 +import shareCharacterSrc from '@/assets/bot-presets/crush.png';
+diff --git a/apps/desktop/src/renderer/components/layout/ContentHeader.tsx b/apps/desktop/src/renderer/components/layout/ContentHeader.tsx
+index c9a7e187..9a880288 100644
+--- a/apps/desktop/src/renderer/components/layout/ContentHeader.tsx
++++ b/apps/desktop/src/renderer/components/layout/ContentHeader.tsx
+@@ -41,0 +42 @@ interface ContentHeaderProps {
++  center?: ReactNode;
+@@ -51,0 +53 @@ export function ContentHeader({
++  center,
+@@ -116 +118,12 @@ export function ContentHeader({
+-      <div className="flex h-full min-w-0 flex-1 items-center">{headerContent}</div>
++      <div className="relative z-[2] flex h-full min-w-0 flex-1 items-center">{headerContent}</div>
++
++      {center && (
++        <div className="pointer-events-none absolute inset-x-0 top-0 z-[3] flex h-full items-center justify-center px-16">
++          <div
++            className="pointer-events-auto"
++            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
++          >
++            {center}
++          </div>
++        </div>
++      )}
+@@ -118 +131,8 @@ export function ContentHeader({
+-      {trailing}
++      {trailing && (
++        <div
++          className="relative z-[4] flex h-full shrink-0 items-center"
++          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
++        >
++          {trailing}
++        </div>
++      )}
+@@ -136,0 +157 @@ export function ContentHeaderSlot({
++  center,
+@@ -140 +161 @@ export function ContentHeaderSlot({
+-  const hidden = useContentHeaderHidden({ sidebarVisible, rightSidebarAvailable }) && !trailing;
++  const hidden = useContentHeaderHidden({ sidebarVisible, rightSidebarAvailable }) && !trailing && !center;
+@@ -149,0 +171 @@ export function ContentHeaderSlot({
++        center={center}
 diff --git a/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx b/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx
 index b44b4190..1ca89fe6 100644
 --- a/apps/desktop/src/renderer/components/layout/GlobalDropImportListener.tsx
@@ -2654,12 +3558,12 @@ index b44b4190..1ca89fe6 100644
 @@ -163,0 +164 @@ export function GlobalDropImportListener({
 +      if (import.meta.env.VITE_BRIDGE_PERSONAL === '1' && path.toLowerCase().endsWith('.crush')) return;
 diff --git a/apps/desktop/src/renderer/components/layout/MainLayout.tsx b/apps/desktop/src/renderer/components/layout/MainLayout.tsx
-index b9d52567..7cd49946 100644
+index b9d52567..522ec092 100644
 --- a/apps/desktop/src/renderer/components/layout/MainLayout.tsx
 +++ b/apps/desktop/src/renderer/components/layout/MainLayout.tsx
 @@ -6,0 +7,2 @@ import { FirstRunGuide } from '@/features/first-run-guide/FirstRunGuide';
 +import { bridgePersonal } from '@/lib/bridgePersonal';
-+import { CrushTopbarControls } from '@/components/branding/CrushTopbarControls';
++import { CrushAgentIslandPill, CrushTopbarActions } from '@/components/branding/CrushTopbarControls';
 @@ -1534 +1536 @@ export function MainLayout() {
 -          navigate('/issues');
 +          navigate(bridgePersonal ? '/settings?tab=help' : '/issues');
@@ -2669,10 +3573,12 @@ index b9d52567..7cd49946 100644
 @@ -2089 +2091 @@ export function MainLayout() {
 -      <FirstRunGuide />
 +      {!bridgePersonal && <FirstRunGuide />}
-@@ -2182,0 +2185 @@ export function MainLayout() {
+@@ -2181,0 +2184 @@ export function MainLayout() {
++                  center={bridgePersonal ? <CrushAgentIslandPill /> : undefined}
+@@ -2182,0 +2186 @@ export function MainLayout() {
 +                    bridgePersonal ||
-@@ -2186,0 +2190 @@ export function MainLayout() {
-+                        {bridgePersonal && <CrushTopbarControls />}
+@@ -2186,0 +2191 @@ export function MainLayout() {
++                        {bridgePersonal && <CrushTopbarActions />}
 diff --git a/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx b/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx
 index 50c4194a..5bf17421 100644
 --- a/apps/desktop/src/renderer/components/log-support/LogSupportActions.tsx
@@ -3234,58 +4140,92 @@ index 1581bd00..65a482d1 100644
 -import cindyIconUrl from '@/../../resources/icon.png?url';
 +import cindyIconUrl from '@/assets/bot-presets/crush.png?url';
 diff --git a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
-index 26c7aaac..876e5aca 100644
+index 26c7aaac..e477145f 100644
 --- a/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
 +++ b/apps/desktop/src/renderer/components/sidebar/UserInfoSection.tsx
-@@ -33,0 +34,4 @@ import type { DesktopSavedAccount } from '@/lib/authService';
+@@ -1 +1,2 @@
+-import { useEffect, useRef, useState, type ReactNode } from 'react';
++import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
++import { createPortal } from 'react-dom';
+@@ -33,0 +35,4 @@ import type { DesktopSavedAccount } from '@/lib/authService';
 +import { bridgePersonal, bridgePersonalLabel } from '@/lib/bridgePersonal';
 +import { CrushDynamicAvatar } from '@/components/branding/CrushDynamicAvatar';
 +import { useBridgeVesselPeers } from '@/hooks/useBridgeVesselPeers';
 +import { useTheme, resolveIsDark } from '@/hooks/useTheme';
-@@ -95,0 +100,4 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -95,0 +101,33 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 +  const { peers: bridgePeers } = useBridgeVesselPeers();
 +  const { theme: activeTheme } = useTheme();
 +  const isDarkTheme = resolveIsDark(activeTheme);
 +  const [bridgeHoverOpen, setBridgeHoverOpen] = useState(false);
-@@ -105 +113,2 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
++  const [bridgeAnchorRect, setBridgeAnchorRect] = useState<DOMRect | null>(null);
++  const bridgePillRef = useRef<HTMLButtonElement>(null);
++  const bridgeCloseTimerRef = useRef<number | null>(null);
++
++  const openBridgeHover = () => {
++    if (bridgeCloseTimerRef.current !== null) {
++      window.clearTimeout(bridgeCloseTimerRef.current);
++      bridgeCloseTimerRef.current = null;
++    }
++    if (bridgePillRef.current) {
++      setBridgeAnchorRect(bridgePillRef.current.getBoundingClientRect());
++    }
++    setBridgeHoverOpen(true);
++  };
++
++  const closeBridgeHover = () => {
++    if (bridgeCloseTimerRef.current !== null) {
++      window.clearTimeout(bridgeCloseTimerRef.current);
++    }
++    bridgeCloseTimerRef.current = window.setTimeout(() => {
++      setBridgeHoverOpen(false);
++    }, 300);
++  };
++
++  useEffect(() => () => {
++    if (bridgeCloseTimerRef.current !== null) {
++      window.clearTimeout(bridgeCloseTimerRef.current);
++    }
++  }, []);
+@@ -105 +143,2 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -  const displayName = user?.name ?? (isLocal ? t('settings.userProfile.local.name') : '');
 +  const displayName = bridgePersonal && isLocal ? bridgePersonalLabel(navigator.language) :
 +    user?.name ?? (isLocal ? t('settings.userProfile.local.name') : '');
-@@ -304 +313 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -304 +343 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -    <DropdownMenu onOpenChange={(open) => open && void refreshSavedAccounts()}>
 +    <DropdownMenu onOpenChange={(open) => open && !bridgePersonal && void refreshSavedAccounts()}>
-@@ -312 +321 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -312 +351 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -        {renderSavedAccountItems()}
 +        {!bridgePersonal && renderSavedAccountItems()}
-@@ -318 +327 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -318 +357 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -        {mode === 'local' ? (
 +        {!bridgePersonal && mode === 'local' ? (
-@@ -376 +385 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -376 +415 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -  const mobileDownloadEntry = (
 +  const mobileDownloadEntry = !bridgePersonal && (
-@@ -408 +417,3 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -408 +447,3 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -                  {user?.avatar && !avatarError ? (
 +                  {bridgePersonal && isLocal ? (
 +                    <CrushDynamicAvatar size={36} shape="circle" interactive />
 +                  ) : user?.avatar && !avatarError ? (
-@@ -483 +494,3 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -483 +524,3 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -              {user?.avatar && !avatarError ? (
 +              {bridgePersonal && isLocal ? (
 +                <CrushDynamicAvatar size={27} shape="circle" interactive />
 +              ) : user?.avatar && !avatarError ? (
-@@ -532 +545,3 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -532 +575,3 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -                <span className="truncate opacity-80">{visibleVersionLabel}</span>
 +                <span className="truncate opacity-80">
 +                  {bridgePersonal ? `${visibleVersionLabel} · ${isDarkTheme ? 'crush Dark' : 'crush Light'}` : visibleVersionLabel}
 +                </span>
-@@ -547,0 +563,47 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -547,0 +593,65 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 +        ) : bridgePersonal ? (
 +          <div
 +            className="device-status-pill relative mr-0.5 shrink-0"
-+            onMouseEnter={() => setBridgeHoverOpen(true)}
-+            onMouseLeave={() => setBridgeHoverOpen(false)}
++            onMouseEnter={openBridgeHover}
++            onMouseLeave={closeBridgeHover}
 +          >
 +            <button
++              ref={bridgePillRef}
 +              type="button"
 +              onClick={() => navigate('/settings')}
 +              title="已连接舰艇设备（悬停查看列表）"
@@ -3297,36 +4237,53 @@ index 26c7aaac..876e5aca 100644
 +              />
 +              <span>{bridgePeers.length || 1}</span>
 +            </button>
-+            {bridgeHoverOpen && (
++            {bridgeHoverOpen && bridgeAnchorRect && createPortal(
 +              <div
-+                data-menu-surface=""
-+                className="absolute bottom-full right-0 z-[10010] mb-2 w-[238px] rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-2.5 text-left shadow-[var(--shadow-menu)]"
++                onMouseEnter={openBridgeHover}
++                onMouseLeave={closeBridgeHover}
++                style={
++                  {
++                    position: 'fixed',
++                    left: Math.max(12, Math.min(bridgeAnchorRect.right - 238, window.innerWidth - 250)),
++                    bottom: Math.max(12, window.innerHeight - bridgeAnchorRect.top - 2),
++                    width: 238,
++                    paddingBottom: 10,
++                    zIndex: 10060,
++                    WebkitAppRegion: 'no-drag',
++                  } as CSSProperties
++                }
 +              >
-+                <div className="flex items-center justify-between px-1 pb-1.5 text-11 text-[var(--text-tertiary)]">
-+                  <span>已连接舰艇设备</span>
-+                  <span className="tabular-nums">{bridgePeers.length || 1} 台在线</span>
-+                </div>
-+                <div className="space-y-1">
-+                  {(bridgePeers.length > 0 ? bridgePeers : ['本机']).map((name) => (
-+                    <div
-+                      key={name}
-+                      className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-12 hover:bg-[var(--surface-hover-soft)]"
-+                    >
-+                      <div className="min-w-0">
-+                        <div className="truncate font-medium text-[var(--text-primary)]">{name}</div>
-+                        <div className="truncate text-10 text-[var(--text-secondary)]">在线 · 已授权舰艇</div>
++                <div
++                  data-menu-surface=""
++                  className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] p-2.5 text-left shadow-[var(--shadow-menu)]"
++                >
++                  <div className="flex items-center justify-between px-1 pb-1.5 text-11 text-[var(--text-tertiary)]">
++                    <span>已连接舰艇设备</span>
++                    <span className="tabular-nums">{bridgePeers.length || 1} 台在线</span>
++                  </div>
++                  <div className="space-y-1">
++                    {(bridgePeers.length > 0 ? bridgePeers : ['本机']).map((name) => (
++                      <div
++                        key={name}
++                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-12 hover:bg-[var(--surface-hover-soft)]"
++                      >
++                        <div className="min-w-0">
++                          <div className="truncate font-medium text-[var(--text-primary)]">{name}</div>
++                          <div className="truncate text-10 text-[var(--text-secondary)]">在线 · 已授权舰艇</div>
++                        </div>
++                        <span
++                          className="h-2 w-2 shrink-0 rounded-full"
++                          style={{ backgroundColor: 'var(--card-status-done, #2AAE5B)' }}
++                        />
 +                      </div>
-+                      <span
-+                        className="h-2 w-2 shrink-0 rounded-full"
-+                        style={{ backgroundColor: 'var(--card-status-done, #2AAE5B)' }}
-+                      />
-+                    </div>
-+                  ))}
++                    ))}
++                  </div>
 +                </div>
-+              </div>
++              </div>,
++              document.body,
 +            )}
 +          </div>
-@@ -552 +614 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
+@@ -552 +662 @@ export function UserInfoSection({ isCollapsed, onOpenUpdateNotice }: UserInfoSec
 -        {(onOpenUpdateNotice || isFlameReopen) && (
 +        {!bridgePersonal && (onOpenUpdateNotice || isFlameReopen) && (
 diff --git a/apps/desktop/src/renderer/components/title-bar/MenuButton.tsx b/apps/desktop/src/renderer/components/title-bar/MenuButton.tsx
@@ -4076,6 +5033,15 @@ index 48577f4e..61b22c07 100644
 +      void navigate('/settings?tab=providers');
 +      return;
 +    }
+diff --git a/apps/desktop/src/renderer/hooks/useTheme.ts b/apps/desktop/src/renderer/hooks/useTheme.ts
+index e883a77c..fc7be2b6 100644
+--- a/apps/desktop/src/renderer/hooks/useTheme.ts
++++ b/apps/desktop/src/renderer/hooks/useTheme.ts
+@@ -13,0 +14 @@ import { AppearanceMotionContext } from '../appearance/AppearanceMotionContext';
++import { bridgePersonal } from '../lib/bridgePersonal';
+@@ -52 +53 @@ export function getStoredTheme(): Theme {
+-  return 'system';
++  return bridgePersonal ? 'light' : 'system';
 diff --git a/apps/desktop/src/renderer/i18n/index.ts b/apps/desktop/src/renderer/i18n/index.ts
 index b39fdc8c..0f474d98 100644
 --- a/apps/desktop/src/renderer/i18n/index.ts
@@ -4259,17 +5225,39 @@ index c6cc3faf..ad4a91a8 100644
 +      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${CRUSH_MARK_PATH}"/></svg>`
 +      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path transform="${CINDY_MARK_TRANSFORM}" d="${CINDY_MARK_PATH}"/></svg>`)
 diff --git a/apps/desktop/src/renderer/quota-tray-panel.tsx b/apps/desktop/src/renderer/quota-tray-panel.tsx
-index d4a6ea88..1a254c4f 100644
+index d4a6ea88..742c89a0 100644
 --- a/apps/desktop/src/renderer/quota-tray-panel.tsx
 +++ b/apps/desktop/src/renderer/quota-tray-panel.tsx
+@@ -2 +2 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
+-import { ArrowLeft, ArrowUpRight, ChevronRight, MonitorSmartphone, RefreshCw, Settings } from 'lucide-react';
++import { ArrowLeft, ArrowUpRight, ChevronRight, MonitorSmartphone, Pin, PinOff, RefreshCw, Settings } from 'lucide-react';
 @@ -4,0 +5 @@ import wordmarkDark from '../../native/menubar/wordmark-dark.png';
 +import { CRUSH_CRESCENT_PATH, CRUSH_STAR_PATH } from '../shared/brandMarkPaths';
 @@ -7,0 +9 @@ import type { QuotaTrayBridge } from '../shared/quotaTray';
 +import { bridgePersonal } from './lib/bridgePersonal';
-@@ -243 +245 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
+@@ -48,0 +51 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
++  const [pinned, setPinned] = useState(false);
+@@ -60,0 +64 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
++      setPinned(false);
+@@ -174,0 +179,3 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
++  if (view.appearance === 'light' || view.appearance === 'dark') {
++    style.colorScheme = view.appearance;
++  }
+@@ -243 +250 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
 -      {currentPage === 'main' ? <><picture><source media="(prefers-color-scheme: dark)" srcSet={wordmarkDark}/><img className="wordmark" src={wordmarkLight} alt="Cindy"/></picture>
 +      {currentPage === 'main' ? <><picture><source media="(prefers-color-scheme: dark)" srcSet={wordmarkDark}/><img className="wordmark" src={wordmarkLight} alt={bridgePersonal ? 'crush' : 'Cindy'}/></picture>
-@@ -259,2 +261,9 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
+@@ -247,2 +254,8 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
+-        <button className="refresh icon-button" aria-label={s.refresh} onClick={() => { setSpins(spins + 1); window.quotaTray.refresh(); }}>
+-          <RefreshCw size={16} style={{ rotate: (spins * 360) + 'deg' }}/></button></> :
++        <button className="refresh icon-button" aria-label={s.refresh} title={s.refresh} onClick={() => { setSpins(spins + 1); window.quotaTray.refresh(); }}>
++          <RefreshCw size={15} style={{ rotate: (spins * 360) + 'deg' }}/></button>
++        <button className="pin-btn icon-button" aria-label={pinned ? '取消固定' : '固定状态窗'} title={pinned ? '取消固定状态窗' : '固定状态窗'} aria-pressed={pinned} onClick={() => {
++          const next = !pinned;
++          setPinned(next);
++          window.quotaTray.setPinned?.(next);
++        }}>
++          {pinned ? <PinOff size={14}/> : <Pin size={14}/>}</button></> :
+@@ -259,2 +272,9 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
 -        <svg viewBox="0 0 1 1" aria-hidden="true"><polygon points="0,0 1,.4354 1,.5636 0,1 0,.6551 .352,.4995 0,.3442"/></svg>
 -        {s.openApp}<kbd>Ctrl O</kbd>
 +        {bridgePersonal ? (
@@ -4281,9 +5269,51 @@ index d4a6ea88..1a254c4f 100644
 +          <svg viewBox="0 0 1 1" aria-hidden="true"><polygon points="0,0 1,.4354 1,.5636 0,1 0,.6551 .352,.4995 0,.3442"/></svg>
 +        )}
 +        {s.openApp}<kbd>{/Mac/i.test(navigator.platform) ? '⌘ O' : 'Ctrl O'}</kbd>
-@@ -287 +296 @@ export function QuotaTray() {
+@@ -283,0 +304 @@ export function QuotaTray() {
++    document.documentElement.style.colorScheme = view.appearance ?? 'light dark';
+@@ -287 +308 @@ export function QuotaTray() {
 -  return view ? <Card key={generation} view={view} now={now} hidden={hidden}/> : <header aria-busy="true"><strong>CINDY.</strong><progress/></header>;
 +  return view ? <Card key={generation} view={view} now={now} hidden={hidden}/> : <header aria-busy="true"><strong>{bridgePersonal ? 'crush.' : 'CINDY.'}</strong><progress/></header>;
+diff --git a/apps/desktop/src/renderer/quota-tray-routing.tsx b/apps/desktop/src/renderer/quota-tray-routing.tsx
+index 8fb446b9..7d3a8e8f 100644
+--- a/apps/desktop/src/renderer/quota-tray-routing.tsx
++++ b/apps/desktop/src/renderer/quota-tray-routing.tsx
+@@ -14,0 +15 @@ import { Logo, text } from './quota-tray-pages';
++import { bridgePersonal } from './lib/bridgePersonal';
+@@ -692 +693,29 @@ export function QuotaSection({
+-      {measured.length === 0 && unmeasured.length === 0 && hasFlatHeader && <div className="quota-empty-copy">
++      {measured.length === 0 && unmeasured.length === 0 && (bridgePersonal ? (() => {
++        const onlineDevices = (view.devices ?? []).filter(device => device.online);
++        return <div className="crush-local-wrap">
++          {onlineDevices.length > 0 && <div className="crush-fleet-tubes">
++            {onlineDevices.slice(0, 4).map(device => <button key={device.id} type="button" className="crush-fleet-tube" onClick={() => window.quotaTray.openDeviceManagement()}>
++              <span className="crush-fleet-state">{device.isSelf ? '本机' : '在线'}</span>
++              <span className="crush-fleet-well" data-self={device.isSelf || undefined}>
++                <i style={{ height: device.isSelf ? '78%' : '64%' }}/>
++              </span>
++              <span className="crush-fleet-name">{device.name}</span>
++            </button>)}
++          </div>}
++          <div className="tile crush-local-card">
++            <div className="crush-local-head">
++              <span className="crush-local-title">{view.headlinePrimary || 'crush 舰桥就绪'}</span>
++              {onlineDevices.length > 0 && (
++                <span className="crush-local-badge">
++                  <i/>
++                  {onlineDevices.length} 台在线
++                </span>
++              )}
++            </div>
++            <button type="button" className="crush-local-action" onClick={() => window.quotaTray.openProviderSettings()}>
++              <span>连接模型配额来源（Claude / Codex / Gemini）</span>
++              <ChevronRight size={14}/>
++            </button>
++          </div>
++        </div>;
++      })() : hasFlatHeader ? <div className="quota-empty-copy">
+@@ -695 +724 @@ export function QuotaSection({
+-      </div>}
++      </div> : null)}
 diff --git a/apps/desktop/src/renderer/router.tsx b/apps/desktop/src/renderer/router.tsx
 index 01ff4c77..ab6f8251 100644
 --- a/apps/desktop/src/renderer/router.tsx
@@ -4360,38 +5390,84 @@ index 463ea49c..ccad5b44 100644
 +[data-platform='linux'][data-theme='cindy-light'] [data-menu-surface],
 +[data-platform='linux'][data-theme='cindy-dark'] [data-menu-surface] {
 diff --git a/apps/desktop/src/renderer/styles/quota-tray.css b/apps/desktop/src/renderer/styles/quota-tray.css
-index a2e49624..2e385e8d 100644
+index a2e49624..f5fdb1c0 100644
 --- a/apps/desktop/src/renderer/styles/quota-tray.css
 +++ b/apps/desktop/src/renderer/styles/quota-tray.css
 @@ -9 +9 @@
 -  font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
 +  font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif;
-@@ -28 +28 @@ header small { font-size: 11px; }
+@@ -19,0 +20,2 @@ body { margin: 0; }
++  border: .75px solid var(--edge);
++  box-shadow: inset 0 .5px 0 var(--edge);
+@@ -28 +30 @@ header small { font-size: 11px; }
 -.wordmark { width: 40px; height: auto; display: block; }
 +.wordmark { width: 48px; height: auto; display: block; }
-@@ -225 +225 @@ footer[hidden] { display: none; }
+@@ -43,0 +46,19 @@ button:disabled { opacity: .3; cursor: default; }
++.pin-btn[aria-pressed=true] { background: var(--ink5); color: var(--ink); }
++.crush-local-wrap { padding: 8px 12px 4px; display: grid; gap: 10px; }
++.crush-fleet-tubes { display: flex; gap: 8px; padding: 2px 4px 0; }
++.crush-fleet-tube { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px 0; }
++.crush-fleet-tube:hover { background: none; }
++.crush-fleet-state { font-size: 11px; font-weight: 600; color: var(--ink); line-height: 1; }
++.crush-fleet-well { position: relative; width: 38px; height: 68px; border-radius: 11px; background: linear-gradient(var(--wellTop), var(--wellBottom)); box-shadow: inset 0 0 0 .5px var(--ink4), inset 0 1px 3px var(--wellShade); overflow: hidden; display: block; }
++.crush-fleet-well[data-self=true] { box-shadow: inset 0 0 0 1px var(--ink2), inset 0 1px 3px var(--wellShade); }
++.crush-fleet-well > i { position: absolute; inset: auto 3px 3px 3px; border-radius: 7px; background: var(--liquid); display: block; }
++.crush-fleet-well[data-self=true] > i { background: var(--spare); }
++.crush-fleet-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--ink2); }
++.crush-local-card { padding: 10px 11px; display: grid; gap: 7px; }
++.crush-local-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
++.crush-local-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
++.crush-local-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; color: var(--spare); background: color-mix(in srgb, var(--spare) 12%, transparent); }
++.crush-local-badge i { width: 6px; height: 6px; border-radius: 50%; background: var(--spare); }
++.crush-local-sub { margin: 0; font-size: 11.5px; color: var(--ink3); line-height: 1.4; }
++.crush-local-action { display: inline-flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px; border-radius: 10px; background: var(--ink5); font-size: 12px; font-weight: 500; color: var(--ink); }
++.crush-local-action:hover { background: var(--ink4); }
+@@ -225 +246 @@ footer[hidden] { display: none; }
 -.open-app { display: flex; align-items: center; gap: 8px; height: 30px; }
 +.open-app { display: flex; align-items: center; gap: 7px; height: 30px; }
-@@ -226,0 +227 @@ footer[hidden] { display: none; }
+@@ -226,0 +248 @@ footer[hidden] { display: none; }
 +.open-app > svg.crush-mark { width: 14px; height: 14px; fill: none; }
 diff --git a/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts b/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
-index abcc5aa7..b62d2f2a 100644
+index abcc5aa7..d454373b 100644
 --- a/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
 +++ b/apps/desktop/src/renderer/themes/builtin/cindy-dark.ts
 @@ -2 +2 @@ import type { Theme } from '../types';
 -import cindyLogoDark from '../../assets/cindy-logo-dark.png';
 +import cindyLogoDark from '@/assets/bot-presets/crush.png';
-@@ -188 +188 @@ export const cindyDark: Theme = {
+@@ -114 +114 @@ const GENERATED_OVERRIDES = {
+-  "tooltip-bg": "#181818",
++  "tooltip-bg": "#111111",
+@@ -146 +146 @@ const GENERATED_OVERRIDES = {
+-  "send-btn-disabled-icon": "#464646",
++  "send-btn-disabled-icon": "#5A5A5A",
+@@ -170,0 +171 @@ const GENERATED_OVERRIDES = {
++  "sidebar-user-card-bg": "rgba(255, 255, 255, 0.05)",
+@@ -174 +175 @@ const GENERATED_OVERRIDES = {
+-  "slider-track": "#626262",
++  "slider-track": "#4E4E4E",
+@@ -188 +189 @@ export const cindyDark: Theme = {
 -  name: 'CINDY Dark',
 +  name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush Dark' : 'CINDY Dark',
 diff --git a/apps/desktop/src/renderer/themes/builtin/cindy-light.ts b/apps/desktop/src/renderer/themes/builtin/cindy-light.ts
-index f230d0aa..878d026d 100644
+index f230d0aa..40a397b6 100644
 --- a/apps/desktop/src/renderer/themes/builtin/cindy-light.ts
 +++ b/apps/desktop/src/renderer/themes/builtin/cindy-light.ts
 @@ -2 +2 @@ import type { Theme } from '../types';
 -import cindyLogoLight from '../../assets/cindy-logo-light.png';
 +import cindyLogoLight from '@/assets/bot-presets/crush.png';
-@@ -188 +188 @@ export const cindyLight: Theme = {
+@@ -142,2 +142,2 @@ const GENERATED_OVERRIDES = {
+-  "send-btn-disabled-bg": "#444242",
+-  "send-btn-disabled-icon": "#585555",
++  "send-btn-disabled-bg": "#E6E6E0",
++  "send-btn-disabled-icon": "rgba(0, 0, 0, 0.32)",
+@@ -161,0 +162 @@ const GENERATED_OVERRIDES = {
++  "msg-table-header-bg": "#F2F2ED",
+@@ -164,0 +166 @@ const GENERATED_OVERRIDES = {
++  "sidebar-user-card-bg": "rgba(255, 255, 255, 0.25)",
+@@ -174 +176 @@ const GENERATED_OVERRIDES = {
+-  "slider-track": "#A3A39E",
++  "slider-track": "#D5D5CE",
+@@ -188 +190 @@ export const cindyLight: Theme = {
 -  name: 'CINDY Light',
 +  name: import.meta.env.VITE_BRIDGE_PERSONAL === '1' ? 'crush Light' : 'CINDY Light',
 diff --git a/apps/desktop/src/renderer/themes/families.ts b/apps/desktop/src/renderer/themes/families.ts
@@ -4489,6 +5565,12 @@ index 4b5b3f47..bd75daed 100644
 @@ -20 +22 @@ export function getManagedWorktreeReservedName(branch: string): string | null {
 -  if (branch.startsWith(legacyMarker)) {
 +  if (!personal && branch.startsWith(legacyMarker)) {
+diff --git a/apps/desktop/src/shared/menubarQuota.ts b/apps/desktop/src/shared/menubarQuota.ts
+index 3ffb73f8..24b48dca 100644
+--- a/apps/desktop/src/shared/menubarQuota.ts
++++ b/apps/desktop/src/shared/menubarQuota.ts
+@@ -332,0 +333 @@ export interface MenubarView {
++  appearance?: 'light' | 'dark';
 diff --git a/apps/desktop/src/shared/projectAutomationPaths.ts b/apps/desktop/src/shared/projectAutomationPaths.ts
 index 1939402f..279abff9 100644
 --- a/apps/desktop/src/shared/projectAutomationPaths.ts
@@ -4501,12 +5583,35 @@ index 1939402f..279abff9 100644
 +  'automations', 'schedules.json',
 +] as const;
 diff --git a/apps/desktop/src/shared/quotaPanelDesign.ts b/apps/desktop/src/shared/quotaPanelDesign.ts
-index 6ee5ad5b..d2d6ceba 100644
+index 6ee5ad5b..e3577974 100644
 --- a/apps/desktop/src/shared/quotaPanelDesign.ts
 +++ b/apps/desktop/src/shared/quotaPanelDesign.ts
+@@ -25,8 +25,8 @@ export const QUOTA_PANEL_DESIGN = {
+-    panelBase: ['#d6d4d1', '#262523'],
+-    panelTint: ['#f8f7f380', '#1a19188a'],
+-    glassScrim: ['#f8f7f34d', '#1a191880'],
+-    panelGlow: ['#ea6b1717', '#ea6b171f'],
+-    panelGlow2: ['#ffffff8c', '#fff4e40a'],
+-    wellTop: ['#ffffffb3', '#f2efe912'],
+-    wellBottom: ['#ffffff80', '#f2efe906'],
+-    wellShade: ['#0000000f', '#00000057'],
++    panelBase: ['#e7e5e0', '#232220'],
++    panelTint: ['#f8f7f3a6', '#1a191899'],
++    glassScrim: ['#f8f7f359', '#1a191885'],
++    panelGlow: ['#ea6b171c', '#ea6b1724'],
++    panelGlow2: ['#ffffff96', '#fff4e40c'],
++    wellTop: ['#ffffffb3', '#f2efe914'],
++    wellBottom: ['#ffffff80', '#f2efe907'],
++    wellShade: ['#00000012', '#0000005c'],
 @@ -34 +34 @@ export const QUOTA_PANEL_DESIGN = {
 -    brand: ['#f70121', '#f70121'],
 +    brand: ['#417cdd', '#75a8ff'],
+diff --git a/apps/desktop/src/shared/quotaTray.ts b/apps/desktop/src/shared/quotaTray.ts
+index b3f5871a..7885512d 100644
+--- a/apps/desktop/src/shared/quotaTray.ts
++++ b/apps/desktop/src/shared/quotaTray.ts
+@@ -16,0 +17 @@ export interface QuotaTrayBridge {
++  setPinned?(pinned: boolean): void;
 diff --git a/apps/desktop/vite.main.config.ts b/apps/desktop/vite.main.config.ts
 index 15dcc6b2..7c8caf47 100644
 --- a/apps/desktop/vite.main.config.ts
