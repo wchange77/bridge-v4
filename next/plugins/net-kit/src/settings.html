@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crush 网络巡线设置</title>
+  <link rel="stylesheet" href="/settings.css">
+  <style>
+    .steps {display:grid;gap:12px;margin:8px 0;padding:0;list-style:none}
+    .steps li {display:flex;gap:10px;align-items:flex-start}
+    .steps b {display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:rgba(50,162,141,.16);color:light-dark(#126250,#73dcc7)}
+    .card {align-items:stretch;flex-direction:column}
+    summary {cursor:pointer;font-weight:550;padding:6px 0}
+    input[type=text] {width:100%;padding:9px;border-radius:8px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;font:inherit}
+    input[type=radio] {accent-color:#198776}
+    label {display:block;padding:6px 0;cursor:pointer}
+    .hint {margin:3px 0}
+    .warning {font-size:12px;line-height:1.55;color:light-dark(#8a5406,#f4c57f)}
+    .footer {flex-wrap:wrap}
+    [hidden] {display:none!important}
+  </style>
+</head>
+<body>
+  <main class="root">
+    <section class="card">
+      <strong>在巡线台配置本机网络</strong>
+      <ol class="steps">
+        <li><b>1</b><div>检查设备<p class="hint">打开「网络巡线」，先看总览中的六项读数。</p></div></li>
+        <li><b>2</b><div>查看异常<p class="hint">点开待检查的项目，按「检查依据」中的提示处理。</p></div></li>
+        <li><b>3</b><div>预览配置<p class="hint">进入「配置向导」查看将改动的项目，确认后才会应用。</p></div></li>
+      </ol>
+    </section>
+    <div class="card">
+      <strong id="mode">正在查看诊断工具…</strong>
+      <p class="hint">使用现有的本机网络配置。切换诊断工具不会直接改变系统代理。</p>
+      <details id="advanced">
+        <summary>高级设置 · 诊断工具来源</summary>
+        <label><input type="radio" name="source" id="builtin" checked> 内置版本（推荐）</label>
+        <label><input type="radio" name="source" id="manual"> 本机开发版</label>
+        <section id="location" hidden>
+          <p class="warning">此目录中的程序会在本机运行。只选择你信任的开发副本。</p>
+          <label for="wnk-root">源码目录</label>
+          <input type="text" id="wnk-root" placeholder="粘贴完整的本机目录" maxlength="2048" autocomplete="off">
+        </section>
+        <footer class="footer"><button class="btn" id="save-btn" disabled type="button">保存诊断设置</button></footer>
+      </details>
+      <span class="status" id="status" role="status"></span>
+    </div>
+  </main>
+  <script src="/settings.js"></script>
+</body>
+</html>

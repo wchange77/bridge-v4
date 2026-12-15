@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '3e89db93f0de7f7400e54e945eeb07fbd4836e9a';
-const expectedTree = '7e567815bc93cb250d05ebade8d0bbf224fe17e5';
+const expectedTree = '96d973182de5d030ebc116c627c7c0a818326b06';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy');
@@ -42,6 +42,7 @@ if (fresh) {
   git('add', '--', portrait);
   for (const rel of [
     'apps/desktop/resources/icon.png',
+    'apps/desktop/cindy-updater/src-tauri/icons/icon.png',
     'apps/desktop/resources/icon-dock.png',
     'apps/desktop/resources/companion-preset-avatars/cindy.png',
     'apps/desktop/native/agent-island/mascots/cindy.png',

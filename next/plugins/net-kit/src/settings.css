@@ -1,0 +1,217 @@
+:root {
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+body {
+  margin: 0;
+  padding: 12px 14px 16px;
+  color: var(--text-primary, inherit);
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 100%;
+}
+
+.card,
+.meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default, rgba(127, 127, 127, 0.22));
+  background: var(--surface-elevated, rgba(127, 127, 127, 0.06));
+}
+
+.meta-text {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.meta-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meta-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.meta-sub,
+.meta-sync,
+.hint {
+  font-size: 12px;
+  color: var(--text-secondary, rgba(127, 127, 127, 0.85));
+  overflow-wrap: anywhere;
+}
+
+.pill {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border-default, rgba(127, 127, 127, 0.25));
+  background: var(--surface-chip, rgba(127, 127, 127, 0.1));
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.seg-btn {
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default, rgba(127, 127, 127, 0.25));
+  background: var(--surface-elevated, transparent);
+  color: var(--text-primary, inherit);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg-btn[aria-pressed="true"] {
+  border-color: var(--accent, var(--focus-ring, #4f7cff));
+  background: var(--surface-chip, rgba(79, 124, 255, 0.14));
+}
+
+.role-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.role-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default, rgba(127, 127, 127, 0.2));
+  background: var(--surface-elevated, rgba(127, 127, 127, 0.04));
+}
+
+.role-info {
+  flex: 1 1 180px;
+}
+
+.role-label {
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.role-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary, rgba(127, 127, 127, 0.85));
+}
+
+.role-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel-seats {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.seat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--border-default, rgba(127, 127, 127, 0.25));
+  background: var(--surface-chip, rgba(127, 127, 127, 0.1));
+}
+
+.seat-remove {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary, inherit);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+}
+
+.btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default, rgba(127, 127, 127, 0.26));
+  background: var(--surface-elevated, transparent);
+  color: var(--text-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.btn-ghost {
+  color: var(--text-secondary, inherit);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.status {
+  font-size: 12px;
+  color: var(--text-secondary, rgba(127, 127, 127, 0.85));
+  min-height: 18px;
+}
+
+.alert-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  background: rgba(234, 179, 8, 0.1);
+  font-size: 12px;
+}

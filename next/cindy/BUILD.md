@@ -13,6 +13,10 @@ NODE_OPTIONS=--max-old-space-size=14336 node next/cindy/compile.cjs
 
 脚本读取宿主的 Electron Forge 目标，逐项编译 Vite 主进程、预加载和界面。它会把随附插件及舰艇连接模块的 SHA-256 摘要写入构建。更改插件后先重新打包再编译。开发启动脚本不自动安装这些组件。
 
+网络巡线从 [workstation-net-kit](../plugins/net-kit/src/README.zh-CN.md) 的固定提交 `56dc5cb` 组装。已有完整本机仓库时可以使用 `python3 -B next/pack.py --net-kit-source /path/to/workstation-net-kit`，只读取该提交中的文件。已有相同版本的插件包时，可以同时传 `--net-kit` 和 `--net-kit-sha256`。仅测试其他七个插件时可指定 `--without-net-kit`。
+
+Windows 更新时在应用资源目录内创建待替换文件，确保桌面用户拥有读取权限。不要把远程临时目录的私有访问控制列表连同应用包一起移入。macOS 的两个原生状态组件需要按本机架构重新构建，终端启动辅助程序须保留执行权限。签名后使用 `codesign --verify --deep --strict` 验证。
+
 ## 准备本地依赖
 
 在 `next/.work/build/` 下按平台准备以下输入。版本为 Electron 42.11.16 与 Cindy 0.1.174。原生插件须与平台、CPU 和 Electron ABI 匹配。
@@ -43,7 +47,7 @@ node next/cindy/verify.cjs mac
 
 Linux 输出在 `next/.work/ship/`。Windows 产物是完整的 win-shell 目录，保留 resources 与可执行文件的相对位置。Mac 构建目录仍使用舰桥.app，部署前改名为 `crush · 舰桥.app` 并在本机完成代码签名和验证。上述步骤不会部署或重启在线服务。
 
-`verify.cjs` 只读检查组装结果，包括内置端点、连接组件、六个插件、Pi 压缩包与许可、头像和 16 张壁纸。它不启动应用，也不访问用户配置。桌面更新后，另行核对实际运行进程、界面就绪状态、启用组件及同一进程的舰艇心跳。系统钥匙串可能会要求本机用户确认新签名。未完成系统授权时，保留原凭据及加密方式，避免把上次运行记录当成当前上线状态。
+`verify.cjs` 只读检查组装结果，包括内置端点、连接组件、默认八个插件、Pi 压缩包与许可、头像和 16 张壁纸。它不启动应用，也不访问用户配置。桌面更新后，另行核对实际运行进程、界面就绪状态、启用组件及同一进程的舰艇心跳。系统钥匙串可能会要求本机用户确认新签名。未完成系统授权时，保留原凭据及加密方式，避免把上次运行记录当成当前上线状态。
 
 ## 舰艇
 

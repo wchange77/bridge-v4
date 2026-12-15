@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crush Net Kit Statusbar</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: transparent; }
+    body { padding: 10px 12px; width: 310px; font: 12.5px/1.45 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif); color: var(--color-text-primary, CanvasText); }
+    .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .title { font-weight: 600; font-size: 13px; }
+    .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(127,127,127,.28); white-space: nowrap; }
+    .pill.ok { color: #1f7a4d; border-color: rgba(31,122,77,.45); }
+    .pill.warn { color: #c0392b; border-color: rgba(192,57,43,.45); }
+    :root[data-theme="dark"] .pill.ok { color: #7bd88f; border-color: rgba(123,216,143,.4); }
+    :root[data-theme="dark"] .pill.warn { color: #ff958b; border-color: rgba(255,149,139,.4); }
+    .badges { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+    .chip { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--color-background-secondary, rgba(127,127,127,.12)); }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+    button { padding: 6px 8px; border-radius: 7px; border: 1px solid var(--color-border-primary, rgba(127,127,127,.28)); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+    button:hover { background: var(--color-background-secondary, rgba(127,127,127,.14)); }
+    button:disabled { opacity: .5; cursor: default; }
+    .summary { font-size: 12px; margin-bottom: 6px; line-height: 1.45; }
+    details { margin-top: 4px; }
+    summary { font-size: 11px; opacity: .72; cursor: pointer; user-select: none; }
+    pre { margin: 5px 0 0; padding: 7px; border-radius: 7px; border: 1px solid rgba(127,127,127,.2); background: rgba(127,127,127,.06); max-height: 140px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
+    .note { margin-top: 7px; font-size: 11px; opacity: .7; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <span class="title">crush · 网络巡线</span>
+    <span class="pill" id="state-pill" role="status">等待检查</span>
+  </div>
+  <div class="badges">
+    <span class="chip" id="chip-island">本机</span>
+    <span class="chip" id="chip-egress">尚无结果</span>
+  </div>
+  <div class="grid">
+    <button type="button" id="btn-doctor">本机体检</button>
+    <button type="button" id="btn-verify">离线验证</button>
+    <button type="button" id="btn-fleet">设备状态</button>
+  </div>
+  <div class="summary" id="summary" aria-live="polite">正在连接本机工具。</div>
+  <details>
+    <summary>检查详情</summary>
+    <pre id="out">等待检查</pre>
+  </details>
+  <div class="note">在右侧面板查看待处理项和本地配置建议。</div>
+  <script type="module">
+    const out = document.getElementById('out');
+    const summaryEl = document.getElementById('summary');
+    const pill = document.getElementById('state-pill');
+    const chipIsland = document.getElementById('chip-island');
+    const chipEgress = document.getElementById('chip-egress');
+    const buttons = [
+      document.getElementById('btn-doctor'),
+      document.getElementById('btn-verify'),
+      document.getElementById('btn-fleet'),
+    ];
+    const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('crush-net-kit') : null;
+    let mcp = null;
+    let mcpReady = false;
+
+    function parseToolResult(res) {
+      if (res && res.structuredContent && typeof res.structuredContent === 'object') return res.structuredContent;
+      const blocks = Array.isArray(res?.content) ? res.content : [];
+      const tb = blocks.find((b) => b && b.type === 'text' && typeof b.text === 'string');
+      if (!tb) return res;
+      try {
+        return JSON.parse(tb.text);
+      } catch {
+        return { summary: tb.text };
+      }
+    }
+
+    function applyTheme(ctx) {
+      if (!ctx || typeof ctx !== 'object') return;
+      if (ctx.theme) {
+        document.documentElement.style.colorScheme = ctx.theme;
+        document.documentElement.dataset.theme = ctx.theme;
+      }
+      for (const [k, v] of Object.entries((ctx.styles && ctx.styles.variables) || {})) {
+        document.documentElement.style.setProperty(k, v);
+      }
+    }
+
+    const labels = {doctor: '本机体检', verify: '离线验证', fleet: '设备状态'};
+    let request = null;
+    let deadline;
+    function renderResult(action, ok, result, errMsg) {
+      clearTimeout(deadline);
+      request = null;
+      for (const b of buttons) b.disabled = false;
+      const s = result?.data?.summary;
+      const missing = result?.installed === false || /没有找到 wnk|WNK_NOT_FOUND|CLI not found/i.test(String(errMsg || result?.message || ''));
+      const available = ok === true && result?.ok !== false && result?.installed === true && !missing;
+      const valid = available && result.exitCode === 0 && (
+        action === 'doctor' ? result.healthy === true && s?.all_ready === true && s.total > 0 && s.total === s.ready :
+        action === 'verify' ? result.passed === true && result.data?.ok === true && result.data.blocking_count === 0 :
+        action === 'fleet' && s?.total > 0 && s.ok === s.total && !s.errors && !s.warnings && !s.offline
+      );
+      pill.className = valid ? 'pill ok' : 'pill warn';
+      pill.textContent = valid ? '通过' : missing ? '未找到工具' : !available ? '检查失败' : '待处理';
+      chipIsland.textContent = labels[action] || '本机';
+      const detail = !available ? '未取得结果'
+        : action === 'doctor' && Number.isInteger(s?.ready) && Number.isInteger(s?.total) ? '就绪 ' + s.ready + ' / ' + s.total
+        : action === 'verify' && Number.isInteger(result.data?.blocking_count) ? '阻断项 ' + result.data.blocking_count
+        : action === 'fleet' && Number.isInteger(s?.ok) && Number.isInteger(s?.total) ? '在线 ' + s.ok + ' / ' + s.total : '缺少检查数据';
+      chipEgress.textContent = detail;
+      summaryEl.textContent = missing ? '请恢复内置 wnk 或在设置中检查工具箱目录。'
+        : !available ? '没有取得有效的本机报告，请检查工具配置。'
+        : valid ? labels[action] + '已通过。' : '请在本机检查待处理项，再重新验证。';
+      out.textContent = [labels[action],detail,summaryEl.textContent].join('\n');
+    }
+
+    async function run(action) {
+      if (request) return;
+      const id = String(Date.now()) + '-' + Math.random().toString(36).slice(2);
+      request = {id, action};
+      deadline = setTimeout(()=>{if(request?.id===id)renderResult(action,false,null,'timeout')}, 32500);
+      pill.textContent = '检查中';
+      pill.className = 'pill';
+      chipEgress.textContent = '等待结果';
+      out.textContent = '等待结果';
+
+      for (const b of buttons) b.disabled = true;
+      summaryEl.textContent = '正在执行' + labels[action] + '…';
+      const toolName = action === 'doctor' ? 'net_doctor' : action === 'verify' ? 'net_verify' : 'net_fleet_probe';
+      if (mcpReady && mcp) {
+        try {
+          const res = await mcp.callServerTool({ name: toolName, arguments: {} }, { timeout: 30000 });
+          const data = parseToolResult(res);
+          if (request?.id===id) renderResult(action, !res?.isError, data, data?.message || data?.summary);
+          return;
+        } catch (err) {
+          if (request?.id===id) renderResult(action, false, null, err instanceof Error ? err.message : String(err));
+          return;
+        }
+      }
+      fetch('/wake', { method: 'POST' }).catch(() => {});
+      ch?.postMessage({ type: 'run-action', action, requestId: id });
+    }
+
+    document.getElementById('btn-doctor').onclick = () => run('doctor');
+    document.getElementById('btn-verify').onclick = () => run('verify');
+    document.getElementById('btn-fleet').onclick = () => run('fleet');
+
+    ch?.addEventListener('message', (ev) => {
+      const d = ev?.data;
+      if (!request || d?.type !== 'action-result' || d.requestId !== request.id || d.action !== request.action) return;
+      renderResult(d.action, d.ok, d.result, d.error);
+    });
+
+    try {
+      const mod = await import('@modelcontextprotocol/ext-apps');
+      if (mod?.App) {
+        mcp = new mod.App({ name: 'Crush Net Kit', version: '1.2.1' }, {}, { autoResize: true });
+        mcp.onhostcontextchanged = () => applyTheme(mcp.getHostContext());
+        await mcp.connect();
+        mcpReady = true;
+        applyTheme(mcp.getHostContext());
+        void run('doctor');
+      }
+    } catch {
+      // Standalone/non-mcpApps preview falls back to BroadcastChannel cleanly.
+    }
+  </script>
+</body>
+</html>

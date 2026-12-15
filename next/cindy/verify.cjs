@@ -17,8 +17,18 @@ const packagePath=path.join(resources,"app.asar");
 const file = name => asar.extractFile(packagePath,name);
 const app = JSON.parse(file("package.json"));
 assert.equal(app.productName,"crush");
-assert.equal(app.version,"0.5.4");
-if (platform === "mac") assert.equal(app.main, ".vite/build/index.js");
+assert.equal(app.version,"0.5.6");
+assert.match(app.crushBuild.id,/^[a-f0-9]{12}$/);
+assert(Number.isFinite(Date.parse(app.crushBuild.created)));
+if (platform === "mac") {
+  assert.equal(app.main, ".vite/build/index.js");
+  const rel = "node_modules/node-pty/prebuilds/" + options.mac + "/spawn-helper";
+  const helper = path.join(resources, "app.asar.unpacked", rel);
+  assert(fs.lstatSync(helper).isFile(), "Missing native terminal helper");
+  assert.equal(fs.realpathSync(helper), path.join(fs.realpathSync(resources), "app.asar.unpacked", rel));
+  assert.equal(fs.statSync(helper).mode & 0o777, 0o755, "Terminal helper must be executable");
+  assert.equal(asar.statFile(packagePath, rel).unpacked, true);
+}
 else {
   assert.equal(app.main, "local-dictionaries.cjs");
   assert.equal(digest(file(app.main)),digest(read(path.join(__dirname,app.main))));
@@ -31,16 +41,21 @@ assert(!fs.existsSync(path.join(resources,"bridge-endpoint.json")));
 assert.equal(digest(read(path.join(resources,"bridge-connector.cjs"))),
   digest(read(path.join(next,"plugins/vessel/bridge-vessel/node/vessel.cjs"))));
 const issued=read(path.join(next,"out/SHA256SUMS")).toString().trim().split(/\r?\n/);
-assert.equal(issued.length,6);
+assert.equal(issued.length,7+Number(issued.some(row=>row.endsWith("  crush-net-kit-1.2.1.crush"))));
 const dir=path.join(resources,"bridge-plugins");
 const expected=[];
 for (const row of issued) {
   const [sha,name]=row.split(/\s+/);
-  assert.match(name,/^crush-[a-z]+-[0-9.]+\.crush$/);
+  assert.match(name,/^crush-(?:[a-z]+|net-kit)-\d+\.\d+\.\d+\.crush$/);
   assert.equal(digest(read(path.join(dir,name))),sha);
   expected.push(name);
 }
 assert.deepEqual(fs.readdirSync(dir).sort(),expected.sort());
+const mainBuild=asar.listPackage(packagePath).find(x=>/\/\.vite\/build\/bootstrap-electron-[\w-]+\.js$/.test(x));
+assert(mainBuild,"Missing main bundle");
+const host=file(mainBuild.slice(1)).toString("utf8");
+assert(host.includes("invalid local selection"),"Recent import route removed by optimizer");
+for(const row of issued) assert(host.includes(row.split(/\s+/)[0]),"Compile again with the selected plugin packages");
 const manifest=JSON.parse(read(path.join(source,"tools/pi/latest.json")));
 const release=manifest.runtimeAssets[options[platform]];
 const runtime=path.join(resources,"bridge-runtime");

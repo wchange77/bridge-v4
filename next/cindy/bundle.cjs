@@ -178,7 +178,7 @@ async function prepare() {
     .trim()
     .split("\n")) {
     const [h, name] = line.split(/\s+/);
-    if (!/^crush-[a-z]+-[0-9.]+\.crush$/.test(name)) throw Error("bad file");
+    if (!/^crush-(?:[a-z]+|net-kit)-\d+\.\d+\.\d+\.crush$/.test(name)) throw Error("bad file");
     const buf = fs.readFileSync("../out/" + name);
     if (require("crypto").createHash("sha256").update(buf).digest("hex") !== h)
       throw Error("bad package");
@@ -202,11 +202,15 @@ async function prepare() {
   if (![...toCopy].some((n) => n.startsWith("bootstrap-electron-")))
     throw Error("missing desktop entry");
   copy(p.join(compiled, "renderer"), p.join(vite, "renderer"));
+  const stamp=require("node:crypto").createHash("sha256");
+  for(const f of [p.join(build,"index.js"),p.join(vite,"renderer","main_window","index.html"),"../out/SHA256SUMS"])
+    stamp.update(fs.readFileSync(f));
   const metadata = {
+    crushBuild:{id:stamp.digest("hex").slice(0,12),created:fs.statSync(p.join(compiled,"build","index.js")).mtime.toISOString()},
     name: "bridge-vessel",
     productName: "crush",
     description: "crush · 舰桥和舰艇",
-    version: "0.5.4",
+    version: "0.5.6",
     main: plat === "mac" ? ".vite/build/index.js" : "local-dictionaries.cjs",
     private: true,
   };
@@ -215,11 +219,24 @@ async function prepare() {
   del(p.join(out, "default_app.asar"));
   del(p.join(out, "app.asar.unpacked"));
   del(p.join(out, "app.asar"));
+  // The macOS PTY helper is an executable. A zip/asar round trip can drop its mode.
+  if (plat === "mac") {
+    const helper = p.join(dep, "node_modules/node-pty/prebuilds", platformKey, "spawn-helper");
+    if (!fs.lstatSync(helper).isFile() || fs.realpathSync(helper) !== p.join(fs.realpathSync(dep), p.relative(dep, helper)))
+      throw Error("missing or unexpected node-pty spawn-helper");
+    fs.chmodSync(helper, 0o755);
+  }
   await asar.createPackageWithOptions(dep, p.join(out, "app.asar"), {
     unpackDir: "{node_modules,native}",
     dot: true,
   });
   const content = asar.listPackage(p.join(out, "app.asar"));
+  if (plat === "mac") {
+    const extracted = p.join(out, "app.asar.unpacked/node_modules/node-pty/prebuilds", platformKey, "spawn-helper");
+    if (!fs.lstatSync(extracted).isFile() || fs.realpathSync(extracted) !== p.join(fs.realpathSync(out), p.relative(out,extracted)))
+      throw Error("node-pty helper not extracted");
+    fs.chmodSync(extracted, 0o755);
+  }
   for (const name of [
     "/bridge-endpoint.json",
     "/.vite/build/index.js",

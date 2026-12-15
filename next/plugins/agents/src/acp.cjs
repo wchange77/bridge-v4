@@ -7,10 +7,10 @@ function fail(message) {
 }
 async function run() {
   if (process.argv.length !== 2) return fail('此入口只接入本机默认环境，不支持其他账号、远程或共享工作区。');
-  const {report,command} = await detect();
+  const {report,command} = await detect({forLaunch:true});
   if (!command) return fail(report.message);
   const child=spawn(command.program,[...command.args,...engine.argv], {
-    env:environment(),windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']
+    env:environment(command.program),windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']
   });
   let stopping=false;
   function stop() {

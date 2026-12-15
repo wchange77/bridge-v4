@@ -53,5 +53,5 @@ async function verifyPackage(name) {
   }
 }
 (async()=>{
-  for (const plugin of ['bridge-gemini','bridge-agy','bridge-deepseek','bridge-claude'])await verifyPackage(plugin);
+  for (const plugin of ['bridge-codex','bridge-gemini','bridge-agy','bridge-deepseek','bridge-claude'])await verifyPackage(plugin);
 })().catch(err=>{console.error(err.message.slice(0,190));process.exitCode=1});

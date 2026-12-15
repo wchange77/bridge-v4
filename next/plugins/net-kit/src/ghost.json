@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 3,
+  "id": "crush-net-kit",
+  "name": "Crush Net Kit",
+  "description": "Local workstation and fleet checks, embedded Net Kit runtime, verified ACP proxy routing and a sidebar for configuration previews.",
+  "whenToUse": "Use when checking workstation network health (doctor/verify/fleet), running privacy lint, onboarding a machine with the local setup assistant, or previewing/applying system proxy settings with a 60-second rollback fuse in Crush.",
+  "version": "1.2.1",
+  "launch": "on-demand",
+  "releaseNotes": "巡线台支持网络总览、检查依据、配置向导、设备管理和外观设置。单独收起开发版选项，默认使用内置诊断工具。",
+  "minCindyVersion": "0.1.143",
+  "author": "Crush Plugins (adapted from workstation-net-kit v0.7.0)",
+  "icon": "assets/icon.png",
+  "entry": "main.js",
+  "command": "crush-net",
+  "confirm": true,
+  "badge": true,
+  "settingsHtml": "settings.html",
+  "panel": {
+    "html": "panel.html",
+    "title": "网络巡线",
+    "position": "right",
+    "minWidth": 358,
+    "defaultFraction": 0.32
+  },
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json"
+  },
+  "readme": {
+    "en": "README.md",
+    "zh-CN": "README.zh-CN.md"
+  },
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 180
+  },
+  "routineEvents": {
+    "events": [
+      {
+        "type": "net.degraded",
+        "name": "Workstation network degraded",
+        "fields": [
+          "machine",
+          "summary",
+          "failedChecks"
+        ]
+      },
+      {
+        "type": "net.recovered",
+        "name": "Workstation network recovered",
+        "fields": [
+          "machine",
+          "summary"
+        ]
+      },
+      {
+        "type": "fuse.pending",
+        "name": "Rollback fuse awaiting confirmation",
+        "fields": [
+          "fuseSeconds",
+          "summary"
+        ]
+      },
+      {
+        "type": "privacy.alert",
+        "name": "Privacy lint detected sensitive artifacts",
+        "fields": [
+          "findingsCount",
+          "summary"
+        ]
+      }
+    ]
+  },
+  "skill": {
+    "items": [
+      {
+        "dir": "skills/crush-net-kit",
+        "name": "crush-net-kit",
+        "description": "Check local workstation networking and prepare a configuration plan in Crush."
+      }
+    ]
+  },
+  "manual": {
+    "items": [
+      {
+        "dir": "manual/net-kit-guide",
+        "name": "net-kit-guide",
+        "description": "Check the local connection, understand proxy selection and preview changes in Crush."
+      }
+    ]
+  },
+  "tools": [
+    {
+      "name": "net_doctor",
+      "description": "Read-only environment probe checking Tailscale, local mihomo (127.0.0.1:7897), per-app proxy router (Antify/ProxyBridge), and workstation-net-kit installation status. Never modifies network settings or reads secrets.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "net_verify",
+      "description": "Run fail-closed egress verification gates (offline by default; set live=true for live egress check). Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "live": {
+            "type": "boolean",
+            "description": "Set true to include live egress verification (default: false)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "net_plan",
+      "description": "Preview pending OS proxy and browser hygiene changes without modifying live network state. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "net_fleet_probe",
+      "description": "Probe configured workstation fleet reachability and health summaries (Tailscale/SSH/local status). Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "net_privacy_lint",
+      "description": "Run workstation-net-kit privacy lint to confirm zero VPS secrets, raw peer IPs, or private keys leak into tracked repositories. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "net_apply_safe",
+      "description": "Execute a guarded proxy apply (with 60s automatic rollback fuse), confirm an active fuse, or trigger immediate rollback. Requires explicit confirm=true; returns tri-state outcome (not_executed | executed | unknown). Never retry blindly on unknown — run net_doctor/net_verify first.",
+      "approval": "each-call",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "confirm",
+              "rollback"
+            ],
+            "description": "Guarded network mutation action."
+          },
+          "fuseSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 300,
+            "description": "Auto-rollback fuse duration in seconds for action=apply (default: 60)."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be explicitly true to execute any mutation."
+          }
+        },
+        "required": [
+          "action",
+          "confirm"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "net_setup_preview",
+      "description": "100% local zero-LLM onboarding helper (inspired by v0.7.0 setup agent): inspects a pasted proxy URI/link metadata with masked host only (NEVER echoes passwords, UUIDs, or tokens) and returns safe next setup steps.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Natural-language onboarding question or proxy scheme prefix/URI to inspect locally without storing secrets."
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_guide",
+      "description": "Read bundled offline workstation-net-kit v0.7.0 skills and reference docs (skills/machine-net-setup, skills/machine-net-troubleshoot, skills/mesh-add-machine, docs/pitfalls, docs/privacy-checklist).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Document key (or omit/pass 'index' to list all bundled guides)."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "mcpApps": {
+    "ui": {
+      "resources": [
+        {
+          "uri": "ui://crush-net-kit/statusbar",
+          "file": "ui/statusbar.html",
+          "prefersBorder": false,
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      ],
+      "tools": {
+        "net_doctor": {
+          "resourceUri": "ui://crush-net-kit/statusbar",
+          "visibility": [
+            "model",
+            "app"
+          ]
+        },
+        "net_verify": {
+          "resourceUri": "ui://crush-net-kit/statusbar",
+          "visibility": [
+            "model",
+            "app"
+          ]
+        },
+        "net_fleet_probe": {
+          "resourceUri": "ui://crush-net-kit/statusbar",
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    },
+    "host": {
+      "views": [
+        {
+          "id": "statusbar",
+          "title": "网络巡线",
+          "resourceUri": "ui://crush-net-kit/statusbar",
+          "scope": "global"
+        }
+      ],
+      "contributions": [
+        {
+          "id": "crush-net-status",
+          "title": "网络巡线",
+          "position": "statusbar",
+          "view": "statusbar",
+          "presentation": "popover",
+          "icon": "globe"
+        }
+      ],
+      "capabilities": [
+        "context"
+      ]
+    }
+  }
+}

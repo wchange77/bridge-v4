@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
-const base = path.resolve(__dirname, "../.work/cindy");
+const base = fs.realpathSync(path.resolve(__dirname, "../.work/cindy"));
 const crypto = require("node:crypto");
 const next = path.resolve(__dirname, "..");
 const sum = (file) =>
@@ -10,16 +10,22 @@ const outputs = fs
   .readFileSync(path.join(next, "out/SHA256SUMS"), "utf8")
   .trim()
   .split(/\r?\n/);
-if (outputs.length !== 6) throw Error("Run next/pack.py before compiling");
+if (outputs.length !== 7 + Number(outputs.some(row=>row.endsWith("  crush-net-kit-1.2.1.crush"))))
+  throw Error("Run next/pack.py before compiling");
 const packages = {};
 for (const line of outputs) {
   const [sha, file] = line.split(/\s+/);
   if (
-    !/^crush-[a-z]+-[0-9.]+\.crush$/.test(file) ||
+    !/^crush-(?:agy|claude|codex|deepseek|gemini|history|vessel|net-kit)-\d+\.\d+\.\d+\.crush$/.test(file) ||
+    Object.hasOwn(packages,file) ||
     sha !== sum(path.join(next, "out", file))
   )
     throw Error("Unexpected built-in module");
   packages[file] = sha;
+}
+for (const id of ["agy","claude","codex","deepseek","gemini","history","vessel"]) {
+  if (!Object.keys(packages).some(name=>name.startsWith("crush-"+id+"-")))
+    throw Error("Missing package "+id);
 }
 Object.assign(process.env, {
   VITE_BRIDGE_PERSONAL: "1",

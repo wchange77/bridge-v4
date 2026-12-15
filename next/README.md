@@ -1,8 +1,12 @@
-# crush · 桌面 0.5.4
+# crush · 桌面 0.5.6
 
 舰桥是桌面，舰艇是局域网服务。首次启动进入本机工作区，没有产品账号或云主机选项。已有工作区、已安装插件及对话库使用稳定的存储标识。系统的 SSH 授权和模型服务的第三方登录仍由原工具管理。
 
 ## 从这里开始
+
+- **本机对话**　从首页「本机工具」选择已检测的引擎，或在插件工具台点 Codex、Gemini、DeepSeek 等卡片。先确认本机登录和模型来源。Codex 对话默认只读，可切换到「工作区可写」。在「最近会话」按来源预览历史，选中后导入、继续对话。
+- **网络巡线**　悬停顶部任务胶囊或设备图标，选择「网络巡线」。先看本机状态，再点异常项核对原因。打开巡线台可查看检查依据、配置向导和设备列表。自动取用已有配置，系统网络变更需单独确认。
+- **插件工具台**　在「插件 → 工具台」按用途查找功能卡，点操作后填写表单。只有已获批准且启用的插件可以执行。插件未连接时，按提示补齐配置。进入「管理」可停用、卸载或核对权限。
 
 - 在首页选择「本机工具」进入原生 CLI，或选择网页 AI 在侧栏打开网站。选择正文，点击地址栏的书签加号，核对后保存到本机对话库。
 - 新建对话默认使用随应用提供的 Pi 引擎。先在「设置 → 模型供应商」连接本机或自行选择的模型。已有的引擎选择会保留。模型权重需另行准备。智能路由的辅助模型由你明确选择。
@@ -16,6 +20,8 @@
 |---|---|
 | [crush · 舰艇](plugins/vessel/README.md) | 工作区、权限、在线状态与局域网协作 |
 | [crush · 对话库](plugins/history/README.md) | 本机 SQLite 归档、去重、检索、任务与网页选文 |
+| [crush · Codex](plugins/agents/README.md) | 本机登录状态、模型发现、会话恢复和工作区写权限 |
+| [crush · 网络巡线](plugins/net-kit/src/README.zh-CN.md) | 内置工作站网络核心、首次配置与已授权设备 |
 | [crush · Gemini CLI](plugins/agents/README.md) | 本机 Gemini ACP 接口 |
 | [crush · Antigravity CLI](plugins/agents/README.md) | 独立的 Antigravity ACP 接口 |
 | [crush · DeepSeek Harness](plugins/agents/README.md) | 根据版本选择 profile 或子命令 |
@@ -29,7 +35,7 @@
 
 ```sh
 python3 -B next/pack.py
-node --test next/plugins/agents/tests/adapters.test.cjs next/plugins/history/test.cjs next/plugins/vessel/tests/*.test.cjs
+node --test next/plugins/agents/tests/*.test.cjs next/plugins/history/test.cjs next/plugins/vessel/tests/*.test.cjs next/plugins/net-kit/*.test.mjs
 node next/cindy/prepare.mjs
 (
   cd next/.work/cindy
@@ -40,6 +46,6 @@ node next/tests/host.cjs
 bash next/cindy/desktop.sh
 ```
 
-`next/out/` 生成六个 `crush-*.crush` 文件，可单独从「添加插件 → 从文件安装」导入。开发启动与系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
+`next/out/` 默认生成八个 `crush-*.crush` 文件，可单独从「添加插件 → 从文件安装」导入。开发启动与系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
 
-[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-lan.md)
+[上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [本轮验证](reports/2026-12-15-crush-056.md)

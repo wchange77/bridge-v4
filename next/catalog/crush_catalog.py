@@ -12,7 +12,7 @@ import sys
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 KEY = re.compile(r"crush-[a-z0-9][a-z0-9-]{0,62}")
-BUILTINS = {"crush-" + name for name in ("history", "vessel", "claude", "gemini", "deepseek", "agy")}
+BUILTINS = {"crush-" + name for name in ("history", "vessel", "claude", "codex", "gemini", "deepseek", "agy")}
 MAX = 8 * 1024 * 1024
 
 def git(root, *argv, data=b""):
@@ -48,6 +48,10 @@ def snapshot(root, revision, slug):
         contents[name] = objects.read(size)
         if objects.read(1) != b"\n":
             raise ValueError("missing object")
+    return pack_files(contents, slug)
+
+
+def pack_files(contents, slug):
     manifest = json.loads(contents["ghost.json"])
     if (not isinstance(manifest,dict) or manifest.get("id") != slug or manifest.get("schemaVersion") != 3 or
             manifest.get("entry") not in contents or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", manifest.get("version", ""))):

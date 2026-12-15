@@ -1,0 +1,5 @@
+{
+  "name": "Crush Net Kit",
+  "description": "Non-intrusive Crush integration for workstation-net-kit v0.7.0 (MIT): Tailscale + local mihomo no-TUN split egress, 60s rollback fuse, fleet probe, privacy lint, and local conversational setup docked in Crush statusbar/right panel without colliding with your desktop Dynamic Island.",
+  "whenToUse": "Use when checking workstation network health (doctor/verify/fleet), running privacy lint, onboarding a machine with the local setup assistant, or previewing/applying system proxy settings with a 60-second rollback fuse in Crush."
+}

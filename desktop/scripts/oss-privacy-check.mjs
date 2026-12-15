@@ -102,7 +102,16 @@ const approvedBinaryMagic = {
 };
 
 export const approvedBinaries = Object.freeze({
-  'next/assets/crush.png': 'da94b1e9564d657fd0290839d771258c9549733ec5389a73d6029c13b2bd7ea9',
+  'next/assets/app-icons/cat.png': '26dfdbe7934a5c605ce098700cf39177835a9b4bd58da010d9744264ae83f0d4',
+  'next/assets/app-icons/mark-dark.png': 'fcc127c0fbed7c394fed844811613c5ec59be1cc5b3a93044a90ddcecfc002ca',
+  'next/assets/app-icons/mark-light.png': 'a82e07cdd7a6ba8211e42a0b3a7a6d16f654c8723fc2953bc075dcfe6518e460',
+  'next/assets/app-icons/wordmark-dark.png': '19842e8ebea912ebc0feb0eafb470a3a4377b8b9a1a7ade93b1bd7ba6594dbcb',
+  'next/assets/app-icons/wordmark-light.png': '42457b456dc6a8a6ca626a1fcd661eaac13831fd149560275e33ee825333743f',
+  'next/assets/crush-tray.png': 'cb6119c40bfcb58e293639fc8ed555817c6a2bf2acfcd0a27f7740613147af11',
+  'next/assets/crush.png': '72664f78ce7369734ccfe053b84389dffd0bd06b45b4cff8e7928a9b838f0b46',
+  'next/assets/menubar/wordmark-dark.png': 'dd2a2f082362fa1a2af329c9544b1cdfb82b7d14e35f905e73835fb8065e1369',
+  'next/assets/menubar/wordmark-light.png': 'fe2cbdd7cd7c76e3b9baad9f3e9cd68c24a9bb82b0c9f77a015e7a247bca4558',
+  'next/plugins/net-kit/src/assets/icon.png': '8b39573f20a7e1f351d890acec41ecb2f125e093024fedeb3153727b75240d69',
   'next/assets/wallpapers/after-hours.png': '0d5436fe0246b977e0d0611cfa3f86c98ad7d5f133ecc5d838d1bd224e6e09f7',
   'next/assets/wallpapers/alpine.png': '247563a1b6ad1bb3d8fd092e95513136a0bcb68ebf5a7654249a08c4ebce7e1b',
   'next/assets/wallpapers/amber-crossing.png': '17d9873ff6d05ddc1c687f0b07f83782d1c8a0e3352d4043b15fbe0143e4d147',

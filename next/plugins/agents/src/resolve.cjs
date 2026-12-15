@@ -16,8 +16,18 @@ function dirs(name) {
       entries.push(installed, path.join(installed, 'resources'));
     }
   } else {
-    entries.push(path.join(home, '.local/bin'), path.join(home, '.npm-global/bin'),
-      '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin');
+    // Desktop and SSH sessions may put system aliases (and a different Node)
+    // ahead of the user's CLI launchers. Match the terminal shortcuts.
+    entries.unshift(path.join(home, '.local/bin'),path.join(home, '.npm-global/bin'));
+    entries.push('/usr/local/bin','/usr/bin','/opt/homebrew/bin');
+    // A graphical login need not have sourced nvm's shell hook.
+    const versions = path.join(home,'.nvm','versions','node');
+    try {
+      const choices = fs.readdirSync(versions,{withFileTypes:true})
+        .filter(x=>x.isDirectory() && /^v\d+\.\d+\.\d+$/.test(x.name))
+        .map(x=>x.name).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}));
+      for (const v of choices.slice(0,8)) entries.push(path.join(versions,v,'bin'));
+    } catch {}
     if (process.platform === 'darwin' && name === 'claude-cage')
       entries.push('/Applications/Cage.app/Contents/Resources');
   }
@@ -56,7 +66,7 @@ function locate(name) {
     const binary = name === 'claude-cage' && path.basename(dir).toLowerCase() === 'resources' ? 'cage' : name;
     const program = path.join(dir,binary+(win?'.exe':''));
     if (executable(program)) return { program, args:[] };
-    const pkg = {gemini:'@google/gemini-cli', dsh:'@deepseek-ai/dsh', claude:'@anthropic-ai/claude-code'}[name];
+    const pkg = {codex:'@openai/codex',gemini:'@google/gemini-cli', dsh:'@deepseek-ai/dsh', claude:'@anthropic-ai/claude-code'}[name];
     if (win && pkg) {
       const launch = npmEntry(dir,pkg,name);
       if (launch) return launch;
@@ -65,13 +75,28 @@ function locate(name) {
   return null;
 }
 
-function environment() {
+function environment(program) {
   const env = {};
   for (const k of ['PATH','PATHEXT','SystemRoot','SystemDrive','WINDIR','LANG','LC_ALL',
     'HOME','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','ProgramData',
     'TMPDIR','TEMP','TMP','XDG_CONFIG_HOME','XDG_RUNTIME_DIR','XDG_SESSION_TYPE',
     'DBUS_SESSION_BUS_ADDRESS','DISPLAY','WAYLAND_DISPLAY','XAUTHORITY']) {
     if (process.env[k] !== undefined) env[k] = process.env[k];
+  }
+  // These variables are prepared for an approved, local harness by the host.
+  // The resolver must preserve both casings across npm and native launches.
+  for (const key of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']) {
+    const lower=key.toLowerCase();
+    const upperValue=process.env[key],lowerValue=process.env[lower];
+    if (upperValue===undefined && lowerValue===undefined) continue;
+    env[key]=upperValue??lowerValue;
+    env[lower]=lowerValue??upperValue;
+  }
+  if (process.platform!=='win32' && program && path.isAbsolute(program)) {
+    const dir=path.dirname(program);
+    const local=executable(path.join(dir,'node')) ? dir :
+      dirs('node').find(d=>d.startsWith(path.join(os.homedir(),'.nvm','versions','node')+path.sep) && executable(path.join(d,'node')));
+    if (local) env.PATH=[local,env.PATH].filter(Boolean).join(path.delimiter);
   }
   return env;
 }
