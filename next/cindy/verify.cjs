@@ -53,14 +53,28 @@ assert(!images.some(v=>/\/(?:cindy[-\w]*|agent-island-cindy|dune-sphere|planet-d
 const wallpapers=path.join(next,"assets/wallpapers");
 const scenes=fs.readdirSync(wallpapers).filter(f=>f.endsWith(".png"));
 assert.equal(scenes.length,16);
+const imageDigests=new Map(images.map(f=>[f,digest(file(f.replace(/^\//,"")))]));
 function verifyImage(folder,name) {
+  const expected=digest(read(path.join(folder,name)));
   const stem=path.basename(name,".png")+"-";
   const matches=images.filter(f=>path.basename(f).startsWith(stem));
-  assert.equal(matches.length,1,name);
-  assert.equal(digest(file(matches[0].replace(/^\//,""))),digest(read(path.join(folder,name))),name);
+  if (matches.length===1) {
+    assert.equal(imageDigests.get(matches[0]),expected,name);
+    return;
+  }
+  // Vite deduplicates byte-identical PNG imports (e.g. crush.png & icon.png) into one emitted asset.
+  assert([...imageDigests.values()].includes(expected),name);
 }
 for (const name of scenes) verifyImage(wallpapers,name);
 verifyImage(path.join(next,"assets"),"crush.png");
+for (const appIcon of ["mark-light.png","mark-dark.png","wordmark-light.png","wordmark-dark.png","cat.png"]) {
+  verifyImage(path.join(next,"assets/app-icons"),appIcon);
+}
+for (const mode of ["light","dark"]) {
+  verifyImage(path.join(next,"assets/menubar"),`wordmark-${mode}.png`);
+}
+assert.equal(digest(read(path.join(resources,"icon.png"))),
+  digest(read(path.join(resources,"icon-dock.png"))));
 assert.equal(digest(read(path.join(resources,"crush-tray.png"))),
   digest(read(path.join(next,"assets/crush-tray.png"))));
 assert.equal(digest(read(path.join(resources,"companion-preset-avatars/cindy.png"))),
