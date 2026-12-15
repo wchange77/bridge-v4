@@ -44,13 +44,15 @@ index 0000000000000000000000000000000000000000..7005ab5187c06ace63bea8a271603dfc
 +舰艇项目、对话库和本机执行引擎由独立插件接入。保留本地进入能力和单写入者约束。涉及官方账号、市场、设备目录与远程通信的功能单独评估。
 diff --git a/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts b/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6bfffc50906fda77618975428af451fd87ebdbe
+index 0000000000000000000000000000000000000000..6349c53b48367ac2b1eb481dd8d50ce95c1f233c
 --- /dev/null
 +++ b/apps/desktop/src/main/__tests__/bridgeCatalog.test.ts
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,68 @@
 +import { describe, expect, it, vi } from 'vitest';
 +import { randomUUID } from 'node:crypto';
++import { fileURLToPath } from 'node:url';
 +import { readCrushCatalog } from '../bridgeCatalog';
++import { gitSshFromRegistry } from '../bridgeMarketSsh';
 +import { bridgeCopy } from '../../shared/bridgeCopy';
 +import { CRUSH_ANSWER, CRUSH_HOST, CRUSH_PI } from '../maker-host/bridge-prompts';
 +import { redactToolInputForUntrustedBoundary } from '../toolInputRedaction';
@@ -64,6 +66,15 @@ index 0000000000000000000000000000000000000000..d6bfffc50906fda77618975428af451f
 +const previous = {revision:'f'.repeat(40),items:[item],skipped:0};
 +
 +describe('crush local market',()=>{
++  it('accepts drive-qualified machine installation paths including spaces',()=>{
++    const registry='HKEY_LOCAL_MACHINE\\SOFTWARE\\GitForWindows\r\n    InstallPath    REG_SZ    C:\\Program Files\\Git\r\n';
++    expect(gitSshFromRegistry(registry)).toBe('C:\\Program Files\\Git\\usr\\bin\\ssh.exe');
++    expect(gitSshFromRegistry('InstallPath REG_SZ D:\\Program Files\\Git\\')).toBe('D:\\Program Files\\Git\\usr\\bin\\ssh.exe');
++  });
++  const networkShare = fileURLToPath('file://example.invalid/Git', {windows:true});
++  it.each(['Git',networkShare,'C:\\Program Files\\..\\other','C:\\Program Files\\Git:stream','C:\\Program Files\\bad"command'])('rejects untrusted install location %s',value=>{
++    expect(gitSshFromRegistry('InstallPath REG_SZ '+value)).toBeUndefined();
++  });
 +  it('checks the committed revision before refreshing a known listing',async()=>{
 +    const invoke=vi.fn(async()=>JSON.stringify({revision:previous.revision,unchanged:true}));
 +    expect(await readCrushCatalog(invoke,previous)).toBe(previous);
@@ -335,10 +346,10 @@ index 9f085f689a79311236d7e717a345557a98bab26f..3ba21c6fb0035c9b5adc92d624969366
 +  if (process.env.BRIDGE_PERSONAL_BUILD !== '1') registerSharedTaskIpc(isSharedTaskAvailable, isSharedTaskRelayOnline, waitForSharedTaskRelay);
 diff --git a/apps/desktop/src/main/bridgeCatalog.ts b/apps/desktop/src/main/bridgeCatalog.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..29e350d8256aae58530456832d9269bc625c0c14
+index 0000000000000000000000000000000000000000..0f7f1c926793bda9b41d7f8aa33f580a95118d41
 --- /dev/null
 +++ b/apps/desktop/src/main/bridgeCatalog.ts
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,137 @@
 +import { app, ipcMain } from 'electron';
 +import { spawn } from 'node:child_process';
 +import { createHash, randomUUID } from 'node:crypto';
@@ -347,6 +358,7 @@ index 0000000000000000000000000000000000000000..29e350d8256aae58530456832d9269bc
 +import fs from 'node:fs/promises';
 +import { tmpdir } from 'node:os';
 +import type { GhostManager } from './cindy-brain/GhostManager';
++import { marketSshExecutable } from './bridgeMarketSsh.js';
 +import { assertTrustedAppRendererEvent } from './security/trustedAppRenderer.js';
 +import { getActiveAppSession, isAppSessionBoundaryPending } from './appSessionState';
 +
@@ -380,7 +392,7 @@ index 0000000000000000000000000000000000000000..29e350d8256aae58530456832d9269bc
 +  } else {
 +    const address=(await fs.readFile(path.join(config,'market-host'),'utf8')).trim();
 +    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(address)) throw Error('host');
-+    exe=process.platform==='win32' ? path.join(process.env.SystemRoot || 'C:\\Windows','System32','OpenSSH','ssh.exe') : '/usr/bin/ssh';
++    exe=await marketSshExecutable();
 +    args=['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=6',address,'.local/bin/crush-market',...params];
 +  }
 +  const dir=await fs.mkdtemp(path.join(tmpdir(),'crush-catalog-'));
@@ -657,6 +669,43 @@ index 0000000000000000000000000000000000000000..b239bef22cff338bb585c015a18488fa
 +    } catch { /* The renderer may still be crossing the initial owner boundary. */ }
 +  }, 1500);
 +  timer.unref();
++}
+diff --git a/apps/desktop/src/main/bridgeMarketSsh.ts b/apps/desktop/src/main/bridgeMarketSsh.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..84eeae8beba7c7c8b72df4d629fbfa4b11875dd2
+--- /dev/null
++++ b/apps/desktop/src/main/bridgeMarketSsh.ts
+@@ -0,0 +1,31 @@
++import { execFile } from 'node:child_process';
++import { stat } from 'node:fs/promises';
++import path from 'node:path';
++import { promisify } from 'node:util';
++
++const run = promisify(execFile);
++
++// Only consider a machine-wide Git for Windows installation. Neither the
++// renderer, the catalog, the working directory nor PATH chooses an executable.
++export function gitSshFromRegistry(output: string): string | undefined {
++  const root = /^[ \t]*InstallPath[ \t]+REG_SZ[ \t]+([^\r\n]+)$/im.exec(output)?.[1]?.trim();
++  if (!root || !/^[a-z]:\\/i.test(root) || /[\x00-\x1f<>:"|?*/]/.test(root.slice(2)) ||
++      root.split('\\').some(part => part === '..' || part === '.')) return;
++  return path.win32.join(root, 'usr', 'bin', 'ssh.exe');
++}
++
++export async function marketSshExecutable(): Promise<string> {
++  if (process.platform !== 'win32') return '/usr/bin/ssh';
++  const system = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
++  try {
++    const { stdout } = await run(path.join(system, 'reg.exe'), [
++      'query', 'HKLM\\SOFTWARE\\GitForWindows', '/v', 'InstallPath', '/reg:64',
++    ], { windowsHide:true, timeout: 3500, maxBuffer: 8192, encoding:'utf8' });
++    const candidate = gitSshFromRegistry(stdout);
++    if (candidate && (await stat(candidate)).isFile()) {
++      const git = path.resolve(path.dirname(candidate), '..', '..', 'cmd', 'git.exe');
++      if ((await stat(git)).isFile()) return candidate;
++    }
++  } catch { /* Git for Windows is optional. */ }
++  return path.join(system, 'OpenSSH', 'ssh.exe');
 +}
 diff --git a/apps/desktop/src/main/bridgeTools.ts b/apps/desktop/src/main/bridgeTools.ts
 new file mode 100644
