@@ -2,11 +2,11 @@
 // The native CLI owns the login and the conversation store. Never read auth.json,
 // connect to a daemon socket, or hand the user profile to the host's provider.
 const { execFile } = require('node:child_process');
-const { open } = require('node:fs/promises');
+const { open, mkdtemp, lstat, rm } = require('node:fs/promises');
 const { constants } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { locate, environment } = require('./resolve.cjs');
+const { locate, environment, activeProfile } = require('./resolve.cjs');
 const engine = require('./spec.json');
 const effortIds = new Set(['minimal','low','medium','high','xhigh','max']);
 const idPattern = /^[A-Za-z0-9][a-zA-Z0-9._-]{0,99}$/;
@@ -34,10 +34,10 @@ function catalog(rows, live=false) {
   return [...models.values()];
 }
 
-async function metadata(home=os.homedir(),now=Date.now()) {
+async function metadata(home=os.homedir(),now=Date.now(),root=path.join(home,'.codex')) {
   let fd;
   try {
-    const file=path.join(home,'.codex','models_cache.json');
+    const file=path.join(root,'models_cache.json');
     const info=await require('node:fs/promises').lstat(file);
     if (!info.isFile() || info.size<2 || info.size>maxBytes) return null;
     if (process.getuid && (info.uid!==process.getuid() || (info.mode&0o002))) return null;
@@ -54,17 +54,52 @@ async function metadata(home=os.homedir(),now=Date.now()) {
   } catch { return null; }
   finally { if(fd) await fd.close().catch(()=>{}); }
 }
-function probe(cmd,args,limit=8192) {
+function probe(cmd,args,limit=8192,dir) {
   return new Promise(resolve=>{
-    const p=execFile(cmd.program,[...cmd.args,...args],{env:environment(cmd.program),cwd:os.homedir(),
+    const env=environment(cmd.program,engine.id);
+    if (dir) {
+      for (const key of ['HOME','USERPROFILE','XDG_CONFIG_HOME','APPDATA','LOCALAPPDATA','CODEX_HOME']) env[key]=dir;
+    }
+    const p=execFile(cmd.program,[...cmd.args,...args],{env,cwd:dir||os.homedir(),
       timeout:5400,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:limit,shell:false,windowsHide:true},
       (err,out,stderr)=>resolve({ok:!err,out,stderr}));
     p.stdin?.on('error',()=>{});
     p.stdin?.end();
   });
 }
+// An offline protocol export proves the method exists without starting a
+// thread, opening an existing conversation or sending a probe to the provider.
+async function canResume(cmd) {
+  let dir,fd;
+  try {
+    dir=await mkdtemp(path.join(os.tmpdir(),'crush-codex-schema-'));
+    const out=path.join(dir,'schema');
+    const r=await probe(cmd,['app-server','generate-json-schema','--out',out],65536,dir);
+    if (!r.ok || !(await lstat(out)).isDirectory()) return false;
+    const file=path.join(out,'ClientRequest.json');
+    const stat=await lstat(file);
+    if (!stat.isFile() || stat.size<2 || stat.size>maxBytes) return false;
+    fd=await open(file,constants.O_RDONLY|(constants.O_NOFOLLOW||0));
+    const actual=await fd.stat();
+    if (actual.ino!==stat.ino || actual.dev!==stat.dev || actual.size!==stat.size) return false;
+    const data=Buffer.alloc(stat.size);
+    if ((await fd.read(data,0,data.length,0)).bytesRead!==data.length) return false;
+    const {oneOf,definitions}=JSON.parse(data.toString('utf8'));
+    const shape=definitions?.ThreadResumeParams;
+    return Array.isArray(oneOf) && oneOf.some(row=>{
+      const props=row?.properties;
+      return Array.isArray(props?.method?.enum) && props.method.enum.includes('thread/resume') &&
+        props.params?.$ref==='#/definitions/ThreadResumeParams';
+    }) && shape?.properties?.threadId?.type==='string' &&
+      Array.isArray(shape.required) && shape.required.includes('threadId');
+  } catch { return false; }
+  finally {
+    if(fd) await fd.close().catch(()=>{});
+    if(dir) await rm(dir,{recursive:true,force:true,maxRetries:2}).catch(()=>{});
+  }
+}
 async function modelsFor(cmd) {
-  const cached=await metadata();
+  const cached=await metadata(os.homedir(),Date.now(),activeProfile('codex').CODEX_HOME);
   if (cached) return {models:cached.models,source:'本机目录 · '+new Date(cached.at).toISOString()};
   // Bundled metadata works offline, and must not be described as account access.
   try {
@@ -75,19 +110,41 @@ async function modelsFor(cmd) {
   } catch {}
   return {models:[],source:'建立会话时获取模型'};
 }
+function loginState({ok,out,stderr}) {
+  const lines=(out+'\n'+stderr).replace(/\x1b\[[\d;]*m/g,'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const signedOut=/\b(?:not (?:currently |yet )?|no (?:active )?(?:user|account|one) (?:is )?|no longer )(?:logged|signed) in\b|\b(?:logged|signed) out\b/i;
+  const expired=/\b(?:session|login|authentication|token|credentials?) (?:has |is |was )?(?:expired|invalid|revoked|required)\b|\b(?:log|sign) in again\b|未登录|(?:登录状态|凭据|令牌)(?:已)?(?:失效|过期)|重新登录|已退出登录/i;
+  if (lines.some(line=>signedOut.test(line)||expired.test(line))) return 'sign-in-required';
+  if (!ok||lines.length!==1) return 'login-unconfirmed';
+  // Allow complete status lines. Never use a sign-in fragment from usage text,
+  // a warning or an arbitrary provider label as proof of current credentials.
+  const [line]=lines;
+  if (/^已登录[。！]?$/.test(line)) return 'signed-in';
+  const status=/^(?:you are |currently )?(?:logged|signed) in(?: (.+?))?[.!]?$/i.exec(line);
+  if (!status) return 'login-unconfirmed';
+  const detail=status[1];
+  if (!detail || /^(?:using|with|via|to) ChatGPT$/i.test(detail)) return 'signed-in';
+  if (/^(?:using|with) (?:an )?API key(?: [-·] [\w.*…-]{1,256})?$/i.test(detail)) return 'signed-in';
+  if (/^(?:as |(?:using|with) (?:an )?account (?:[-·] )?)[\w.@+*-]{1,256}$/i.test(detail)) return 'signed-in';
+  return 'login-unconfirmed';
+}
+async function inspectLogin(command) {
+  return loginState(await probe(command,['login','status']));
+}
 async function detect() {
   const command=locate('codex');
   const unavailable=(reason,message)=>({report:{id:engine.id,available:false,reason,message}});
   if (!command) return unavailable('not-installed','未找到 Codex CLI');
-  const [login,version]=await Promise.all([probe(command,['login','status']),probe(command,['--version'])]);
+  try { activeProfile('codex'); } catch { return unavailable('profile-unavailable','请检查本机 CODEX_HOME 目录。'); }
+  const [state,version]=await Promise.all([inspectLogin(command),probe(command,['--version'])]);
   const confirmed=version.ok && /\bcodex(?:-cli)?\s+(\d+\.\d+\.\d+(?:[-.]\w+)*)/i.exec(version.out);
   if (!confirmed) return unavailable('protocol-unconfirmed','请检查本机 Codex CLI 版本');
   // This text can include masked account information. Only transfer a fixed state.
-  const reply=(login.out+' '+login.stderr).replace(/\x1b\[[\d;]*m/g,'');
-  if (/\bnot (?:logged|signed) in\b|未登录/i.test(reply)) return unavailable('sign-in-required','请在本机 Codex CLI 登录，随后刷新');
-  if (!login.ok || !/\b(?:logged|signed) in\b|已登录/i.test(reply)) return unavailable('login-unconfirmed','暂时无法确认 Codex 登录状态');
-  const {models,source}=await modelsFor(command);
+  if (state==='sign-in-required') return unavailable(state,'请在本机 Codex CLI 登录，随后刷新');
+  if (state!=='signed-in') return unavailable(state,'暂时无法确认 Codex 登录状态');
+  const [{models,source},resume]=await Promise.all([modelsFor(command),canResume(command)]);
   return {command,report:{id:engine.id,available:true,version:confirmed[1],reason:'signed-in',
-    message:'已登录 · '+source,models,modes:['default','acceptEdits'],defaultMode:'default'}};
+    message:'已登录 · '+source+(resume?'':' · 未确认历史恢复'),models,modes:['default','acceptEdits'],
+    defaultMode:'default',...(resume?{resumeMethod:'thread/resume'}:{})}};
 }
-module.exports={detect,engine,catalog,metadata,modelsFor};
+module.exports={detect,engine,catalog,metadata,modelsFor,canResume,inspectLogin};

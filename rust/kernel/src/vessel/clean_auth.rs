@@ -23,7 +23,7 @@ impl From<rusqlite::Error> for Error {
 }
 
 pub(crate) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
-    db::open(path)?.execute_batch("
+    db::initialize_schema(path, "
         CREATE TABLE IF NOT EXISTS vessel_clean_devices (
             member TEXT NOT NULL, device TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, grant_doc TEXT,
             index_doc TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(member,device)

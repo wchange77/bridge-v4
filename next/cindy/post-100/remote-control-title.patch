@@ -1,0 +1,196 @@
+diff --git a/apps/desktop/src/renderer/components/settings/BridgeShares.tsx b/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
+--- a/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
++++ b/apps/desktop/src/renderer/components/settings/BridgeShares.tsx
+@@ -1,5 +1,6 @@
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import { useLocation } from 'react-router-dom';
++import { useTranslation } from 'react-i18next';
+ import { BridgeMessages } from './BridgeMessages.js';
+ import { BridgeRuns } from './BridgeRuns.js';
+ import { BridgeControl } from './BridgeControl.js';
+@@ -30,6 +31,7 @@
+ }
+ 
+ export function BridgeShares() {
++  const { t } = useTranslation();
+   const location = useLocation();
+   const initial = typeof location.state?.bridgeTitle === 'string' ? location.state.bridgeTitle.slice(0,120) : '';
+   const [messages, setMessages] = useState(false);
+@@ -106,7 +108,7 @@
+       <div className="flex flex-wrap gap-2">
+         {(draft || detail) && <button className={neutral} disabled={busy} onClick={back}><ChevronLeft size={15}/>返回列表</button>}
+         <button className={neutral} disabled={busy} onClick={()=>void run(async()=>{await list();if(detail)await open(detail.id);})}><RefreshCw size={14}/>刷新</button>
+-        {!draft && !detail && <button className={neutral} disabled={busy} onClick={()=>setControl(true)}><Monitor size={14}/>远程控制</button>}
++        {!draft && !detail && <button className={neutral} disabled={busy} onClick={()=>setControl(true)}><Monitor size={14}/>{t('crush.control.title', { defaultValue: '远程控制' })}</button>}
+         {!draft && !detail && <button className={neutral} disabled={busy} onClick={()=>setMessages(true)}><MessagesSquare size={14}/>跨端对话</button>}
+         {!draft && !detail && <button className={neutral} disabled={busy} onClick={()=>setExecutions(true)}><Network size={14}/>协作执行</button>}
+         {!draft && !detail && <button className={primary} disabled={!inbox || busy} onClick={()=>setDraft(true)}><Plus size={16}/>新建共享</button>}
+diff --git a/apps/desktop/src/renderer/i18n/locales/de/common.json b/apps/desktop/src/renderer/i18n/locales/de/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/de/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/de/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Fernsteuerung"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "Verwaltung konnte nicht geladen werden. Erneut versuchen",
+     "context": "Kontextnutzung",
+diff --git a/apps/desktop/src/renderer/i18n/locales/en/common.json b/apps/desktop/src/renderer/i18n/locales/en/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/en/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/en/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Remote control"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "Could not open the control center. Try again",
+     "context": "Context usage",
+diff --git a/apps/desktop/src/renderer/i18n/locales/es/common.json b/apps/desktop/src/renderer/i18n/locales/es/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/es/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/es/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Control remoto"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "No se pudo abrir el centro de control. Reintentar",
+     "context": "Uso del contexto",
+diff --git a/apps/desktop/src/renderer/i18n/locales/fr/common.json b/apps/desktop/src/renderer/i18n/locales/fr/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/fr/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/fr/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Contrôle à distance"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "Impossible d’ouvrir le centre de gestion. Réessayer",
+     "context": "Contexte utilisé",
+diff --git a/apps/desktop/src/renderer/i18n/locales/id/common.json b/apps/desktop/src/renderer/i18n/locales/id/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/id/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/id/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Kendali jarak jauh"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "Pusat kontrol tidak dapat dibuka. Coba lagi",
+     "context": "Pemakaian konteks",
+diff --git a/apps/desktop/src/renderer/i18n/locales/ja/common.json b/apps/desktop/src/renderer/i18n/locales/ja/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/ja/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/ja/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "リモート操作"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "管理センターを開けませんでした。再試行",
+     "context": "コンテキスト使用量",
+diff --git a/apps/desktop/src/renderer/i18n/locales/ko/common.json b/apps/desktop/src/renderer/i18n/locales/ko/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/ko/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/ko/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "원격 제어"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "관리 센터를 열 수 없습니다. 다시 시도",
+     "context": "컨텍스트 사용량",
+diff --git a/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json b/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Controle remoto"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "Não foi possível abrir a central de controle. Tentar novamente",
+     "context": "Uso do contexto",
+diff --git a/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json b/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "Controlo remoto"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "Não foi possível abrir o centro de controlo. Tentar novamente",
+     "context": "Utilização do contexto",
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json b/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "远程控制"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "管理中心未能打开，点击重试",
+     "context": "上下文占用",
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json b/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "远程控制"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "总览未启，重试",
+     "context": "上下文用量",
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json b/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "遠端控制"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "總覽未啟，重試",
+     "context": "上下文用量",
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json b/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
+@@ -1,4 +1,9 @@
+ {
++  "crush": {
++    "control": {
++      "title": "遠端控制"
++    }
++  },
+   "crushCenter": {
+     "openFailed": "無法開啟管理中心，按一下重試",
+     "context": "上下文用量",

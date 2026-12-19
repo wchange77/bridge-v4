@@ -1,0 +1,76 @@
+diff --git a/apps/desktop/scripts/fixtures/orca-team-enable/ui-page.mjs b/apps/desktop/scripts/fixtures/orca-team-enable/ui-page.mjs
+--- a/apps/desktop/scripts/fixtures/orca-team-enable/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/orca-team-enable/ui-page.mjs
+@@ -201,8 +201,12 @@
+       assert.equal(await allCards.count(), 4);
+       assert.deepEqual(await existing.locator('span.text-13 > span[title]').allTextContents(), existingNames);
+       if (ui.case === 'append-plan' || ui.case === 'append-favorite') {
+-        for (const key of ['save', 'saveNew', 'saved', 'saveChanges']) {
+-          const name = await ui.t(`orca.teamView.favorites.${key}`);
++        // The append flow must not expose the saved-team editor, including its menu.
++        for (const key of ['save', 'saveNew', 'saved', 'update', 'saveOptions', 'saveAsNew']) {
++          const id = `orca.teamView.favorites.${key}`;
++          const name = await ui.t(id);
++          assert(name && name !== id, 'expected a real team label for ' + id);
++          assert.equal(await dialog.getByText(name, { exact: true }).count(), 0);
+           assert.equal(await dialog.getByRole('button', { name, exact: true, includeHidden: true }).count(), 0);
+         }
+         assert.equal(await dialog.getByText(await ui.t('orca.teamView.favorites.new'), { exact: true }).count(), 0);
+diff --git a/apps/desktop/scripts/fixtures/bot-capabilities/capabilities-fixture.tsx b/apps/desktop/scripts/fixtures/bot-capabilities/capabilities-fixture.tsx
+--- a/apps/desktop/scripts/fixtures/bot-capabilities/capabilities-fixture.tsx
++++ b/apps/desktop/scripts/fixtures/bot-capabilities/capabilities-fixture.tsx
+@@ -22,7 +22,9 @@
+   ['x-ops', '在 X(Twitter)上做舆情搜索与发帖的操作手册。'],
+ ].map(([name, description]) => ({ name, description, path: `/skills/${name}/SKILL.md`, enabled: true }));
+ const TOOLS = ['docs', 'browser', 'computer', 'android', 'contacts', 'feishu', 'feishu_bot', 'google', 'slack', 'wechat', 'ssh', 'collab']
+-  .map((id) => ({ id, name: id, description: '', available: id !== 'android' }));
++  .map((id) => id === 'contacts'
++    ? { id, name: 'Fixture address book', description: 'Find a directory entry', available: true }
++    : { id, name: id, description: '', available: id !== 'android' });
+ const CORE = '## teammate-guide — 伙伴核心技能\nThis core is shared by every teammate and updated with the app.\n### Tasks and teammates\nPrefer finishing work in this chat.';
+ 
+ function Page({ initial, payload }: { initial: BotCapabilities; payload: boolean }) {
+diff --git a/apps/desktop/scripts/fixtures/bot-capabilities/ui-page.mjs b/apps/desktop/scripts/fixtures/bot-capabilities/ui-page.mjs
+--- a/apps/desktop/scripts/fixtures/bot-capabilities/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/bot-capabilities/ui-page.mjs
+@@ -1,3 +1,5 @@
++import assert from 'node:assert/strict';
++
+ export default {
+   name: 'bot-capabilities', entry: './capabilities-fixture.tsx', viewport: { width: 640, height: 1400 },
+   real: 'BotCapabilitySettings groups (core, learned, local skills, built-in tools, MCP, permissions), folding, BotSkillPage core/learned pages and standard switches',
+@@ -33,6 +35,17 @@
+       await page.getByRole('button', { name: await ui.t('bots.capabilities.showRest', { count: 8 }) }).first().click();
+       await page.getByRole('switch', { name: 'x-ops' }).waitFor();
+       await ui.capture('unfolded');
++      // An optional plugin may not have keys in the host's built-in locale catalog.
++      const input = page.getByPlaceholder(await ui.t('bots.capabilities.search'));
++      await input.fill('directory entry');
++      const plugin = page.getByRole('switch', { name: 'Fixture address book', exact: true });
++      await plugin.waitFor({ state: 'visible' });
++      await page.getByText('Find a directory entry', { exact: true }).waitFor();
++      assert.equal(await plugin.count(), 1);
++      assert.equal(await page.getByText(/settings\.builtinTools\.plugins\.contacts/).count(), 0);
++      await ui.capture('plugin-fallback');
++      await input.fill('');
++      await page.getByRole('switch', { name: 'x-ops' }).waitFor();
+     }
+     if (ui.case === 'payload') {
+       const group = title => page.locator('fieldset').filter({ has: page.getByText(title, { exact: true }) });
+diff --git a/apps/desktop/scripts/fixtures/login-network-response/ui-page.mjs b/apps/desktop/scripts/fixtures/login-network-response/ui-page.mjs
+--- a/apps/desktop/scripts/fixtures/login-network-response/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/login-network-response/ui-page.mjs
+@@ -16,7 +16,12 @@
+   cases: { default: { about: '#10617: non-JSON HTTP 418 sign-in failure' } },
+   async check(page, ui) {
+     assert.equal(await page.getByText('HTTP 418', { exact: true }).count(), 1);
+-    await page.getByText(await ui.t('login.networkResponseHint'), { exact: true }).waitFor();
++    const panel = page.getByTestId('login-panel-error');
++    const message = await ui.t('login.networkResponseHint');
++    assert(message && message !== 'login.networkResponseHint');
++    await panel.getByText(message, { exact: true }).waitFor();
++    assert.equal(await panel.getByText(await ui.t('login.errors.fallback'), { exact: true }).count(), 0);
++    assert.equal(await panel.getByText(/INVALID_RESPONSE|login\.errors\./).count(), 0);
+     await ui.capture('error-panel', { locator: page.getByTestId('login-panel-error') });
+   },
+ };

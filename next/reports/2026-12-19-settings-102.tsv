@@ -1,0 +1,20 @@
+稳定标识	功能	默认搜索	补核方式	界面源码	条件及验证范围
+imBot.plugins	插件	仅搜索命中	实包	ImBotSection.tsx:383	隔离用户确认安装测试插件后，从设置打开对应详情。停用和卸载后入口消失，重新启用后恢复。未连接 IM。
+imBot.feishu.groups	群聊	仅搜索命中	源码	FeishuBotSection.tsx:647	飞书完成绑定后再显示群聊配置。未使用机器人账号。
+settings.about.logsDirLabel	日志目录	标签可见	实包	BridgeInfo.tsx:44	个人版通过日志行提供可用的打开按钮。未调用文件管理器。
+appearance.chatWidth	内容宽度	仅搜索命中	实包	ChatLayoutSettings.tsx:82	选择宽屏后用键盘调整宽度，切回标准后隐藏，再选宽屏时保留新值。
+appearance.playlistTrigger	切换时机	仅搜索命中	实包	WallpaperPlaylistCard.tsx:86	加入两张内置壁纸后切到定时，观察换图并切回手动。重启复核。
+appearance.playlistOrder	播放顺序	仅搜索命中	实包	WallpaperPlaylistCard.tsx:83	加入内置壁纸后验证随机和顺序两种模式，重启读回顺序。
+appearance.playlistMinutes	间隔（分钟）	仅搜索命中	实包	WallpaperPlaylistCard.tsx:89	手动模式下隐藏，定时模式下设为 1 分钟，验证自动换图和重启读回。
+settings.worktreeRecycle.title	worktree 回收	仅搜索命中	源码	WorktreeRecycleCard.tsx:445	回收区异常、远程存储不可读或有可展开详情时提供此定位点。未删除工作树。
+mcp.duplicates	疑似重复的 MCP 连接	仅搜索命中	实包	McpDuplicateNotice.tsx:42	本机合成配置指向同一地址。分别只留桌面、只留 Claude 和同时保留，每次复核并重置。删除桌面配置后提示消失，原生文件内容不变。
+providers.modelContextLimit	上下文上限	标签可见	实包	ModelAdvancedDrawer.tsx:1030	打开隔离模型的高级设置后验证上下文上限区域可见。未修改配置。
+providers.modelEngines	引擎支持	仅搜索命中	实包	ModelAdvancedDrawer.tsx:795	在模型高级设置中验证引擎支持区域可见。未更改默认引擎。
+providers.modelPricing	报价	仅搜索命中	实包	ModelPriceOverrideDialog.tsx:274	在模型高级设置中验证报价区域可见。未发起计费请求。
+providers.sharing	远程与分享	仅搜索命中	源码	ProvidersSection.tsx:4202	个人版不展示上游供应商远程分享开关。此项与舰艇授权分开。
+settings.voiceInput.conversation.realtimeModel.label	实时语音模型	仅搜索命中	源码	VoiceConversationGlobalSettingsCard.tsx:1064	需有可用实时模型，在实时模式或展开相应设置后展示。未连接语音服务。
+settings.voiceInput.conversation.realtimeModel.customModelLabel	自定义模型	仅搜索命中	源码	VoiceConversationGlobalSettingsCard.tsx:743	有推荐档位且选择自定义实时模型时才出现。未连接语音服务。
+settings.voiceInput.conversation.voice.label	默认音色	仅搜索命中	源码	VoiceConversationGlobalSettingsCard.tsx:945	需选定实时语音配置，或解析出语音合成模型与协议。未发起通话。
+settings.windowBehavior.awayGuard.label	用隐私屏代替锁屏	仅搜索命中	源码	AwayFromComputerSection.tsx:226	隐私屏能力不可用时仅显示保持唤醒设置。未变更系统偏好。
+settings.windowBehavior.awayGuard.delay.label	离开多久后打开隐私屏	仅搜索命中	源码	AwayFromComputerSection.tsx:196	开启隐私屏且能读到状态时显示。未启用系统权限。
+settings.awayFromComputer.mode.system	跟随系统	仅搜索命中	源码	AwayFromComputerSection.tsx:226	缺少隐私屏能力时使用简化界面，不显示三选一的模式组。

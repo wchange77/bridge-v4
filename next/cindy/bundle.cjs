@@ -1,25 +1,25 @@
 // Assemble a local derivative from Electron, our compiled source and platform dependencies.
-const { execFileSync } = require("node:child_process"),
-  fs = require("node:fs"),
+const fs = require("node:fs"),
   p = require("node:path");
 const { createRequire } = require("node:module");
 process.chdir(p.resolve(__dirname, "../.work"));
-const source = fs.realpathSync("cindy");
+const source = fs.realpathSync("cindy-100");
 const use = createRequire(p.join(source, "package.json"));
 const asar = use("@electron/asar"),
   sharp = use("sharp");
 const plat = process.argv[2];
 if (!["win", "mac", "linux"].includes(plat)) throw Error("platform");
 const out = p.resolve(
-  "build/" +
+  "build-100/" +
     plat +
     "-shell" +
     (plat === "mac" ? "/舰桥.app/Contents" : "") +
     (plat === "mac" ? "/Resources" : "/resources"),
 );
-const platform = p.resolve("build/" + plat + "-deps");
-const dep = p.resolve("build/" + plat + "-app");
-const base = p.resolve("build/linux-deps");
+const platform = p.resolve("build-100/" + plat + "-deps");
+const { resourcesFor, verifyPlatform } = require("./platform-runtime.cjs");
+const macHelpers = require("./mac-helpers.cjs");
+const native = p.join(source, "apps/desktop/native");
 const compiled = p.resolve(source, "apps/desktop/.vite");
 if (
   !fs.existsSync(p.join(out, "default_app.asar")) &&
@@ -30,14 +30,27 @@ const copy = (a, b) =>
   fs.cpSync(a, b, { recursive: true, verbatimSymlinks: true });
 const del = (x) => fs.rmSync(x, { recursive: true, force: true });
 const icon = fs.readFileSync(p.join(source, "apps/desktop/src/renderer/assets/bot-presets/crush.png"));
-async function prepare() {
+async function prepare(stage) {
+  await verifyPlatform(plat, platform, use, { upstream: true });
+  const dep = p.join(stage, "app");
+  fs.mkdirSync(dep);
+  let macInput;
+  if (plat === "mac") {
+    if (process.platform === "darwin") {
+      macInput = p.join(stage, "mac-helpers");
+      macHelpers.build(native, macInput);
+    } else {
+      macInput = p.resolve("build-100/mac-helpers");
+      macHelpers.verify(native, macInput);
+    }
+  }
   const platformKey = {linux: "linux-x64", win: "win32-x64", mac: "darwin-arm64"}[plat];
   const manifest = JSON.parse(fs.readFileSync(p.join(source, "tools/pi/latest.json"), "utf8"));
   const asset = manifest.runtimeAssets[platformKey];
   const name = p.basename(new URL(asset.url).pathname);
   const runtime = p.join(out, "bridge-runtime");
   const copyVerified = (file, digest, size) => {
-    const input = p.resolve("build/pi-archives", file);
+    const input = p.resolve("build-100/pi-archives", file);
     const content = fs.readFileSync(input);
     if ((size && content.length !== size) || require("node:crypto").createHash("sha256").update(content).digest("hex") !== digest)
       throw Error("Pi input verification failed for " + file);
@@ -46,32 +59,29 @@ async function prepare() {
   };
   copyVerified(name, asset.sha256, asset.size);
   copyVerified("Pi-LICENSE", "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7");
-  if (!fs.existsSync(dep)) {
-    const file = p.join(platform, "app.asar");
-    const orig = JSON.parse(asar.extractFile(file, "package.json"));
-    if (orig.version !== "0.1.174") throw Error("unexpected runtime");
-    asar.extractAll(file, dep);
-    del(p.join(dep, ".vite"));
+  const archive = p.join(platform, "app.asar");
+  const original = JSON.parse(asar.extractFile(archive, "package.json"));
+  if (original.version !== "0.1.184") throw Error("unexpected runtime");
+  asar.extractAll(archive, dep);
+  require("./release-files.cjs").separateTests(stage);
+  if (plat === "win") require("./windows-excel.cjs").compact(dep, p.join(stage, "duplicates"));
+  // The pinned upstream packages include build-only npm launchers. On Unix
+  // they retain paths from the packaging machine and are dangling links.
+  // Keep all runtime modules, including sharp's semver library.
+  for (const name of ["better-sqlite3", "sharp"]) {
+    const base = p.join(dep, "node_modules", name, "node_modules");
+    if (fs.realpathSync(base) !== p.join(fs.realpathSync(dep), p.relative(dep, base)))
+      throw Error("Unexpected dependency directory");
+    del(p.join(base, ".bin"));
   }
-  for (const f of fs.readdirSync(base)) {
-    if (
-      [
-        "app.asar",
-        "app.asar.unpacked",
-        "cindy-source.json",
-        "cindy-version-protocol.json",
-        "linux-build-info",
-        "icon.png",
-        "tools",
-        "linux",
-      ].includes(f)
-    )
-      continue;
-    if (!fs.existsSync(p.join(out, f))) copy(p.join(base, f), p.join(out, f));
+  // All paths here are named generated resources of this disposable shell.
+  // A merge-copy can retain native helpers for the wrong target on rebuild.
+  if (fs.realpathSync(out) !== out) throw Error("Unexpected shell resource directory");
+  for (const name of resourcesFor(plat)) {
+    const target = p.join(out, name);
+    del(target);
+    copy(p.join(platform, name), target);
   }
-  if (!fs.existsSync(p.join(out, "tools")))
-    copy(p.join(platform, "tools"), p.join(out, "tools"));
-  if (plat === "linux") copy(p.join(base, "linux"), p.join(out, "linux"));
   for (const n of ["LICENSE", "NOTICE"])
     copy(p.join(source, n), p.join(out, "Cindy-" + n));
   // The upstream schema requires all keys. Use non-routable service names for disabled transports.
@@ -116,19 +126,11 @@ async function prepare() {
         p.join(menubarOut, `wordmark-${mode}.png`),
       );
     }
-    const plistPath = p.join(menubarOut, "xdt-macos-menubar-helper.Info.plist");
-    const plist = fs.readFileSync(p.join(source, "apps/desktop/native/menubar/Info.plist"), "utf8")
-      .replace("$(PRODUCT_BUNDLE_IDENTIFIER)", "work.bridge.vessel.menubar");
-    fs.writeFileSync(plistPath, plist, "utf8");
-    if (plat === "mac" && process.platform === "darwin") {
-      const helperBin = p.join(menubarOut, "xdt-macos-menubar-helper");
-      execFileSync("swiftc", [
-        "-O", "-parse-as-library", "-target", "arm64-apple-macos14.0",
-        "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", plistPath,
-        p.join(source, "apps/desktop/native/menubar/macos-menubar-helper.swift"),
-        "-o", helperBin,
-      ], { stdio: "inherit" });
-      fs.chmodSync(helperBin, 0o755);
+    if (plat !== "mac") {
+      const plistPath = p.join(menubarOut, "xdt-macos-menubar-helper.Info.plist");
+      const plist = fs.readFileSync(p.join(native, "menubar/Info.plist"), "utf8")
+        .replace("$(PRODUCT_BUNDLE_IDENTIFIER)", "work.bridge.vessel.menubar");
+      fs.writeFileSync(plistPath, plist, "utf8");
     }
   }
   const islandOut = p.join(out, "tools/agent-island");
@@ -140,16 +142,8 @@ async function prepare() {
         p.join(mascotsDir, "cindy.png"),
       );
     }
-    if (plat === "mac" && process.platform === "darwin") {
-      const islandBin = p.join(islandOut, "xdt-macos-agent-island-helper");
-      execFileSync("swiftc", [
-        "-O", "-target", "arm64-apple-macos14.0",
-        p.join(source, "apps/desktop/native/agent-island/macos-agent-island-helper.swift"),
-        "-o", islandBin,
-      ], { stdio: "inherit" });
-      fs.chmodSync(islandBin, 0o755);
-    }
   }
+  if (plat === "mac") macHelpers.assemble(native, macInput, p.join(out, "tools"));
   const icons = [16, 32, 48, 64, 128, 256];
   const pngs = await Promise.all(
     icons.map((size) =>
@@ -210,7 +204,7 @@ async function prepare() {
     name: "bridge-vessel",
     productName: "crush",
     description: "crush · 舰桥和舰艇",
-    version: "0.5.10",
+    version: require("./version.json").desktop,
     main: plat === "mac" ? ".vite/build/index.js" : "local-dictionaries.cjs",
     private: true,
   };
@@ -246,7 +240,8 @@ async function prepare() {
     if (!content.includes(name)) throw Error("missing " + name);
   console.log("built", plat, toCopy.size, content.length, "entries");
 }
-prepare().catch((e) => {
+const staging = fs.mkdtempSync(p.resolve("build-100/" + plat + "-stage-"));
+prepare(staging).finally(() => del(staging)).catch((e) => {
   console.error(e.message, e.stack?.slice(0, 300));
   process.exitCode = 1;
 });

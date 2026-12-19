@@ -1,4 +1,6 @@
 /.work/
+# 项目内保留的架构原文含本地设备与协作信息。
+/docs/architecture/CRUSH-NEXT.md
 /out/
 /plugins/agents/out/
 /plugins/agents/bridge-*/

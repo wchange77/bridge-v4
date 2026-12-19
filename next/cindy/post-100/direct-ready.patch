@@ -1,0 +1,553 @@
+diff --git a/apps/desktop/src/main/__tests__/crushControl.test.ts b/apps/desktop/src/main/__tests__/crushControl.test.ts
+index ed2ef476..eaa655c3 100644
+--- a/apps/desktop/src/main/__tests__/crushControl.test.ts
++++ b/apps/desktop/src/main/__tests__/crushControl.test.ts
+@@ -8,6 +8,8 @@ const runtime = vi.hoisted(() => ({
+   publicOwner: vi.fn(() => true),
+   power: new Map<string, () => void>(),
+   start: vi.fn(async () => {}),
++  capture: vi.fn(async () => ({ kind: 'terminal', text: 'ready', cols: 100, rows: 30, offset: 0 })),
++  pick: vi.fn(async () => null),
+   release: vi.fn(),
+   stop: vi.fn(),
+ }));
+@@ -21,9 +23,11 @@ vi.mock('../powerMonitorHub.js', () => ({
+ }));
+ vi.mock('../crushControlSurface.js', () => ({
+   publicOwner: runtime.publicOwner,
+-  controlDisplays: () => [],
++  controlDisplays: () => [{ index: 1, selection: 'display-one', primary: true, width: 1280, height: 800 }],
++  pickPublicFile: runtime.pick,
+   PublicSurface: class {
+     start = runtime.start;
++    capture = runtime.capture;
+     release = runtime.release;
+     stop = runtime.stop;
+     valid = () => true;
+@@ -43,20 +47,21 @@ const windowStub = () => Object.assign(new EventEmitter(), {
+   isVisible: vi.fn(() => true),
+ });
+ 
+-function fixture() {
++function fixture(direct = false, screen = false) {
+   const win = windowStub();
+   const current = vi.fn(() => true);
+   const hold = vi.fn(async (until: Promise<void>) => until);
+-  const link = { authorized: true, error: '', confirmed: false };
++  const link = { authorized: true, error: '', confirmed: false, writable: false, armed: false };
++  const direction = screen ? { ...row, route: { ...row.route, source: 'screen' }, files: true } : row;
+   const call = vi.fn(async (request: object) => {
+     const { op } = request as { op: string };
+-    if (op === 'list') return { mode: 'relay', routes: link.authorized ? [row] : [] };
++    if (op === 'list') return { mode: direct ? 'listen' : 'relay', routes: link.authorized ? [direction] : [] };
+     if (op === 'stop') return {};
+     if (op === 'tick' && link.error) throw new Error(link.error);
+     if (op === 'confirm') link.confirmed = true;
+     if (op === 'begin') link.confirmed = false;
+-    return { id, target: 'c'.repeat(32), code, host: true, source: 'terminal', files: false, direct: false,
+-      confirmed: link.confirmed, active: link.confirmed, armed: false, arming: false, writable: false,
++    return { id, target: 'c'.repeat(32), code, host: true, source: direction.route.source, files: screen, direct,
++      confirmed: link.confirmed, active: link.confirmed, armed: link.armed, arming: false, writable: link.writable,
+       release: false, until: 0, transfer: null };
+   });
+   const send = (request: Record<string, unknown>, owner = win) =>
+@@ -82,6 +87,122 @@ describe('desktop control owner and terminal lifecycle', () => {
+     expect(runtime.power.size).toBe(0);
+   });
+ 
++  it('waits for the first writable direct tick before opening a PTY and survives normal backpressure', async () => {
++    const { send, link } = fixture(true);
++    await send(open);
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(1300);
++    expect(runtime.start).not.toHaveBeenCalled();
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { active: false, connecting: true, frozen: false, confirmed: true, code: null, resumable: false },
++    });
++    link.writable = true;
++    await vi.advanceTimersByTimeAsync(100);
++    expect(runtime.start).toHaveBeenCalledTimes(1);
++    link.writable = false;
++    await vi.advanceTimersByTimeAsync(180);
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { active: true, connecting: false, offline: false, armed: false },
++    });
++    expect(runtime.start).toHaveBeenCalledTimes(1);
++  });
++
++  it.each(['denied', 'disconnected', 'connection'])('does not retain a never-connected terminal after %s', async error => {
++    const { send, link } = fixture(true);
++    await send(open);
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(100);
++    link.error = error;
++    await vi.advanceTimersByTimeAsync(80);
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { active: false, connecting: false, offline: true, armed: false, resumable: false,
++        error: error === 'disconnected' ? 'direct-unavailable' : error },
++    });
++    expect(await send({ op: 'control-resume', id })).toEqual({ ok: false, error: 'stale' });
++    expect(runtime.start).not.toHaveBeenCalled();
++  });
++
++  it('does not start a screen or invoke the file picker during the private handshake', async () => {
++    const { send } = fixture(true, true);
++    expect(await send({ ...open, display: 1, selection: 'display-one', files: true })).toMatchObject({ ok: true });
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(180);
++    expect(await send({ op: 'control-offer', id })).toEqual({ ok: false, error: 'denied' });
++    expect(runtime.pick).not.toHaveBeenCalled();
++    expect(runtime.start).not.toHaveBeenCalled();
++    expect(runtime.capture).not.toHaveBeenCalled();
++  });
++
++  it('rejects an armed state before the first writable direct tick', async () => {
++    const { send, link } = fixture(true);
++    await send(open);
++    await send({ op: 'control-confirm', id, code });
++    link.armed = true;
++    await vi.advanceTimersByTimeAsync(120);
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { active: false, offline: true, error: 'denied', resumable: false, armed: false },
++    });
++    expect(runtime.start).not.toHaveBeenCalled();
++  });
++
++  it('requires a fresh direct channel on re-pair and reuses only the original terminal', async () => {
++    const { send, link } = fixture(true);
++    await send(open);
++    link.writable = true;
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(120);
++    expect(runtime.start).toHaveBeenCalledTimes(1);
++    link.error = 'connection';
++    await vi.advanceTimersByTimeAsync(100);
++    expect(await send({ op: 'control-status', id })).toMatchObject({ data: { resumable: true } });
++    link.error = '';
++    link.writable = false;
++    expect(await send({ op: 'control-resume', id })).toMatchObject({ ok: true });
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(200);
++    expect(await send({ op: 'control-status', id })).toMatchObject({ data: { active: false, connecting: true } });
++    link.writable = true;
++    await vi.advanceTimersByTimeAsync(100);
++    expect(await send({ op: 'control-status', id })).toMatchObject({ data: { active: true, connecting: false } });
++    expect(runtime.start).toHaveBeenCalledTimes(1);
++    expect(runtime.stop).not.toHaveBeenCalled();
++  });
++
++  it.each([false, true])('blocks viewer input and the freeze timer before direct readiness (early sample %s)', async early => {
++    const offer = { link: 'd'.repeat(32), target: 'c'.repeat(32), direct: true, files: false };
++    const direction = { ...row, offer, busy: true, side: 'viewer' };
++    const win = windowStub() as unknown as BrowserWindow;
++    const proof = '1'.repeat(32);
++    let confirmed = false;
++    let writable = false;
++    const call = vi.fn(async (request: object) => {
++      const { op } = request as { op: string };
++      if (op === 'list') return { mode: 'dial', routes: [direction] };
++      if (op === 'stop') return {};
++      if (op === 'confirm') confirmed = true;
++      const sample = early && confirmed ? { proof,
++        frame: { kind: 'terminal', cols: 100, rows: 30, offset: 0, text: 'early' } } : null;
++      return { id, target: offer.target, code, host: false, source: 'terminal', direct: true, files: false,
++        active: confirmed, confirmed, writable, armed: false, arming: false, until: 0, release: false, transfer: null, sample };
++    });
++    const send = (input: Record<string, unknown>) => desktopControl(input, win, () => true, call, async until => until);
++    expect(await send({ ...open, offer: offer.link })).toMatchObject({ ok: true });
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(1500);
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { active: false, connecting: !early, frozen: false, offline: early, sample: undefined, resumable: false },
++    });
++    expect(await send({ op: 'control-arm', id, shown: proof })).toEqual({ ok: false, error: 'stale' });
++    expect(await send({ op: 'control-input', id, shown: proof, events: [] })).toEqual({ ok: false, error: 'stale' });
++    if (!early) {
++      writable = true;
++      await vi.advanceTimersByTimeAsync(120);
++      expect(await send({ op: 'control-status', id })).toMatchObject({
++        data: { active: true, connecting: false, frozen: false, armed: false },
++      });
++    }
++  });
++
+   it('withholds an early viewer sample until the confirmation pause has reached the service', async () => {
+     const offer = { link: 'd'.repeat(32), target: 'c'.repeat(32), direct: false, files: false };
+     const direction = { ...row, offer, busy: true, side: 'viewer' };
+diff --git a/apps/desktop/src/main/crushControl.ts b/apps/desktop/src/main/crushControl.ts
+index bd5a9c4f..ce099800 100644
+--- a/apps/desktop/src/main/crushControl.ts
++++ b/apps/desktop/src/main/crushControl.ts
+@@ -32,6 +32,9 @@ let opening = false;
+ 
+ class ControlSession {
+   private state: ServiceState;
++  // The vessel confirms authorization before the direct TCP handshake finishes.
++  // Once writable, an established channel can temporarily wait for a packet acknowledgement.
++  private connected = false;
+   private surface?: PublicSurface;
+   private ended = false;
+   private offline = '';
+@@ -91,7 +94,7 @@ class ControlSession {
+ 
+   private valid = () => !this.ended && !this.win.isDestroyed() && this.current();
+   private live = () => this.valid() && !this.offline && publicOwner(this.row.route.project);
+-  private canInput = () => !!(this.state.armed && this.until > Date.now() && this.live() &&
++  private canInput = () => !!(this.connected && this.state.armed && this.until > Date.now() && this.live() &&
+     !this.dialogOpen && !this.paused && !this.frozen && !this.pauseHost &&
+     (this.host || (focus(this.win) && this.paint.current())));
+ 
+@@ -103,7 +106,7 @@ class ControlSession {
+       return;
+     }
+     if (!this.background && (!visible(this.win) || (!this.dialogOpen && now - this.lastVisit > 2400))) return this.stop();
+-    if (!this.state.active) return;
++    if (!this.connected) return;
+     if (!this.host && (!focus(this.win) || (this.state.armed && !this.paint.current()))) this.suspend();
+     if (!this.frozen && ((this.state.armed && Date.now() >= this.until) ||
+         (!this.host && now - (this.lastPresentation || this.started) > 1100))) {
+@@ -124,9 +127,12 @@ class ControlSession {
+ 
+   private lost(error: unknown) {
+     if (this.ended || this.offline) return;
+-    this.offline = failure(error);
+-    const verifyGrant = this.state.active && this.offline === 'denied';
+-    this.resumable = this.state.active && ['connection', 'timeout', 'disconnected'].includes(this.offline);
++    const reason = failure(error);
++    this.offline = this.state.direct && this.state.active && !this.connected && reason === 'disconnected'
++      ? 'direct-unavailable' : reason;
++    const verifyGrant = this.connected && this.offline === 'denied';
++    this.resumable = this.connected && ['connection', 'timeout', 'disconnected'].includes(this.offline);
++    this.connected = false;
+     this.missedAt = performance.now();
+     this.generation++;
+     this.suspend();
+@@ -180,18 +186,18 @@ class ControlSession {
+   }
+ 
+   private async outgoing(generation: number): Promise<Input> {
+-    const { id, code, active, writable } = this.state;
++    const { id, code, writable } = this.state;
+     if (this.consent) {
+       this.consent = false;
+       return { op: 'confirm', id, code };
+     }
++    const tick: Input = { op: 'tick', id };
++    if (!this.connected) return tick;
+     if (this.file) {
+       const file = this.file;
+       this.file = undefined;
+       return { op: 'file', id, file };
+     }
+-    const tick: Input = { op: 'tick', id };
+-    if (!active) return tick;
+     if (this.host) {
+       if (!this.surface) {
+         const surface = this.surface = new PublicSurface(this.row, this.display, this.valid, () => this.stop(), this.selection);
+@@ -239,8 +245,14 @@ class ControlSession {
+       const reply = await this.call(request, this.live);
+       requireControl(this.live() && generation === this.generation, 'stale');
+       const next = serviceState(reply, this.row, this.state);
+-      if (next.active && !this.state.active) this.started = performance.now();
+       if (!this.state.confirmed && next.confirmed) requireControl(request.op === 'confirm', 'denied');
++      const connected = next.active && (!next.direct || this.connected || next.writable);
++      if (next.direct && !this.connected) {
++        requireControl(!next.armed && !next.arming && !next.events?.length && !next.file, 'denied');
++        requireControl(connected || (!next.writable && !next.sample && !next.transfer), 'denied');
++      }
++      if (connected && !this.connected) this.started = performance.now();
++      this.connected = connected;
+       this.state = next;
+       this.until = next.until;
+       if (this.host) {
+@@ -269,7 +281,8 @@ class ControlSession {
+   private snapshot(last?: unknown): ControlState {
+     const s = this.state;
+     return { id: s.id, host: this.host, source: s.source, files: s.files, direct: s.direct, target: s.target,
+-      code: s.active ? null : s.code, active: s.active, confirmed: s.confirmed || this.consent,
++      code: s.active ? null : s.code, active: this.connected, confirmed: s.confirmed || this.consent,
++      connecting: s.direct && s.active && !this.connected,
+       armed: this.canInput(), arming: s.arming || this.requestArm, frozen: this.frozen,
+       offline: !!this.offline, resumable: this.resumable, error: this.offline || undefined, transfer: s.transfer,
+       sample: this.live() && !this.host && focus(this.win) && this.sample?.proof !== last ? this.sample : undefined,
+@@ -299,6 +312,7 @@ class ControlSession {
+         requireControl(present() && !renewed.active && !renewed.confirmed && renewed.target === state.target &&
+           renewed.direct === state.direct && renewed.files === state.files, 'mismatch');
+         this.state = renewed;
++        this.connected = false;
+         this.offline = '';
+         this.resumable = false;
+         this.frozen = false;
+@@ -315,7 +329,7 @@ class ControlSession {
+         requireControl(present() && this.state.code === state.code && this.state.files === state.files, 'stale');
+         this.consent = true;
+       } else {
+-        requireControl(state.active && state.files && this.live(), 'denied');
++        requireControl(this.connected && state.files && this.live(), 'denied');
+         if (input.op === 'control-offer') {
+           requireControl(!state.transfer, 'occupied');
+           const file = await pickPublicFile(this.win, this.row, this.live);
+@@ -373,7 +387,7 @@ class ControlSession {
+       requireControl(this.host && this.state.source === 'screen');
+       this.quality = controlQuality(input.quality);
+     } else if (input.op === 'control-arm' || input.op === 'control-input') {
+-      requireControl(!this.host && this.live() && this.state.active && !this.dialogOpen && focus(this.win) &&
++      requireControl(!this.host && this.live() && this.connected && !this.dialogOpen && focus(this.win) &&
+         typeof input.shown === 'string' && this.paint.paint(input.shown), 'stale');
+       if (input.op === 'control-arm') {
+         requireControl(!this.requestArm && !this.state.armed && !this.state.arming && !this.paused, 'stale');
+diff --git a/apps/desktop/src/renderer/components/settings/BridgeControl.tsx b/apps/desktop/src/renderer/components/settings/BridgeControl.tsx
+index 2a27c81f..ee7ed7cd 100644
+--- a/apps/desktop/src/renderer/components/settings/BridgeControl.tsx
++++ b/apps/desktop/src/renderer/components/settings/BridgeControl.tsx
+@@ -261,7 +261,9 @@ export function BridgeControl({ onBack }: { onBack: () => void }) {
+       {transfer?.state === 'received' && <button className={primary} disabled={pending} onClick={() => send('save', { file: transfer.id })}>核对并保存</button>}
+     </div>
+   </div>;
+-  const status = state?.offline ? '连接已断开' : state?.frozen ? '画面未更新，输入已暂停' :
++  const status = state?.offline ? '连接已断开' :
++    state?.connecting ? t('crush.control.connecting', { defaultValue: '正在建立私网直连' }) :
++    state?.frozen ? '画面未更新，输入已暂停' :
+     state?.armed ? '已启用输入' : state?.arming ? '正在核对画面' : state?.active ? '已连接，输入暂停' :
+       state?.confirmed ? '等待对端确认' : state?.code ? '请核对两端短码' : '等待另一台设备加入';
+ 
+@@ -335,13 +337,17 @@ export function BridgeControl({ onBack }: { onBack: () => void }) {
+         <p role="status" className={subdued}>{status}</p>
+       </div>
+       {state.offline ? <div className="flex flex-col items-start gap-3">
+-        <p className={subdued}>{errors[state.error || ''] || '原连接已停止。'}</p>
++        <p className={subdued}>{state.error === 'direct-unavailable'
++          ? t('crush.control.unreachable', { defaultValue: '私网直连未建立。请核对两端的私网地址和端口，再重新配对。' })
++          : errors[state.error || ''] || '原连接已停止。'}</p>
+         {state.resumable && <>
+           <p className={subdued}>重连需要双方重新核对，旧输入不会重放。</p>
+           {state.source === 'terminal' && <p className={subdued}>主机最多保留原终端 90 秒。先由主机重新提供连接。</p>}
+           <button className={primary} disabled={pending} onClick={() => send('resume')}>重新配对</button>
+         </>}
+-      </div> : !state.active ? <div className="flex flex-col items-start gap-3">
++      </div> : state.connecting ? <p className={subdued}>
++        {t('crush.control.handshake', { defaultValue: '短码已确认。连接成功后才会启动终端或共享屏幕。' })}
++      </p> : !state.active ? <div className="flex flex-col items-start gap-3">
+         <p className={subdued}>{state.code ? '在两台设备上逐位核对。短码不一致时，请结束连接。' : '请在另一台设备选择同一方向。'}</p>
+         {state.code && <strong data-testid="control-code" className="break-all text-24 font-medium tracking-widest">{state.code}</strong>}
+         {state.code && !state.confirmed &&
+diff --git a/apps/desktop/src/renderer/i18n/locales/de/common.json b/apps/desktop/src/renderer/i18n/locales/de/common.json
+index ab902cf8..e2d41d95 100644
+--- a/apps/desktop/src/renderer/i18n/locales/de/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/de/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Fernsteuerung"
++      "title": "Fernsteuerung",
++      "connecting": "Direktverbindung über das private Netzwerk wird hergestellt",
++      "handshake": "Code bestätigt. Das Terminal oder die Bildschirmfreigabe startet nach dem Verbindungsaufbau.",
++      "unreachable": "Direktverbindung fehlgeschlagen. Prüfe die privaten Adressen und Ports beider Geräte und kopple sie erneut."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/en/common.json b/apps/desktop/src/renderer/i18n/locales/en/common.json
+index 1597acdc..a93320d8 100644
+--- a/apps/desktop/src/renderer/i18n/locales/en/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/en/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Remote control"
++      "title": "Remote control",
++      "connecting": "Connecting over the private network",
++      "handshake": "Code confirmed. The terminal or screen sharing will start once connected.",
++      "unreachable": "Could not connect directly. Check the private addresses and ports on both devices, then pair again."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/es/common.json b/apps/desktop/src/renderer/i18n/locales/es/common.json
+index a355bb62..3918892e 100644
+--- a/apps/desktop/src/renderer/i18n/locales/es/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/es/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Control remoto"
++      "title": "Control remoto",
++      "connecting": "Conectando directamente por la red privada",
++      "handshake": "Código confirmado. La terminal o la pantalla compartida se iniciará cuando se establezca la conexión.",
++      "unreachable": "No se pudo establecer la conexión directa. Comprueba las direcciones privadas y los puertos de ambos dispositivos y vuelve a emparejarlos."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/fr/common.json b/apps/desktop/src/renderer/i18n/locales/fr/common.json
+index 0f4fb5c1..9b1b489d 100644
+--- a/apps/desktop/src/renderer/i18n/locales/fr/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/fr/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Contrôle à distance"
++      "title": "Contrôle à distance",
++      "connecting": "Connexion directe via le réseau privé",
++      "handshake": "Code confirmé. Le terminal ou le partage d’écran démarrera une fois la connexion établie.",
++      "unreachable": "Connexion directe impossible. Vérifiez les adresses privées et les ports des deux appareils, puis associez-les à nouveau."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/id/common.json b/apps/desktop/src/renderer/i18n/locales/id/common.json
+index 1d4abca6..b65f5f28 100644
+--- a/apps/desktop/src/renderer/i18n/locales/id/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/id/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Kendali jarak jauh"
++      "title": "Kendali jarak jauh",
++      "connecting": "Menghubungkan langsung melalui jaringan pribadi",
++      "handshake": "Kode dikonfirmasi. Terminal atau berbagi layar akan dimulai setelah tersambung.",
++      "unreachable": "Koneksi langsung gagal. Periksa alamat pribadi dan port di kedua perangkat, lalu pasangkan kembali."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/ja/common.json b/apps/desktop/src/renderer/i18n/locales/ja/common.json
+index d1cc033b..51326551 100644
+--- a/apps/desktop/src/renderer/i18n/locales/ja/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/ja/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "リモート操作"
++      "title": "リモート操作",
++      "connecting": "プライベートネットワークで直接接続中",
++      "handshake": "コードを確認しました。接続後にターミナルまたは画面共有が開始されます。",
++      "unreachable": "直接接続できませんでした。両方の端末のプライベートアドレスとポートを確認してから、もう一度ペアリングしてください。"
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/ko/common.json b/apps/desktop/src/renderer/i18n/locales/ko/common.json
+index 1af97b00..71b05893 100644
+--- a/apps/desktop/src/renderer/i18n/locales/ko/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/ko/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "원격 제어"
++      "title": "원격 제어",
++      "connecting": "사설 네트워크로 직접 연결 중",
++      "handshake": "코드를 확인했습니다. 연결된 후에 터미널이나 화면 공유가 시작됩니다.",
++      "unreachable": "직접 연결하지 못했습니다. 두 기기의 사설 주소와 포트를 확인한 후 다시 페어링하세요."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json b/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json
+index 6b37a79c..3be887a5 100644
+--- a/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/pt-BR/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Controle remoto"
++      "title": "Controle remoto",
++      "connecting": "Conectando diretamente pela rede privada",
++      "handshake": "Código confirmado. O terminal ou o compartilhamento de tela será iniciado após a conexão.",
++      "unreachable": "Não foi possível estabelecer uma conexão direta. Confira os endereços privados e as portas dos dois dispositivos e refaça o pareamento."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json b/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json
+index 05d96c64..08705221 100644
+--- a/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/pt-PT/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "Controlo remoto"
++      "title": "Controlo remoto",
++      "connecting": "A estabelecer ligação direta pela rede privada",
++      "handshake": "Código confirmado. O terminal ou a partilha de ecrã só será iniciado após a ligação.",
++      "unreachable": "Não foi possível estabelecer uma ligação direta. Verifique os endereços privados e as portas dos dois dispositivos e volte a emparelhá-los."
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json b/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
+index 16bf10fa..95f81957 100644
+--- a/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "远程控制"
++      "title": "远程控制",
++      "connecting": "正在建立私网直连",
++      "handshake": "短码已确认。连接成功后才会启动终端或共享屏幕。",
++      "unreachable": "私网直连未建立。请核对两端的私网地址和端口，再重新配对。"
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json b/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json
+index a0de25b0..22f7a134 100644
+--- a/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-Hans-x-lzh/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "远程控制"
++      "title": "远程控制",
++      "connecting": "正以私网相连",
++      "handshake": "短码已核。两端接通，方启终端或共享屏幕。",
++      "unreachable": "私网未通。请核两端之私网地址与端口，再行配对。"
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json b/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json
+index 28584a1b..013079f9 100644
+--- a/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-Hant-x-lzh/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "遠端控制"
++      "title": "遠端控制",
++      "connecting": "正以私網相連",
++      "handshake": "短碼已核。兩端接通，方啟終端或共享螢幕。",
++      "unreachable": "私網未通。請核兩端之私網位址與連接埠，再行配對。"
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json b/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
+index 2a627bda..ae98ac4d 100644
+--- a/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
+@@ -1,7 +1,10 @@
+ {
+   "crush": {
+     "control": {
+-      "title": "遠端控制"
++      "title": "遠端控制",
++      "connecting": "正在建立私有網路直連",
++      "handshake": "短碼已確認。連線成功後才會啟動終端機或分享螢幕。",
++      "unreachable": "無法建立私有網路直連。請確認兩端的私有網路位址與連接埠，再重新配對。"
+     }
+   },
+   "crushCenter": {
+diff --git a/apps/desktop/src/shared/crushControl.ts b/apps/desktop/src/shared/crushControl.ts
+index 817d7524..ccacc535 100644
+--- a/apps/desktop/src/shared/crushControl.ts
++++ b/apps/desktop/src/shared/crushControl.ts
+@@ -31,6 +31,7 @@ export type ControlState = {
+   id: string; target: string; host: boolean; source: ControlSource; files: boolean; direct: boolean;
+   code: string | null; confirmed: boolean; active: boolean; armed: boolean; arming: boolean;
+   frozen: boolean; offline: boolean; resumable: boolean; error?: string; transfer: ControlTransfer | null;
++  connecting?: boolean;
+   sample?: ControlSample; background: boolean; quality: ControlQuality; display: number;
+   direction: ControlDirection;
+ };

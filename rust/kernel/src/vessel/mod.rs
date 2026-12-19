@@ -11,6 +11,7 @@ pub(crate) mod intel_bridge;
 mod join;
 mod workspace;
 mod sharing;
+mod runs;
 mod paths;
 pub(crate) mod plugins;
 pub(crate) mod pod;
@@ -35,6 +36,7 @@ pub(crate) struct VesselCtx<'a> {
 struct Vessel {
     shared_db: PathBuf,
     shared_members: PathBuf,
+    runs: runs::Coordinator,
     members: Arc<Members>,
     fleet: alerts::Fleet,
     migration: Option<intel_bridge::Migration>,
@@ -139,6 +141,7 @@ pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, p
     let plugins_shutdown = plugins.clone();
     let links = intel_app.clone();
     let vessel = Arc::new(Vessel { shared_db: db.clone(), shared_members: cfg.app.join("shared-task-members.json"),
+        runs: runs::Coordinator::new(state),
         members: app, fleet, migration, join, intel: intel_app, plugins, privacy });
     host::start(cfg, state, &db, vessel.clone()).await;
     let guard_state = egress_guard::EgressGuardState::new(vessel.plugins.clone());
@@ -147,6 +150,8 @@ pub(crate) async fn serve(cfg: &Config, state: &Path, db: PathBuf, bind: &str, p
             .route("/api/vessel/join-info", get(join_info))
             .route("/api/vessel/workspace", get(workspace::read).post(workspace::presence))
             .route("/api/vessel/shared-tasks", axum::routing::post(sharing::endpoint))
+            .route("/api/vessel/runs", axum::routing::post(runs::endpoint))
+            .route("/api/vessel/control", axum::routing::post(runs::control::endpoint))
             .fallback(handle)
             .with_state(vessel)
             .merge(intel),

@@ -14,6 +14,12 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 KEY = re.compile(r"crush-[a-z0-9][a-z0-9-]{0,62}")
 BUILTINS = {"crush-" + name for name in ("history", "vessel", "claude", "codex", "gemini", "deepseek", "agy")}
 MAX = 8 * 1024 * 1024
+NET_KIT = {
+    "id": "crush-net-kit",
+    "version": "1.2.1",
+    "core": "56dc5cbef20f6d28c8a9846881df0dc3e7532a39",
+    "sha256": "e4f93864815711bd1087253ffcad1faf9149359ec45e748bb527dec9b3a463cc",
+}
 
 def git(root, *argv, data=b""):
     return subprocess.run(["git", "--no-optional-locks", "-C", str(root), *argv],
@@ -91,6 +97,9 @@ def pack_files(contents, slug):
     content = buf.getvalue()
     if len(content)>MAX:
         raise ValueError("package")
+    digest = hashlib.sha256(content).hexdigest()
+    if slug == NET_KIT["id"] and manifest["version"] == NET_KIT["version"] and digest != NET_KIT["sha256"]:
+        raise ValueError("Net Kit release changed without a new version")
     caps=[label for field,label in [
         ("node","本机进程"), ("network","外部网络"), ("fs","文件"), ("subscribe","事件"),
         ("routineEvents","自动化"), ("skill","技能"), ("library","本机存储")
@@ -101,7 +110,7 @@ def pack_files(contents, slug):
     return {
         "id":slug, "name":zh["name"][:100], "version":manifest["version"],
         "summary":desc[:300], "caps":caps, "tools":len(names), "toolNames":names,
-        "digest":hashlib.sha256(content).hexdigest(), "bytes":len(content),
+        "digest":digest, "bytes":len(content),
     }, content
 
 def catalog(root, pick=None, expected=None, known=None):

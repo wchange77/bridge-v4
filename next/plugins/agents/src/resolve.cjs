@@ -113,7 +113,46 @@ function locate(name) {
   return null;
 }
 
-function environment(program) {
+const profileKeys = Object.freeze({
+  codex: 'CODEX_HOME', gemini: 'GEMINI_CLI_HOME', agy: 'ANTIGRAVITY_HOME',
+  dsh: 'DSH_HOME', claude: 'CLAUDE_CONFIG_DIR',
+});
+
+function profileEnvironment(engine, inherited=process.env, platform=process.platform) {
+  if (!Object.hasOwn(profileKeys,engine)) return {};
+  const key=profileKeys[engine];
+  const win=platform==='win32';
+  const name=win ? Object.keys(inherited).find(k=>k.toUpperCase()===key) : key;
+  const value=name && inherited[name];
+  if (value===undefined) return {};
+  const paths=win ? path.win32 : path.posix;
+  if (!value || value!==value.trim() || /[\0-\x1f\x7f]/.test(value) || value.length>4096 ||
+      !paths.isAbsolute(value) || /^[/\\]{2}/.test(value) ||
+      (win && (!/^[a-z]:[/\\]/i.test(value) || value.slice(2).includes(':'))) ||
+      paths.parse(value).root===paths.resolve(value) || value.split(win?/[\\/]/:/\//).includes('..')) {
+    throw Error('本机配置目录无效，请检查 '+key+'。');
+  }
+  return {[key]:paths.resolve(value)};
+}
+
+function activeProfile(engine) {
+  const profile=profileEnvironment(engine);
+  const key=profileKeys[engine];
+  if (profile[key]) {
+    try {
+      const real=process.platform==='darwin'?fs.realpathSync.native(profile[key]):fs.realpathSync(profile[key]);
+      const stat=fs.statSync(real);
+      if (!stat.isDirectory() || (process.getuid && stat.uid!==process.getuid()) ||
+          path.parse(real).root===real || /^[/\\]{2}/.test(real)) throw Error();
+      profile[key]=real;
+    } catch {
+      throw Error('本机配置目录不可用，请检查 '+key+'。');
+    }
+  }
+  return profile;
+}
+
+function environment(program, engine) {
   const env = {};
   for (const k of ['PATH','PATHEXT','SystemRoot','SystemDrive','WINDIR','LANG','LC_ALL',
     'HOME','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','ProgramData',
@@ -136,6 +175,6 @@ function environment(program) {
       dirs('node').find(d=>d.startsWith(path.join(os.homedir(),'.nvm','versions','node')+path.sep) && executable(path.join(d,'node')));
     if (local) env.PATH=[local,env.PATH].filter(Boolean).join(path.delimiter);
   }
-  return env;
+  return Object.assign(env,activeProfile(engine));
 }
-module.exports = { locate, environment, macEntry };
+module.exports = { locate, environment, macEntry, profileEnvironment, activeProfile };

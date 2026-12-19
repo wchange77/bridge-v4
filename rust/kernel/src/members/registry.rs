@@ -294,6 +294,11 @@ impl Registry {
         }
         let project = object(d, "projects").entry(key).or_insert_with(|| json!({"added": (self.now)()}));
         if !project.is_object() { return Err(Error::Unavailable("members.json 的格式不对".into())); }
+        // A queued run belongs to this registration, even if the same name is
+        // later assigned to another repository and then restored.
+        if project["repo"] != repo {
+            project["run_revision"] = json!(sign::hex(&sign::random(16)));
+        }
         project["repo"] = json!(repo);
         Ok(())
     }
@@ -314,8 +319,16 @@ impl Registry {
             if added { self.register_in(d, key.clone(), name)?; }
             let g = object(d, "grants").entry(mid.clone()).or_insert_with(|| json!({})).as_object_mut()
                 .ok_or_else(|| Error::Unavailable("members.json 的格式不对".into()))?;
+            let changed = g.iter().any(|(p, old)| low(p) == low(name) && old != lv);
             g.retain(|p, _| low(p) != low(name));
-            if !lv.is_empty() { g.insert(key, json!(lv)); }
+            if !lv.is_empty() { g.insert(key.clone(), json!(lv)); }
+            // Re-granting access must never reactivate a previously queued instruction.
+            if changed && let Some(project) = d["projects"].get_mut(&key) {
+                if !project.is_object() || !(project["run_grants"].is_null() || project["run_grants"].is_object()) {
+                    return Err(Error::Unavailable("项目授权记录异常".into()));
+                }
+                project["run_grants"][&mid] = json!(sign::hex(&sign::random(16)));
+            }
             Ok(added)
         })?;
         if added { self.audit(by.id(), "", "project", name, true, 0); }
@@ -472,6 +485,22 @@ impl Registry {
         Some((mid, device))
     }
 
+    // Only a single live binding may represent a device for remote work.
+    // Never expose token material or the registry's lookup keys to the queue.
+    pub(super) fn run_devices(&self, data: &Value, sessions: &Value, member: &str) -> BTreeMap<String, String> {
+        let mut devices = BTreeMap::new();
+        for (key, rec) in map(&sessions["tokens"]) {
+            let Some(device) = rec["device"].as_str().filter(|s| valid_id(s)) else { continue; };
+            if !crate::pow::sha256(key) || self.active_token(data, rec).is_none_or(|(mid, _)| mid != member) {
+                continue;
+            }
+            devices.entry(device.to_owned()).and_modify(|v: &mut String| v.clear())
+                .or_insert_with(|| sha(&format!("crush-run-binding-v1\0{key}")));
+        }
+        devices.retain(|_, stamp| !stamp.is_empty());
+        devices
+    }
+
     fn active_token<'a>(&self, d: &'a Value, rec: &'a Value) -> Option<(&'a str, &'a Value)> {
         if rec["exp"].as_f64()? < (self.now)() { return None; }
         let mid = rec["member"].as_str()?;
@@ -533,6 +562,56 @@ pub(crate) mod tests {
 
     pub(crate) fn fixture() -> Value {
         serde_json::from_str(include_str!("../../tests-data/members_cases.json")).unwrap()
+    }
+
+    #[test]
+    fn run_grant_survives_noop_edits_but_does_not_revive_after_regrant_or_rebinding() {
+        let state = std::env::temp_dir().join(format!("bridge-run-acl-{}", sign::hex(&sign::random(8))));
+        std::fs::create_dir_all(state.join("members")).unwrap();
+        let mut reg = Registry::new(&state, 12.0, 30.0);
+        reg.now = || 1800.0;
+        reg.data.change(|d| {
+            d["members"]["alice"] = json!({"role":"member","status":"active"});
+            Ok(())
+        }).unwrap();
+        let authorization = || {
+            let d = reg.data().unwrap();
+            let project = &d["projects"]["demo"];
+            (project["run_revision"].clone(), project["run_grants"]["alice"].clone())
+        };
+        reg.grant("alice", "demo", "handback", WriteBy::Local).unwrap();
+        let first = authorization();
+        reg.grant("alice", "Demo", "handback", WriteBy::Local).unwrap();
+        reg.register("Demo", "demo", WriteBy::Local, false).unwrap();
+        assert_eq!(authorization(), first);
+        reg.grant("alice", "DEMO", "", WriteBy::Local).unwrap();
+        assert!(level(&reg.data().unwrap(), "alice", "demo").is_none());
+        reg.grant("alice", "demo", "handback", WriteBy::Local).unwrap();
+        let regranted = authorization();
+        assert_ne!(first.1, regranted.1);
+        reg.grant("alice", "demo", "ro", WriteBy::Local).unwrap();
+        reg.grant("alice", "demo", "handback", WriteBy::Local).unwrap();
+        assert_ne!(authorization().1, regranted.1);
+        reg.register("demo", "other", WriteBy::Local, false).unwrap();
+        reg.register("demo", "demo", WriteBy::Local, false).unwrap();
+        assert_ne!(authorization().0, first.0);
+
+        let devices = || {
+            let (d, s) = reg.snapshot().unwrap();
+            reg.run_devices(&d, &s, "alice")
+        };
+        reg.new_token("alice", "laptop", WriteBy::Local).unwrap();
+        assert!(devices().is_empty());
+        let (id, _) = reg.new_link_token("alice", "laptop", WriteBy::Local).unwrap();
+        let stamp = devices()["laptop"].clone();
+        reg.new_link_token("alice", "laptop", WriteBy::Local).unwrap();
+        assert!(devices().is_empty());
+        reg.revoke_token(&id, WriteBy::Local).unwrap();
+        assert_ne!(devices()["laptop"], stamp);
+        reg.set_active("alice", false, WriteBy::Local).unwrap();
+        reg.set_active("alice", true, WriteBy::Local).unwrap();
+        assert!(devices().is_empty());
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

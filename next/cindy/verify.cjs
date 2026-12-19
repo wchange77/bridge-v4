@@ -5,22 +5,35 @@ const fs = require("node:fs");
 const {createRequire} = require("node:module");
 const path = require("node:path");
 const next = path.resolve(__dirname, "..");
-const source = path.resolve(next, ".work/cindy");
-const asar = createRequire(path.join(source, "package.json"))("@electron/asar");
+const source = path.resolve(next, ".work/cindy-100");
+const load = createRequire(path.join(source, "package.json"));
+const asar = load("@electron/asar");
+const { verifyPlatform, verifyShellLinks, verifyShellBinaries } = require("./platform-runtime.cjs");
 const digest = data => createHash("sha256").update(data).digest("hex");
 const read = f => fs.readFileSync(f);
 const options = {linux:"linux-x64", mac:"darwin-arm64", win:"win32-x64"};
 const platform = process.argv[2];
 assert(Object.hasOwn(options, platform), "Expected linux, mac or win");
-const resources = path.resolve(next,".work/build",platform+"-shell",platform==="mac"?"舰桥.app/Contents/Resources":"resources");
+const resources = path.resolve(next,".work/build-100",platform+"-shell",platform==="mac"?"舰桥.app/Contents/Resources":"resources");
 const packagePath=path.join(resources,"app.asar");
+const shell=path.resolve(next,".work/build-100",platform+"-shell");
+verifyShellLinks(shell);
+const binaries=verifyShellBinaries(platform,shell);
+const members=asar.listPackage(packagePath);
+require("./release-files.cjs").verifyReleaseFiles(members, resources, platform);
+assert(!members.some(name=>name.startsWith("/node_modules/") && name.includes("/.bin/")),
+  "Build-only launcher found in runtime archive");
 const file = name => asar.extractFile(packagePath,name);
 const app = JSON.parse(file("package.json"));
+if (platform === "win") {
+  require("./windows-excel.cjs").verify(path.join(resources, "app.asar.unpacked"));
+}
 assert.equal(app.productName,"crush");
-assert.equal(app.version,"0.5.10");
+assert.equal(app.version,require("./version.json").desktop);
 assert.match(app.crushBuild.id,/^[a-f0-9]{12}$/);
 assert(Number.isFinite(Date.parse(app.crushBuild.created)));
 if (platform === "mac") {
+  require("./mac-helpers.cjs").verify(path.join(source, "apps/desktop/native"), path.join(resources, "tools"));
   assert.equal(app.main, ".vite/build/index.js");
   const rel = "node_modules/node-pty/prebuilds/" + options.mac + "/spawn-helper";
   const helper = path.join(resources, "app.asar.unpacked", rel);
@@ -87,7 +100,7 @@ const imageDigests=new Map(images.map(f=>[f,digest(file(f.replace(/^\//,"")))]))
 const emittedImages=new Set(imageDigests.values());
 for (const stem of ['logo-light','logo-dark','cindy-logo-light','cindy-logo-dark','head-image-light','head-image-dark',
   'login/wordmark','login/wordmark@2x','login/wordmark-dark','login/wordmark-dark@2x','login/hero','login/hero@2x',
-  'login/slogan','login/slogan@2x','login/slogan-dark','login/slogan-dark@2x','bot-presets/cindy']) {
+  'login/slogan','login/slogan@2x','login/slogan-dark','login/slogan-dark@2x','bot-presets/cindy','../components/xmas/assets/cindy-xmas','../components/xmas/assets/wordmark-night']) {
   const original=path.join(source,'apps/desktop/src/renderer/assets',stem+'.png');
   if (fs.existsSync(original)) assert(!emittedImages.has(digest(read(original))),'Legacy renderer graphic: '+stem);
 }
@@ -133,4 +146,7 @@ const islandMascot = path.join(resources,"tools/agent-island/mascots/cindy.png")
 if (fs.existsSync(islandMascot)) {
   assert.equal(digest(read(islandMascot)), digest(read(path.join(next,"assets/crush.png"))));
 }
-console.log(platform,app.version,"verified",expected.length,"plugins,",scenes.length,"wallpapers, Pi",manifest.version,digest(read(packagePath)).slice(0,12));
+verifyPlatform(platform, resources, load).then(() => {
+  console.log(platform,app.version,"verified",binaries,"binaries,",expected.length,"plugins,",scenes.length,"wallpapers, Pi",manifest.version,
+    "network, relay, file service and remote daemon", digest(read(packagePath)).slice(0,12));
+}).catch(error => { console.error(error.message); process.exitCode = 1; });

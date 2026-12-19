@@ -242,8 +242,12 @@ impl Database {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         guard::enable_wal(&conn)?;
-        conn.execute_batch(include_str!("schema.sql"))?;
-        guard::ensure_schema(&conn)?;
+        // Keep the WAL transition outside SQL transactions. The base tables, indexes and
+        // audit schema are a single unit. Each following migration owns its transaction.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(include_str!("schema.sql"))?;
+        guard::ensure_schema(&tx)?;
+        tx.commit()?;
         kb::migrate_page_index(&mut conn)?;
         recall::migrate(&mut conn)?;
         bot::migrate_delivery(&mut conn)?;

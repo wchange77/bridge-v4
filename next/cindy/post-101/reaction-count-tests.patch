@@ -1,0 +1,26 @@
+diff --git a/apps/desktop/scripts/fixtures/group-control/ui-page.mjs b/apps/desktop/scripts/fixtures/group-control/ui-page.mjs
+--- a/apps/desktop/scripts/fixtures/group-control/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/group-control/ui-page.mjs
+@@ -400,13 +400,22 @@
+       const flight = row.locator('.chat-reaction-flight[data-from-picker]');
+       const effect = await flight.evaluate(el => {
+         const fixedGlyph = el.parentElement.previousElementSibling;
++        const fixed = fixedGlyph.getBoundingClientRect();
++        const label = Array.from(el.closest('button').querySelectorAll('span'))
++          .find(node => !node.childElementCount && node.textContent === '1');
++        const count = label.getBoundingClientRect();
++        // Use the unscaled box. A single frame can miss the peak of the landing animation.
++        const peakWidth = parseFloat(getComputedStyle(el.querySelector('.chat-reaction-glyph')).width);
++        const gap = count.left >= fixed.right ? count.left - fixed.right : fixed.left - count.right;
+         return {
+           animation: getComputedStyle(el.firstElementChild).animationName,
+           fixedGlyph: getComputedStyle(fixedGlyph).visibility,
++          clearCount: peakWidth / 2 <= fixed.width / 2 + gap,
+           distance: Math.hypot(...['--flight-x', '--flight-y'].map(v => parseFloat(getComputedStyle(el).getPropertyValue(v)))),
+         };
+       });
+       assert.ok(effect.distance > 1, 'the flight starts away from the badge');
++      if (!mac) assert.ok(effect.clearCount, 'reaction landing must leave the counter clear');
+       if (mac) assert.deepEqual([effect.animation, effect.fixedGlyph], ['chat-reaction-bounce', 'hidden']);
+       const anchor = row.locator('.chat-reaction-anchor');
+       const rect = await anchor.boundingBox();

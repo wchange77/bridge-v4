@@ -6,11 +6,11 @@ function fail(message) {
   process.stderr.write(message+'\n',()=>process.exit(1));
 }
 async function run() {
-  if (process.argv.length !== 2) return fail('此入口只接入本机默认环境，不支持其他账号、远程或共享工作区。');
+  if (process.argv.length !== 2) return fail('此入口只接入本机配置，不支持其他账号、远程或共享工作区。');
   const {report,command} = await detect({forLaunch:true});
   if (!command) return fail(report.message);
   const child=spawn(command.program,[...command.args,...engine.argv], {
-    env:environment(command.program),windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']
+    env:environment(command.program,engine.id),windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']
   });
   let stopping=false;
   function stop() {

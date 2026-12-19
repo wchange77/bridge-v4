@@ -1,0 +1,49 @@
+diff --git a/apps/desktop/scripts/fixtures/orca-team-view/ui-page.mjs b/apps/desktop/scripts/fixtures/orca-team-view/ui-page.mjs
+--- a/apps/desktop/scripts/fixtures/orca-team-view/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/orca-team-view/ui-page.mjs
+@@ -58,6 +58,22 @@
+     const localGrid = local.locator('.worker-team-device-members');
+     const canvas = dialog.getByTestId('worker-team-canvas');
+     const task = settings.locator('textarea');
++    const checkDeviceSummary = async (text) => {
++      const summary = settings.getByText(text, { exact: true });
++      await summary.waitFor({ state: 'attached' });
++      const visible = await summary.evaluate((el) => {
++        const region = el.closest('aside');
++        const bounds = el.getBoundingClientRect();
++        const box = region.getBoundingClientRect();
++        const line = parseFloat(getComputedStyle(el).lineHeight);
++        return {
++          fits: el.clientHeight >= line - 1 && el.scrollHeight <= el.clientHeight + 1,
++          inside: bounds.top >= box.top - 1 && bounds.bottom <= box.bottom + 1,
++          readable: el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1,
++        };
++      });
++      assert.deepEqual(visible, { fits: true, inside: true, readable: true }, 'execution device summary collapsed');
++    };
+     const project = settings.getByRole('button', { name: await ui.t('orca.workerProject.label'), exact: true });
+     const worktree = settings.getByRole('button', { name: 'worktree', exact: true });
+     const executionDevice = settings.getByRole('combobox', { name: await ui.t('orca.createWorker.executionDeviceLabel'), exact: true });
+@@ -631,6 +647,11 @@
+       await ui.capture('template-dropdown');
+       await selectMember('tester');
+       assert.equal(await task.inputValue(), '检查本轮改动并汇报结果。', 'A new role gets its supplied task, without copying another member’s edits');
++      await checkDeviceSummary(await ui.t('orca.teamView.localComputerDescription'));
++      await ui.capture('local-device-summary');
++      await executionDevice.scrollIntoViewIfNeeded();
++      assert.equal(await executionDevice.isEnabled(), true);
++      assert.equal(await (await start(2)).isEnabled(), true);
+       return;
+     }
+ 
+@@ -639,6 +660,10 @@
+       await task.waitFor();
+       await executionDevice.waitFor();
+       await ui.capture('remote-editor');
++      await page.setViewportSize({ width: 940, height: 760 });
++      await checkDeviceSummary('Mac mini · ' + await ui.t('orca.createWorker.deviceOnline'));
++      await ui.capture('remote-device-summary');
++      await page.setViewportSize({ width: 1320, height: 840 });
+       await task.fill('Verify the release checklist.');
+       await selectMember('developer');
+       await task.waitFor();

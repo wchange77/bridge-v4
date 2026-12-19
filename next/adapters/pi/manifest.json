@@ -1,0 +1,31 @@
+{
+  "source": "pi",
+  "id": "pi",
+  "plugin": "crush-pi",
+  "title": "Pi",
+  "transport": "optional-plugin",
+  "profile": null,
+  "folder": null,
+  "argv": [],
+  "platforms": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "launch": "on-demand",
+  "protocol": 1,
+  "version": "1.0",
+  "data": "local-profile",
+  "permissions": [],
+  "idle": "release-on-close",
+  "extension": "agent",
+  "dependencies": [],
+  "tools": [],
+  "surfaces": [
+    "local-runtime"
+  ],
+  "hostProtocol": {
+    "min": 1,
+    "max": 1
+  }
+}

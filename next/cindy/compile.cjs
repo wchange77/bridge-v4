@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { localAssets } = require("./local-assets.cjs");
-const base = fs.realpathSync(path.resolve(__dirname, "../.work/cindy"));
+const base = fs.realpathSync(path.resolve(__dirname, "../.work/cindy-100"));
 const crypto = require("node:crypto");
 const next = path.resolve(__dirname, "..");
 const sum = (file) =>

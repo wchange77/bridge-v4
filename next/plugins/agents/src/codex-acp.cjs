@@ -5,7 +5,9 @@
 const { spawn }=require('node:child_process');
 const { StringDecoder }=require('node:string_decoder');
 const { environment }=require('./resolve.cjs');
-const { detect,catalog }=require('./engine.cjs');
+const { detect,catalog,engine,inspectLogin }=require('./engine.cjs');
+const {identity,verifyProfile}=require('./packages/session-core/identity.cjs');
+const adapter=require('./adapter.json');
 const { isAbsolute,parse,resolve:resolvePath }=require('node:path');
 const {realpath,stat}=require('node:fs/promises');
 const { homedir }=require('node:os');
@@ -36,7 +38,7 @@ function rpc(write) {
   function request(method,params,timeout=30000) {
     const id=++serial;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{pending.delete(id);reject(failure('本机请求超时，请重试。'));},timeout);
+      const timer=setTimeout(()=>{pending.delete(id);reject(failure('本机请求超时，请先核对原生会话的执行结果。'));},timeout);
       pending.set(id,{resolve,reject,timer});
       write({id,method,params});
     });
@@ -61,8 +63,8 @@ const text=t=>({type:'text',text:t});
 function start() {
   if (process.argv.length!==2) { process.exitCode=2;return; }
   let child,thread,opening=false,started=false,closed=false,turn=null;
-  let models=[],model,effort;
-  let mode='default',workspace,openedAt;
+  let models=[],model,effort,resumable=false;
+  let mode='default',workspace,openedAt,loginCommand,profile;
   const modes=[{value:'default',name:'只读'},{value:'acceptEdits',name:'工作区可写'}];
   function policy() {
     return mode==='acceptEdits' ? {type:'workspaceWrite',writableRoots:[workspace],
@@ -73,6 +75,14 @@ function start() {
     const current=await stat(workspace,{bigint:true}).catch(()=>null);
     return !!current && current.isDirectory() && current.ino===openedAt.ino && current.dev===openedAt.dev &&
       (await realpath(workspace).catch(()=>null))===workspace;
+  }
+  async function verifyAccess() {
+    verifyProfile(adapter,profile);
+    const state=await inspectLogin(loginCommand);
+    if (state==='sign-in-required') throw failure('请在本机 Codex CLI 重新登录。',-32000);
+    if (state!=='signed-in') throw failure('暂时无法确认 Codex 登录状态。');
+    if (!(await currentWorkspace())) throw failure('项目目录已变化，请重新打开会话。');
+    verifyProfile(adapter,profile);
   }
   async function setMode(value) {
     if (!modes.some(m=>m.value===value)) throw failure('不支持该权限。',-32602);
@@ -121,7 +131,7 @@ function start() {
     }
     const current=turn;
     let decision='decline';
-    if (current && current.write && !current.cancelled && p.threadId===thread && p.turnId===current.id && typeof p.itemId==='string') {
+    if (current?.id && current.write && !current.cancelled && p.threadId===thread && p.turnId===current.id && typeof p.itemId==='string') {
       const command=msg.method==='item/commandExecution/requestApproval';
       const detail=command ? p.command : current.changes.get(p.itemId);
       // Never present a generic allow button for an unspecified action.
@@ -133,7 +143,12 @@ function start() {
           options:[{optionId:'deny',name:'拒绝',kind:'reject_once'},{optionId:'allow',name:'仅允许这次',kind:'allow_once'}]
         },120000).catch(()=>null);
         if (reply?.outcome?.outcome==='selected' && reply.outcome.optionId==='allow' &&
-          current===turn && !current.cancelled) decision='accept';
+          current===turn && !current.cancelled) {
+          try {
+            await verifyAccess();
+            if(current===turn && !current.cancelled && !closed)decision='accept';
+          } catch { /* Leave the native decision at decline. */ }
+        }
       }
     }
     toServer({id:msg.id,result:{decision}});
@@ -141,15 +156,23 @@ function start() {
 
   function native(msg) {
     if (!msg.method) return agent.accept(msg);
+    const p=msg.params,current=turn;
+    const turnId=p?.turnId ?? p?.turn?.id;
+    // A response and several notifications can share a single stdout chunk.
+    // Promise callbacks run later. Never lose the completion or accept an
+    // early approval before turn/start has confirmed the exact turn ID.
+    if (current?.sent && !current.id && p?.threadId===thread && validId(turnId)) {
+      current.earlyBytes+=Buffer.byteLength(JSON.stringify(msg));
+      if (current.early.length>=512 || current.earlyBytes>4*1024*1024) return broken();
+      current.early.push(msg);
+      return;
+    }
     if (msg.id!=null) {void approval(msg);return;}
-    const p=msg.params, current=turn;
-    if (!current || p?.threadId!==thread) return;
-    if (msg.method==='turn/started' && !current.id && validId(p.turn?.id)) current.id=p.turn.id;
-    const turnId=p.turnId ?? p.turn?.id;
-    if (!current.id || current.id!==turnId) return;
+    if (!current?.id || p?.threadId!==thread || current.id!==turnId) return;
     if (msg.method==='turn/completed') {
       turn=null;client.close();
-      if (p.turn.status==='interrupted' || current.cancelled) current.resolve({stopReason:'cancelled'});
+      // The native result wins if completion and interruption cross in flight.
+      if (p.turn.status==='interrupted') current.resolve({stopReason:'cancelled'});
       else if (p.turn.status==='completed') current.resolve({stopReason:'end_turn'});
       else current.reject(failure('Codex 未完成本轮，请检查模型权限与网络。'));
       return;
@@ -181,15 +204,19 @@ function start() {
   async function initialize() {
     if (started) throw failure('已经初始化。',-32600);
     started=true;
+    profile=identity(adapter);
     const {command,report}=await detect();
     if (!command) throw failure(report.message,report.reason==='sign-in-required'?-32000:-32603);
+    verifyProfile(adapter,profile);
+    loginCommand=command;
+    resumable=report.resumeMethod==='thread/resume';
     if (closed) throw failure('连接已关闭。');
-    child=spawn(command.program,[...command.args,'app-server'],{env:environment(command.program),
+    child=spawn(command.program,[...command.args,'app-server'],{env:environment(command.program,engine.id),
       cwd:homedir(),windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']});
     child.once('error',broken);child.stdin.on('error',broken);
     child.once('close',()=>{if(!closed)broken();});
     lines(child.stdout,native,broken);
-    await agent.request('initialize',{clientInfo:{name:'crush',title:'Crush',version:'0.5.9'}});
+    await agent.request('initialize',{clientInfo:{name:'crush',title:'Crush',version:engine.version}});
     toServer({method:'initialized',params:{}});
     const rows=[];
     let cursor;
@@ -204,11 +231,12 @@ function start() {
     if (!models.length) throw failure('当前 Codex 没有可用模型。');
     const primary=rows.find(x=>x?.isDefault && !x.hidden);
     model=models.find(m=>m.id===(primary?.model||primary?.id))?.id || models[0].id;
-    return {protocolVersion:1,agentInfo:{name:'crush-codex',version:'0.5.9'},
-      agentCapabilities:{loadSession:true,promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]};
+    return {protocolVersion:1,agentInfo:{name:'crush-codex',version:engine.version},
+      agentCapabilities:{loadSession:resumable,promptCapabilities:{image:true},sessionCapabilities:resumable?{resume:{}}:{}},authMethods:[]};
   }
   async function open(method,p) {
     const resume=method!=='session/new';
+    if (resume && !resumable) throw failure('当前 Codex 未确认支持原生会话恢复。',-32601);
     if (!models.length || opening || thread || typeof p.cwd!=='string' || !isAbsolute(p.cwd) ||
         (process.platform==='win32' && /^[/\\]{2}/.test(p.cwd)) || (resume && !validId(p.sessionId)))
       throw failure('会话或本机工作目录无效。',-32602);
@@ -217,6 +245,8 @@ function start() {
       workspace=await realpath(resolvePath(p.cwd));
       openedAt=await stat(workspace,{bigint:true});
       if (!openedAt.isDirectory()) throw failure('项目目录不存在。',-32602);
+      await verifyAccess();
+      if (closed) throw failure('连接已关闭。');
       // No command runs during thread creation. Each turn below carries the
       // currently selected policy, including after a resume or a downgrade.
       const result=await agent.request(resume?'thread/resume':'thread/start',{
@@ -248,11 +278,13 @@ function start() {
       throw failure('当前 Codex 通道支持文字和图片。',-32602);
     });
     return new Promise((resolve,reject)=>{
-      const current={id:null,resolve,reject,cancelled:false,streamed:new Set(),changes:new Map(),write:mode==='acceptEdits'};
+      const current={id:null,resolve,reject,sent:false,early:[],earlyBytes:0,cancelled:false,
+        streamed:new Set(),changes:new Map(),write:mode==='acceptEdits'};
       turn=current;
-      void currentWorkspace().then(ok=>{
-        if (!ok) throw failure('项目目录已变化，请重新打开会话。');
+      void verifyAccess().then(()=>{
+        if (closed || current!==turn) return null;
         if (current.cancelled) { turn=null;resolve({stopReason:'cancelled'});return null; }
+        current.sent=true;
         return agent.request('turn/start',{threadId:thread,cwd:workspace,model,input,
           sandboxPolicy:policy(),approvalPolicy:'on-request',...(effort?{effort}:{})});
       }).then(r=>{
@@ -261,6 +293,7 @@ function start() {
         if (!validId(r.turn?.id) || (current.id && current.id!==r.turn.id)) throw failure('本机响应与当前轮次不符。');
         current.id=r.turn.id;
         if (current.cancelled) interrupt(current);
+        for (const msg of current.early.splice(0)) native(msg);
       }).catch(e=>{if(current===turn){turn=null;reject(e);}});
     });
   }

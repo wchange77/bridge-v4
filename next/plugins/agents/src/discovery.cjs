@@ -35,8 +35,8 @@ function catalog(result) {
   return [...found.values()];
 }
 
-function probeEnvironment(program,root,isolated) {
-  const env={...environment(program),NO_BROWSER:'1',DO_NOT_TRACK:'1',CI:'true',GEMINI_TELEMETRY_ENABLED:'false'};
+function probeEnvironment(program,root,isolated,engine) {
+  const env={...environment(program,isolated?undefined:engine),NO_BROWSER:'1',DO_NOT_TRACK:'1',CI:'true',GEMINI_TELEMETRY_ENABLED:'false'};
   if (isolated) {
     Object.assign(env,{HOME:root,USERPROFILE:root,TMPDIR:root,TEMP:root,TMP:root,
       DSH_HOME:path.join(root,'.dsh'),GEMINI_CLI_HOME:root,
@@ -57,7 +57,7 @@ function hasRedirectedLog(root,depth=0) {
     item.isDirectory()?hasRedirectedLog(path.join(root,item.name),depth+1):
       item.isFile()&&/^session(?:\.v\d+)?\.jsonl(?:\.zstd?)?$/.test(item.name));
 }
-async function handshake(command,args,{isolated=false,timeout=5800,network,temporaryLog=false}={}) {
+async function handshake(command,args,{engine,isolated=false,timeout=5800,network,temporaryLog=false,capabilitiesOnly=false}={}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'crush-engine-'));
   try {
     const argv=[...command.args,...args];
@@ -71,14 +71,14 @@ async function handshake(command,args,{isolated=false,timeout=5800,network,tempo
       argv.push('--patch',patch);
     }
     const status=await new Promise(resolve=>{
-      const p=spawn(command.program,argv,{cwd:work,env:{...probeEnvironment(command.program,root,isolated),...network},
+      const p=spawn(command.program,argv,{cwd:work,env:{...probeEnvironment(command.program,root,isolated,engine?.id),...network},
         stdio:['pipe','pipe','ignore'],windowsHide:true,shell:false});
-      let buffer='',state=1,total=0,result,stopping=false;
+      let buffer='',state=1,total=0,result,stopping=false,resumeMethod;
       const timer=setTimeout(()=>finish({timedOut:true}),timeout);
       let escalation,settle;
       function finish(report) {
         if (stopping) return;
-        stopping=true;result=report;
+        stopping=true;result=report.ready && engine && !isolated ? {...report,resumeMethod} : report;
         p.stdin.end();
         escalation=setTimeout(()=>{if(p.exitCode===null&&p.signalCode===null)p.kill('SIGKILL');},400);
         escalation.unref();
@@ -108,6 +108,10 @@ async function handshake(command,args,{isolated=false,timeout=5800,network,tempo
           const data=reply.result;
           if (state===1) {
             if (data?.protocolVersion!==1) return finish({});
+            const resume=data.agentCapabilities?.sessionCapabilities?.resume;
+            resumeMethod=resume && typeof resume==='object' && !Array.isArray(resume) ? 'session/resume'
+              : data.agentCapabilities?.loadSession===true ? 'session/load' : null;
+            if (capabilitiesOnly) return finish({ready:true});
             if (isolated || temporaryLog) {
               state=2;
               // The account catalogue loads asynchronously after initialize.
@@ -125,7 +129,7 @@ async function handshake(command,args,{isolated=false,timeout=5800,network,tempo
           }
         }
       });
-      send(1,'initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'crush',version:'0.5.9'}});
+      send(1,'initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'crush',version:engine?.version || '0.5.11'}});
     });
     if (temporaryLog) status.redirected=hasRedirectedLog(scratch);
     return status;

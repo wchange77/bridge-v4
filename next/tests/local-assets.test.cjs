@@ -3,11 +3,13 @@
 const assert=require('node:assert/strict');
 const test=require('node:test');
 const vm=require('node:vm');
+const {execFileSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
 const fs=require('node:fs');
 const path=require('node:path');
 const {localAssets,invitation}=require('../cindy/local-assets.cjs');
 
-const base=fs.realpathSync(process.env.CINDY_SOURCE || path.resolve(__dirname,'../.work/cindy'));
+const base=fs.realpathSync(process.env.CINDY_SOURCE || path.resolve(__dirname,'../.work/cindy-100'));
 const plugin=localAssets(base);
 const sharing=path.dirname(plugin.resolveId('@cindy/device-link-sharing/pages'));
 
@@ -68,3 +70,22 @@ for (const [fileName,kind] of [['publicTaskPage.ts','shared-task'],['publicProvi
     }
   });
 }
+
+test('an upgrade probe rejects a substituted previous runtime before packaging',()=>{
+  const {build}=require('./cross-device/runtime-probe.cjs');
+  const {runtime}=require('./native/driver-fixtures.cjs');
+  assert.throws(()=>build(path.dirname(runtime)),/Unexpected 0\.9\.9 runtime/);
+});
+
+test('public probe digests survive invocation from the repository or development directory',()=>{
+  const next=path.resolve(__dirname,'..');
+  for(const name of ['native-history-probe.cjs','cross-device/approval-probe.cjs','cross-device/runtime-probe.cjs']){
+    const file=path.join(next,'tests',name);
+    const build=cwd=>{
+      const data=execFileSync(process.execPath,[path.relative(cwd,file)],{cwd,maxBuffer:2_000_000,timeout:30000});
+      assert.ok(data.length>0&&!data.includes(next),name);
+      return createHash('sha256').update(data).digest('hex');
+    };
+    assert.equal(build(path.dirname(next)),build(next),name);
+  }
+});

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#00685d">
+  <title>Crush · 共享对话</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="frame bar">
+    <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><g fill="none" stroke="var(--paper)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M22 10a9 9 0 1 0 0 12"/><path d="m12 16 11-4-4 8-2-3z"/></g></svg><b>Crush</b><i></i>共享对话</div>
+    <button class="link" id="leave" hidden>断开连接</button>
+  </div></header>
+  <main class="frame">
+    <div id="notice" role="status" hidden></div>
+    <button class="secondary" id="reconnect" hidden>重新核对连接</button>
+    <section id="connect" class="pane" hidden>
+      <svg width="54" height="54" viewBox="0 0 54 54" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="34" height="26" rx="4"/><path d="M20 31v7m-9 0h14M12 18h16m-4-4 4 4-4 4"/><rect x="31" y="18" width="19" height="30" rx="4" fill="var(--paper)"/><path d="M38 43h5"/></svg>
+      <h1>连接一段共享对话</h1>
+      <p>在发起设备的消息服务中生成一次性配对码。核对地址和所选项目后，再输入配对码。</p>
+      <form id="pairForm">
+        <label for="code">配对码</label>
+        <input id="code" type="text" inputmode="text" autocomplete="one-time-code" maxlength="19" autocapitalize="none" spellcheck="false" placeholder="0000 0000 0000 0000" required>
+        <button class="primary" id="pair">连接</button>
+      </form>
+      <footer>配对码 2 分钟内有效。连接将在 1 小时后失效。</footer>
+      <div class="home">
+        <a id="homeLink" href="/phone/" hidden>在主屏幕使用 Crush</a>
+        <p id="homeHint" role="status" hidden></p>
+        <button class="secondary" id="install" hidden>添加到主屏幕</button>
+      </div>
+    </section>
+    <section id="room" hidden>
+      <div class="pane route">
+        <div class="split"><div class="eyebrow" id="mode"></div><span id="signal" class="badge">正在连接</span></div>
+        <h1 id="project"></h1>
+        <p id="context"></p>
+        <div class="split details"><span id="access"></span><button class="link" id="refresh">刷新</button></div>
+      </div>
+      <div id="pending" class="warn" role="status" hidden>
+        <strong>发送结果待核对</strong>
+        <code id="pendingId"></code>
+        <p>记录编号后查询原回执。不要重复发送。</p>
+        <button class="secondary" id="lookup">查询原回执</button>
+        <button class="link" id="checked" hidden>我已在两端核对</button>
+      </div>
+      <div class="split timeline"><h2>对话记录</h2><span id="updated"></span></div>
+      <div id="messages" aria-label="共享消息"></div>
+      <div id="empty" class="pane" hidden>还没有共享消息</div>
+      <button class="secondary" id="more" hidden>载入下一页</button>
+      <div id="readOnly" hidden></div>
+      <form id="compose" class="pane" hidden>
+        <label for="text">继续对话</label>
+        <textarea rows="3" id="text" maxlength="1200" autocomplete="off" spellcheck="false" placeholder="只发送公开项目内容"></textarea>
+        <div class="split"><label class="check"><input type="checkbox" id="reply">请求同步本轮回复</label><span id="count">0 / 1200</span></div>
+        <p id="blocked"></p>
+        <button class="primary" id="review" disabled>核对并发送</button>
+      </form>
+      <footer id="session"></footer>
+    </section>
+    <noscript>请启用 JavaScript 后再连接共享对话。</noscript>
+  </main>
+  <dialog id="prompt" aria-labelledby="promptTitle">
+    <h2 id="promptTitle">确认发送</h2>
+    <p id="destination"></p>
+    <div id="reviewText"></div>
+    <p id="risk"></p>
+    <code id="reference"></code>
+    <div class="actions"><button class="secondary" id="dismiss" autofocus>取消</button><button class="primary" id="confirm">确认发送</button></div>
+  </dialog>
+</body>
+</html>

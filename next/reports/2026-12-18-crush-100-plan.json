@@ -1,0 +1,4069 @@
+{
+  "tree": "136e47c58d7498b64785adce7ecad5429d29f706",
+  "coverage": {
+    "base": "0.9.9",
+    "changedCount": 7,
+    "covered": {
+      "apps/desktop/src/shared/crushNative.ts": [
+        "archived-orca-workers",
+        "collab-start",
+        "companion-composer",
+        "companion-wallpaper",
+        "composer-model-width",
+        "crush-native",
+        "draft-collaboration",
+        "group-chat",
+        "group-jump-bottom",
+        "group-layout-states",
+        "group-mask",
+        "group-member-joined",
+        "group-mention-scroll",
+        "group-paste",
+        "group-review-layout",
+        "group-settings-history",
+        "group-width",
+        "orca-new-task-worker-project",
+        "orca-team-enable",
+        "plugin-catalog-filters",
+        "plugin-composer-header",
+        "plugin-identity",
+        "plugin-install-progress",
+        "plugin-rating",
+        "remote-buddy-model-groups",
+        "remote-companion-connecting",
+        "remote-plugins",
+        "remote-response-status",
+        "settings-search",
+        "setup-migration",
+        "sidebar-status-dot-alignment",
+        "teammate-glance",
+        "teammate-inbox-archive",
+        "teammate-task-menu",
+        "teammates-section"
+      ],
+      "apps/desktop/src/shared/crushRouting.ts": [
+        "archived-orca-workers",
+        "collab-start",
+        "companion-composer",
+        "companion-wallpaper",
+        "composer-model-width",
+        "draft-collaboration",
+        "group-chat",
+        "group-jump-bottom",
+        "group-layout-states",
+        "group-mask",
+        "group-member-joined",
+        "group-mention-scroll",
+        "group-paste",
+        "group-review-layout",
+        "group-settings-history",
+        "group-width",
+        "orca-new-task-worker-project",
+        "orca-team-enable",
+        "plugin-composer-header",
+        "remote-buddy-model-groups",
+        "remote-companion-connecting",
+        "remote-response-status",
+        "settings-search",
+        "setup-migration",
+        "teammate-glance",
+        "teammate-inbox-archive",
+        "teammate-task-menu",
+        "teammates-section"
+      ]
+    },
+    "replacedOnly": {},
+    "uncovered": [],
+    "selected": [
+      "archived-orca-workers",
+      "collab-start",
+      "companion-composer",
+      "companion-wallpaper",
+      "composer-model-width",
+      "crush-native",
+      "draft-collaboration",
+      "group-chat",
+      "group-jump-bottom",
+      "group-layout-states",
+      "group-mask",
+      "group-member-joined",
+      "group-mention-scroll",
+      "group-paste",
+      "group-review-layout",
+      "group-settings-history",
+      "group-width",
+      "orca-new-task-worker-project",
+      "orca-team-enable",
+      "plugin-catalog-filters",
+      "plugin-composer-header",
+      "plugin-identity",
+      "plugin-install-progress",
+      "plugin-rating",
+      "remote-buddy-model-groups",
+      "remote-companion-connecting",
+      "remote-plugins",
+      "remote-response-status",
+      "settings-search",
+      "setup-migration",
+      "sidebar-status-dot-alignment",
+      "teammate-glance",
+      "teammate-inbox-archive",
+      "teammate-task-menu",
+      "teammates-section"
+    ]
+  },
+  "variants": [
+    {
+      "page": "archived-orca-workers",
+      "id": "archived-orca-workers.default.light.zh-CN.960x600"
+    },
+    {
+      "page": "archived-orca-workers",
+      "id": "archived-orca-workers.default.dark.zh-CN.960x600"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.worker-role-names.light.zh-CN.1320x840"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.worker-role-names.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.default.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.default.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.draft.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.draft.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.add-worker.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.add-worker.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.missing-project.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.missing-project.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.remote.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.remote.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.saved-unavailable.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.saved-unavailable.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.permission-default-unavailable.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.permission-default-unavailable.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.permission-remote-window-unavailable.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.permission-remote-window-unavailable.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.permission-default.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.permission-default.dark.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.buddies.light.zh-CN.640x760"
+    },
+    {
+      "page": "collab-start",
+      "id": "collab-start.buddies.dark.zh-CN.640x760"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.late-attachment.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.late-attachment.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.recommendation.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.recommendation.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.recommendation-narrow.light.zh-CN.360x400"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.recommendation-narrow.dark.zh-CN.360x400"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.voice-hold.light.zh-CN.360x400"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.voice-hold.dark.zh-CN.360x400"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.voice-speaker-filtered.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.voice-speaker-filtered.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-queue.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-queue.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-steer.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-steer.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-modifier.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-modifier.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-voice.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-voice.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-narrow.light.zh-CN.360x420"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.follow-up-narrow.dark.zh-CN.360x420"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.quote-comment.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.quote-comment.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.default.light.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.default.dark.zh-CN.760x360"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.narrow.light.zh-CN.360x400"
+    },
+    {
+      "page": "companion-composer",
+      "id": "companion-composer.narrow.dark.zh-CN.360x400"
+    },
+    {
+      "page": "companion-wallpaper",
+      "id": "companion-wallpaper.default.light.zh-CN.1280x800"
+    },
+    {
+      "page": "companion-wallpaper",
+      "id": "companion-wallpaper.default.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "companion-wallpaper",
+      "id": "companion-wallpaper.app-wallpaper-fallback.light.zh-CN.1280x800"
+    },
+    {
+      "page": "companion-wallpaper",
+      "id": "companion-wallpaper.app-wallpaper-fallback.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-preparing.light.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-preparing.dark.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-failed.light.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-failed.dark.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-plugin-source.light.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-plugin-source.dark.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-normal-hidden.light.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.switch-normal-hidden.dark.zh-CN.420x520"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.default.light.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.default.dark.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.chinese.light.zh-CN.420x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.chinese.dark.zh-CN.420x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.long-ultra.light.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.long-ultra.dark.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.long-dense.light.zh-CN.600x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.long-dense.dark.zh-CN.600x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-long.light.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-long.dark.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-many.light.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-many.dark.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-tight.light.zh-CN.300x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-tight.dark.zh-CN.300x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-compact.light.zh-CN.500x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-compact.dark.zh-CN.500x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-dense.light.zh-CN.600x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-dense.dark.zh-CN.600x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-wide.light.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-wide.dark.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-hidden.light.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-hidden.dark.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-hidden-narrow.light.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-hidden-narrow.dark.zh-CN.400x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording.light.zh-CN.360x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording.dark.zh-CN.360x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-stream-compact.light.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-stream-compact.dark.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-stream-narrow.light.zh-CN.568x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-stream-narrow.dark.zh-CN.568x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-stream-wide.light.zh-CN.648x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-stream-wide.dark.zh-CN.648x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-typed-stream-compact.light.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-typed-stream-compact.dark.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-typed-stream-dense.light.zh-CN.496x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-typed-stream-dense.dark.zh-CN.496x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-compact.light.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-recording-compact.dark.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-hidden-recording-stream.light.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-hidden-recording-stream.dark.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.no-plugin-recording-stream.light.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.no-plugin-recording-stream.dark.zh-CN.468x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-loading-narrow.light.zh-CN.360x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-loading-narrow.dark.zh-CN.360x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-no-model.light.zh-CN.300x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.plugin-no-model.dark.zh-CN.300x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.tight.light.zh-CN.300x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.tight.dark.zh-CN.300x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.recording.light.zh-CN.360x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.recording.dark.zh-CN.360x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.resize.light.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.resize.dark.zh-CN.760x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.loading-narrow.light.zh-CN.320x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.loading-narrow.dark.zh-CN.320x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.loading-wide.light.zh-CN.800x400"
+    },
+    {
+      "page": "composer-model-width",
+      "id": "composer-model-width.loading-wide.dark.zh-CN.800x400"
+    },
+    {
+      "page": "crush-native",
+      "id": "crush-native.default.light.zh-CN.920x680"
+    },
+    {
+      "page": "crush-native",
+      "id": "crush-native.default.dark.zh-CN.920x680"
+    },
+    {
+      "page": "crush-native",
+      "id": "crush-native.native.light.zh-CN.920x680"
+    },
+    {
+      "page": "crush-native",
+      "id": "crush-native.native.dark.zh-CN.920x680"
+    },
+    {
+      "page": "crush-native",
+      "id": "crush-native.archive.light.zh-CN.920x680"
+    },
+    {
+      "page": "crush-native",
+      "id": "crush-native.archive.dark.zh-CN.920x680"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.default.light.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.default.dark.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.enabled.light.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.enabled.dark.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.loading.light.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.loading.dark.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.disabled.light.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.disabled.dark.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.builtin.light.zh-CN.760x600"
+    },
+    {
+      "page": "draft-collaboration",
+      "id": "draft-collaboration.builtin.dark.zh-CN.760x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-preview.light.zh-CN.1000x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-preview.dark.zh-CN.1000x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode-readonly.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode-readonly.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode-v2.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode-v2.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode-v2-slowmode.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.topic-mode-v2-slowmode.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reply-composer.light.zh-CN.420x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reply-composer.dark.zh-CN.420x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.public-cindy.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.public-cindy.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.assistant-device-wait.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.assistant-device-wait.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.assistant-device-wait-no-computers.light.zh-CN.480x640"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.assistant-device-wait-no-computers.dark.zh-CN.480x640"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.assistant-device-wait-narrow.light.zh-CN.480x640"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.assistant-device-wait-narrow.dark.zh-CN.480x640"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.plan-read-talk.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.plan-read-talk.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.plan-read-work.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.plan-read-work.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.plan-read-missing.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.plan-read-missing.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.share-pending.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.share-pending.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.send-status.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.send-status.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.human-line-breaks.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.human-line-breaks.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.model-recovery.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.model-recovery.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.remote-limits.light.zh-CN.720x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.remote-limits.dark.zh-CN.720x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-queued-step-mixed.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-queued-step-mixed.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-queued.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-queued.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-history.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-history.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-empty.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-empty.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-unavailable.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-unavailable.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-late.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-late.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-other-owner.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.process-other-owner.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-thinking.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-thinking.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-tools.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-tools.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-reading.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-reading.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-waiting.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-waiting.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-waiting-no-start.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-waiting-no-start.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-stopping.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-stopping.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-unknown.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-unknown.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-remote.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-remote.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-parallel.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-parallel.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-requesters.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-requesters.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-chronology.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-chronology.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-parallel-stopping.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-parallel-stopping.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.planning-foreign.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.planning-foreign.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.body-answer.light.zh-CN.720x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.body-answer.dark.zh-CN.720x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.default.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.default.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.long-thread.light.zh-CN.800x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.long-thread.dark.zh-CN.800x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.long-device.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.long-device.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.multiline.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.multiline.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.crowded.light.zh-CN.800x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.crowded.dark.zh-CN.800x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.no-sidebar.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.no-sidebar.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.bubbles.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.bubbles.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reaction-motion.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reaction-motion.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reaction-recents.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reaction-recents.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reaction-colors.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.reaction-colors.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.arrangement.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.arrangement.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-mentioned.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.work-mentioned.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.arrangement-done.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.arrangement-done.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.arrangement-long.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.arrangement-long.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.division-waiting.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.division-waiting.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.division-auto.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.division-auto.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.settings.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.settings.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.division.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.division.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-unread.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-unread.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-work.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-work.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-work-no-stop.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-work-no-stop.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-work-overflow.light.zh-CN.1280x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-work-overflow.dark.zh-CN.1280x600"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-follow.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-follow.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-row-hit.light.zh-CN.960x640"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.thread-row-hit.dark.zh-CN.960x640"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts.light.zh-CN.900x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts.dark.zh-CN.900x700"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-mask.light.zh-CN.900x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-mask.dark.zh-CN.900x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-teammates.light.zh-CN.900x520"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-teammates.dark.zh-CN.900x520"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-fill.light.zh-CN.700x1200"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-fill.dark.zh-CN.700x1200"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-thread.light.zh-CN.1100x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.read-receipts-thread.dark.zh-CN.1100x760"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.bubbles-wrapped.light.zh-CN.800x800"
+    },
+    {
+      "page": "group-chat",
+      "id": "group-chat.bubbles-wrapped.dark.zh-CN.800x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.unread-backlog.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.unread-backlog.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.unread-entry.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.unread-entry.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-main-follow.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-main-follow.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-topic-follow.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-topic-follow.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-main-read.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-main-read.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.thread-process.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.thread-process.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.live-process.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.live-process.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.history-process.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.history-process.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-growth.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.short-growth.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.default.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.default.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.with-control.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-jump-bottom",
+      "id": "group-jump-bottom.with-control.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-preview.light.zh-CN.1000x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-preview.dark.zh-CN.1000x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode-readonly.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode-readonly.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode-v2.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode-v2.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode-v2-slowmode.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.topic-mode-v2-slowmode.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reply-composer.light.zh-CN.420x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reply-composer.dark.zh-CN.420x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.public-cindy.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.public-cindy.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.assistant-device-wait.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.assistant-device-wait.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.assistant-device-wait-no-computers.light.zh-CN.480x640"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.assistant-device-wait-no-computers.dark.zh-CN.480x640"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.assistant-device-wait-narrow.light.zh-CN.480x640"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.assistant-device-wait-narrow.dark.zh-CN.480x640"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.plan-read-talk.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.plan-read-talk.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.plan-read-work.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.plan-read-work.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.plan-read-missing.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.plan-read-missing.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.send-status.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.send-status.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.human-line-breaks.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.human-line-breaks.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.model-recovery.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.model-recovery.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.remote-limits.light.zh-CN.720x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.remote-limits.dark.zh-CN.720x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-queued-step-mixed.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-queued-step-mixed.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-queued.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-queued.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-history.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-history.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-empty.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-empty.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-unavailable.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-unavailable.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-late.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-late.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-other-owner.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.process-other-owner.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-thinking.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-thinking.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-tools.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-tools.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-reading.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-reading.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-waiting.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-waiting.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-waiting-no-start.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-waiting-no-start.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-stopping.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-stopping.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-unknown.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-unknown.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-remote.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-remote.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-parallel.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-parallel.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-requesters.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-requesters.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-chronology.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-chronology.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-parallel-stopping.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-parallel-stopping.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.planning-foreign.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.planning-foreign.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.body-answer.light.zh-CN.720x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.body-answer.dark.zh-CN.720x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.default.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.default.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.long-thread.light.zh-CN.800x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.long-thread.dark.zh-CN.800x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.long-device.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.long-device.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.multiline.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.multiline.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.crowded.light.zh-CN.800x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.crowded.dark.zh-CN.800x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.no-sidebar.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.no-sidebar.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.bubbles.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.bubbles.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reaction-motion.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reaction-motion.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reaction-recents.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reaction-recents.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reaction-colors.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.reaction-colors.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.arrangement.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.arrangement.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-mentioned.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.work-mentioned.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.arrangement-done.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.arrangement-done.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.arrangement-long.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.arrangement-long.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-waiting.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-waiting.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-auto.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-auto.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-unread.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-unread.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-work.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-work.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-work-no-stop.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-work-no-stop.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-work-overflow.light.zh-CN.1280x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-work-overflow.dark.zh-CN.1280x600"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-follow.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-follow.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-row-hit.light.zh-CN.960x640"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.thread-row-hit.dark.zh-CN.960x640"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts.light.zh-CN.900x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts.dark.zh-CN.900x700"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts-mask.light.zh-CN.900x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts-mask.dark.zh-CN.900x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts-teammates.light.zh-CN.900x520"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts-teammates.dark.zh-CN.900x520"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts-fill.light.zh-CN.700x1200"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.read-receipts-fill.dark.zh-CN.700x1200"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.bubbles-wrapped.light.zh-CN.800x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.bubbles-wrapped.dark.zh-CN.800x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.task-statuses.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.task-statuses.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-proposed.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-proposed.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-failed.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-failed.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-done.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-done.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-stopped.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-stopped.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-dismissed.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-dismissed.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-superseded.light.zh-CN.1000x760"
+    },
+    {
+      "page": "group-layout-states",
+      "id": "group-layout-states.division-superseded.dark.zh-CN.1000x760"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.default.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.default.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.thread.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.thread.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.paused.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.paused.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.scheduled.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.scheduled.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.manual.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.manual.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.off.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.off.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.offline.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.offline.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.unbound.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.unbound.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.error.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.error.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.loading.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.loading.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.mention-read-error.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.mention-read-error.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.mention-history.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.mention-history.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.mention-visibility.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.mention-visibility.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.header-icons.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.header-icons.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.human-direct.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mask",
+      "id": "group-mask.human-direct.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-member-joined",
+      "id": "group-member-joined.default.light.zh-CN.960x760"
+    },
+    {
+      "page": "group-member-joined",
+      "id": "group-member-joined.default.dark.zh-CN.960x760"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.default.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.default.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.history.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.history.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.history-first.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.history-first.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.single.light.zh-CN.1040x800"
+    },
+    {
+      "page": "group-mention-scroll",
+      "id": "group-mention-scroll.single.dark.zh-CN.1040x800"
+    },
+    {
+      "page": "group-paste",
+      "id": "group-paste.default.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-paste",
+      "id": "group-paste.default.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-paste",
+      "id": "group-paste.paste-narrow.light.zh-CN.400x800"
+    },
+    {
+      "page": "group-paste",
+      "id": "group-paste.paste-narrow.dark.zh-CN.400x800"
+    },
+    {
+      "page": "group-paste",
+      "id": "group-paste.paste-reply.light.zh-CN.420x800"
+    },
+    {
+      "page": "group-paste",
+      "id": "group-paste.paste-reply.dark.zh-CN.420x800"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-400.light.zh-CN.400x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-400.dark.zh-CN.400x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-520.light.zh-CN.520x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-520.dark.zh-CN.520x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-521.light.zh-CN.521x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-521.dark.zh-CN.521x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-1200.light.zh-CN.1200x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.short-1200.dark.zh-CN.1200x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-400.light.zh-CN.400x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-400.dark.zh-CN.400x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-520.light.zh-CN.520x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-520.dark.zh-CN.520x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-521.light.zh-CN.521x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-521.dark.zh-CN.521x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-1200.light.zh-CN.1200x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-1200.dark.zh-CN.1200x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-sidebar.light.zh-CN.760x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.send-sidebar.dark.zh-CN.760x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.share-400.light.zh-CN.400x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.share-400.dark.zh-CN.400x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.default.light.zh-CN.1200x760"
+    },
+    {
+      "page": "group-review-layout",
+      "id": "group-review-layout.default.dark.zh-CN.1200x760"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.default.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.default.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.cold-archive.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.cold-archive.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.warm-dissolved.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.warm-dissolved.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.cold-dissolved.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.cold-dissolved.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.archive-list-first.light.zh-CN.1280x800"
+    },
+    {
+      "page": "group-settings-history",
+      "id": "group-settings-history.archive-list-first.dark.zh-CN.1280x800"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.360.light.zh-CN.360x420"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.360.dark.zh-CN.360x420"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.400.light.zh-CN.400x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.400.dark.zh-CN.400x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.520.light.zh-CN.520x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.520.dark.zh-CN.520x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.558.light.zh-CN.558x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.558.dark.zh-CN.558x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.559.light.zh-CN.559x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.559.dark.zh-CN.559x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.600.light.zh-CN.600x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.600.dark.zh-CN.600x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.699.light.zh-CN.699x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.699.dark.zh-CN.699x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.700.light.zh-CN.700x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.700.dark.zh-CN.700x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.800.light.zh-CN.800x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.800.dark.zh-CN.800x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.default.light.zh-CN.1200x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.default.dark.zh-CN.1200x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.wide-1568.light.zh-CN.1568x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.wide-1568.dark.zh-CN.1568x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.wide-1920.light.zh-CN.1920x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.wide-1920.dark.zh-CN.1920x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.wide-2560.light.zh-CN.2560x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.wide-2560.dark.zh-CN.2560x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.table-1860.light.zh-CN.1860x1080"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.table-1860.dark.zh-CN.1860x1080"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.table-3440.light.zh-CN.3440x1080"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.table-3440.dark.zh-CN.3440x1080"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.table-width-55.light.zh-CN.1860x1080"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.table-width-55.dark.zh-CN.1860x1080"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-1568.light.zh-CN.1568x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-1568.dark.zh-CN.1568x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-960.light.zh-CN.960x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-960.dark.zh-CN.960x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-800.light.zh-CN.800x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-800.dark.zh-CN.800x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-660.light.zh-CN.660x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-660.dark.zh-CN.660x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-400.light.zh-CN.400x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.split-400.dark.zh-CN.400x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.private.light.zh-CN.1920x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.private.dark.zh-CN.1920x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.self-thread-share.light.zh-CN.1920x900"
+    },
+    {
+      "page": "group-width",
+      "id": "group-width.self-thread-share.dark.zh-CN.1920x900"
+    },
+    {
+      "page": "orca-new-task-worker-project",
+      "id": "orca-new-task-worker-project.default.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-new-task-worker-project",
+      "id": "orca-new-task-worker-project.default.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.worker-role-names.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.worker-role-names.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-archive.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-archive.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-open.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-open.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-collapsed.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-collapsed.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-limit.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-limit.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-permission.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-composer-permission.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-hard-limit.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-hard-limit.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-clear.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-clear.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-plan.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-plan.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-creating.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-creating.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-partial.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-partial.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-partial-reopen.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-partial-reopen.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-favorite.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-favorite.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-permission.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-permission.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-permission-retry.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.append-permission-retry.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.default.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.default.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.partial.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.partial.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.new-task-cancel.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.new-task-cancel.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.new-task.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.new-task.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.progress-focus.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.progress-focus.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.single-progress.light.zh-CN.1440x900"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.single-progress.dark.zh-CN.1440x900"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.progress-motion.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.progress-motion.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.progress-motion-reduced.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.progress-motion-reduced.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-progress.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-progress.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-new-progress.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-new-progress.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-new-progress-long-title.light.zh-CN.760x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-new-progress-long-title.dark.zh-CN.760x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-summary.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.v5-summary.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.reopen-draft.light.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.reopen-draft.dark.zh-CN.1320x840"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.initial-tasks.light.zh-CN.1440x900"
+    },
+    {
+      "page": "orca-team-enable",
+      "id": "orca-team-enable.initial-tasks.dark.zh-CN.1440x900"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.default.light.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.default.dark.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-team.light.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-team.dark.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-team-added.light.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-team-added.dark.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-narrow.light.zh-CN.560x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-narrow.dark.zh-CN.560x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-wrap.light.zh-CN.400x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-wrap.dark.zh-CN.400x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-search.light.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.enterprise-search.dark.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.sticky-wallpaper.light.zh-CN.720x340"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.sticky-wallpaper.dark.zh-CN.720x340"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.recommendations-wallpaper.light.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.recommendations-wallpaper.dark.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.installed-wallpaper.light.zh-CN.720x340"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.installed-wallpaper.dark.zh-CN.720x340"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.personal.light.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-catalog-filters",
+      "id": "plugin-catalog-filters.personal.dark.zh-CN.1040x640"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.empty.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.empty.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.nonmatching.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.nonmatching.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.hidden.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.hidden.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.default.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.default.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.feedback.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.feedback.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.dynamic.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.dynamic.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.new-task-unchanged.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.new-task-unchanged.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.dynamic-narrow.light.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.dynamic-narrow.dark.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.narrow.light.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.narrow.dark.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.long.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.long.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.stacked.light.zh-CN.760x620"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.stacked.dark.zh-CN.760x620"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.stacked-narrow.light.zh-CN.320x620"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.stacked-narrow.dark.zh-CN.320x620"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.running-elapsed.light.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.running-elapsed.dark.zh-CN.760x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.running-rate-narrow.light.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.running-rate-narrow.dark.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.running-with-center.light.zh-CN.480x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.running-with-center.dark.zh-CN.480x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.icons.light.zh-CN.480x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.icons.dark.zh-CN.480x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.icons-narrow.light.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-composer-header",
+      "id": "plugin-composer-header.icons-narrow.dark.zh-CN.320x480"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.preview.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.preview.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.default.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.default.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.narrow.light.zh-CN.320x1400"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.narrow.dark.zh-CN.320x1400"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.detail-loading.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.detail-loading.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.detail-loading-narrow.light.zh-CN.320x1400"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.detail-loading-narrow.dark.zh-CN.320x1400"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.install-loading.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.install-loading.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.market-detail.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.market-detail.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.local-detail.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.local-detail.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.team-added.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.team-added.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.byok-unbound.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.byok-unbound.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.byok-managed.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.byok-managed.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.team-added-detail.light.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-identity",
+      "id": "plugin-identity.team-added-detail.dark.zh-CN.900x1050"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.default.light.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.default.dark.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.narrow.light.zh-CN.740x1100"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.narrow.dark.zh-CN.740x1100"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.update-all.light.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.update-all.dark.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.market-detail.light.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.market-detail.dark.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.market-detail-failed.light.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-install-progress",
+      "id": "plugin-install-progress.market-detail-failed.dark.zh-CN.1000x900"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.default.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.default.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.list-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.list-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.empty-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.empty-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.list.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.list.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market-detail.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market-detail.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market-detail-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.market-detail-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-detail.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-detail.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-detail-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-detail-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-paged.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-paged.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-paged-narrow.light.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.installed-paged-narrow.dark.zh-CN.320x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.account-free.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.account-free.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.account-free-narrow.light.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.account-free-narrow.dark.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.empty.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.empty.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.shortcut.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.shortcut.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.shortcut-narrow.light.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.shortcut-narrow.dark.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.shortcut-update-narrow.light.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.shortcut-update-narrow.dark.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.pending-review.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.pending-review.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.pending-review-narrow.light.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.pending-review-narrow.dark.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.rejected-review.light.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.rejected-review.dark.zh-CN.800x1000"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.rejected-review-narrow.light.zh-CN.320x860"
+    },
+    {
+      "page": "plugin-rating",
+      "id": "plugin-rating.rejected-review-narrow.dark.zh-CN.320x860"
+    },
+    {
+      "page": "remote-buddy-model-groups",
+      "id": "remote-buddy-model-groups.default.light.zh-CN.950x680"
+    },
+    {
+      "page": "remote-buddy-model-groups",
+      "id": "remote-buddy-model-groups.default.dark.zh-CN.950x680"
+    },
+    {
+      "page": "remote-buddy-model-groups",
+      "id": "remote-buddy-model-groups.summary.light.zh-CN.950x680"
+    },
+    {
+      "page": "remote-buddy-model-groups",
+      "id": "remote-buddy-model-groups.summary.dark.zh-CN.950x680"
+    },
+    {
+      "page": "remote-companion-connecting",
+      "id": "remote-companion-connecting.default.light.zh-CN.1040x560"
+    },
+    {
+      "page": "remote-companion-connecting",
+      "id": "remote-companion-connecting.default.dark.zh-CN.1040x560"
+    },
+    {
+      "page": "remote-companion-connecting",
+      "id": "remote-companion-connecting.cloud-only.light.zh-CN.1040x560"
+    },
+    {
+      "page": "remote-companion-connecting",
+      "id": "remote-companion-connecting.cloud-only.dark.zh-CN.1040x560"
+    },
+    {
+      "page": "remote-companion-connecting",
+      "id": "remote-companion-connecting.roster-timeout.light.zh-CN.1040x560"
+    },
+    {
+      "page": "remote-companion-connecting",
+      "id": "remote-companion-connecting.roster-timeout.dark.zh-CN.1040x560"
+    },
+    {
+      "page": "remote-plugins",
+      "id": "remote-plugins.default.light.zh-CN.1060x850"
+    },
+    {
+      "page": "remote-plugins",
+      "id": "remote-plugins.default.dark.zh-CN.1060x850"
+    },
+    {
+      "page": "remote-plugins",
+      "id": "remote-plugins.file-unavailable-catalog.light.zh-CN.1060x850"
+    },
+    {
+      "page": "remote-plugins",
+      "id": "remote-plugins.file-unavailable-catalog.dark.zh-CN.1060x850"
+    },
+    {
+      "page": "remote-plugins",
+      "id": "remote-plugins.file-unavailable-detail.light.zh-CN.1060x850"
+    },
+    {
+      "page": "remote-plugins",
+      "id": "remote-plugins.file-unavailable-detail.dark.zh-CN.1060x850"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.default.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.default.dark.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.preparing.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.preparing.dark.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.background.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.background.dark.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.running-clock.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.running-clock.dark.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.legacy-clock.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.legacy-clock.dark.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.local.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.local.dark.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.responding.light.zh-CN.720x320"
+    },
+    {
+      "page": "remote-response-status",
+      "id": "remote-response-status.responding.dark.zh-CN.720x320"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.model-tokens.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.model-tokens.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.archive-search.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.archive-search.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.archive-legacy.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.archive-legacy.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.visibility-desktop-commit.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.visibility-desktop-commit.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.visibility-wallpaper-commit.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.visibility-wallpaper-commit.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.chat-layout.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.chat-layout.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.chat-layout-narrow.light.zh-CN.800x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.chat-layout-narrow.dark.zh-CN.800x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.chat-layout-minimum.light.zh-CN.360x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.chat-layout-minimum.dark.zh-CN.360x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-none-50.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-none-50.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-none-100.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-none-100.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-cindy-window-50.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-cindy-window-50.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-cindy-window-100.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.glass-cindy-window-100.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.appearance-desktop-hidden.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.appearance-desktop-hidden.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.appearance-wallpaper-hidden.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.appearance-wallpaper-hidden.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.shortcuts-unsupported-macos.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.shortcuts-unsupported-macos.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.personalization-custom.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.personalization-custom.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.worktree-model-naming.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.worktree-model-naming.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.accessories-escape.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.accessories-escape.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.pi-return.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.pi-return.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.tab-switch.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.tab-switch.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.remote-signed-in.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.remote-signed-in.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-input-narrow.light.zh-CN.800x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-input-narrow.dark.zh-CN.800x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-realtime-recommended.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-realtime-recommended.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-realtime-custom.light.zh-CN.800x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-realtime-custom.dark.zh-CN.800x820"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.default.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.default.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.appearance.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.appearance.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.personalization.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.personalization.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-input.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.voice-input.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.shortcuts.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.shortcuts.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.remote-control.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.remote-control.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.import.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.import.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.builtin-tools.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.builtin-tools.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.storage.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.storage.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.help.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.help.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.about.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.about.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.agent-island.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.agent-island.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.usage.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.usage.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.billing.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.billing.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.shared-tasks.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.shared-tasks.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.ghosts.light.zh-CN.1280x900"
+    },
+    {
+      "page": "settings-search",
+      "id": "settings-search.ghosts.dark.zh-CN.1280x900"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.settings-entry.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.settings-entry.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.same-name.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.same-name.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.source.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.source.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.default.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.default.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.permissions.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.permissions.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.done.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.done.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.confirm.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.confirm.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.walkthrough.light.zh-CN.900x400"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.walkthrough.dark.zh-CN.900x400"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.read-error.light.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.read-error.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.settings.light.zh-CN.900x760"
+    },
+    {
+      "page": "setup-migration",
+      "id": "setup-migration.settings.dark.zh-CN.900x760"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.default.light.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.default.dark.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.list.light.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.list.dark.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.devices.light.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.devices.dark.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.remote-rows.light.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.remote-rows.dark.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.devices-list.light.zh-CN.320x520"
+    },
+    {
+      "page": "sidebar-status-dot-alignment",
+      "id": "sidebar-status-dot-alignment.devices-list.dark.zh-CN.320x520"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.default.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.default.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.new.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.new.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.activity.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.activity.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-icons.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-icons.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-remote.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-remote.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-no-session.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-no-session.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-busy.light.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-glance",
+      "id": "teammate-glance.header-busy.dark.zh-CN.1040x760"
+    },
+    {
+      "page": "teammate-inbox-archive",
+      "id": "teammate-inbox-archive.default.light.zh-CN.820x560"
+    },
+    {
+      "page": "teammate-inbox-archive",
+      "id": "teammate-inbox-archive.default.dark.zh-CN.820x560"
+    },
+    {
+      "page": "teammate-task-menu",
+      "id": "teammate-task-menu.default.light.zh-CN.860x520"
+    },
+    {
+      "page": "teammate-task-menu",
+      "id": "teammate-task-menu.default.dark.zh-CN.860x520"
+    },
+    {
+      "page": "teammate-task-menu",
+      "id": "teammate-task-menu.collapse-hides-tasks.light.zh-CN.860x520"
+    },
+    {
+      "page": "teammate-task-menu",
+      "id": "teammate-task-menu.collapse-hides-tasks.dark.zh-CN.860x520"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.startup-read-pending.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.startup-read-pending.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-text.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-text.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-list.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-list.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-card.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-card.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-card-columns.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort-drag-card-columns.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.startup-read-error.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.startup-read-error.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.pinned-sort.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.collapse-attention.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.collapse-attention.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-avatar-hover.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-avatar-hover.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.remote-running-snapshot.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.remote-running-snapshot.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.selected-remote-running-snapshot.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.selected-remote-running-snapshot.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.running-preview-parity.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.running-preview-parity.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.completed-group-unread.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.completed-group-unread.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.topic-reply-unread.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.topic-reply-unread.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.message-kinds.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.message-kinds.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-notification-modes.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-notification-modes.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.other-computer-running.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.other-computer-running.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.other-computer-running-mirror.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.other-computer-running-mirror.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.local-working-remote-selected.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.local-working-remote-selected.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-types.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-types.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-avatars.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-avatars.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.states.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.states.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.default.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.default.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.session.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.session.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.history.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.history.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.direct.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.direct.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.remote.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.remote.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.merged-cindy.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.merged-cindy.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.long-speakers-11.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.long-speakers-11.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.long-speakers-999.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.long-speakers-999.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.collapsed-mention.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.collapsed-mention.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.collapsed-plain.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.collapsed-plain.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.device-names.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.device-names.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.remote-hide-recover.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.remote-hide-recover.dark.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-pin-unpin.light.zh-CN.800x600"
+    },
+    {
+      "page": "teammates-section",
+      "id": "teammates-section.group-pin-unpin.dark.zh-CN.800x600"
+    }
+  ]
+}

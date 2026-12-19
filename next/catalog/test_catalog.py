@@ -15,6 +15,12 @@ spec.loader.exec_module(catalog)
 
 
 class CatalogTest(unittest.TestCase):
+    def test_locked_net_kit_rejects_in_place_changes(self):
+        release = catalog.NET_KIT
+        manifest = {**self.manifest, 'id': release['id'], 'version': release['version']}
+        with self.assertRaisesRegex(ValueError, 'without a new version'):
+            catalog.pack_files({'ghost.json':json.dumps(manifest).encode(), 'main.js':b'changed'},release['id'])
+
     def setUp(self):
         folder=tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

@@ -1,0 +1,204 @@
+diff --git a/apps/desktop/src/main/__tests__/crushControlSurface.test.ts b/apps/desktop/src/main/__tests__/crushControlSurface.test.ts
+index 2572e418663fb3502531b29c1bfec50e946a685f..301eeff8fcc669d6f5cc2e3cf813dd86c5bca19d 100644
+--- a/apps/desktop/src/main/__tests__/crushControlSurface.test.ts
++++ b/apps/desktop/src/main/__tests__/crushControlSurface.test.ts
+@@ -10,14 +10,16 @@ import { controlDisplays, pickPublicFile, publicOwner, PublicSurface, savePublic
+ const fixture = vi.hoisted(() => ({
+   home: '', source: vi.fn(), dialog: vi.fn(), displays: vi.fn(), recording: vi.fn(),
+   permission: vi.fn(), lock: vi.fn(), input: vi.fn(), stop: vi.fn(), start: vi.fn(), activity: vi.fn(),
++  terminalStart: vi.fn(), terminalRead: vi.fn(), terminalInput: vi.fn(),
+ }));
+ 
+ vi.mock('node:child_process', () => ({
+   execFile: (...args: [string, unknown, unknown, (err: Error | null, text?: string) => void]) => {
+     const cb = args[3];
+     void fixture.lock().then((state: string) => {
+-      if (state !== 'unlocked') cb(new Error('no login'));
+-      else cb(null, 'User=' + process.getuid?.() + '\nActive=yes\nRemote=no\nType=x11\nLockedHint=no\nDisplay=:44\n');
++      if (!['unlocked', 'locked'].includes(state)) cb(new Error('no login'));
++      else cb(null, 'User=' + process.getuid?.() + '\nActive=yes\nRemote=no\nType=x11\nLockedHint=' +
++        (state === 'unlocked' ? 'no' : 'yes') + '\nDisplay=:44\n');
+     });
+   },
+ }));
+@@ -42,7 +44,12 @@ vi.mock('../remote-desktop/inputHost.js', () => ({
+     stop = fixture.stop;
+   },
+ }));
+-vi.mock('../crushTerminal.js', () => ({ PublicTerminal: class { stop() {} } }));
++vi.mock('../crushTerminal.js', () => ({ PublicTerminal: class {
++  start = fixture.terminalStart;
++  read = fixture.terminalRead;
++  deliver = fixture.terminalInput;
++  stop() {}
++} }));
+ 
+ const row: ControlDirection = {
+   route: { project: 'demo', repo: 'demo', from: 'laptop', to: 'host', source: 'screen' },
+@@ -280,6 +287,96 @@ it('requires a local, active X11 login with matching user and display', () => {
+   expect(unlockedX11Session(valid, 0, ':14')).toBe(false);
+ });
+ 
++it.each(['locked', 'unavailable'])('rejects a capture before querying pixels if X11 became %s', async state => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  const end = vi.fn();
++  const surface = new PublicSurface(row, 2, live, end, controlDisplays()[1]?.selection);
++  await surface.start();
++  fixture.lock.mockResolvedValue(state);
++  await expect(surface.capture('balanced')).rejects.toThrow('locked');
++  expect(fixture.source).not.toHaveBeenCalled();
++  expect(end).toHaveBeenCalledOnce();
++  expect(surface.valid()).toBe(false);
++  fixture.lock.mockResolvedValue('unlocked');
++  await expect(surface.capture('balanced')).rejects.toThrow('inactive');
++});
++
++it('discards an in-flight X11 frame and releases held input if the login locks during enumeration', async () => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  await surface.deliver(keys, live);
++  fixture.source.mockImplementationOnce(async () => {
++    fixture.lock.mockResolvedValue('locked');
++    return [source('7'), source('92')];
++  });
++  await expect(surface.capture('balanced')).rejects.toThrow('locked');
++  expect(surface.valid()).toBe(false);
++  expect(fixture.stop).toHaveBeenCalledOnce();
++});
++
++it('refuses an X11 input helper if the desktop has locked since the last frame', async () => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  fixture.lock.mockResolvedValue('locked');
++  await expect(surface.deliver(keys, live)).rejects.toThrow('locked');
++  expect(fixture.start).not.toHaveBeenCalled();
++  expect(fixture.input).not.toHaveBeenCalled();
++});
++
++it('checks X11 after fetching source metadata, even for an existing input stream', async () => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  await surface.deliver(keys, live);
++  fixture.source.mockImplementationOnce(async () => {
++    fixture.lock.mockResolvedValue('locked');
++    return [source('7'), source('92')];
++  });
++  await expect(surface.deliver(keys, live)).rejects.toThrow('locked');
++  expect(fixture.input).toHaveBeenCalledExactlyOnceWith(keys);
++  expect(fixture.stop).toHaveBeenCalledOnce();
++});
++
++const terminal = (current = live) => new PublicSurface(
++  { ...row, route: { ...row.route, source: 'terminal' } }, 1, current, vi.fn());
++
++it('does not launch the terminal if X11 locked during public directory preparation', async () => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  fixture.lock.mockResolvedValueOnce('unlocked').mockResolvedValue('locked');
++  const surface = terminal();
++  await expect(surface.start()).rejects.toThrow('locked');
++  expect(fixture.terminalStart).not.toHaveBeenCalled();
++});
++
++it.each(['capture', 'deliver'])('stops an X11 terminal on lock before %s without opening the screen', async method => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  const surface = terminal();
++  await surface.start();
++  fixture.lock.mockResolvedValue('locked');
++  const result = method === 'capture' ? surface.capture('balanced') : surface.deliver(keys, live);
++  await expect(result).rejects.toThrow('locked');
++  expect(fixture.terminalRead).not.toHaveBeenCalled();
++  expect(fixture.terminalInput).not.toHaveBeenCalled();
++  expect(fixture.source).not.toHaveBeenCalled();
++});
++
++it('checks X11 terminal consent again after a successful login query', async () => {
++  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
++  let consent = true;
++  const surface = terminal();
++  await surface.start();
++  fixture.lock.mockImplementationOnce(async () => { consent = false; return 'unlocked'; });
++  await surface.deliver(keys, () => consent);
++  expect(fixture.terminalInput).not.toHaveBeenCalled();
++  expect(fixture.source).not.toHaveBeenCalled();
++  surface.stop();
++});
++
+ it('invalidates a running share and releases held keys after a lock or lost login', async () => {
+   vi.useFakeTimers();
+   vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+diff --git a/apps/desktop/src/main/crushControlSurface.ts b/apps/desktop/src/main/crushControlSurface.ts
+index 3c9441f466a560c6c0310c87606de60e40ce0e4b..a670a0b1837d9cad8e21d5d2754f486bc15a168a 100644
+--- a/apps/desktop/src/main/crushControlSurface.ts
++++ b/apps/desktop/src/main/crushControlSurface.ts
+@@ -204,6 +204,18 @@ export class PublicSurface {
+     return layout(screen.getAllDisplays());
+   }
+ 
++  // The background lease stops an idle session. It is not an authorization for
++  // the next frame or input: an X11 login may have locked since the last poll.
++  private async recheckX11() {
++    if (process.platform !== 'linux' || process.env.WAYLAND_DISPLAY) return;
++    if (await unlocked().catch(() => false)) return;
++    if (!this.stopped) {
++      this.stop();
++      this.end();
++    }
++    throw new Error('locked');
++  }
++
+   async start() {
+     const { from, source, project } = this.row.route;
+     const display = source === 'screen' ? screen.getAllDisplays()[this.display - 1] : screen.getPrimaryDisplay();
+@@ -231,6 +243,7 @@ export class PublicSurface {
+     requireControl(this.valid(), 'overlay');
+     if (source === 'terminal') {
+       this.directory = await publicFolder(project);
++      await this.recheckX11();
+       requireControl(this.valid(), 'private');
+       this.terminal.start(this.directory, this.end);
+     }
+@@ -271,6 +284,8 @@ export class PublicSurface {
+ 
+   async capture(quality: ControlQuality): Promise<ControlFrame> {
+     requireControl(this.ready && this.valid(), 'inactive');
++    await this.recheckX11();
++    requireControl(this.valid(), 'inactive');
+     if (this.row.route.source === 'terminal') return this.terminal.read();
+     const [edge, q] = sizes[quality];
+     const source = await this.screenSource(edge);
+@@ -280,6 +295,10 @@ export class PublicSurface {
+       const { width, height } = image.getSize();
+       const bytes = image.toJPEG(Math.max(34, q - i * 7));
+       if (bytes.length <= 215040 && width <= 4096 && height <= 4096) {
++        // Enumeration and encoding can outlive the unlocked session. Drop the
++        // captured pixels before returning anything to the transport.
++        await this.recheckX11();
++        requireControl(this.valid(), 'inactive');
+         this.screenId = source.id;
+         return { kind: 'screen', display: this.display, width, height, quality, jpeg: bytes.toString('base64') };
+       }
+@@ -290,6 +309,10 @@ export class PublicSurface {
+ 
+   async deliver(items: unknown[], active: () => boolean) {
+     requireControl(items.length > 0 && items.length <= 64 && this.valid() && active(), 'stale');
++    if (!this.typing) {
++      await this.recheckX11();
++      if (!this.valid() || !active()) return;
++    }
+     if (this.row.route.source === 'terminal') return this.terminal.deliver(items);
+     requireControl(this.screenId, 'display');
+     const events = items.map(event => {
+@@ -303,6 +326,7 @@ export class PublicSurface {
+     if (!this.valid() || !active() || !this.typing) { this.release(); return; }
+     // Recheck the mapping after starting the helper. Zero-size enumeration requests no pixels.
+     await this.screenSource(0);
++    await this.recheckX11();
+     if (!this.valid() || !active() || !this.typing) { this.release(); return; }
+     requireControl(await this.input.input(events) !== false, 'input');
+   }

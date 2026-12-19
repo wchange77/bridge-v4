@@ -1,0 +1,293 @@
+diff --git a/apps/desktop/src/main/__tests__/crushControlSurface.test.ts b/apps/desktop/src/main/__tests__/crushControlSurface.test.ts
+index 89a251d42a23a46a100f2e2f514acfd327c6d598..2572e418663fb3502531b29c1bfec50e946a685f 100644
+--- a/apps/desktop/src/main/__tests__/crushControlSurface.test.ts
++++ b/apps/desktop/src/main/__tests__/crushControlSurface.test.ts
+@@ -53,10 +53,20 @@ const displays = [7, 92].map((id, i) => ({ id, scaleFactor: 1, rotation: 0,
+ const live = () => true;
+ const win = {} as BrowserWindow;
+ const create = () => new PublicSurface(row, 2, live, vi.fn(), controlDisplays()[1]?.selection);
++const thumbnail = (width = 800, height = 578) => ({
++  isEmpty: () => false, getSize: () => ({ width, height }), toJPEG: vi.fn(() => Buffer.alloc(80)),
++});
++const source = (id: string, image = thumbnail()) => ({ id: 'screen:' + id + ':0', display_id: id, thumbnail: image });
++const keys = [{ kind: 'key', code: 'ShiftLeft', down: true }];
++function single(width = 900, height = 650) {
++  fixture.displays.mockReturnValue([{ id: 7, scaleFactor: 1, rotation: 0, bounds: { x: 0, y: 0, width, height } }]);
++  return new PublicSurface(row, 1, live, vi.fn(), controlDisplays()[0]?.selection);
++}
+ 
+ beforeEach(() => {
+   fixture.home = mkdtempSync(path.join(os.tmpdir(), 'control-surface-'));
+   fixture.displays.mockReturnValue(displays);
++  fixture.source.mockResolvedValue([source('7'), source('92')]);
+   fixture.recording.mockReturnValue('granted');
+   fixture.permission.mockResolvedValue({ status: 'granted', chosenAppsOnly: false });
+   fixture.lock.mockResolvedValue('unlocked');
+@@ -75,9 +85,6 @@ afterEach(() => {
+ });
+ 
+ it('sends only the chosen display, refuses an ambiguous thumbnail and stops if the layout changes', async () => {
+-  const thumbnail = () => ({
+-    isEmpty: () => false, getSize: () => ({ width: 800, height: 620 }), toJPEG: vi.fn(() => Buffer.alloc(80)),
+-  });
+   const other = thumbnail();
+   const chosen = thumbnail();
+   const surface = create();
+@@ -85,7 +92,7 @@ it('sends only the chosen display, refuses an ambiguous thumbnail and stops if t
+   await surface.start();
+   expect(fixture.activity).toHaveBeenCalledWith(expect.objectContaining({ displayId: '92',
+     presentation: { text: '屏幕 2 已共享给 laptop', disconnect: '结束连接' } }));
+-  fixture.source.mockResolvedValue([{ display_id: '7', thumbnail: other }, { display_id: '92', thumbnail: chosen }]);
++  fixture.source.mockResolvedValue([source('92', chosen), source('7', other)]);
+   await expect(surface.capture('economy')).resolves.toMatchObject({ display: 2, width: 800, quality: 'economy' });
+   expect(chosen.toJPEG).toHaveBeenCalledWith(44);
+   expect(other.toJPEG).not.toHaveBeenCalled();
+@@ -97,6 +104,141 @@ it('sends only the chosen display, refuses an ambiguous thumbnail and stops if t
+   surface.stop();
+ });
+ 
++it('rejects an X11 root spanning two independent capture sources before encoding the first monitor', async () => {
++  const surface = single(2820, 1000);
++  await surface.start();
++  const first = thumbnail(1280, 831);
++  fixture.source.mockResolvedValue([source('7', first), source('', thumbnail(1280, 900))]);
++  await expect(surface.capture('balanced')).rejects.toThrow('display');
++  expect(first.toJPEG).not.toHaveBeenCalled();
++  expect(fixture.start).not.toHaveBeenCalled();
++  expect(surface.valid()).toBe(false);
++});
++
++it.each([['92'], ['92', '92'], ['92', ''], ['92', '8'], ['7', '92', '8']].map(ids => ({ ids })))(
++  'requires a bijection even when the selected ID matches $ids', async ({ ids }) => {
++    const surface = create();
++    await surface.start();
++    const sources = ids.map(id => source(id));
++    fixture.source.mockResolvedValue(sources);
++    await expect(surface.capture('balanced')).rejects.toThrow('display');
++    for (const entry of sources) expect(entry.thumbnail.toJPEG).not.toHaveBeenCalled();
++  });
++
++it('rejects a single capture handle assigned to two displays', async () => {
++  const surface = create();
++  await surface.start();
++  fixture.source.mockResolvedValue([{ ...source('7'), id: 'screen:92:0' }, source('92')]);
++  await expect(surface.capture('balanced')).rejects.toThrow('display');
++});
++
++it('rejects duplicate display identifiers even if the counts match', async () => {
++  fixture.displays.mockReturnValue(displays.map(d => ({ ...d, id: 92 })));
++  const surface = create();
++  await surface.start();
++  await expect(surface.capture('balanced')).rejects.toThrow('display');
++});
++
++it('rejects mismatched geometry even for a single source with the requested ID', async () => {
++  const surface = single(2820, 1000);
++  await surface.start();
++  const image = thumbnail(1280, 831);
++  fixture.source.mockResolvedValue([source('7', image)]);
++  await expect(surface.capture('balanced')).rejects.toThrow('display');
++  expect(image.toJPEG).not.toHaveBeenCalled();
++});
++
++it('allows an anonymous sole screen and proportional rounding on a scaled portrait display', async () => {
++  const surface = single(1081, 1920);
++  fixture.source.mockResolvedValue([source('', thumbnail(451, 800))]);
++  await surface.start();
++  await expect(surface.capture('economy')).resolves.toMatchObject({ display: 1, width: 451, height: 800 });
++  await surface.deliver(keys, live);
++  expect(fixture.input).toHaveBeenCalledExactlyOnceWith(keys);
++  surface.stop();
++});
++
++it('does not accept another named source as the only display', async () => {
++  const surface = single();
++  fixture.source.mockResolvedValue([source('92')]);
++  await surface.start();
++  await expect(surface.capture('balanced')).rejects.toThrow('display');
++});
++
++it('requires a verified frame before opening an input stream', async () => {
++  const surface = create();
++  await surface.start();
++  await expect(surface.deliver(keys, live)).rejects.toThrow('display');
++  expect(fixture.start).not.toHaveBeenCalled();
++  expect(fixture.input).not.toHaveBeenCalled();
++  surface.stop();
++});
++
++it('checks metadata for every input batch and releases held keys when the capture map changes', async () => {
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  fixture.source.mockResolvedValue([{ id: 'screen:92:0', display_id: '92' }, { id: 'screen:7:0', display_id: '7' }]);
++  await surface.deliver(keys, live);
++  expect(fixture.source).toHaveBeenLastCalledWith({
++    types: ['screen'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false,
++  });
++  fixture.source.mockResolvedValue([source('7'), source('92'), source('')]);
++  await expect(surface.deliver(keys, live)).rejects.toThrow('display');
++  expect(fixture.input).toHaveBeenCalledExactlyOnceWith(keys);
++  expect(fixture.stop).toHaveBeenCalledOnce();
++  expect(surface.valid()).toBe(false);
++  fixture.source.mockResolvedValue([source('7'), source('92')]);
++  await expect(surface.capture('balanced')).rejects.toThrow('inactive');
++});
++
++it('refuses a replaced capture source after the input helper starts even if display bounds stay put', async () => {
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  fixture.start.mockImplementation(() => {
++    fixture.source.mockResolvedValue([source('7'), { ...source('92'), id: 'screen:another:0' }]);
++  });
++  await expect(surface.deliver(keys, live)).rejects.toThrow('display');
++  expect(fixture.input).not.toHaveBeenCalled();
++  expect(fixture.stop).toHaveBeenCalledOnce();
++});
++
++it('releases held keys on a metadata timeout and ignores the late enumeration', async () => {
++  vi.useFakeTimers();
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  await surface.deliver(keys, live);
++  let finish!: () => void;
++  fixture.source.mockImplementationOnce(() => new Promise(resolve => {
++    finish = () => resolve([source('7'), source('92')]);
++  }));
++  const failed = expect(surface.deliver(keys, live)).rejects.toThrow('DESKTOP_VIDEO_TIMEOUT');
++  await vi.advanceTimersByTimeAsync(951);
++  await failed;
++  finish();
++  await vi.advanceTimersByTimeAsync(1);
++  expect(fixture.input).toHaveBeenCalledOnce();
++  expect(fixture.stop).toHaveBeenCalledOnce();
++  expect(surface.valid()).toBe(false);
++});
++
++it('checks authorization again when asynchronous source metadata arrives', async () => {
++  const surface = create();
++  await surface.start();
++  await surface.capture('balanced');
++  let allowed = true;
++  fixture.source.mockImplementationOnce(async () => {
++    allowed = false;
++    return [source('7'), source('92')];
++  });
++  await surface.deliver(keys, () => allowed);
++  expect(fixture.input).not.toHaveBeenCalled();
++  expect(fixture.stop).toHaveBeenCalledOnce();
++  surface.stop();
++});
++
+ it('does not substitute a different display of the same dimensions while pairing', async () => {
+   const surface = create();
+   fixture.displays.mockReturnValue([displays[0], { ...displays[1], id: 93 }]);
+@@ -109,6 +251,7 @@ it('never constructs an input stream until fresh input arrives, and checks again
+   const surface = create();
+   await surface.start();
+   expect(fixture.start).not.toHaveBeenCalled();
++  await surface.capture('balanced');
+   let authorized = true;
+   fixture.start.mockImplementation(() => { authorized = false; });
+   const events = [{ kind: 'key', code: 'ShiftLeft', down: true }];
+@@ -143,7 +286,9 @@ it('invalidates a running share and releases held keys after a lock or lost logi
+   const end = vi.fn();
+   const surface = new PublicSurface(row, 2, live, end, controlDisplays()[1]?.selection);
+   await surface.start();
++  await surface.capture('balanced');
+   await surface.deliver([{ kind: 'key', code: 'ShiftLeft', down: true }], live);
++  fixture.source.mockClear();
+   fixture.lock.mockResolvedValue('locked');
+   await vi.advanceTimersByTimeAsync(551);
+   expect(surface.valid()).toBe(true);
+diff --git a/apps/desktop/src/main/crushControlSurface.ts b/apps/desktop/src/main/crushControlSurface.ts
+index 7c5c06e497ee22a6fa47dba336a9e336d57e91c4..3c9441f466a560c6c0310c87606de60e40ce0e4b 100644
+--- a/apps/desktop/src/main/crushControlSurface.ts
++++ b/apps/desktop/src/main/crushControlSurface.ts
+@@ -156,6 +156,7 @@ export class PublicSurface {
+   private directory?: string;
+   private lastLayout = '';
+   private displayId = '';
++  private screenId?: string;
+   private ready = false;
+   private checkTime?: { now: number; wall: number };
+   private checking = false;
+@@ -235,23 +236,51 @@ export class PublicSurface {
+     }
+   }
+ 
++  private async screenSource(edge: number) {
++    try {
++      const sources = await enumerateDesktopSources(() => desktopCapturer.getSources({
++        types: ['screen'], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: false,
++      }), 950);
++      requireControl(this.valid(), 'inactive');
++      // X11 can report one combined input rectangle but two separate capture sources.
++      // Matching just the first ID would direct clicks outside the shared image.
++      const displays = screen.getAllDisplays();
++      const display = displays[this.display - 1];
++      requireControl(display && String(display.id) === this.displayId && sources.length === displays.length, 'display');
++      requireControl(sources.every(s => s.id) && new Set(sources.map(s => s.id)).size === sources.length, 'display');
++      const anonymous = sources.length === 1 && sources[0]?.display_id === '';
++      if (!anonymous) {
++        const ids = new Set(sources.map(s => s.display_id));
++        requireControl(ids.size === sources.length && displays.every(d => ids.delete(String(d.id))), 'display');
++      }
++      const source = anonymous ? sources[0] : desktopCaptureSource(sources, this.displayId, displays);
++      requireControl(source && (!this.screenId || source.id === this.screenId), 'display');
++      if (edge) {
++        const { width, height } = source.thumbnail.getSize();
++        const bounds = display.bounds;
++        // Compare proportions, allowing pixel rounding across DIP and thumbnail scales.
++        requireControl(!source.thumbnail.isEmpty() && width > 0 && height > 0 && bounds.width > 0 && bounds.height > 0 &&
++          Math.abs(width * bounds.height - height * bounds.width) <= 2 * Math.max(bounds.width, bounds.height), 'display');
++      }
++      return source;
++    } catch (error) {
++      this.stop();
++      throw error;
++    }
++  }
++
+   async capture(quality: ControlQuality): Promise<ControlFrame> {
+     requireControl(this.ready && this.valid(), 'inactive');
+     if (this.row.route.source === 'terminal') return this.terminal.read();
+     const [edge, q] = sizes[quality];
+-    const sources = await enumerateDesktopSources(() => desktopCapturer.getSources({
+-      types: ['screen'], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: false,
+-    }), 950);
++    const source = await this.screenSource(edge);
+     requireControl(this.valid(), 'inactive');
+-    const displays = screen.getAllDisplays();
+-    const source = desktopCaptureSource(sources, this.displayId, displays) ??
+-      (displays.length === 1 && sources.length === 1 && !sources[0]?.display_id ? sources[0] : null);
+-    requireControl(source && !source.thumbnail.isEmpty(), 'display');
+     let image = source.thumbnail;
+     for (let i = 0; i < 6; i++) {
+       const { width, height } = image.getSize();
+       const bytes = image.toJPEG(Math.max(34, q - i * 7));
+       if (bytes.length <= 215040 && width <= 4096 && height <= 4096) {
++        this.screenId = source.id;
+         return { kind: 'screen', display: this.display, width, height, quality, jpeg: bytes.toString('base64') };
+       }
+       image = image.resize({ width: Math.max(1, Math.floor(width * 0.8)), quality: 'good' });
+@@ -262,6 +291,7 @@ export class PublicSurface {
+   async deliver(items: unknown[], active: () => boolean) {
+     requireControl(items.length > 0 && items.length <= 64 && this.valid() && active(), 'stale');
+     if (this.row.route.source === 'terminal') return this.terminal.deliver(items);
++    requireControl(this.screenId, 'display');
+     const events = items.map(event => {
+       requireControl(isDesktopInput(event) && ['move', 'button', 'key', 'scroll'].includes(event.kind));
+       return event;
+@@ -271,6 +301,9 @@ export class PublicSurface {
+       await this.input.start(this.displayId);
+     }
+     if (!this.valid() || !active() || !this.typing) { this.release(); return; }
++    // Recheck the mapping after starting the helper. Zero-size enumeration requests no pixels.
++    await this.screenSource(0);
++    if (!this.valid() || !active() || !this.typing) { this.release(); return; }
+     requireControl(await this.input.input(events) !== false, 'input');
+   }
+ 

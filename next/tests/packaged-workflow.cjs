@@ -1,0 +1,132 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const {createInterface}=require('node:readline');
+const {answer}=require('./packaged-vessel.cjs');
+const {fleet,route,bind,write,turns,flags,until}=require('./tests/cross-device/vessel-fixture.cjs');
+const {engines,repository,suite}=require('./tests/cross-device/workflow-fixture.cjs');
+
+module.exports=async({page,changePlugin,observations})=>{
+  assert.equal(__filename,'/qa/packaged-workflow.cjs');
+  assert.equal(process.env.CRUSH_ISOLATED_VESSEL,'1');
+  assert.equal(process.env.HOME,'/home/test');
+  assert.match(process.env.DISPLAY,/^:\d+$/);
+  const after=[];
+  let stage='boot';
+  async function launch(child,event,state){
+    const events=[];
+    child.stderr.resume();
+    createInterface({input:child.stdout}).on('line',s=>events.push(JSON.parse(s)));
+    const stop=async()=>{
+      if(child.exitCode!==null||child.signalCode!==null)return;
+      const done=once(child,'exit');
+      child.kill('SIGINT');
+      await done;
+    };
+    after.push(stop);
+    await until(()=>{
+      if(child.exitCode!==null)throw Error('fixture process stopped');
+      return events.some(e=>e.event===event&&e.state===state);
+    },event,17000);
+    return stop;
+  }
+  try{
+    await page.setViewportSize({width:1170,height:825});
+    const editor=page.locator('[contenteditable="true"]:visible, textarea:visible').first();
+    const draft='keep this ordinary unsent draft';
+    await editor.waitFor({timeout:18000});
+    await editor.fill(draft);
+    const starts=()=>observations().filter(it=>it.key==='thread/start'||it.key==='turn/start').length;
+    const baseline=starts();
+    const trigger=page.locator('[data-workflow-open]').first();
+    await trigger.click();
+    const panel=page.getByTestId('workflow-panel');
+    const button=name=>panel.getByRole('button',{name,exact:true});
+    await panel.getByText('工程协作暂不可用').waitFor();
+    const f=await fleet({after:fn=>after.push(fn)},[route],engines);
+    engines(f.sender);
+    const tests=suite(f.sender.home);
+    const head=repository(f.sender);
+    assert.equal(head,repository(f.receiver));
+    write(f.directory+'/vessel-workflows.json',{...f.permissions,schema:'crush.workflow-policy/1'});
+    bind({home:process.env.HOME},f.endpoint,f.credentials[route.from]);
+    stage='services';
+    const cli='/bundle/workflow.cjs';
+    await launch(f.receiver.child([cli,'work',...flags(route),'--public','--workspace',f.receiver.workspace]),'worker','online');
+    const stopLead=await launch(spawn(process.execPath,[cli,'lead','--project','demo','--repo','demo',
+      '--workspace',f.sender.workspace,'--allow','claude','--review-diff','--public','--vessel',
+      '--test-suite',tests.file,'--test-sha256',tests.sha256],
+    {stdio:'pipe',env:{...process.env,PATH:f.sender.bin+':'+process.env.PATH}}),'lead','ready');
+    await button('重新连接').click();
+    const text=panel.locator('textarea');
+    await text.waitFor({timeout:16000});
+    assert.equal(await text.inputValue(),'');
+    await panel.locator('[data-workflow-worker]').selectOption('remote-workstation-codex');
+    await panel.locator('[data-branch="local-claude"]').click();
+    await panel.getByText('验证分支会在执行设备上运行',{exact:false}).waitFor();
+    await text.fill('检查公开示例中的变更。');
+    await panel.getByText('执行后先由我复核').click();
+    const send=button('核对执行计划');
+    assert(await send.isEnabled());
+    const raw=op=>page.evaluate(op=>window.electronAPI.bridgeWorkspace({op}),op);
+    assert.equal((await raw('workflow-confirm')).ok,false);
+    assert.equal((await raw('workflow-prepare')).ok,false);
+    await page.screenshot({path:'/results/workflow-plan.png'});
+    stage='cancel';
+    await answer(page,send,false);
+    await panel.getByText('已取消本次操作。').waitFor();
+    assert.equal(turns(f.receiver),0);
+    assert.equal((await raw('workflow-status')).data.run,null);
+    assert.equal(await text.inputValue(),'检查公开示例中的变更。');
+    stage='send';
+    await answer(page,send,true);
+    const progress=panel.getByTestId('workflow-progress');
+    await progress.waitFor({timeout:16000});
+    await button('通过人工复核').waitFor({timeout:28000});
+    assert.equal(turns(f.receiver),1);
+    const held=(await raw('workflow-status')).data.run;
+    assert.equal(held.state,'gate');
+    assert.equal(held.tasks[0].attempts[0].proof.head,head);
+    assert(!JSON.stringify(held).includes('only-codex-saw-this'));
+    await page.screenshot({path:'/results/workflow-gate.png'});
+    stage='confirm';
+    await answer(page,button('通过人工复核'),true);
+    await panel.locator('[data-state=done]').waitFor({timeout:24000});
+    await panel.locator('[data-workflow-step=verify]').click();
+    await panel.getByTestId('workflow-verified').waitFor();
+    const verified=(await raw('workflow-status')).data.run;
+    assert.equal(verified.state,'done');
+    const branch=verified.tasks[1],attempt=branch.attempts[0],result=attempt.proof.execution;
+    assert.equal(result.head,head);assert.equal(result.run,held.id);
+    assert.equal(result.task,branch.id);assert.equal(result.attempt,attempt.id);
+    assert.equal(result.suite,tests.sha256);assert.equal(result.exitCode,0);assert.equal(result.passed,1);
+    await panel.getByTestId('workflow-detail').locator('summary').click();
+    await panel.getByText('测试产物摘要',{exact:true}).waitFor();
+    await panel.getByText('结论摘要').waitFor();
+    assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+    await page.screenshot({path:'/results/workflow-receipt.png'});
+    stage='restore';
+    await button('关闭工程协作').click();
+    await trigger.click();
+    await panel.locator('[data-state=done]').waitFor();
+    const restored=(await raw('workflow-status')).data.run;
+    assert.equal(restored.id,held.id);
+    assert.deepEqual(restored.tasks[1].attempts[0].proof.execution,result);
+    await changePlugin('bridge-vessel','disable');
+    await panel.waitFor({state:'detached'});
+    assert.equal(await trigger.count(),0);
+    assert.equal((await raw('workflow-status')).ok,false);
+    assert.equal(await editor.evaluate(el=>el.value??el.textContent),draft);
+    assert.equal(starts(),baseline);
+    assert.equal(turns(f.receiver),1);
+    await stopLead();
+    assert(!fs.readdirSync('/home/test/.crush-runtime').some(n=>n.startsWith('workflow-')&&n.endsWith('.ipc')));
+    console.log('CRUSH_QA_OK workflow isolated native dialog, one remote turn, manual gate, verified local tests, original receipt, chat draft and removal');
+  }catch(error){
+    console.log('qa-workflow stage',stage);
+    await page.screenshot({path:'/results/workflow-failure.png'}).catch(()=>{});
+    throw error;
+  }finally{for(const fn of after.reverse())await fn();}
+};

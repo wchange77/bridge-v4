@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "id": "crush-orca",
+  "kind": "service",
+  "launch": "on-demand",
+  "worker": null,
+  "idle": "release-on-close",
+  "idleSeconds": null,
+  "minimum": "0.8.5",
+  "platforms": ["linux", "darwin", "win32"],
+  "surfaces": ["desktop", "cli"],
+  "capabilities": ["review", "dispatch", "recovery"],
+  "permissions": ["program:discover", "process:local", "workspace:public"],
+  "dependencies": ["crush-workflow"],
+  "tools": [],
+  "data": "local-profile",
+  "health": "passive"
+}

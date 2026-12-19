@@ -1,0 +1,69 @@
+diff --git a/apps/desktop/scripts/fixtures/conversation-search/ui-page.mjs b/apps/desktop/scripts/fixtures/conversation-search/ui-page.mjs
+--- a/apps/desktop/scripts/fixtures/conversation-search/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/conversation-search/ui-page.mjs
+@@ -1,4 +1,40 @@
+ import assert from 'node:assert/strict';
++
++// The accessible Radix copy is clipped by design. Measure the visible text, including highlighted runs.
++async function checkTitle(page, ui, id, text) {
++  const row = page.locator('[data-session-id="' + id + '"]');
++  const label = row.locator('span.truncate').filter({ hasText: text });
++  assert(await label.evaluate(el => el.scrollWidth > el.clientWidth), 'the test title must be truncated');
++  await label.hover();
++  const content = page.locator('div.font-medium.leading-snug:visible:not([role="tooltip"] *)')
++    .filter({ hasText: text });
++  await content.waitFor({ state: 'visible', timeout: 3000 });
++  await content.evaluate(async el => {
++    await Promise.allSettled(el.parentElement.parentElement.getAnimations().map(a => a.finished));
++  });
++  const visible = await content.evaluate(el => {
++    const range = document.createRange();
++    range.selectNodeContents(el);
++    const lines = Array.from(range.getClientRects());
++    return {
++      title: el.textContent,
++      inView: lines.length > 0 && lines.every(r => r.left >= -1 && r.right <= innerWidth + 1 &&
++        r.top >= -1 && r.bottom <= innerHeight + 1),
++      fits: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
++    };
++  });
++  assert.deepEqual(visible, { title: text, inView: true, fits: true });
++  if (ui.case === 'wide-sidebar') {
++    const anchor = await row.boundingBox();
++    const tip = await content.boundingBox();
++    assert(anchor && tip && tip.x >= anchor.x + anchor.width, 'a wide layout keeps other rows visible');
++  }
++  assert.notEqual(await content.evaluate(el => getComputedStyle(el).wordBreak), 'break-all');
++  await ui.capture(id === 'fixture-1' ? 'full-title' : 'older-title');
++  await page.mouse.move(1, 1);
++  await content.waitFor({ state: 'hidden', timeout: 3000 });
++  assert.equal(await page.locator('body').getAttribute('data-selected-session'), null);
++}
+ 
+ export default {
+   name: 'conversation-search',
+@@ -16,6 +52,7 @@
+     'path-highlights': { about: 'Repeated path matches render bounded highlights and keep all path text' },
+     default: { about: 'Labels beside short/long search titles; untagged and old-host results' },
+     'many-tags': { about: '32 tags must not collapse the title or overflow a narrow result', viewport: { width: 260, height: 440 } },
++    'wide-sidebar': { about: 'Hover a clipped search title with room beside the sidebar', viewport: { width: 1100, height: 720 } },
+     narrow: { about: 'Labels stay visible in the narrow sidebar', viewport: { width: 260, height: 340 } },
+     'context-menu': { about: 'Right-clicking a searched task opens SessionTaskMenu; companion chats stay excluded', viewport: { width: 420, height: 520 } },
+   },
+@@ -98,6 +135,16 @@
+       assert.equal(await all.getAttribute('aria-checked'), 'false');
+       assert.equal(await row.getAttribute('aria-checked'), 'true');
+       return;
++    }
++    if (ui.case === 'wide-sidebar') {
++      await page.locator('body').evaluate(el => { el.style.width = '320px'; });
++    }
++    await checkTitle(page, ui, 'fixture-1', 'Search a very long task title that should truncate before hiding its labels');
++    if (ui.case === 'narrow' || ui.case === 'many-tags') {
++      await checkTitle(page, ui, 'fixture-3', 'Search from an older host');
++      const path = page.locator('[data-session-id="fixture-0"] .line-clamp-4');
++      assert.equal(await path.textContent(), '/projects/research');
++      assert(await path.evaluate(el => el.offsetWidth > 0 && el.scrollWidth <= el.clientWidth + 1));
+     }
+     if (ui.case === 'context-menu') {
+       const companionRow = page.locator('[data-session-id="fixture-companion"]');

@@ -1,12 +1,12 @@
-name: Bridge release
+name: Bridge legacy 0.x release
 
 'on':
   push:
-    tags: ['v*']
+    tags: ['v0.*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing v-prefixed Git tag to package
+        description: Existing v0.x.y tag for the legacy Tauri desktop
         required: true
         type: string
 
@@ -34,8 +34,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         shell: bash
         run: |
-          [[ "$RELEASE_TAG" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] && git check-ref-format "refs/tags/$RELEASE_TAG" || {
-            echo "Expected a v-prefixed Git tag safe for release filenames."
+          [[ "$RELEASE_TAG" =~ ^v0\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]] && git check-ref-format "refs/tags/$RELEASE_TAG" || {
+            echo "This workflow only packages 0.x desktop releases."
             exit 1
           }
           revision=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")

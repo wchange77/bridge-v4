@@ -1,0 +1,168 @@
+diff --git a/apps/desktop/src/main/__tests__/crushControl.test.ts b/apps/desktop/src/main/__tests__/crushControl.test.ts
+index eaa655c3..78a0edcf 100644
+--- a/apps/desktop/src/main/__tests__/crushControl.test.ts
++++ b/apps/desktop/src/main/__tests__/crushControl.test.ts
+@@ -51,10 +51,12 @@ function fixture(direct = false, screen = false) {
+   const win = windowStub();
+   const current = vi.fn(() => true);
+   const hold = vi.fn(async (until: Promise<void>) => until);
+-  const link = { authorized: true, error: '', confirmed: false, writable: false, armed: false };
++  const link = { authorized: true, error: '', confirmed: false, writable: false, armed: false,
++    recheck: undefined as (() => Promise<unknown>) | undefined };
+   const direction = screen ? { ...row, route: { ...row.route, source: 'screen' }, files: true } : row;
+   const call = vi.fn(async (request: object) => {
+     const { op } = request as { op: string };
++    if (op === 'list' && link.recheck) return link.recheck();
+     if (op === 'list') return { mode: direct ? 'listen' : 'relay', routes: link.authorized ? [direction] : [] };
+     if (op === 'stop') return {};
+     if (op === 'tick' && link.error) throw new Error(link.error);
+@@ -113,6 +115,7 @@ describe('desktop control owner and terminal lifecycle', () => {
+     await send({ op: 'control-confirm', id, code });
+     await vi.advanceTimersByTimeAsync(100);
+     link.error = error;
++    if (error === 'denied') link.authorized = false;
+     await vi.advanceTimersByTimeAsync(80);
+     expect(await send({ op: 'control-status', id })).toMatchObject({
+       data: { active: false, connecting: false, offline: true, armed: false, resumable: false,
+@@ -122,6 +125,75 @@ describe('desktop control owner and terminal lifecycle', () => {
+     expect(runtime.start).not.toHaveBeenCalled();
+   });
+ 
++  it.each(['same', 'revoked', 'other-device', 'other-grant', 'changed-mode', 'unavailable'])(
++    'checks the exact grant after a peer closes first while connecting (%s)', async result => {
++      const { send, link, call } = fixture(true);
++      await send(open);
++      await send({ op: 'control-confirm', id, code });
++      await vi.advanceTimersByTimeAsync(100);
++      const refresh = vi.fn(async () => {
++        if (result === 'unavailable') throw new Error('connection');
++        const route = result === 'other-device' ? { ...row.route, to: 'replacement' } : row.route;
++        const grantId = result === 'other-grant' ? 'f'.repeat(64) : grant;
++        return { mode: result === 'changed-mode' ? 'relay' : 'listen',
++          routes: result === 'revoked' ? [] : [{ ...row, route, grant: grantId }] };
++      });
++      link.recheck = refresh;
++      link.error = 'denied';
++      await vi.advanceTimersByTimeAsync(120);
++      expect(refresh).toHaveBeenCalledTimes(1);
++      expect(await send({ op: 'control-status', id })).toMatchObject({
++        data: { active: false, offline: true, resumable: false, armed: false,
++          error: result === 'same' ? 'direct-unavailable' : 'denied' },
++      });
++      expect(await send({ op: 'control-resume', id })).toEqual({ ok: false, error: 'stale' });
++      expect(call.mock.calls.filter(([r]) => (r as { op: string }).op === 'begin')).toHaveLength(1);
++      expect(runtime.start).not.toHaveBeenCalled();
++    },
++  );
++
++  it('never reclassifies a local validation failure as a network error', async () => {
++    const { send, link } = fixture(true);
++    await send(open);
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(100);
++    const refresh = vi.fn(async () => ({ mode: 'listen', routes: [row] }));
++    link.recheck = refresh;
++    link.armed = true;
++    await vi.advanceTimersByTimeAsync(80);
++    expect(refresh).not.toHaveBeenCalled();
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { error: 'denied', active: false, resumable: false, armed: false },
++    });
++    expect(runtime.start).not.toHaveBeenCalled();
++  });
++
++  it('does not let a late grant result change the replacement session', async () => {
++    const { send, link } = fixture(true);
++    await send(open);
++    await send({ op: 'control-confirm', id, code });
++    await vi.advanceTimersByTimeAsync(100);
++    let resolve!: (value: unknown) => void;
++    const refresh = vi.fn(() => new Promise<unknown>(done => { resolve = done; }));
++    link.recheck = refresh;
++    link.error = 'denied';
++    await vi.advanceTimersByTimeAsync(80);
++    expect(refresh).toHaveBeenCalledTimes(1);
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { offline: true, error: 'disconnected', resumable: false, active: false },
++    });
++    await send({ op: 'control-stop', id });
++    link.recheck = undefined;
++    link.error = '';
++    expect(await send(open)).toMatchObject({ ok: true });
++    resolve({ mode: 'listen', routes: [row] });
++    await vi.advanceTimersByTimeAsync(80);
++    expect(await send({ op: 'control-status', id })).toMatchObject({
++      data: { offline: false, active: false, error: undefined, resumable: false },
++    });
++    expect(runtime.start).not.toHaveBeenCalled();
++  });
++
+   it('does not start a screen or invoke the file picker during the private handshake', async () => {
+     const { send } = fixture(true, true);
+     expect(await send({ ...open, display: 1, selection: 'display-one', files: true })).toMatchObject({ ok: true });
+diff --git a/apps/desktop/src/main/crushControl.ts b/apps/desktop/src/main/crushControl.ts
+index ce099800..b91dfcab 100644
+--- a/apps/desktop/src/main/crushControl.ts
++++ b/apps/desktop/src/main/crushControl.ts
+@@ -125,11 +125,15 @@ class ControlSession {
+     if (!this.host) this.paused = true;
+   }
+ 
+-  private lost(error: unknown) {
++  private lost(error: unknown, stationFailure = false) {
+     if (this.ended || this.offline) return;
+     const reason = failure(error);
+-    this.offline = this.state.direct && this.state.active && !this.connected && reason === 'disconnected'
+-      ? 'direct-unavailable' : reason;
++    const pending = this.state.direct && this.state.active && !this.connected;
++    // If the peer times out first, the next vessel exchange can report denied.
++    // A fresh direction check only refines the message. It cannot restore a pending channel.
++    const checkPending = pending && stationFailure && reason === 'denied';
++    this.offline = checkPending ? 'disconnected' :
++      pending && reason === 'disconnected' ? 'direct-unavailable' : reason;
+     const verifyGrant = this.connected && this.offline === 'denied';
+     this.resumable = this.connected && ['connection', 'timeout', 'disconnected'].includes(this.offline);
+     this.connected = false;
+@@ -146,16 +150,27 @@ class ControlSession {
+     }
+     const generation = this.generation;
+     const cleanup = this.call({ op: 'stop', id: this.state.id }, this.valid).catch(() => {});
+-    if (verifyGrant) void cleanup.then(async () => {
+-      const current = () => this.valid() && generation === this.generation && this.offline === 'denied';
++    if (verifyGrant || checkPending) void cleanup.then(async () => {
++      const current = () => this.valid() && generation === this.generation &&
++        this.offline === (checkPending ? 'disconnected' : 'denied') &&
++        (!checkPending || publicOwner(this.row.route.project));
+       if (!current()) return;
+       let authorized = false;
+       try {
+         const list = controlList(await this.call({ op: 'list' }, current));
+-        authorized = list.routes.some(row => row.grant === this.row.grant && row.side === this.row.side);
++        const match = list.routes.find(row => row.grant === this.row.grant && row.side === this.row.side);
++        const original = this.row.route;
++        authorized = !!match && (!checkPending || (
++          list.mode === (this.host ? 'listen' : 'dial') &&
++          match.route.from === original.from && match.route.to === original.to &&
++          match.route.project === original.project && match.route.repo === original.repo &&
++          match.route.source === original.source && match.files === this.row.files
++        ));
+       } catch { authorized = false; }
+       if (!current()) return;
+-      if (authorized) {
++      if (checkPending) {
++        this.offline = authorized ? 'direct-unavailable' : 'denied';
++      } else if (authorized) {
+         this.offline = 'disconnected';
+         this.resumable = true;
+       } else {
+@@ -242,7 +257,9 @@ class ControlSession {
+       requireControl(this.live(), 'inactive');
+       const request = await this.outgoing(generation);
+       requireControl(this.live() && generation === this.generation, 'stale');
+-      const reply = await this.call(request, this.live);
++      let reply: unknown;
++      try { reply = await this.call(request, this.live); }
++      catch (error) { return this.lost(error, true); }
+       requireControl(this.live() && generation === this.generation, 'stale');
+       const next = serviceState(reply, this.row, this.state);
+       if (!this.state.confirmed && next.confirmed) requireControl(request.op === 'confirm', 'denied');

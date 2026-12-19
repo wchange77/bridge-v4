@@ -1,12 +1,23 @@
 from pathlib import Path
-import os,plistlib,subprocess,struct,uuid
+import json,os,plistlib,subprocess,struct,uuid
+version=json.loads(Path(__file__).with_name('version.json').read_text(encoding='utf-8'))['desktop']
 os.chdir(Path(__file__).resolve().parent.parent/'.work')
-p=Path('build/mac-shell/舰桥.app/Contents')
+p=Path('build-100/mac-shell/舰桥.app/Contents')
 f=p/'Info.plist'
 meta=plistlib.loads(f.read_bytes())
-meta.update(CFBundleName='crush',CFBundleDisplayName='crush · 舰桥',CFBundleShortVersionString='0.5.10',CFBundleVersion='0.5.10',CFBundleIdentifier='work.bridge.vessel',CFBundleExecutable='BridgeVessel',CFBundleIconFile='bridge.icns')
+meta.update(CFBundleName='crush',CFBundleDisplayName='crush · 舰桥',CFBundleShortVersionString=version,CFBundleVersion=version,CFBundleIdentifier='work.bridge.vessel',CFBundleExecutable='BridgeVessel',CFBundleIconFile='bridge.icns')
 exe=p/'MacOS/Electron'
-meta['NSLocalNetworkUsageDescription']='查找并连接已授权的舰艇，查看局域网设备、共享任务和插件市场。'
+# Mirror the upstream host's usage keys. System prompts and user grants remain mandatory.
+meta.update(
+    NSLocalNetworkUsageDescription='查找并连接已授权的舰艇，查看局域网设备、共享任务和插件市场。',
+    NSMicrophoneUsageDescription='在你启用语音输入或录屏时使用麦克风。',
+    NSAudioCaptureUsageDescription='在你启用录屏或远程桌面音频时采集电脑声音。',
+    NSDesktopFolderUsageDescription='按你的指示在桌面文件夹中读取或保存工作文件。',
+    NSDocumentsFolderUsageDescription='按你的指示在文稿文件夹中读取或保存工作文件。',
+    NSDownloadsFolderUsageDescription='按你的指示在下载文件夹中读取或保存工作文件。',
+    NSAppleEventsUsageDescription='仅在你选择导入或导出联系人时与通讯录交互。',
+    NSContactsUsageDescription='仅在你选择导入或导出联系人时读取或更新通讯录。',
+)
 if exe.exists():
     # Give the new ARM64 build a distinct identity before signing. An in-place
     # resource update preserves the already installed executable.
@@ -33,7 +44,7 @@ if exe.exists():
     target.chmod(0o755)
     exe.unlink()
 asar=p/'Resources/app.asar'
-digest=subprocess.check_output(['node','-e',"""console.log(require('crypto').createHash('sha256').update(require('./cindy/node_modules/@electron/asar').getRawHeader(process.argv[1]).headerString).digest('hex'))""",str(asar)],text=True).strip()
+digest=subprocess.check_output(['node','-e',"""console.log(require('crypto').createHash('sha256').update(require('./cindy-100/node_modules/@electron/asar').getRawHeader(process.argv[1]).headerString).digest('hex'))""",str(asar)],text=True).strip()
 meta['ElectronAsarIntegrity']={'Resources/app.asar':{'algorithm':'SHA256','hash':digest}}
 meta.pop('CFBundleURLTypes',None)
 meta.pop('CFBundleDocumentTypes',None)

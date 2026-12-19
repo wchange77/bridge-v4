@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "id": "crush-messages",
+  "kind": "service",
+  "launch": "on-demand",
+  "worker": null,
+  "idle": "until-disabled",
+  "idleSeconds": null,
+  "minimum": "0.7.5",
+  "platforms": ["linux", "darwin", "win32"],
+  "surfaces": ["desktop", "mobile", "im", "cli"],
+  "capabilities": ["room-pairing", "confirm-send", "query-receipt", "encrypted-sync", "native-continuation"],
+  "permissions": ["network:loopback", "network:authorized-vessel", "storage:local-profile", "process:local"],
+  "dependencies": ["bridge-vessel"],
+  "tools": [],
+  "data": "local-profile",
+  "health": "passive"
+}

@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.work"
+version=$(node -p 'require("../cindy/version.json").desktop')
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+deb="ship/bridge_${version}_amd64.deb"
 mkdir -p ship
-d=$(mktemp -d build/deb.XXXXXXXXX)
+d=$(mktemp -d build-100/deb.XXXXXXXXX)
 mkdir -p "$d"/{DEBIAN,usr/share/applications,usr/lib,usr/bin,usr/share/icons/hicolor/512x512/apps}
-cp -a build/linux-shell "$d/usr/lib/bridge-vessel"
+cp -a build-100/linux-shell "$d/usr/lib/bridge-vessel"
 ln -s ../lib/bridge-vessel/bridge-vessel "$d/usr/bin/bridge-vessel"
-cp build/linux-shell/resources/icon.png "$d/usr/share/icons/hicolor/512x512/apps/bridge-vessel.png"
+cp build-100/linux-shell/resources/icon.png "$d/usr/share/icons/hicolor/512x512/apps/bridge-vessel.png"
 chmod -R go-w "$d/usr"
 chmod 4755 "$d/usr/lib/bridge-vessel/chrome-sandbox"
-cat > "$d/DEBIAN/control" <<'EOF'
+cat > "$d/DEBIAN/control" <<EOF
 Package: bridge
-Version: 0.5.10
+Version: $version
 Architecture: amd64
 Maintainer: Bridge
 Section: utils
@@ -33,6 +36,6 @@ StartupWMClass=bridge-vessel
 StartupNotify=true
 EOF
 chmod 755 "$d" "$d/DEBIAN"
-dpkg-deb --root-owner-group -Zzstd -z3 --build "$d" ship/bridge_0.5.10_amd64.deb
-dpkg-deb -c ship/bridge_0.5.10_amd64.deb |grep -E '/(Bridge.desktop|bridge-vessel/bridge-vessel|chrome-sandbox)$'
-dpkg-deb -f ship/bridge_0.5.10_amd64.deb Version
+dpkg-deb --root-owner-group -Zzstd -z3 --build "$d" "$deb"
+dpkg-deb -c "$deb" |grep -E '/(Bridge.desktop|bridge-vessel/bridge-vessel|chrome-sandbox)$'
+test "$(dpkg-deb -f "$deb" Version)" = "$version"

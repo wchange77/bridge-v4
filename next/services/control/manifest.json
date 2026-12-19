@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "id": "crush-control",
+  "kind": "service",
+  "launch": "on-demand",
+  "worker": null,
+  "idle": "until-disabled",
+  "idleSeconds": null,
+  "minimum": "0.8.0",
+  "platforms": ["linux", "darwin", "win32"],
+  "surfaces": ["desktop", "cli"],
+  "capabilities": ["consent-pairing", "terminal", "screen", "file-offer", "encrypted-relay", "direct"],
+  "permissions": ["network:loopback", "network:authorized-vessel", "network:private-opt-in", "storage:local-profile"],
+  "dependencies": ["bridge-vessel"],
+  "tools": [],
+  "data": "local-profile",
+  "health": "passive"
+}

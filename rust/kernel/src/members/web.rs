@@ -151,6 +151,11 @@ impl Members {
             .ok_or(Error::Forbidden)
     }
 
+    pub(crate) fn run_devices(&self, member: &str) -> vessel_intel::Result<std::collections::BTreeMap<String, String>> {
+        let (data, sessions) = self.registry.snapshot().map_err(|_| vessel_intel::Error::Unavailable)?;
+        Ok(self.registry.run_devices(&data, &sessions, member))
+    }
+
     pub(crate) fn intel_identity(&self, headers: &http::HeaderMap) -> vessel_intel::Result<vessel_intel::Identity> {
         self.intel_snapshot(headers).map(|(identity, _)| identity)
     }

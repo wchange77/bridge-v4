@@ -3,7 +3,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { locate,environment,macEntry } = require('./resolve.cjs');
+const { locate,environment,macEntry,activeProfile } = require('./resolve.cjs');
 const {handshake,probeEnvironment,deepSeekModels}=require('./discovery.cjs');
 const engine = require('./spec.json');
 
@@ -59,7 +59,7 @@ async function agyModels(command,network) {
   try {
     return await new Promise(resolve=>{
       const p=execFile(command.program,[...command.args,'models'],{
-        env:{...probeEnvironment(command.program,root,false),...network},cwd:root,timeout:7800,killSignal:'SIGKILL',
+        env:{...probeEnvironment(command.program,root,false,engine.id),...network},cwd:root,timeout:7800,killSignal:'SIGKILL',
         encoding:'utf8',maxBuffer:128*1024,windowsHide:true,shell:false
       },(error,out)=>{
         const seen=new Map();
@@ -85,10 +85,11 @@ async function detect(options={}) {
     return {report:status(false,'desktop-only','已识别 Gemini 桌面版。可在 Crush 内打开 Gemini 网页，或选择 Antigravity 进行原生对话。两者分别授权。')};
   }
   if (!command) return {report:status(false,'not-installed','未找到本机原生命令，请先检查安装。')};
+  try { activeProfile(engine.id); } catch { return {report:status(false,'profile-unavailable','本机配置目录不可用，请检查后重新检测。')}; }
   let canList=false,canProbeAgy=false,canRedirect=false;
   const checkHelp = attempt=>new Promise(resolve => {
     const processCheck=execFile(command.program,[...command.args,'--help'],{
-      env:environment(command.program),cwd:os.tmpdir(),timeout:attempt?3200:7500,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
+      env:environment(command.program,engine.id),cwd:os.tmpdir(),timeout:attempt?3200:7500,killSignal:'SIGKILL',encoding:'utf8',maxBuffer:262144,windowsHide:true,shell:false
     }, (err,out,stderr)=>{
       const help = (out+' '+stderr).replace(/\x1b\[[\d;]*m/g,'');
       // Cold sign-in and OS verification can briefly prevent a process launch.
@@ -115,34 +116,50 @@ async function detect(options={}) {
   const supported=await checkHelp(0);
   if (!supported && engine.id==='gemini' && macEntry('gemini'))
     return {report:status(false,'desktop-only','已识别 Gemini 桌面版。现有命令行未确认支持原生对话，可在此窗口使用网页或切换到 Antigravity。')};
-  if (supported && canList && !options.forLaunch) {
-    const models=await geminiModels(command).catch(()=>[]);
-    if (models.length) return {command,report:{...status(true),models,message:'Gemini CLI 内置候选。登录与桌面、网页分开。个人 Google 登录可使用 Antigravity 或 Gemini 网页。'}};
+  if (supported && engine.id==='gemini' && (canList||options.inspectAuth) && !options.forLaunch) {
+    // Older Gemini CLIs advertise --acp without a catalogue. An explicit
+    // login challenge still invalidates an already-open conversation.
+    const models=canList?await geminiModels(command).catch(()=>[]):[];
+    const proof=options.blocked?{}:await handshake(command,engine.argv,
+      {engine,capabilitiesOnly:true,network:options.network}).catch(()=>({}));
+    if (proof.loginRequired) return {report:status(false,'sign-in-required','请先完成本机 Gemini CLI 授权。')};
+    if (models.length) return {command,report:{...status(true),models,resumeMethod:proof.resumeMethod,message:'Gemini CLI 内置候选。登录与桌面、网页分开。个人 Google 登录可使用 Antigravity 或 Gemini 网页。'}};
   }
   if (supported && !options.forLaunch && engine.id==='dsh' && command.args.at(-1)==='--profile') {
-    const test=await handshake(command,engine.argv,{isolated:true,temporaryLog:canRedirect,timeout:11000}).catch(()=>({}));
+    const test=await handshake(command,engine.argv,{engine,isolated:true,temporaryLog:canRedirect,timeout:11000}).catch(()=>({}));
     const prefix=command.bundle==='deepseek'?'DeepSeek 桌面内置接口':'DeepSeek Harness';
     if (!test.ready) return {report:status(false,'protocol-unconfirmed',prefix+' 未能完成本地连接，请重新检测。')};
     if (canRedirect && test.redirected && !options.blocked) {
-      const current=await handshake(command,engine.argv,{temporaryLog:true,timeout:8500,network:options.network}).catch(()=>({}));
+      const current=await handshake(command,engine.argv,{engine,temporaryLog:true,timeout:8500,network:options.network}).catch(()=>({}));
+      if(current.loginRequired) return {report:status(false,'sign-in-required',
+        prefix+' 需要重新授权。请在本机检查当前登录和所选模型，API 需要单独配置。')};
       const live=current.ready&&current.redirected?deepSeekModels(current.models||[]):[];
       if(live.some(model=>model.group==='桌面登录')){
-        return {command,report:{...status(true),models:live,reason:'desktop-models',
+        return {command,report:{...status(true),models:live,reason:'desktop-models',resumeMethod:current.resumeMethod,
           message:prefix+' 已找到桌面登录模型。默认优先使用桌面登录，API 选项需要独立配置。'}};
       }
     }
-    return {command,report:{...status(true),models:test.models||[],reason:'protocol-ready',
-      message:prefix+' 已连接。候选模型来自本机内置目录，发送时由本机确认授权。'}};
+    // The isolated catalogue proves neither a live desktop login nor an API
+    // subscription. Preserve opaque IDs, but do not export local profile labels.
+    const models=(test.models||[]).map(({id})=>{
+      const [known]=deepSeekModels([{id}]);
+      if(known?.group==='API')return known;
+      let name=id;
+      if(id.startsWith('['))name=JSON.parse(id)[1];
+      return {id,name,group:'本机候选'};
+    });
+    return {command,report:{...status(true),models,reason:'protocol-ready',
+      message:prefix+' 已连接。内置候选不代表已登录，API 需要单独配置。'}};
   }
   if (supported && canProbeAgy && !options.forLaunch) {
     const origin=command.bundle==='gemini'?'Gemini 桌面内置的 Antigravity':'Antigravity';
     if (options.blocked) return {report:status(false,'network-blocked',origin+' 已安装。请先在「网络巡线」处理连接阻断。')};
-    const result=await handshake(command,engine.argv,{timeout:8500,network:options.network}).catch(()=>({}));
+    const result=await handshake(command,engine.argv,{engine,timeout:8500,network:options.network}).catch(()=>({}));
     if (result.loginRequired) return {report:status(false,'sign-in-required',
       origin+' 需要 Google 授权。请完成本机登录后重新检测。Gemini 网页使用独立的登录状态。')};
     if (result.listed) {
       const models=await agyModels(command,options.network).catch(()=>[]);
-      return {command,report:{...status(true),reason:models.length?'signed-in':'protocol-ready',
+      return {command,report:{...status(true),reason:models.length?'signed-in':'protocol-ready',resumeMethod:result.resumeMethod,
         message:origin+(models.length?' 已登录 · 来自本机实时模型目录':' 已连接，启动会话时确认模型。'),models}};
     }
     return {command,report:{...status(true),reason:'login-unconfirmed',

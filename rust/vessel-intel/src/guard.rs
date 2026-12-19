@@ -672,9 +672,12 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
 }
 
 pub fn initialize(db_path: &Path) -> Result<()> {
-    let conn = open_db(db_path, true)?;
+    let mut conn = open_db(db_path, true)?;
     enable_wal(&conn)?;
-    ensure_schema(&conn)
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_schema(&tx)?;
+    tx.commit()?;
+    Ok(())
 }
 
 pub(crate) fn enable_wal(conn: &Connection) -> Result<()> {

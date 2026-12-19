@@ -1,300 +1,304 @@
-分组	功能	验证层级	结果和条件	声明位置
-IM 机器人	Discord 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L209
-IM 机器人	IM 机器人	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L6
-IM 机器人	Lark	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L170
-IM 机器人	Telegram 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L240
-IM 机器人	个人微信	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L134
-IM 机器人	企业微信智能机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L143
-IM 机器人	官方	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L45
-IM 机器人	插件	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L249
-IM 机器人	旧版托管 · Discord	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L105
-IM 机器人	旧版托管 · IM 机器人	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L55
-IM 机器人	旧版托管 · Telegram	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L65
-IM 机器人	旧版托管 · X	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L123
-IM 机器人	旧版托管 · 设为工作电脑	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L94
-IM 机器人	旧版托管 · 飞书 / Lark	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L76
-IM 机器人	服务器频道	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L217
-IM 机器人	群聊	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L178
-IM 机器人	钉钉机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L201
-IM 机器人	项目与模型	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L37
-IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L157
-个性化	Claude Code	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L82
-个性化	Codex	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L91
-个性化	Codex 服务器压缩	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L28
-个性化	crush	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L62
-个性化	个性化	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L5
-个性化	个性化	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L12
-个性化	启用对话记录语义索引	有条件	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L48
-个性化	外部网页	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L162
-个性化	小技巧	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L190
-个性化	小技巧	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L67
-个性化	已存的记忆	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L72
-个性化	打开链接	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L60
-个性化	显示提问导航条	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L30
-个性化	本机网页	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L176
-个性化	用模型给 worktree 取名	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L39
-个性化	自定义提示词	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L198
-个性化	记忆	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L20
-个性化	记忆与技能整理	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L100
-个性化	输入建议	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	TipsSection.settings-search.ts L4
-个性化	静默丢弃协议加密内容并重试	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L57
-个性化	默认 shell	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L152
-个性化	默认终端 shell	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L52
-任务导入	任务导入	有条件	扫描入口已打开。测试目录中没有真实历史记录，未导入个人会话。	SessionImportSection.settings-search.ts L5
-共享任务	允许访客委派工作到其他任务	已停用	局域网共享不委派远程命令，邀请链接和访客委派未开放。	SharedTasks.settings-search.ts L12
-共享任务	共享任务	四机实测	Ubuntu 发起，三台设备读取并回复。核对发起端权限、完成、重开、撤回。只共享标题与说明。	SharedTasks.settings-search.ts L4
-关于	Debug 日志	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L102
-关于	crush 反馈交流群	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L135
-关于	上传日志	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L127
-关于	使用统计	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L92
-关于	关于	页面实测	显示 crush 版本和本机日志入口。	AboutSection.settings-search.ts L5
-关于	后台服务的 模型引擎 版本	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L29
-关于	安装时间	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L72
-关于	定时强制安装更新	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L60
-关于	应用版本号	页面实测	版本号显示在关于页面，按实际打包版本读取。	AboutSection.settings-search.ts L12
-关于	日志目录	页面实测	保留本机日志入口，未上传日志。	AboutSection.settings-search.ts L111
-关于	桌面客户端版本	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L21
-关于	空闲时自动安装更新	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L38
-关于	自动发送崩溃与异常诊断	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L119
-关于	自动更新时段	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L50
-关于	重复	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L82
-外观	Dock 图标	有条件	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L171
-外观	主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L182
-外观	代码字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L241
-外观	代码字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L251
-外观	侧边栏与面板	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L63
-外观	内容宽度	交互实测	点击对话布局的宽屏选项，控件已切换。	AppearanceSection.settings-search.ts L81
-外观	切换时机	交互实测	从手动切到定时，观察到自动换图，再切回手动。	AppearanceSection.settings-search.ts L111
-外观	列表样式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L295
-外观	制作主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L190
-外观	回复动效	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L308
-外观	壁纸	交互实测	按系列筛选，16 张本地原图逐张解码和点选通过。	AppearanceSection.settings-search.ts L199
-外观	壁纸轮播列表	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L90
-外观	外观	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L48
-外观	字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L56
-外观	对话布局	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L70
-外观	播放顺序	交互实测	从随机改为顺序，逐张切换并核对 16 张真实背景路径。	AppearanceSection.settings-search.ts L99
-外观	文字渐显	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L316
-外观	显示模式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L158
-外观	本地主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L213
-外观	状态动画	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L326
-外观	界面字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L221
-外观	界面字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L231
-外观	终端字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L261
-外观	终端字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L271
-外观	置顶样式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L281
-外观	自定义壁纸	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L132
-外观	间隔（分钟）	交互实测	将间隔改为 1 分钟，验证持久设置值和实际换图。	AppearanceSection.settings-search.ts L124
-外观	面板布局	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AdditionalSettings.settings-search.ts L91
-存储空间	worktree 回收	页面实测	工作树回收区显示清理开关、保留天数和扫描入口。未开启自动清理或删除工作树。	WorktreeRecycleCard.settings-search.ts L29
-存储空间	worktree 空间	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	WorktreeRecycleCard.settings-search.ts L4
-存储空间	不再提醒	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L94
-存储空间	任务导出位置	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L21
-存储空间	伙伴工作区	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	AdditionalSettings.settings-search.ts L111
-存储空间	媒体文件	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L40
-存储空间	存储位置	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L49
-存储空间	存储体检	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L67
-存储空间	存储空间	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L14
-存储空间	对话工作区	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	AdditionalSettings.settings-search.ts L101
-存储空间	数据库	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L32
-存储空间	数据库提醒阈值	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L85
-存储空间	数据库清理	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L76
-存储空间	磁盘清理	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L58
-存储空间	自动归档	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L4
-存储空间	自动归档闲置任务	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L12
-存储空间	自动清理闲置 worktree	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	WorktreeRecycleCard.settings-search.ts L16
-存储空间	远程图片缓存	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L5
-存储空间	闲置天数	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L21
-工具	内置工具	界面可见	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	BuiltinToolsSection.settings-search.ts L12
-工具	工具	界面可见	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	BuiltinToolsSection.settings-search.ts L5
-工具	疑似重复的 MCP 连接	组件实测	模拟重复的 MCP 连接，覆盖重叠分组、保存、错误和不可读文件。未改动正式连接。	McpDuplicateNotice.settings-search.ts L6
-帮助	Linux 安装与更新	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L56
-帮助	crush 反馈交流群	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L46
-帮助	工作方法	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L20
-帮助	帮助	页面实测	使用本地帮助，不再列出原项目社群和反馈入口。	HelpSection.settings-search.ts L5
-帮助	快速开始	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L12
-帮助	提问技巧	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L29
-帮助	直接提问	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L38
-插件	插件	四机实测	已在四机核对插件包，按用途分组。另在隔离宿主逐个停用、重载、启用和卸载，并以临时仓库验证市场自动更新及安装确认。	SettingsCatalogPanel.settings-search.ts L5
-智能路由	Codex 智能调配	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	SubagentModelSection.settings-search.ts L4
-智能路由	Subagent	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L38
-智能路由	伙伴的模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L50
-智能路由	备选 1	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L136
-智能路由	备选 2	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L144
-智能路由	智能路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L4
-智能路由	路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L13
-智能路由	辅助模型	交互实测	选择已连接的本机测试模型，实际请求通过后保存，再次访问仍显示已选模型。	PersonalizationDetails.settings-search.ts L117
-智能路由	辅助模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L45
-智能路由	首选	交互实测	通过首选选择器选中 Pi 兼容供应商，验证测试请求和选项保存。	PersonalizationDetails.settings-search.ts L128
-模型供应商	上下文上限	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L112
-模型供应商	从本地应用导入	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L17
-模型供应商	使用 OpenAI 兼容视频接口（/v1/videos）	页面实测	在高级连接设置定位到 /v1/videos。未发起视频生成请求。	ProvidersSection.settings-search.ts L157
-模型供应商	引擎支持	交互实测	在测试模型上关闭再开启 Claude Code；Pi 实际发起本机推理。仅证明开关和本机链路。	ProvidersSection.settings-search.ts L103
-模型供应商	报价	交互实测	使用合成数据填写成对的输入和输出参考价，重启后读回。	ProvidersSection.settings-search.ts L70
-模型供应商	插件提供的供应商	页面实测	实际打开 Gemini CLI 插件详情。调用模型仍取决于本机工具认证。	ProvidersSection.settings-search.ts L139
-模型供应商	模型供应商	交互实测	在隔离实例添加本机服务，连接 Pi 引擎与离线千问，验证生成回复和用量。另用测试服务验证重启后续聊。	ProvidersSection.settings-search.ts L129
-模型供应商	添加供应商	页面实测	打开添加供应商弹窗，检查本机及自托管来源。没有提交密钥。	ProvidersSection.settings-search.ts L172
-模型供应商	编辑连接设置	交互实测	打开已配置的本机连接，选择 Pi 进行连接测试，收到流式响应。	ProvidersSection.settings-search.ts L5
-模型供应商	自动压缩	交互实测	将测试模型的阈值从 90% 改为 89%，重启后读回。未用长对话触发压缩。	ProvidersSection.settings-search.ts L121
-模型供应商	订阅账号	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L35
-模型供应商	远程与分享	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ProvidersSection.settings-search.ts L88
-用量历史	用量历史	交互实测	离线千问两轮推理后，核对本机用量按模型和 Pi 引擎分别显示。独立网页与终端调用不纳入统计。	usage/UsageHistorySection.settings-search.ts L5
-系统悬浮组件	事件音效	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L76
-系统悬浮组件	在灵动岛显示任务	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L31
-系统悬浮组件	显示任务胶囊	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L20
-系统悬浮组件	显示位置	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L51
-系统悬浮组件	灵动岛	有条件	仅 macOS 提供入口。组件测试通过，Linux 实测会返回通用设置。未在 Mac 上操作悬浮窗。	AgentIslandSection.settings-search.ts L13
-系统悬浮组件	角色	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L61
-系统悬浮组件	轻提醒	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L41
-自动操作	ADB	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L44
-自动操作	Android 自动化	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L35
-自动操作	屏幕录制	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L70
-自动操作	浏览器自动化目标	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	AdditionalSettings.settings-search.ts L66
-自动操作	系统授权	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L52
-自动操作	自动操作	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L5
-自动操作	自动操作浏览器	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L12
-自动操作	自动操作电脑	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L26
-自动操作	键鼠控制	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L61
-计费	用量和计费	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	BillingSettings.settings-search.ts L5
-语音	ASR API Key	交互实测	隔离环境用一次性测试凭据完成保存和本机握手。未使用个人凭据。	VoiceInputSection.settings-search.ts L353
-语音	ASR 模型	交互实测	在隔离实例保存测试模型 ID，验证连接请求传递了选择的模型。	VoiceInputSection.settings-search.ts L343
-语音	WebSocket 地址	交互实测	本机回环地址保存并连接成功。非本机明文地址被拒绝。	VoiceInputSection.settings-search.ts L333
-语音	交互提示音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L179
-语音	实时协议	交互实测	在本机测试服务分别验证 OpenAI 与 Qwen 的连接握手。未发送音频。	VoiceInputSection.settings-search.ts L313
-语音	实时语音模型	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L32
-语音	开场白问候	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L92
-语音	快捷键	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L257
-语音	快速启动语音输入	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L209
-语音	按句朗读	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L83
-语音	最近识别	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L188
-语音	润色规则	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L147
-语音	用量	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L201
-语音	离线语音识别	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L218
-语音	管理模型供应商（BYOK）	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L101
-语音	自定义模型	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L56
-语音	自定义词典	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L157
-语音	识别我的声音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L233
-语音	识别模型	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L298
-语音	语言	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L110
-语音	语音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L12
-语音	语音合成模型	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L65
-语音	语音服务	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L270
-语音	语音润色	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L138
-语音	语音输入时静音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L169
-语音	麦克风	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L129
-语音	默认对话方式	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L19
-语音	默认音色	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L74
-远程连接	SSH 远程主机	交互实测	已显示 SSH 入口，四台设备使用原有操作系统授权互联。没有配置密码或改变主机信任。	RemoteControlSection.settings-search.ts L114
-远程连接	云主机	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	CloudInstancesSection.settings-search.ts L7
-远程连接	云主机	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L38
-远程连接	允许我的其他设备通过 SSH 连接这台电脑	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L74
-远程连接	允许远程休眠与重启	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L63
-远程连接	允许远程终端	已替换	使用 SSH 终端，不向全网授予控制权限。没有云端终端代理。	RemoteControlSection.settings-search.ts L52
-远程连接	我的设备	已替换	舰艇通过设备绑定与在线状态管理设备，不使用厂商账号。	RemoteControlSection.settings-search.ts L22
-远程连接	本地网络	已替换	设备使用舰艇地址。局域网与 Tailscale 设备都必须另获授权。	RemoteControlSection.settings-search.ts L90
-远程连接	本机应用连接	界面可见	当前条件下未做独立操作验证。	LocalAgentSection.settings-search.ts L4
-远程连接	远程连接	四机实测	四机互联共 12 个方向完成非交互 SSH 测试，依赖系统已有的主机别名和授权。	RemoteControlSection.settings-search.ts L123
-远程连接	连接协议	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L104
-远程连接	连接线路	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L5
-通用	Agent 资源占用	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L127
-通用	Beta 测试渠道	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AdditionalSettings.settings-search.ts L16
-通用	Git 安全	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L134
-通用	Pi 扩展设置	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L148
-通用	Worker 硬上限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	CollaborationSection.settings-search.ts L13
-通用	Worker 软上限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	CollaborationSection.settings-search.ts L4
-通用	代码智能（LSP）· Beta	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AdditionalSettings.settings-search.ts L8
-通用	伙伴	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L75
-通用	关闭主窗口时	界面可见	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L48
-通用	切回时防误触	界面可见	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L63
-通用	协同	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L112
-通用	发送快捷键	界面可见	本机偏好或系统行为。未批量更改系统偏好。	PersonalizationDetails.settings-search.ts L5
-通用	在菜单栏显示余量	有条件	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L16
-通用	实验性功能	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L141
-通用	并发命令上限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L17
-通用	应用行为	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L82
-通用	开始引导	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L45
-通用	我的二维码	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L35
-通用	托盘悬浮卡片	有条件	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L26
-通用	托盘配额卡片	有条件	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L37
-通用	文件恢复点	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GitSafetySection.settings-search.ts L4
-通用	新任务默认工作目录	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L103
-通用	新任务默认权限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L120
-通用	显示回复对应的消息	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AdditionalSettings.settings-search.ts L121
-通用	显示语言	界面可见	本机偏好或系统行为。未批量更改系统偏好。	LanguageSection.settings-search.ts L11
-通用	档位	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L4
-通用	消息输入	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L96
-通用	熄屏不休眠	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L20
-通用	用户	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L12
-通用	用隐私屏代替锁屏	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L32
-通用	离开多久后打开隐私屏	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L43
-通用	离开电脑时	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L89
-通用	空闲释放（分钟）	界面可见	本机偏好或系统行为。未批量更改系统偏好。	CollaborationSection.settings-search.ts L22
-通用	简繁与文风	有条件	本机偏好或系统行为。未批量更改系统偏好。	LanguageSection.settings-search.ts L31
-通用	系统通知	界面可见	本机偏好或系统行为。未批量更改系统偏好。	NotificationSection.settings-search.ts L4
-通用	联系信息变更	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L19
-通用	自动启动	界面可见	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L4
-通用	语言	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L61
-通用	跟随系统	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L9
-通用	迁移助理	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L53
-通用	运行中发送方式	界面可见	本机偏好或系统行为。未批量更改系统偏好。	PersonalizationDetails.settings-search.ts L37
-通用	进程优先级	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L26
-通用	通用	页面实测	实际进入通用设置并读取语言、通知、窗口和任务偏好。	GeneralSettings.settings-search.ts L5
-通用	通知	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L68
-通用	限制工具链并行度	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L40
-通用	隐私屏快捷键	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L60
-键盘快捷键	Vim 模式	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L44
-键盘快捷键	上一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	上一个右侧栏标签页	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	下一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	下一个右侧栏标签页	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	内置终端优先接收 Ctrl 快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L35
-键盘快捷键	切换侧边栏	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换分屏焦距	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换变更审查面板	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换右侧工具栏	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换快速模式	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换收件箱模式	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换权限模式	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换模型	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	切换计划模式	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	列表上一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	列表下一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	删除当前任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	刷新页面	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	在新任务中继续	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	在新窗口打开任务	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	复制任务链接	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	复制对话为 Markdown	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	工作目录全文搜索	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	归档 / 完成当前任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	快捷键速查表	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	快速切换到第 1–9 个可见任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L26
-键盘快捷键	截图	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	打开 / 返回文件浏览器	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	打开命令列表	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	打开命令面板	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	打开终端	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	打开隐私屏	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	提高推理强度	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	搜索任务	交互实测	通过侧栏打开搜索，输入测试词，确认无结果反馈。未改动用户任务。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	放大	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	新任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	新建内置浏览器标签页	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	浏览器前进	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	浏览器后退	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	消息发送快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L63
-键盘快捷键	稍后提醒	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	编辑任务标签	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	缩小	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	置顶 / 取消置顶	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	聚焦地址栏	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	聚焦输入框	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	语音输入快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L54
-键盘快捷键	跳到下一个待处理任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	配件	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L17
-键盘快捷键	重命名当前任务	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	重置缩放	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	键盘快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L9
-键盘快捷键	降低推理强度	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	静音 / 取消静音通知	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
-键盘快捷键	页面内查找	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80
+分组	功能	原核对范围	原条件与限制	声明位置	稳定标识	目标控件	条件声明	0.5.9 Ubuntu	0.5.9 macOS	0.5.9 Windows 台式机	0.5.9 Windows 笔记本	当前证据	本次验证范围	0.5.11 Ubuntu 入口	0.6.0 Ubuntu 入口	0.6.5 Ubuntu 入口	0.7.0 Ubuntu 入口	0.7.5 Ubuntu 入口	0.8.0 Ubuntu 入口	0.8.5 Ubuntu 入口	0.9.0 Ubuntu 入口	0.9.5 Ubuntu 入口	0.9.9 Ubuntu 入口	1.0.0 Ubuntu 入口	1.0.2 Ubuntu 入口
+IM 机器人	Discord 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L222	imBot.discord	personal-im-discord	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	IM 机器人	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L8	imBot	settings-panel-im-bot	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	Lark	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L183	imBot.lark	personal-im-feishu	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	Telegram 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L253	imBot.telegram	personal-im-telegram	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	个人微信	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L137	imBot.wechat	personal-im-wechat	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	企业微信智能机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L146	imBot.wecom	personal-im-wecom	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	官方	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L47	imBot.cindy	im-bot-apps	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	插件	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L262	imBot.plugins	im-bot-group-plugins	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。隔离用户确认安装测试插件后，从设置打开对应详情。停用和卸载后入口消失，重新启用后恢复。未连接 IM。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+IM 机器人	旧版托管 · Discord	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L108	imBot.cindy.discord	cindy-im-discord	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	旧版托管 · IM 机器人	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L57	imBot.cindy.slack	cindy-im-slack	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	旧版托管 · Telegram	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L68	imBot.cindy.telegram	cindy-im-telegram	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	旧版托管 · X	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L126	imBot.cindy.x	cindy-im-x	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	旧版托管 · 设为工作电脑	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L97	imBot.cindy.feishu.workingDevice	cindy-im-feishu-working-device	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	旧版托管 · 飞书 / Lark	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ImBotSection.settings-search.ts L79	imBot.cindy.feishu	cindy-im-feishu	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+IM 机器人	服务器频道	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L230	imBot.discord.channels	personal-im-discord-channels	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	群聊	有条件	需要先配置机器人并取得目标频道或群组授权。	ImBotSection.settings-search.ts L191	imBot.feishu.groups	personal-im-feishu-groups	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L1	仅核对源码。飞书完成绑定后再显示群聊配置。未使用机器人账号。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+IM 机器人	钉钉机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L214	imBot.dingtalk	personal-im-dingtalk	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	项目与模型	有条件	需要独立服务授权。未向联系人、机器人或外部群组发送消息。	ImBotSection.settings-search.ts L39	imBot.projects	im-bot-group-projects	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+IM 机器人	飞书 / Lark 机器人	页面实测	打开独立配置向导。尚未绑定真实机器人或发送消息。	ImBotSection.settings-search.ts L160	imBot.feishu	personal-im-feishu	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	Claude Code	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L83	settings.memory.agents.claude-code.label	settings-search-target-personalization-memory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	Codex	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L92	settings.memory.agents.codex.label	settings-search-target-personalization-memory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	Codex 服务器压缩	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L29	personalization.codexCompaction	settings-search-target-codex-compaction	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	crush	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L63	settings.memory.maker.label	settings-search-target-personalization-memory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	个性化	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L6	personalization	settings-panel-personalization	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	个性化	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L13	personalization.userPrompt	settings-search-target-personalization-user-prompt	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	启用对话记录语义索引	有条件	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L50	personalization.chatEmbedding	settings-chat-embedding	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+个性化	外部网页	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L163	settings.linkOpen.web.label	settings-link-open-web	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	小技巧	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L191	settings.compatMode.title	settings-search-target-personalization-tips	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	小技巧	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L68	personalization.tips	settings-search-target-personalization-tips	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	已存的记忆	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L73	settings.memory.entries.title	settings-search-target-personalization-memory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	打开链接	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L61	personalization.linkOpen	settings-search-target-personalization-link-open	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	显示提问导航条	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L32	personalization.messageNavRail	settings-message-nav-rail	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	本机网页	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L177	settings.linkOpen.local.label	settings-link-open-local	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	用模型给 worktree 取名	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L41	personalization.worktreeModelNaming	settings-worktree-model-naming	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	自定义提示词	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L199	personalization.instructions	settings-user-instructions	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	记忆	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L21	personalization.memory	settings-search-target-personalization-memory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	记忆与技能整理	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L101	settings.memory.tidy.label	settings-search-target-personalization-memory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	输入建议	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	TipsSection.settings-search.ts L5	settings.promptRecommendation.label	settings-search-settings-promptRecommendation-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	静默丢弃协议加密内容并重试	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	AdditionalSettings.settings-search.ts L59	personalization.silentRetry	settings-silent-retry	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	默认 shell	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationDetails.settings-search.ts L153	settings.terminalShell.card.label	settings-search-target-personalization-terminal-shell	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+个性化	默认终端 shell	界面可见	按本机设置与当前工具能力生效。未代用户改写长期提示或个人记忆。	PersonalizationSettings.settings-search.ts L53	personalization.terminalShell	settings-search-target-personalization-terminal-shell	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+任务导入	任务导入	有条件	扫描入口已打开。测试目录中没有真实历史记录，未导入个人会话。	SessionImportSection.settings-search.ts L6	import	settings-panel-import	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+共享任务	允许访客委派工作到其他任务	已停用	局域网共享不委派远程命令，邀请链接和访客委派未开放。	SharedTasks.settings-search.ts L13	sharedTasks.guestDelegation	settings-search-target-shared-task-guest-delegation	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+共享任务	共享任务	四机实测	Ubuntu 发起，三台设备读取并回复。核对发起端权限、完成、重开、撤回。只共享标题与说明。	SharedTasks.settings-search.ts L5	sharedTasks	settings-panel-shared-tasks	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+关于	Debug 日志	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L103	settings.about.debugLogLabel	settings-search-settings-about-debugLogLabel	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	crush 反馈交流群	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L136	settings.about.social.officialGroupLabel	settings-search-settings-about-officialGroup	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	上传日志	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L128	settings.about.logUpload.uploadLabel	settings-search-settings-about-logUpload-uploadLabel	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	使用统计	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L93	settings.about.analyticsLabel	settings-search-settings-about-analyticsLabel	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	关于	页面实测	显示 crush 版本和本机日志入口。	AboutSection.settings-search.ts L6	about	settings-panel-about	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+关于	后台服务的 模型引擎 版本	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L30	settings.about.hostVersionLabel	settings-search-settings-about-hostVersionLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	安装时间	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L73	settings.about.scheduledRelaunchTimeLabel	settings-search-settings-about-scheduledRelaunchTimeLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	定时强制安装更新	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L61	settings.about.scheduledRelaunchLabel	settings-search-settings-about-scheduledRelaunchLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	应用版本号	页面实测	版本号显示在关于页面，按实际打包版本读取。	AboutSection.settings-search.ts L13	settings.about.appVersionLabel	settings-search-settings-about-appVersionLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	日志目录	页面实测	保留本机日志入口，未上传日志。	AboutSection.settings-search.ts L112	settings.about.logsDirLabel	settings-search-settings-about-logsDirLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用补核。个人版通过日志行提供可用的打开按钮。未调用文件管理器。	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见
+关于	桌面客户端版本	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L22	settings.about.desktopClientVersionLabel	settings-search-settings-about-desktopClientVersionLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	空闲时自动安装更新	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L39	settings.about.autoUpdateLabel	settings-search-settings-about-autoUpdateLabel	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	自动发送崩溃与异常诊断	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L120	settings.about.logUpload.crashAutoLabel	settings-search-settings-about-logUpload-crashAutoLabel	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	自动更新时段	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L51	settings.about.autoUpdateWindowLabel	settings-search-settings-about-autoUpdateWindowLabel	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+关于	重复	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AboutSection.settings-search.ts L83	settings.about.scheduledRelaunchDaysLabel	settings-search-settings-about-scheduledRelaunchDaysLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+外观	Dock 图标	有条件	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L183	settings.appearance.appIcon.label	settings-search-settings-appearance-appIcon-label	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+外观	主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L194	settings.appearance.themeLabel	settings-search-settings-appearance-themeLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	代码字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L253	settings.appearance.font.codeFamily.label	settings-search-settings-appearance-font-codeFamily-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	代码字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L263	settings.appearance.font.codeSize.label	settings-search-settings-appearance-font-codeSize-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	侧边栏与面板	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L66	appearance.sidebar	settings-search-target-appearance-sidebar	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	内容宽度	交互实测	点击对话布局的宽屏选项，控件已切换。	AppearanceSection.settings-search.ts L84	appearance.chatWidth	settings-chat-width	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。选择宽屏后用键盘调整宽度，切回标准后隐藏，再选宽屏时保留新值。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+外观	切换时机	交互实测	从手动切到定时，观察到自动换图，再切回手动。	AppearanceSection.settings-search.ts L114	appearance.playlistTrigger	settings-appearance-wallpaper-trigger	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。加入两张内置壁纸后切到定时，观察换图并切回手动。重启复核。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+外观	列表样式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L307	settings.appearance.sidebarMainListMode.label	settings-search-settings-appearance-sidebarMainListMode-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	制作主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L202	appearance.createTheme	settings-search-target-appearance-create-theme	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	回复动效	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L320	appearance.streamFade	settings-search-target-appearance-stream-fade	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	壁纸	交互实测	按系列筛选，16 张本地原图逐张解码和点选通过。	AppearanceSection.settings-search.ts L211	settings.appearance.wallpaper.title	settings-search-settings-appearance-wallpaper	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	壁纸轮播列表	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L93	appearance.playlist	settings-appearance-wallpaper-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	外观	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L51	appearance	settings-panel-appearance	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L59	appearance.fonts	settings-search-target-appearance-fonts	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	对话布局	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L73	appearance.chatLayout	settings-chat-layout	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	播放顺序	交互实测	从随机改为顺序，逐张切换并核对 16 张真实背景路径。	AppearanceSection.settings-search.ts L102	appearance.playlistOrder	settings-appearance-wallpaper-order	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。加入内置壁纸后验证随机和顺序两种模式，重启读回顺序。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+外观	文字渐显	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L328	settings.streamFade.label	settings-search-target-appearance-stream-fade	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	显示模式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L161	settings.appearance.modeLabel	settings-search-settings-appearance-modeLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	本地主题	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L225	settings.appearance.localThemes.title	settings-search-settings-appearance-localThemes-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	状态动画	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L338	settings.streamFade.runningIndicator.label	settings-search-target-appearance-running-indicator	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	界面字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L233	settings.appearance.font.uiFamily.label	settings-search-settings-appearance-font-uiFamily-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	界面字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L243	settings.appearance.font.uiSize.label	settings-search-settings-appearance-font-uiSize-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	终端字体	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L273	settings.appearance.font.terminalFamily.label	settings-search-settings-appearance-font-terminalFamily-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	终端字号	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L283	settings.appearance.font.terminalSize.label	settings-search-settings-appearance-font-terminalSize-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	置顶样式	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L293	settings.appearance.sidebarCardMode.label	settings-search-settings-appearance-sidebarCardMode-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	自定义壁纸	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AppearanceSection.settings-search.ts L135	settings.appearance.wallpaper.customChoose	settings-search-settings-appearance-wallpaper	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	间隔（分钟）	交互实测	将间隔改为 1 分钟，验证持久设置值和实际换图。	AppearanceSection.settings-search.ts L127	appearance.playlistMinutes	settings-appearance-wallpaper-minutes	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。手动模式下隐藏，定时模式下设为 1 分钟，验证自动换图和重启读回。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+外观	面板布局	界面可见	界面外观保存在本机。自选文件仍需手动选择。	AdditionalSettings.settings-search.ts L93	appearance.layout	settings-layout-reset	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+外观	界面特效	0.6.5 新增	仅核对入口，未修改主题。	AppearanceSection.settings-search.ts L174	settings.appearance.limitedAppearance.label	settings-search-settings-appearance-limitedAppearance-label	常规	版本未提供	版本未提供	版本未提供	版本未提供	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	版本未提供	版本未提供	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	worktree 回收	页面实测	工作树回收区显示清理开关、保留天数和扫描入口。未开启自动清理或删除工作树。	WorktreeRecycleCard.settings-search.ts L30	settings.worktreeRecycle.title	settings-search-settings-worktreeRecycle-title	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L1	仅核对源码。回收区异常、远程存储不可读或有可展开详情时提供此定位点。未删除工作树。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+存储空间	worktree 空间	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	WorktreeRecycleCard.settings-search.ts L5	settings.worktreeStorage.title	settings-search-settings-worktreeStorage-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	不再提醒	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L95	settings.about.storage.dbSizeWarningDisableLabel	settings-search-settings-about-storage-dbSizeWarningDisableLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	任务导出位置	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L22	storage.taskExportDirectory	settings-task-export-directory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	伙伴工作区	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	AdditionalSettings.settings-search.ts L113	storage.buddyWorkspaceDirectory	settings-buddy-workspace-directory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	媒体文件	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L41	settings.about.storage.mediaSectionTitle	settings-search-settings-about-storage-mediaSectionTitle	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	存储位置	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L50	settings.about.storage.locationsSectionTitle	settings-search-settings-about-storage-locationsSectionTitle	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	存储体检	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L68	settings.about.storage.reconcileLabel	settings-search-settings-about-storage-reconcileLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	存储空间	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L15	storage	settings-panel-storage	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	对话工作区	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	AdditionalSettings.settings-search.ts L103	storage.dialogueDirectory	settings-dialogue-directory	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	数据库	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L33	settings.about.storage.databaseSectionTitle	settings-search-settings-about-storage-databaseSectionTitle	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	数据库提醒阈值	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L86	settings.about.storage.dbSizeWarningThresholdLabel	settings-search-settings-about-storage-dbSizeWarningThresholdLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	数据库清理	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L77	settings.about.storage.dbSlimmingLabel	settings-search-settings-about-storage-dbSlimmingLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	磁盘清理	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L59	settings.about.storage.cleanupLabel	settings-search-settings-about-storage-cleanupLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	自动归档	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L5	task-management	settings-task-auto-archive-section	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	自动归档闲置任务	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L13	task-management.autoArchive	settings-task-auto-archive	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	自动清理闲置 worktree	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	WorktreeRecycleCard.settings-search.ts L17	settings.worktreeStorage.autoCleanTitle	settings-search-settings-worktreeStorage-autoCleanTitle	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	远程图片缓存	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	StorageManagementCard.settings-search.ts L6	settings.about.storage.remoteMediaLabel	settings-search-settings-about-storage-remoteMediaLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+存储空间	闲置天数	界面可见	已显示本机占用与清理项，未对用户数据执行清理、迁移或自动归档。	TaskManagement.settings-search.ts L22	task-management.archiveDays	settings-task-archive-days	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+工具	内置工具	界面可见	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	BuiltinToolsSection.settings-search.ts L13	settings.builtinTools.title	settings-search-settings-builtinTools-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+工具	工具	界面可见	内置工具可按会话或项目配置。依赖外部服务的工具仍需对应授权。	BuiltinToolsSection.settings-search.ts L6	builtinTools	settings-panel-builtin-tools	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+工具	疑似重复的 MCP 连接	组件实测	模拟重复的 MCP 连接，覆盖重叠分组、保存、错误和不可读文件。未改动正式连接。	McpDuplicateNotice.settings-search.ts L7	mcp.duplicates	settings-mcp-duplicates	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。本机合成配置指向同一地址。分别只留桌面、只留 Claude 和同时保留，每次复核并重置。删除桌面配置后提示消失，原生文件内容不变。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+帮助	Linux 安装与更新	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L57	settings.help.linuxUpdates.title	settings-search-settings-help-linuxUpdates-title	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+帮助	crush 反馈交流群	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L47	settings.help.communityTitle	settings-search-settings-help-communityTitle	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+帮助	工作方法	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L21	settings.help.workflows.title	settings-search-settings-help-workflows-title	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+帮助	帮助	页面实测	使用本地帮助，不再列出原项目社群和反馈入口。	HelpSection.settings-search.ts L6	help	settings-panel-help	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+帮助	快速开始	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L13	settings.help.gettingStarted.title	settings-search-settings-help-gettingStarted-title	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+帮助	提问技巧	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L30	settings.help.recommendedWays.title	settings-search-settings-help-recommendedWays-title	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+帮助	直接提问	已替换	原帮助条目已由本地工作区、远程连接、网页和对话库说明取代。	HelpSection.settings-search.ts L39	settings.help.qnaTitle	settings-search-settings-help-qnaTitle	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+插件	插件	四机实测	已在四机核对插件包，按用途分组。另在隔离宿主逐个停用、重载、启用和卸载，并以临时仓库验证市场自动更新及安装确认。	SettingsCatalogPanel.settings-search.ts L6	plugins	settings-panel-ghosts	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	Codex 智能调配	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	SubagentModelSection.settings-search.ts L5	settings.subagentModels.smartRouting.label	settings-search-settings-subagentModels-smartRouting-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	Subagent	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L39	personalization.subagents	settings-search-target-personalization-subagents	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	伙伴的模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L51	modelGroups.buddies	settings-model-groups-buddies	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	备选 1	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L137	settings.auxiliaryModels.fallback1.label	settings-search-target-personalization-auxiliary-models	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	备选 2	有条件	智能路由页已打开。未绑定有多个可用模型的真实账户，不执行切换。	PersonalizationDetails.settings-search.ts L145	settings.auxiliaryModels.fallback2.label	settings-search-target-personalization-auxiliary-models	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	智能路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L5	modelGroups.page	settings-panel-model-groups	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	路由	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	ModelGroupsSection.settings-search.ts L14	modelGroups.routes	settings-model-groups-routes	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	辅助模型	交互实测	选择已连接的本机测试模型，实际请求通过后保存，再次访问仍显示已选模型。	PersonalizationDetails.settings-search.ts L118	settings.auxiliaryModels.title	settings-search-target-personalization-auxiliary-models	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	辅助模型	页面实测	已进入智能路由并检查可见配置。未使用真实模型触发路由或故障切换。	PersonalizationSettings.settings-search.ts L46	personalization.auxiliaryModels	settings-search-target-personalization-auxiliary-models	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+智能路由	首选	交互实测	通过首选选择器选中 Pi 兼容供应商，验证测试请求和选项保存。	PersonalizationDetails.settings-search.ts L129	settings.auxiliaryModels.preferred.label	settings-search-target-personalization-auxiliary-models	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	上下文上限	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L127	providers.modelContextLimit	settings-model-context-limit	常规	可定位	可定位	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。打开隔离模型的高级设置后验证上下文上限区域可见。未修改配置。	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见	标签可见
+模型供应商	从本地应用导入	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L18	providers.localImport	settings-provider-local-import	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	使用 OpenAI 兼容视频接口（/v1/videos）	页面实测	在高级连接设置定位到 /v1/videos。未发起视频生成请求。	ProvidersSection.settings-search.ts L172	providers.videoApi	settings-panel-providers	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	引擎支持	交互实测	在测试模型上关闭再开启 Claude Code；Pi 实际发起本机推理。仅证明开关和本机链路。	ProvidersSection.settings-search.ts L105	providers.modelEngines	settings-model-engines	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。在模型高级设置中验证引擎支持区域可见。未更改默认引擎。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+模型供应商	报价	交互实测	使用合成数据填写成对的输入和输出参考价，重启后读回。	ProvidersSection.settings-search.ts L71	providers.modelPricing	settings-model-pricing	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L3	Ubuntu 隔离应用补核。在模型高级设置中验证报价区域可见。未发起计费请求。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+模型供应商	插件提供的供应商	页面实测	实际打开 Gemini CLI 插件详情。调用模型仍取决于本机工具认证。	ProvidersSection.settings-search.ts L154	providers.pluginProviders	settings-panel-providers	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	模型供应商	交互实测	在隔离实例添加本机服务，连接 Pi 引擎与离线千问，验证生成回复和用量。另用测试服务验证重启后续聊。	ProvidersSection.settings-search.ts L144	providers	settings-panel-providers	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	添加供应商	页面实测	打开添加供应商弹窗，检查本机及自托管来源。没有提交密钥。	ProvidersSection.settings-search.ts L187	settings.providers.addProvider	settings-search-settings-providers-addProvider	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	编辑连接设置	交互实测	打开已配置的本机连接，选择 Pi 进行连接测试，收到流式响应。	ProvidersSection.settings-search.ts L6	providers.connectionKeys	settings-panel-providers	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	自动压缩	交互实测	将测试模型的阈值从 90% 改为 89%，重启后读回。未用长对话触发压缩。	ProvidersSection.settings-search.ts L136	model-compaction	settings-panel-providers	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	订阅账号	有条件	需手动连接供应商，或使用已授权的本机工具。没有发起付费推理。	ProvidersSection.settings-search.ts L36	providers.subscriptionAccounts	settings-provider-subscription-accounts	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+模型供应商	远程与分享	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	ProvidersSection.settings-search.ts L90	providers.sharing	settings-provider-remote-access	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L1	仅核对源码。个人版不展示上游供应商远程分享开关。此项与舰艇授权分开。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+模型供应商	推理强度	0.6.5 新增	模型供应商面板为入口，配置项取决于模型。	ProvidersSection.settings-search.ts L114	providers.modelReasoning	settings-panel-providers	有条件	版本未提供	版本未提供	版本未提供	版本未提供	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	版本未提供	版本未提供	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+用量历史	用量历史	交互实测	离线千问两轮推理后，核对本机用量按模型和 Pi 引擎分别显示。独立网页与终端调用不纳入统计。	usage/UsageHistorySection.settings-search.ts L6	usage	settings-panel-usage	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+系统悬浮组件	事件音效	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L78	settings.agentIsland.soundLabel	settings-search-settings-agentIsland-soundLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+系统悬浮组件	在灵动岛显示任务	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L33	settings.agentIsland.liveActivityLabel	settings-search-settings-agentIsland-liveActivityLabel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+系统悬浮组件	显示任务胶囊	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L22	settings.agentIsland.enableLabel	settings-search-settings-agentIsland-enableLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+系统悬浮组件	显示位置	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L53	settings.agentIsland.displayLabel	settings-search-settings-agentIsland-displayLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+系统悬浮组件	灵动岛	有条件	仅 macOS 提供入口。组件测试通过，Linux 实测会返回通用设置。未在 Mac 上操作悬浮窗。	AgentIslandSection.settings-search.ts L14	agentIsland	settings-panel-agent-island	常规	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+系统悬浮组件	角色	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L63	settings.agentIsland.skinLabel	settings-search-settings-agentIsland-skinLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+系统悬浮组件	轻提醒	有条件	依赖操作系统和组件支持。当前隔离桌面未提供该入口。	AgentIslandSection.settings-search.ts L43	settings.agentIsland.subtleRemindersLabel	settings-search-settings-agentIsland-subtleRemindersLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+自动操作	ADB	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L45	settings.computerUse.android.adb.title	settings-search-settings-computerUse-android-adb-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+自动操作	Android 自动化	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L36	settings.computerUse.android.title	settings-search-settings-computerUse-android-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+自动操作	屏幕录制	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L71	settings.computerUse.directControl.permissions.screenRecordingLabel	settings-search-settings-computerUse-directControl-permissions-screenRecordingLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+自动操作	浏览器自动化目标	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	AdditionalSettings.settings-search.ts L68	computerUse.browserTarget	settings-browser-target	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+自动操作	系统授权	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L53	settings.computerUse.directControl.permissions.title	settings-search-settings-computerUse-directControl-permissions-title	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+自动操作	自动操作	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L6	computerUse	settings-panel-computer-use	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+自动操作	自动操作浏览器	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L13	settings.computerUse.browser.title	settings-search-settings-computerUse-browser-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+自动操作	自动操作电脑	有条件	取决于驱动、平台权限或外接设备，未在用户桌面模拟执行操作。	ComputerUseSection.settings-search.ts L27	settings.computerUse.directControl.title	settings-search-settings-computerUse-directControl-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+自动操作	键鼠控制	有条件	系统权限面板限 macOS。本次未开启屏幕录制、键鼠控制或代授系统访问权限。	ComputerUseSection.settings-search.ts L62	settings.computerUse.directControl.permissions.accessibilityLabel	settings-search-settings-computerUse-directControl-permissions-accessibilityLabel	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+计费	用量和计费	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	BillingSettings.settings-search.ts L6	billing	settings-panel-billing	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+语音	ASR API Key	交互实测	隔离环境用一次性测试凭据完成保存和本机握手。未使用个人凭据。	VoiceInputSection.settings-search.ts L373	voiceInput.customAsrApiKey	settings-voice-customAsrApiKey	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	ASR 模型	交互实测	在隔离实例保存测试模型 ID，验证连接请求传递了选择的模型。	VoiceInputSection.settings-search.ts L363	voiceInput.customAsrModel	settings-voice-customAsrModel	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	WebSocket 地址	交互实测	本机回环地址保存并连接成功。非本机明文地址被拒绝。	VoiceInputSection.settings-search.ts L353	voiceInput.customAsrWebsocketUrl	settings-voice-customAsrWebsocketUrl	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	交互提示音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L180	settings.voiceInput.interactionSound.label	settings-search-settings-voiceInput-interactionSound-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	实时协议	交互实测	在本机测试服务分别验证 OpenAI 与 Qwen 的连接握手。未发送音频。	VoiceInputSection.settings-search.ts L333	voiceInput.customAsrProtocol	settings-voice-customAsrProtocol	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	实时语音模型	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L33	settings.voiceInput.conversation.realtimeModel.label	settings-search-voice-conversation-realtime-model	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L1	仅核对源码。需有可用实时模型，在实时模式或展开相应设置后展示。未连接语音服务。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+语音	开场白问候	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L93	settings.voiceInput.conversation.openingGreeting.label	settings-search-voice-conversation-opening-greeting	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	快捷键	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L258	settings.voiceInput.shortcut.label	settings-search-settings-voiceInput-shortcut-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	快速启动语音输入	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L210	settings.voiceInput.fastActivation.label	settings-search-settings-voiceInput-fastActivation-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	按句朗读	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L84	settings.voiceInput.conversation.sentencePlayback.label	settings-search-voice-conversation-sentence-playback	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	最近识别	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L189	settings.voiceInput.history.label	settings-search-settings-voiceInput-history-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	润色规则	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L149	settings.voiceInput.refinement.instructions.label	settings-search-settings-voiceInput-refinement-instructions-label	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	用量	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L202	settings.voiceInput.sections.usageData	settings-search-voice-usage-data	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	离线语音识别	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L219	settings.voiceInput.offlineAsr.label	settings-search-settings-voiceInput-offlineAsr-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	管理模型供应商（BYOK）	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L102	settings.voiceInput.conversation.byok.label	settings-search-voice-conversation-byok	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	自定义模型	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L57	settings.voiceInput.conversation.realtimeModel.customModelLabel	settings-search-voice-conversation-realtime-custom-model	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L1	仅核对源码。有推荐档位且选择自定义实时模型时才出现。未连接语音服务。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+语音	自定义词典	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L158	settings.voiceInput.refinement.dictionary.label	settings-search-settings-voiceInput-refinement-dictionary-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	识别我的声音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L234	settings.voiceInput.speakerFilter.label	settings-search-settings-voiceInput-speakerFilter-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	识别模型	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L318	voiceInput.asr	settings-voice-asr	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	语言	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L111	settings.voiceInput.language.label	settings-search-settings-voiceInput-language-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	语音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L13	voiceInput	settings-panel-voice-input	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	语音合成模型	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L66	settings.voiceInput.conversation.speechModel.label	settings-search-voice-conversation-speech-model	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	语音服务	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L289	voiceInput.serviceSource	settings-voice-serviceSource	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	语音润色	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L139	settings.voiceInput.refinement.enabled.label	settings-search-settings-voiceInput-refinement-enabled-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	语音输入时静音	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L170	settings.voiceInput.muteSystemAudio.label	settings-search-settings-voiceInput-muteSystemAudio-label	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	麦克风	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L130	settings.voiceInput.microphone.label	settings-search-settings-voiceInput-microphone-label	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	默认对话方式	有条件	部分功能需要语音模型、麦克风授权或声音设备。本轮没有录制声音。	VoiceInputSection.settings-search.ts L20	settings.voiceInput.conversation.mode.label	settings-search-voice-conversation-mode	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+语音	默认音色	有条件	需先接入支持实时语音或合成的模型。本轮只验证识别服务连接，未进行真实通话。	VoiceInputSection.settings-search.ts L75	settings.voiceInput.conversation.voice.label	settings-search-voice-conversation-voice	常规	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	L1	仅核对源码。需选定实时语音配置，或解析出语音合成模型与协议。未发起通话。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+远程连接	SSH 远程主机	交互实测	已显示 SSH 入口，四台设备使用原有操作系统授权互联。没有配置密码或改变主机信任。	RemoteControlSection.settings-search.ts L135	remoteControl.ssh	settings-search-target-remote-ssh	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+远程连接	云主机	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	CloudInstancesSection.settings-search.ts L8	remoteControl.cloudInstances	settings-search-target-remote-devices	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	云主机	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L39	remoteControl.cloudComputer	settings-search-target-remote-devices	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	允许我的其他设备通过 SSH 连接这台电脑	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L75	remoteControl.sshAccess	settings-search-target-remote-ssh-access	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	允许远程休眠与重启	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L64	settings.devices.remotePowerControl	settings-search-settings-devices-remotePowerControl	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	允许远程终端	已替换	使用 SSH 终端，不向全网授予控制权限。没有云端终端代理。	RemoteControlSection.settings-search.ts L53	remoteControl.remoteTerminal	settings-search-target-remote-terminal	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	我的设备	已替换	舰艇通过设备绑定与在线状态管理设备，不使用厂商账号。	RemoteControlSection.settings-search.ts L23	remoteControl.devices	settings-search-target-remote-devices	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	本地网络	已替换	设备使用舰艇地址。局域网与 Tailscale 设备都必须另获授权。	RemoteControlSection.settings-search.ts L111	remoteControl.localNetwork	settings-search-target-remote-devices	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	本机应用连接	界面可见	当前条件下未做独立操作验证。	LocalAgentSection.settings-search.ts L5	localAgent.connections	settings-search-target-local-agent	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+远程连接	远程连接	四机实测	四机互联共 12 个方向完成非交互 SSH 测试，依赖系统已有的主机别名和授权。	RemoteControlSection.settings-search.ts L144	remoteControl	settings-panel-remote-control	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+远程连接	连接协议	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L125	remoteControl.v2	settings-search-target-remote-v2	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	连接线路	已停用	依赖原云账号或中继的线路、远程电源与云实例不作为本地功能提供。	RemoteControlSection.settings-search.ts L6	remoteControl.relay	settings-search-target-remote-relay	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+远程连接	AI 独立虚拟屏	0.6.5 新增	虚拟屏与整屏控制分别验收，未创建虚拟屏或发送输入。	RemoteControlSection.settings-search.ts L91	remoteControl.aiVirtualDisplay	settings-search-target-remote-ai-virtual-display	有条件	版本未提供	版本未提供	版本未提供	版本未提供	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	版本未提供	版本未提供	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	Agent 资源占用	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L130	general.agentResource	settings-agent-resource	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	Beta 测试渠道	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	AdditionalSettings.settings-search.ts L18	general.betaChannel	settings-beta-channel	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	Git 安全	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L137	general.gitSafety	settings-search-target-general-git-safety	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	Pi 扩展设置	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L151	general.piExtensions	settings-pi-extensions	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	Worker 硬上限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	CollaborationSection.settings-search.ts L23	settings.collaboration.workerHardLimit	settings-search-settings-collaboration-workerHardLimit	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	Worker 软上限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	CollaborationSection.settings-search.ts L14	settings.collaboration.workerSoftLimit	settings-search-settings-collaboration-workerSoftLimit	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	代码智能（LSP）· Beta	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AdditionalSettings.settings-search.ts L10	general.lsp	settings-lsp	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	伙伴	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L76	general.bots	settings-bots	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	关闭主窗口时	界面可见	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L49	settings.windowBehavior.closeBehavior.label	settings-search-settings-windowBehavior-closeBehavior-label	有条件	可定位	未显示	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	切回时防误触	界面可见	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L64	settings.windowBehavior.swallowActivationClickLabel	settings-search-activation-click	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	协同	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L115	general.collaboration	settings-collaboration	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	发送快捷键	界面可见	本机偏好或系统行为。未批量更改系统偏好。	PersonalizationDetails.settings-search.ts L6	settings.composer.sendShortcut.label	settings-composer	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	在菜单栏显示余量	有条件	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L17	settings.windowBehavior.menubar.label	settings-search-menubar	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	实验性功能	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L144	general.experimental	settings-search-target-general-experimental	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	并发命令上限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L18	settings.agentResource.maxConcurrent	settings-search-settings-agentResource-maxConcurrent	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	应用行为	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L83	general.windowBehavior	settings-window-behavior	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	开始引导	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L46	general.firstRunGuide	settings-first-run-guide	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	我的二维码	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L36	general.myQrCode	settings-search-target-general-my-qr-code	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	托盘悬浮卡片	有条件	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L27	settings.windowBehavior.trayCard.label	settings-search-tray-card	有条件	未显示	未显示	可定位	可定位	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	托盘配额卡片	有条件	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L38	settings.windowBehavior.linuxTrayCard.label	settings-search-linux-tray-card	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	文件恢复点	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GitSafetySection.settings-search.ts L5	settings.gitSafety.autoSnapshotTitle	settings-search-settings-gitSafety-autoSnapshotTitle	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	新任务默认工作目录	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L106	general.defaultNewTaskWorkingDir	settings-default-new-task-working-dir	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	新任务默认权限	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L123	general.newChatPermission	settings-new-chat-default-permission	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	显示回复对应的消息	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AdditionalSettings.settings-search.ts L123	general.botReplyTarget	settings-bot-reply-target	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	显示语言	界面可见	本机偏好或系统行为。未批量更改系统偏好。	LanguageSection.settings-search.ts L12	general.displayLanguage	settings-language	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	档位	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L5	settings.agentResource.preset	settings-search-settings-agentResource-preset	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	消息输入	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L99	general.composer	settings-composer	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	熄屏不休眠	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L22	settings.devices.keepAwake	settings-search-settings-devices-keepAwake	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	用户	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L13	general.user	settings-search-target-general-user	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	用隐私屏代替锁屏	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L34	settings.windowBehavior.awayGuard.label	settings-search-away-guard	有条件	仅搜索命中	可定位	未显示	未显示	L1	仅核对源码。隐私屏能力不可用时仅显示保持唤醒设置。未变更系统偏好。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+通用	离开多久后打开隐私屏	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L45	settings.windowBehavior.awayGuard.delay.label	settings-search-away-guard-delay	有条件	仅搜索命中	仅搜索命中	未显示	未显示	L1	仅核对源码。开启隐私屏且能读到状态时显示。未启用系统权限。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+通用	离开电脑时	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L91	general.awayFromComputer	settings-away-from-computer	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	空闲释放（分钟）	界面可见	本机偏好或系统行为。未批量更改系统偏好。	CollaborationSection.settings-search.ts L32	settings.collaboration.idleRelease	settings-search-settings-collaboration-idleRelease	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	简繁与文风	有条件	本机偏好或系统行为。未批量更改系统偏好。	LanguageSection.settings-search.ts L32	general.classicalLanguage	settings-classical-language	有条件	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	系统通知	界面可见	本机偏好或系统行为。未批量更改系统偏好。	NotificationSection.settings-search.ts L5	settings.notifications.sessionDoneLabel	settings-search-settings-notifications-sessionDoneLabel	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	联系信息变更	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L20	general.contactChange	settings-search-target-general-contact-change	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	自动启动	界面可见	本机偏好或系统行为。未批量更改系统偏好。	WindowBehaviorSection.settings-search.ts L5	settings.windowBehavior.loginItem.label	settings-search-login-item	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	语言	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L62	general.language	settings-search-target-general-language	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	跟随系统	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L10	settings.awayFromComputer.mode.system	settings-away-mode-system	有条件	可定位	可定位	未显示	未显示	L1	仅核对源码。缺少隐私屏能力时使用简化界面，不显示三选一的模式组。	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中	仅搜索命中
+通用	迁移助理	已停用	旧账号、计费、品牌服务或上游分享入口。原始声明保留在来源清单，不作为可用能力。	GeneralSettings.settings-search.ts L54	general.setupMigration	settings-setup-migration	常规	未显示	未显示	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	运行中发送方式	界面可见	本机偏好或系统行为。未批量更改系统偏好。	PersonalizationDetails.settings-search.ts L38	settings.composer.followUp.label	settings-composer-follow-up	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	进程优先级	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L27	settings.agentResource.priority	settings-search-settings-agentResource-priority	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	通用	页面实测	实际进入通用设置并读取语言、通知、窗口和任务偏好。	GeneralSettings.settings-search.ts L6	general	settings-panel-general	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	通知	界面可见	本机偏好或系统行为。未批量更改系统偏好。	GeneralSettings.settings-search.ts L69	general.notifications	settings-notifications	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	限制工具链并行度	界面可见	本机偏好或系统行为。未批量更改系统偏好。	AgentResourceSection.settings-search.ts L41	settings.agentResource.capThreads	settings-search-settings-agentResource-capThreads	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+通用	隐私屏快捷键	有条件	本机偏好或系统行为。未批量更改系统偏好。	AwayFromComputerSection.settings-search.ts L62	settings.windowBehavior.awayGuard.shortcut.label	settings-search-away-guard-shortcut	有条件	未显示	仅搜索命中	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+通用	远程 Worker 默认模型	0.6.5 新增	仅核对入口，未发起远程任务。	CollaborationSection.settings-search.ts L5	settings.collaboration.remoteWorkerModel	settings-search-settings-collaboration-remoteWorkerModel	有条件	版本未提供	版本未提供	版本未提供	版本未提供	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	版本未提供	版本未提供	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	Vim 模式	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L45	settings.shortcuts.compatibility.vimMode	settings-shortcut-vim-mode	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	上一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.session-history-back	settings-shortcut-session-history-back	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	上一个右侧栏标签页	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.right-tab-prev	settings-shortcut-right-tab-prev	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	下一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.session-history-forward	settings-shortcut-session-history-forward	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	下一个右侧栏标签页	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.right-tab-next	settings-shortcut-right-tab-next	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	内置终端优先接收 Ctrl 快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L36	settings.shortcuts.compatibility.terminalPreferCtrl	settings-shortcut-terminal-prefer-ctrl	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换侧边栏	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-sidebar	settings-shortcut-toggle-sidebar	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换分屏焦距	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.switch-split-pane	settings-shortcut-switch-split-pane	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换变更审查面板	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-review-tab	settings-shortcut-toggle-review-tab	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换右侧工具栏	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-right-sidebar	settings-shortcut-toggle-right-sidebar	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换快速模式	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-fast-mode	settings-shortcut-toggle-fast-mode	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换收件箱模式	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-inbox	settings-shortcut-toggle-inbox	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换权限模式	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.cycle-permission-mode	settings-shortcut-cycle-permission-mode	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换模型	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.open-model-picker	settings-shortcut-open-model-picker	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	切换计划模式	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-plan-mode	settings-shortcut-toggle-plan-mode	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	列表上一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.session-prev	settings-shortcut-session-prev	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	列表下一个任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.session-next	settings-shortcut-session-next	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	删除当前任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.delete-task	settings-shortcut-delete-task	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	刷新页面	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.browser-reload	settings-shortcut-browser-reload	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	在新任务中继续	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.fork-task	settings-shortcut-fork-task	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	在新窗口打开任务	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.open-task-new-window	settings-shortcut-open-task-new-window	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	复制任务链接	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.copy-session-link	settings-shortcut-copy-session-link	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	复制对话为 Markdown	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.copy-conversation-markdown	settings-shortcut-copy-conversation-markdown	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	工作目录全文搜索	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.search-in-project	settings-shortcut-search-in-project	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	归档 / 完成当前任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.archive-or-complete-task	settings-shortcut-archive-or-complete-task	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	快捷键速查表	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.shortcut-cheatsheet	settings-shortcut-shortcut-cheatsheet	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	快速切换到第 1–9 个可见任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L27	settings.shortcuts.quickSwitchRange	settings-shortcut-quick-switch-range	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	截图	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.region-screenshot	settings-shortcut-region-screenshot	有条件	未显示	可定位	可定位	可定位	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+键盘快捷键	打开 / 返回文件浏览器	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.open-file-browser	settings-shortcut-open-file-browser	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	打开命令列表	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.command-palette-commands	settings-shortcut-command-palette-commands	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	打开命令面板	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.command-palette	settings-shortcut-command-palette	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	打开终端	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.open-terminal	settings-shortcut-open-terminal	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	打开隐私屏	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.away-guard	settings-shortcut-away-guard	有条件	未显示	可定位	未显示	未显示	L1	已核对源码声明，未确认目标控件	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示	未显示
+键盘快捷键	提高推理强度	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.increase-reasoning-effort	settings-shortcut-increase-reasoning-effort	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	搜索任务	交互实测	通过侧栏打开搜索，输入测试词，确认无结果反馈。未改动用户任务。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.search-tasks	settings-shortcut-search-tasks	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	放大	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.zoom-in	settings-shortcut-zoom-in	有条件	可定位	未显示	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	新任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.new-maker	settings-shortcut-new-maker	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	新建内置浏览器标签页	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.open-browser-tab	settings-shortcut-open-browser-tab	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	浏览器前进	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.browser-forward	settings-shortcut-browser-forward	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	浏览器后退	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.browser-back	settings-shortcut-browser-back	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	消息发送快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L64	settings.shortcuts.compatibility.messageSend	settings-shortcut-related-message-send	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	稍后提醒	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.snooze-task	settings-shortcut-snooze-task	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	编辑任务标签	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.edit-task-tags	settings-shortcut-edit-task-tags	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	缩小	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.zoom-out	settings-shortcut-zoom-out	有条件	可定位	未显示	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	置顶 / 取消置顶	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-task-pin	settings-shortcut-toggle-task-pin	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	聚焦地址栏	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.browser-focus-url	settings-shortcut-browser-focus-url	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	聚焦输入框	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.focus-composer	settings-shortcut-focus-composer	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	语音输入快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L55	settings.shortcuts.compatibility.voiceInput	settings-shortcut-related-voice-input	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	跳到下一个待处理任务	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.session-next-attention	settings-shortcut-session-next-attention	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	配件	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L18	settings.shortcuts.accessories.title	settings-search-settings-shortcuts-accessories-title	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	重命名当前任务	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.rename-task	settings-shortcut-rename-task	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	重置缩放	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.zoom-reset	settings-shortcut-zoom-reset	有条件	可定位	未显示	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	键盘快捷键	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L10	shortcuts	settings-panel-shortcuts	常规	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	降低推理强度	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.decrease-reasoning-effort	settings-shortcut-decrease-reasoning-effort	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	静音 / 取消静音通知	有条件	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.toggle-task-mute	settings-shortcut-toggle-task-mute	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见
+键盘快捷键	页面内查找	界面可见	快捷键会受平台与当前焦点影响。确认设置入口不代表逐一触发过全部组合键。	KeyboardShortcutsSection.settings-search.ts L80	shortcuts.find-in-page	settings-shortcut-find-in-page	有条件	可定位	可定位	可定位	可定位	L3	Ubuntu 隔离应用点击到目标控件，未验证实际业务	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见	控件可见

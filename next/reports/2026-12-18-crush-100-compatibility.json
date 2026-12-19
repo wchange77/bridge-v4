@@ -1,0 +1,459 @@
+{
+  "accounts": "synthetic",
+  "agents": "fixtures",
+  "artifactsSha256": {
+    "bridge_1.0.0_amd64.deb": "2bf8dae32c081a8fc0dadcf8efa385bd2ed53fdff83b65f69472fc7d7abd8935",
+    "crush-1.0.0-macos-arm64-unsigned.tar.gz": "b1c6f277e270b4fb16e4b08151f1e9bfc653be69701b9cd2b4b302b1ecaab0a9",
+    "crush-1.0.0-windows-x64-unsigned.zip": "38c9927267c835488ba34e77ef75a55bea9b13ec27da7b5b7df48e90626f95ac",
+    "crush-control-1.0.0.zip": "ab044407dc6ac43a9825ee0d50e99016cd9bb3183ab3e4ae11093a86822f3adb",
+    "crush-messages-1.0.0.zip": "cb5cbf4372fb470cf454d4c4672d8faa710ad21f7c0ad493abf762f072135e31",
+    "crush-orca-1.0.0.zip": "a1e1723c5a3f00edc56a2f4ca24c1b1f280b2f6adfe182dd46c63710c43f4c18",
+    "crush-runtime-1.0.0.zip": "517aa97faabcfc5633807f35f4bd7ffdd3980b608fae02201af45929637dffbe",
+    "crush-vessel-1.0.0.zip": "e5046b995eb5a52be7a150171e7cec5f46c34ab189880ca4edca49ca91059e8b",
+    "crush-workflow-1.0.0.zip": "1b16cb04e7051c9e6cf93509050c019f90d6ad49e0e9f943d58e769c9720b87e",
+    "linux/app.asar": "42791c16cee8a6a4b872ee4fa2386b35ed42cf80a63ed9c23d6954767a794c32",
+    "linux/bridge": "84604975da57374696c0a7c6f55994dc912cdbccf22d0b5ecb2f48aafe6eb4cd",
+    "mac/app.asar": "29b7647e58f6a0d0d9eb322d98382457b1896b7080075ad72df011ab6931f83e",
+    "win/app.asar": "2c822d8a983e6b0e12ca9b91b7e354fb1a34cc5dd2d917c78d749ddcb23a59aa"
+  },
+  "baseline": "0.5.10",
+  "cliOffline": {
+    "claude": "signed-out blocked",
+    "codex": "signed-out blocked",
+    "zcode": "0.18.0 draft receipt review resume"
+  },
+  "deployment": false,
+  "evidenceGroups": {
+    "control": {
+      "fail": 0,
+      "pass": 26,
+      "skipped": 0
+    },
+    "host": {
+      "fail": 0,
+      "firstRun": {
+        "cancelled": 1,
+        "fail": 86,
+        "pass": 9031,
+        "skipped": 70,
+        "tests": 9188,
+        "todo": 0
+      },
+      "focusedRerun": {
+        "cancelled": 0,
+        "fail": 0,
+        "pass": 165,
+        "skipped": 1,
+        "tests": 166,
+        "todo": 0
+      },
+      "overlapExcluded": 78,
+      "pass": 9118,
+      "skipped": 70
+    },
+    "messages": {
+      "fail": 0,
+      "pass": 32,
+      "skipped": 0
+    },
+    "mobile": {
+      "fail": 0,
+      "pass": 7,
+      "skipped": 0
+    },
+    "node": {
+      "fail": 0,
+      "pass": 265,
+      "skipped": 0
+    },
+    "plugins": {
+      "fail": 0,
+      "pass": 113,
+      "skipped": 0
+    },
+    "rust": {
+      "fail": 0,
+      "ignored": 1,
+      "pass": 408
+    },
+    "serviceRoundTrips": {
+      "fail": 0,
+      "pass": 23,
+      "skipped": 0
+    },
+    "vessel": {
+      "fail": 0,
+      "pass": 17,
+      "skipped": 0
+    },
+    "workflow": {
+      "fail": 0,
+      "pass": 12,
+      "skipped": 0
+    }
+  },
+  "groupsOverlap": true,
+  "inputManifest": {
+    "files": 612,
+    "sha256": "1943c969605866e424e4394d3eb471865d31dbd1bcd296c57330b07267ff554d"
+  },
+  "isolatedServiceRoundTrips": {
+    "messages-0.7.5": "ee6445bdc50d5d235fb4dd36ea5167e940d7107386dd8697cd75c12156a122c8",
+    "messages-0.8.0": "c220bd65efa6586152e6238107843011446346cb12eb549660116e53b6031faa",
+    "messages-0.8.5": "36cbf9ea0ecd44a41b7f070d76d7d3adcb9059f77308dfdbb042187491eeb318",
+    "messages-0.9.0": "b570b9ff8af4547024c1534229cf377b6e45a09fc14dfa110058a8038570677c",
+    "messages-0.9.5": "c2f3d019b0829569a0efb19d9e322554fffe94c002daa9455ca3031dfc89ad4b",
+    "messages-0.9.9": "e4d063c86139ab9ed1efde758ecdb6666ae56b0873370da0ade8da14cb34c1b6",
+    "runtime-0.6.0": "40fbe12fa20914463818a997c68b0bb86a01a49521f7799d64225e16e13eaf29",
+    "runtime-0.6.5": "4079d4c3774d5849de06b02f893864f0e2753350bab7149c1b4ec93a05c6e8de",
+    "runtime-0.7.0": "78b04c649f998a541aed785c855c156157198b139e83d791adf25b43daa6674a",
+    "runtime-0.7.5": "f6718a272ecaadab80965bb8af020b2be3280bfb9cbd93493f619ecb13bdac4f",
+    "runtime-0.8.0": "f2a5299d6dcdb0b96a000b964518da91d83a7906faf6cad89f3e1072d06f2629",
+    "runtime-0.8.5": "17e4c849db31c8485c75701827afa67143be6a816759335dce073081648670e3",
+    "runtime-0.9.0": "6ba47a1b101856e3b8b5bc818f7ad4b4c1ee29ed6260ffc1e5c10dae89c7e28f",
+    "runtime-0.9.5": "5475442642b98f740b334238ff5757137c9868d2d9c2169f664b6d25beedaef9",
+    "runtime-0.9.9": "c7849ebc79b8731d2c2eb21cfe6ddeb49dfc044fe3442b2f7ebd036863043f19",
+    "workflow-0.8.5": "b856f66222338d4d73eee1b332e85bd980e6c29338711efece864eb60aaedb8a",
+    "workflow-0.9.0": "74f6a662a2d63faec2866fb9acb9886fdbc18c1b7572d2b73444c2631a196e53",
+    "workflow-0.9.5": "54f73c188a0cfae50d7192885a6fa782d210769a9ffadba67b12d72e66bb5863",
+    "workflow-0.9.9": "c06b574f09b9c8c5a25cc232501382317a14657886de6e0a41957f13c4813227"
+  },
+  "nativePage": {
+    "distinctMissingHostMembers": 6,
+    "engine": "electron",
+    "overviews": 1,
+    "overviewsSha256": "5a8a0f11cbab2962100ec7177f895d1c29f396330ad437493ffe8eab41b28b35",
+    "pages": {
+      "crush-native": {
+        "bundleSha256": "8137d30ebb075affc360c1ed53a303d74ed24def9f705bab545b43fb66347957",
+        "passed": 6,
+        "sourceSha256": "2ce00a3b8e18df25eb3f0a50d89d488245c2caef59b2c1f016e635832fc5ad1a"
+      }
+    },
+    "passed": 6,
+    "planSha256": "0f1fd60896cce5b0c24a83fa5d9156d3396dff52ac8f1ddd654506f71f4612ec",
+    "platform": "linux",
+    "screenshots": 12,
+    "screenshotsSha256": "b047e0f231739ee4eb345304328ba3ee09dcf132384cefa0ae2c167b68203500",
+    "shards": 1,
+    "themes": {
+      "dark": 3,
+      "light": 3
+    },
+    "tree": "136e47c58d7498b64785adce7ecad5429d29f706",
+    "variantsWithMissingHostMembers": 6,
+    "variantsWithWarnings": 0,
+    "versions": {
+      "chrome": "148.0.7778.280",
+      "electron": "42.11.16"
+    },
+    "warnings": {}
+  },
+  "notCovered": [
+    "production upgrade or downgrade",
+    "Windows restricted token",
+    "physical displays",
+    "real phone",
+    "real IM",
+    "cloud account",
+    "paid models"
+  ],
+  "physicalDevices": {
+    "markers": "SHA256 of allow-listed test result fields and LF, no machine identifiers",
+    "probeSha256": {
+      "approval": "a8c53f896aa2576fa527f93755da6ba6f6029b09abb5600bb2fa0f88b48bfc3a",
+      "archive": "74a67c6a936e2adfbe71953b17795b36b732b9749edad33633c9f0457ddf7861",
+      "core": "3a63d0f082f00db8d99338954a25f2dfe6849310e0ec3a5ef66bf7d4f5958710",
+      "history": "a33846a6bb394e28c96b98db473a78065c6b2335aa76fa8aebcc1b5e3bbd69fe",
+      "upgrade": "4ce00ca6a7f5d20da03b42f2c14cccd4404f29f1673e7765ff38252a0532f324"
+    },
+    "profileChecks": [
+      "profile replacement",
+      "stale approval",
+      "reprobe before restore",
+      "existing directory alias where supported"
+    ],
+    "runtimeChecks": [
+      "receipt",
+      "duplicate",
+      "unknown",
+      "manual review",
+      "draft",
+      "confirm once"
+    ],
+    "runtimePath": [
+      "0.9.9",
+      "1.0.0",
+      "0.9.9",
+      "1.0.0"
+    ],
+    "scope": "physical public-role scratch profiles with synthetic CLIs, no installation",
+    "systems": [
+      {
+        "markerSha256": {
+          "approval": "f1cb629d3bf4f60d048440fa71e87511802cbf2d8bed9e6eb2510bb6091ff3ae",
+          "core": "5d307f6fcb028fd94d4b17a8f493cb287029b3fc91ffa69d91a74a8ef377b949",
+          "history": "adaf6295fb2581c7489b4c200697f70be5056d07bf0940c7e124fcf12b790eae",
+          "upgrade": "fe2a2611cd42261a20dce5287f61f30a66722296d744d1c1c6f29b10ad1a4daa"
+        },
+        "node": "22.22.3",
+        "os": "linux",
+        "role": "ubuntu"
+      },
+      {
+        "markerSha256": {
+          "approval": "955eefa548cf7ebc7ccff9f9517d9f7e9e372699ed919130e3522025c40e9725",
+          "core": "efdc2e760fa1fe998cb23064f7570300f87b626147e3b298fddc6ca86b1cc16b",
+          "history": "f392215c5046b1cad28a6f71145996836951fdeadae1e7178735318601e410d4",
+          "upgrade": "b6b0998f137e73ece139e2b8ebc91158e5918babaa47c217c26a89fbf8359759"
+        },
+        "node": "24.22.3",
+        "os": "darwin",
+        "role": "mac"
+      },
+      {
+        "markerSha256": {
+          "approval": "2266e0b040d75516c753758ea1f8bb6cc614834376b49a073a2df886e418acf2",
+          "archive": "d13ac1929bb245ef9c637e6b86aefbbcfeb8c7cd953b8e062f17c889cb2ac7c7",
+          "core": "9d63a20a1cc421b320ae1e9701b796d0a2baa3fa092fc1768ed731ee796115c4",
+          "history": "0b609e3c8d0372469a92c6cecf81983b2d3c6fca1a5cb1bb19f66e26bced13c1",
+          "upgrade": "ec0a964f78584567c11b48ed7a8cbfe5f476c9e45fe53fdccb4d6c2dbfc683da"
+        },
+        "node": "24.14.0",
+        "os": "win32",
+        "role": "desktop"
+      },
+      {
+        "markerSha256": {
+          "approval": "49e0f7345021d67cbef861642c867bab65060816f2ea608b2be70da034286992",
+          "archive": "cf06651612d13431b11380b2415c7e40905fbf6249448e710df766ebfa03fe8f",
+          "core": "527ee562701554a3e307730e6a4ccf8faef76025e4a1aff9d9275c736ee1a37e",
+          "history": "1604eab8a7f6ea32f81caf1d64e65861ab2026ea3e2b46fa6dbccbd77c9c3d0f",
+          "upgrade": "29936dfbfd79e93e469671d8d74020f19a42d86d0db275c9792ba436283cafa4"
+        },
+        "node": "24.18.0",
+        "os": "win32",
+        "role": "laptop"
+      }
+    ],
+    "windowsFixture": {
+      "files": 8626,
+      "longestRelativePath": 178,
+      "machines": 2,
+      "spreadsheetFiles": 2077
+    }
+  },
+  "pluginUpgradeDecisions": {
+    "0.5.11": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.6.0": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.6.5": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.7.0": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.7.5": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.8.0": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.8.5": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.9.0": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.9.5": {
+      "current": 2,
+      "upgrade": 6
+    },
+    "0.9.9": {
+      "current": 2,
+      "upgrade": 6
+    }
+  },
+  "rebuild": {
+    "archives": {
+      "crush-agy-1.0.0.crush": "a2655df72eb3a564d01c1499a325449268160dffc952a8a31b0d506da20126b0",
+      "crush-claude-1.0.0.crush": "d9d4748166df50c493a61b0922aa4d6e92ae8468e62b0f22ae7362817f87b024",
+      "crush-codex-1.0.0.crush": "626e400e4e0f1ffc8752c6ab99d00e40e49ae476709a2809efd2102cec964452",
+      "crush-control-1.0.0.zip": "ab044407dc6ac43a9825ee0d50e99016cd9bb3183ab3e4ae11093a86822f3adb",
+      "crush-deepseek-1.0.0.crush": "0ae371538c962ea160e5917fb4844b6575252b53e16d0e750c812356c9aa768f",
+      "crush-gemini-1.0.0.crush": "49c0751eb18485d2e9ebf2f877d1aabdc64f17eadc96e764a71655620fa2a3f0",
+      "crush-history-0.5.2.crush": "51f6b57acd1f934c0e03ad539546558654c5bdcca28ca2a69aaa6b87f9e80ed6",
+      "crush-messages-1.0.0.zip": "cb5cbf4372fb470cf454d4c4672d8faa710ad21f7c0ad493abf762f072135e31",
+      "crush-net-kit-1.2.1.crush": "e4f93864815711bd1087253ffcad1faf9149359ec45e748bb527dec9b3a463cc",
+      "crush-orca-1.0.0.zip": "a1e1723c5a3f00edc56a2f4ca24c1b1f280b2f6adfe182dd46c63710c43f4c18",
+      "crush-runtime-1.0.0.zip": "517aa97faabcfc5633807f35f4bd7ffdd3980b608fae02201af45929637dffbe",
+      "crush-vessel-1.0.0.crush": "f18aa88d2c45d3532a2503b319c1fe3e010dd2b77e27b706f68282d95f2b0b45",
+      "crush-vessel-1.0.0.zip": "e5046b995eb5a52be7a150171e7cec5f46c34ab189880ca4edca49ca91059e8b",
+      "crush-workflow-1.0.0.zip": "1b16cb04e7051c9e6cf93509050c019f90d6ad49e0e9f943d58e769c9720b87e",
+      "optional/crush-pi-1.0.0.crush": "9235f4df087f45a1006f8a8c66e930c7603993255501b211144d258bb4a45dc5"
+    },
+    "files": 502,
+    "inventorySha256": "b254ec27af44aba49ec7d35173214de2208d2e717a7e900c1874d0c23aea2bf0"
+  },
+  "release": "1.0.0",
+  "schema": 1,
+  "source": {
+    "conflicts": 0,
+    "focused": {
+      "fail": 0,
+      "files": 5,
+      "pass": 60
+    },
+    "localMergePaths": 656,
+    "matchedPlatforms": [
+      "linux",
+      "mac",
+      "win"
+    ],
+    "patchSha256": "707d9dcbe983f9f5973ca64061abc27efe08e4cfccc875f2dac1ff83a56f3c8c",
+    "revision": "5703027da876b87484cb7f8fc37086b9fae8e332",
+    "testedSource": {
+      "matchedPlatforms": [
+        "linux",
+        "mac",
+        "win"
+      ],
+      "patchSha256": "b792409fe0e28835d9edd857c5b2f1d698aee0b81448c3e2749b199874e8e72a",
+      "removedComments": {
+        "apps/desktop/src/main/maker-ipc/pluginEnginesIpc.ts": 2,
+        "apps/desktop/src/shared/crushNative.ts": 1
+      },
+      "tree": "2655a489e0798b34c56a92dd84bdbed7db095853",
+      "viteEntries": 1547,
+      "viteSha256": "92cde55a948d2b4095f766be71ef2f5957bcde974305aa9a0888afb1ca324537"
+    },
+    "textChanges": 616,
+    "tree": "136e47c58d7498b64785adce7ecad5429d29f706",
+    "viteEntries": 1547,
+    "viteSha256": "92cde55a948d2b4095f766be71ef2f5957bcde974305aa9a0888afb1ca324537"
+  },
+  "standaloneGateways": [
+    "agy",
+    "codex",
+    "deepseek",
+    "gemini"
+  ],
+  "tlc": {
+    "inputs": 47,
+    "models": {
+      "ApprovalGate": {
+        "depth": 7,
+        "distinct": 40,
+        "generated": 113,
+        "mutationChecks": {
+          "afterCancel": "ActiveTurn",
+          "cachedLogin": "CurrentLogin",
+          "lateReplace": "SameProfile",
+          "lostLogin": "CurrentLogin",
+          "oldTicket": "OneTicket",
+          "repeatNative": "Once",
+          "reuseProfile": "SameProfile",
+          "secondDecision": "OneTicket"
+        },
+        "witnessViolation": "NeverGranted"
+      },
+      "ControlPause": {
+        "depth": 14,
+        "distinct": 110,
+        "generated": 381,
+        "mutationChecks": {
+          "hideGap": "StoppedOnExpiry",
+          "keepKeys": "NoReplay",
+          "lateArm": "ExplicitArm",
+          "oldPaint": "NewFrame",
+          "pollReopens": "ExplicitArm",
+          "skipKey": "StoppedOnExpiry",
+          "staleArm": "NewFrame",
+          "waitForPoll": "StoppedOnExpiry"
+        },
+        "witnessViolation": "NoRearm"
+      },
+      "LedgerFirstOpen": {
+        "depth": 6,
+        "distinct": 50,
+        "generated": 60,
+        "mutationChecks": {
+          "ignoreIdentity": "OriginalFile",
+          "ignoreSchema": "OriginalFile",
+          "impatient": "NoEarlyDenial",
+          "takeOver": "OnlyCreator"
+        },
+        "witnessViolation": "NoWaitedOpen"
+      },
+      "LedgerRecovery": {
+        "depth": 9,
+        "distinct": 62,
+        "generated": 131,
+        "mutationChecks": {
+          "discardLock": "ProtectedTree",
+          "loseMarker": "UniqueStart",
+          "recreate": "UniqueStart",
+          "retryUnknown": "UniqueStart",
+          "staleRead": "ValidStorage",
+          "staleWrite": "ValidStorage",
+          "truncate": "UniqueStart"
+        },
+        "witnessViolation": "NoRestoredReceipt"
+      },
+      "ProfileBinding": {
+        "depth": 10,
+        "distinct": 45,
+        "generated": 52,
+        "mutationChecks": {
+          "earlyCheck": "BoundReview",
+          "lateProbe": "CurrentProbe",
+          "oldResponse": "CurrentProbe",
+          "pathOnly": "SingleWriter",
+          "reuse": "OriginalProfile",
+          "staleApproval": "AuthorizedReply"
+        },
+        "witnessViolation": "NoReviewedOutcome"
+      },
+      "WorkflowDependencies": {
+        "depth": 16,
+        "distinct": 304,
+        "generated": 739,
+        "mutationChecks": {
+          "badGraph": "AuthorizedGraph",
+          "earlyReview": "ReviewAfterAll",
+          "lostGrant": "AuthorizedGraph",
+          "requeue": "UniqueDispatch",
+          "shortJoin": "JoinAfterBoth"
+        },
+        "witnessViolation": "NoCompletedRecovery"
+      },
+      "WorkflowGate": {
+        "depth": 15,
+        "distinct": 448,
+        "generated": 1026,
+        "mutationChecks": {
+          "early": "Ordered",
+          "redeliver": "UniqueExecution",
+          "retest": "UniqueExecution",
+          "revoked": "Authorized",
+          "selfReport": "EvidenceRequired",
+          "staleProof": "EvidenceRequired",
+          "wrongBinding": "EvidenceRequired"
+        },
+        "witnessViolation": "NoRecovery"
+      }
+    },
+    "sourcesSha256": "907090173754e76edabfd604b625c3f0ac1c7a722ac145fac0235505c15ff4b7"
+  }
+}

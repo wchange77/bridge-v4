@@ -176,7 +176,7 @@ fn detect_command(repo: &Repo, commit: &str) -> Option<Vec<String>> {
 }
 
 pub(crate) fn initialize(path: &Path) -> Result<(), rusqlite::Error> {
-    db::open(path)?.execute_batch("CREATE TABLE IF NOT EXISTS vessel_pod_tasks (
+    db::initialize_schema(path, "CREATE TABLE IF NOT EXISTS vessel_pod_tasks (
         project TEXT NOT NULL, work_id TEXT NOT NULL, document TEXT NOT NULL,
         PRIMARY KEY(project,work_id)
     );

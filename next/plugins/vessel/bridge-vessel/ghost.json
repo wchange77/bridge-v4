@@ -3,7 +3,7 @@
   "id": "bridge-vessel",
   "name": "crush · 舰艇",
   "description": "局域网和 Tailscale 工作区。查看在线设备、项目权限和共享任务的用法。",
-  "version": "0.5.4",
+  "version": "1.0.0",
   "minCindyVersion": "0.1.174",
   "entry": "main.js",
   "launch": "on-demand",
@@ -21,5 +21,5 @@
       {"dir": "manual/workspace", "name": "workspace", "description": "查看设备、连接舰艇、分享或撤回任务。"}
     ]
   },
-  "releaseNotes": "助手可以按需读取工作区说明。共享任务仍由用户确认。"
+  "releaseNotes": "保留共享任务和设备查询。经独立授权，可从舰桥查看协作执行回执。"
 }

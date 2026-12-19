@@ -51,6 +51,7 @@ const STARTUP_WAIT_BUDGET: Duration = Duration::from_secs(3);
 const FAST_CRASH_WINDOW: Duration = Duration::from_secs(60);
 const FAST_CRASH_LIMIT: usize = 5;
 const MAX_PORT_REALLOC_RETRIES: u32 = 3;
+const MAX_BUSY_EXEC_RETRIES: u32 = 3;
 const DISPATCH_RATE_WINDOW: Duration = Duration::from_secs(60);
 const DISPATCH_RATE_LIMIT: usize = 20;
 
@@ -436,8 +437,7 @@ fn validate_port_range(min: u16, max: u16) -> Result<(), PluginError> {
 }
 
 pub(crate) fn initialize(db_path: &Path) -> rusqlite::Result<()> {
-    let conn = db::open(db_path)?;
-    conn.execute_batch(SCHEMA)
+    db::initialize_schema(db_path, SCHEMA)
 }
 
 pub(crate) fn valid_plugin_id(id: &str) -> bool {
@@ -1932,6 +1932,7 @@ impl PluginManager {
         let mut startup_sent = false;
         let mut excluded_ports: BTreeSet<u16> = BTreeSet::new();
         let mut startup_bind_retries: u32 = 0;
+        let mut busy_exec_retries = 0;
 
         loop {
             if *stop_rx.borrow() {
@@ -2032,9 +2033,24 @@ impl PluginManager {
             }
 
             let mut child = match cmd.spawn() {
-                Ok(child) => child,
+                Ok(child) => {
+                    busy_exec_retries = 0;
+                    child
+                }
                 Err(e) => {
                     self.release_reserved_port(&rec.id, generation);
+                    drop(staged_bin);
+                    // ETXTBSY occurs before exec. Another fork may briefly hold the writer
+                    // until close-on-exec. Recheck approval and stage fresh bytes on each retry.
+                    if e.kind() == io::ErrorKind::ExecutableFileBusy && busy_exec_retries < MAX_BUSY_EXEC_RETRIES {
+                        let pause = Duration::from_millis(10 << busy_exec_retries);
+                        busy_exec_retries += 1;
+                        tokio::select! {
+                            _ = stop_rx.changed() => break,
+                            _ = tokio::time::sleep(pause) => continue,
+                        }
+                    }
+                    busy_exec_retries = 0;
                     excluded_ports.clear();
                     startup_bind_retries = 0;
                     let msg = format!("启动插件进程失败：{e}");
@@ -2972,6 +2988,106 @@ with socketserver.TCPServer(("127.0.0.1", port), Handler) as httpd:
         assert!(mgr.allows_token_source_ip(&ts.to_string()));
         assert!(!mgr.allows_token_source_ip(&std::net::IpAddr::from([172, 19, 42, 6]).to_string()));
         assert!(!mgr.allows_token_source_ip(&std::net::IpAddr::from([100, 68, 42, 6]).to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn busy_copy_fixture(holds: usize, change: &str) -> (TempDir, Arc<PluginManager>, Arc<AtomicUsize>) {
+        let tmp = TempDir::new("exec-busy");
+        let db_path = tmp.0.join("vessel.db");
+        let mgr = test_mgr(db_path.clone(), tmp.0.clone());
+        mkdir_700(&tmp.0.join("plugins"));
+        let source = tmp.0.join("plugins/busy-bot/run.py");
+        mkdir_700(source.parent().unwrap());
+        let script = r#"#!/usr/bin/python3
+import os, pathlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+with (pathlib.Path(os.environ['BRIDGE_PLUGIN_STATE_DIR'])/'calls').open('a') as out:
+    out.write('x')
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+HTTPServer(('127.0.0.1', int(os.environ['BRIDGE_PLUGIN_PORT'])), H).serve_forever()
+"#;
+        fs::write(&source, script).unwrap();
+        platform::set_mode(&source, 0o700).unwrap();
+        let sha = sha256_bytes(script.as_bytes());
+        mgr.submit(SubmitDraft {
+            id: "busy-bot".into(), name: "busy-bot".into(), version: "1".into(),
+            description: "busy exec fixture".into(), entrypoint: "run.py".into(), sha256: sha.clone(),
+            capabilities: vec![Capability::UiPanel], projects: vec!["alpha".into()], resident: true,
+        }, "alice", &[]).unwrap();
+        mgr.approve("busy-bot", &sha, "boss", false).await.unwrap();
+        let copies = tmp.0.join("plugin-exec/busy-bot");
+        let probes = Arc::new(AtomicUsize::new(0));
+        let counter = probes.clone();
+        let mut writers = Vec::new();
+        let change = change.to_owned();
+        *mgr.after_port_probe.lock().unwrap() = Some(Box::new(move |_| {
+            if counter.fetch_add(1, Ordering::SeqCst) >= holds { return; }
+            let mut entries = fs::read_dir(&copies).unwrap();
+            let staged = entries.next().unwrap().unwrap().path();
+            assert!(entries.next().is_none(), "previous attempt left an executable behind");
+            writers.push(fs::OpenOptions::new().write(true).open(staged).unwrap());
+            match change.as_str() {
+                "revoke" => {
+                    db::open(&db_path).unwrap().execute(
+                        "UPDATE vessel_plugins SET status='revoked' WHERE id='busy-bot'", [],
+                    ).unwrap();
+                }
+                "replace" => fs::write(&source, "unapproved bytes").unwrap(),
+                _ => {}
+            }
+        }));
+        mgr.start_resident_plugins().await;
+        (tmp, mgr, probes)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn busy_exec_restages_without_counting_a_crash_or_running_twice() {
+        let (tmp, mgr, probes) = busy_copy_fixture(1, "").await;
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while !mgr.runtime.lock().unwrap()["busy-bot"].healthy {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+        assert_eq!(mgr.runtime.lock().unwrap()["busy-bot"].restarts, 0);
+        assert_eq!(fs::read(tmp.0.join("plugin-data/busy-bot/calls")).unwrap(), b"x");
+        mgr.shutdown_all().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn busy_exec_is_bounded_and_keeps_the_crash_breaker() {
+        let (tmp, mgr, probes) = busy_copy_fixture(10, "").await;
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while mgr.runtime.lock().unwrap()["busy-bot"].restarts == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(probes.load(Ordering::SeqCst), 4);
+        assert!(!tmp.0.join("plugin-data/busy-bot/calls").exists());
+        mgr.shutdown_all().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn busy_exec_rechecks_approval_and_digest_before_retry() {
+        for change in ["revoke", "replace"] {
+            let (tmp, mgr, probes) = busy_copy_fixture(1, change).await;
+            tokio::time::timeout(Duration::from_secs(4), async {
+                while !mgr.tasks.lock().await["busy-bot"].handle.is_finished() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await.unwrap();
+            assert_eq!(probes.load(Ordering::SeqCst), 1);
+            assert!(!tmp.0.join("plugin-data/busy-bot/calls").exists());
+            let rec = mgr.get("busy-bot").unwrap().unwrap();
+            assert_eq!(rec.status, if change == "revoke" { PluginStatus::Revoked } else { PluginStatus::Crashed });
+            mgr.shutdown_all().await;
+        }
     }
 
     #[cfg(unix)]

@@ -1,6 +1,10 @@
 # Third-Party Notices & License Boundary
 
-Bridge v4 is licensed under the **MIT License**. Its compiled server binaries (`bridge`, `vessel-intel`) and cross-platform Tauri 2 desktop application (`bridge-v4-desktop`, `cell-runner`) enforce a **zero GPL / LGPL / AGPL** dependency gate across all 5 Cargo targets and npm packages (verified by `desktop/scripts/release-preflight.mjs`).
+The root [MIT license](LICENSE) covers the original Bridge code. Dependencies and redistributed components retain their own licenses.
+
+## Crush desktop 1.0.2
+
+The Electron desktop is an independently maintained derivative of [Cindy v0.1.184](https://github.com/makecindy/cindy/tree/v0.1.184). See [the Apache License 2.0](next/cindy/LICENSE), [upstream NOTICE](next/cindy/NOTICE), [changes and pinned source](next/cindy/README.md) and [build instructions](next/cindy/BUILD.md). Keep the license files and third-party notices supplied with each platform archive, including the Electron and Chromium notices. The historical Tauri desktop checks apply only to their own build inputs.
 
 ## External Tools & Conceptual References
 

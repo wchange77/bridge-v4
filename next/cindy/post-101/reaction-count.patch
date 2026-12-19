@@ -1,0 +1,13 @@
+diff --git a/apps/desktop/src/renderer/features/bots/ChatReactionMotion.css b/apps/desktop/src/renderer/features/bots/ChatReactionMotion.css
+--- a/apps/desktop/src/renderer/features/bots/ChatReactionMotion.css
++++ b/apps/desktop/src/renderer/features/bots/ChatReactionMotion.css
+@@ -53,7 +53,8 @@
+ }
+ 
+ .chat-reaction-landing {
+-  font-size: 30px;
++  /* At 1.12em, three extra font pixels leave the 2px gap to the count clear. */
++  font-size: min(30px, calc(1em + 3px));
+   animation: chat-reaction-landing var(--motion-enter) var(--motion-ease-out) var(--chat-reaction-landing-delay, 0s) both;
+ }
+ 

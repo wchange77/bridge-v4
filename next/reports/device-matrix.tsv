@@ -1,0 +1,289 @@
+发起端	执行端	路径	业务	状态	验收条件	结果	证据或不适用原因
+Ubuntu	macOS	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L2。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L2。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L2。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L2。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L2。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L2。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L2。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L2。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L3。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L3。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L3。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L3。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L14。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L14。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L14。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L14。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	macOS	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L26。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L26。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L26。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L26。实机加密中继，PTY 固定回显，停测服模拟断网。
+Ubuntu	macOS	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L27。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L27。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L27。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	macOS	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L27。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L3。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L3。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L3。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L3。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L4。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L4。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L4。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L4。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L5。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L5。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L5。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L5。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L15。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L15。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L15。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L15。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L28。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L28。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L28。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L28。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L29。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L29。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L29。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 台式机	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L29。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L4。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L4。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L4。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L4。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L6。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L6。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L6。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L6。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L7。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L7。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L7。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L7。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L16。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L16。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L16。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L16。实机加密隧道，模拟 Codex，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L30。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L30。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L30。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L30。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L31。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L31。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L31。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Ubuntu	Windows 笔记本	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L31。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L5。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L5。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L5。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L5。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L8。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L8。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L8。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L8。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L9。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L9。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L9。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L9。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L17。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L17。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L17。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L17。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Ubuntu	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L32。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L32。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L32。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L32。实机加密中继，PTY 固定回显，停测服模拟断网。
+macOS	Ubuntu	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L33。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L33。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L33。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Ubuntu	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L33。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L6。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L6。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L6。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L6。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L10。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L10。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L10。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L10。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L11。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L11。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L11。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L11。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L18。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L18。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L18。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L18。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L34。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L34。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L34。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L34。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L35。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L35。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L35。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 台式机	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L35。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L7。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L7。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L7。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L7。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L12。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L12。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L12。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L12。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L13。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L13。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L13。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L13。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L19。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L19。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L19。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L19。实机加密隧道，模拟 Codex，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L36。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L36。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L36。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L36。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L37。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L37。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L37。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+macOS	Windows 笔记本	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L37。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L8。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L8。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L8。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L8。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L14。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L14。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L14。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L14。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L15。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L15。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L15。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L15。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L20。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L20。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L20。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L20。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L38。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L38。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L38。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L38。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L39。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L39。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L39。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Ubuntu	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L39。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L9。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L9。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L9。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L9。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L16。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L16。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L16。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L16。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L17。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L17。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L17。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L17。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L21。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L21。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L21。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L21。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L40。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L40。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L40。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L40。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L41。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L41。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L41。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	macOS	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L41。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L10。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L10。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L10。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L10。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L18。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L18。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L18。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L18。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L19。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L19。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L19。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L19。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L22。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L22。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L22。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L22。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L42。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L42。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L42。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L42。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L43。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L43。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L43。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 台式机	Windows 笔记本	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L43。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L11。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L11。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L11。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L11。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L20。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L20。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L20。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L20。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L21。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L21。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L21。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L21。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L23。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L23。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L23。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L23。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L44。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L44。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L44。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L44。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L45。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L45。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L45。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Ubuntu	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L45。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L12。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L12。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L12。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L12。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L22。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L22。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L22。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L22。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L23。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L23。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L23。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L23。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L24。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L24。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L24。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L24。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L46。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L46。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L46。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L46。实机加密中继，PTY 固定回显，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L47。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L47。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L47。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	macOS	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L47。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L13。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L13。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L13。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L13。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L24。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L24。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L24。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L24。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L25。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L25。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L25。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	LAN	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L25。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	任务协作	正常	单次受理并返回执行编号	通过	2026-12-19-crush-102-matrix.tsv L25。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	任务协作	断网	本机保留运行记录	通过	2026-12-19-crush-102-matrix.tsv L25。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	任务协作	重新连接	按原编号查询并去重	通过	2026-12-19-crush-102-matrix.tsv L25。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	任务协作	撤权	拒绝新指令和读取	通过	2026-12-19-crush-102-matrix.tsv L25。实机加密隧道，模拟 Codex，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	远程终端	正常	已授权终端回显	通过	2026-12-19-crush-102-control.tsv L48。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	远程终端	断网	停止写入并标出离线	通过	2026-12-19-crush-102-control.tsv L48。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	远程终端	重新连接	校验身份并重连原终端	通过	2026-12-19-crush-102-control.tsv L48。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	远程终端	撤权	拒绝输入和重新附着	通过	2026-12-19-crush-102-control.tsv L48。实机加密中继，ConPTY 固定回显，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	整屏控制	正常	双方授权并确认画面与输入	模拟通过	2026-12-19-crush-102-control.tsv L49。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	整屏控制	断网	冻结画面时立即停发输入	模拟通过	2026-12-19-crush-102-control.tsv L49。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	整屏控制	重新连接	新画面与授权均有效才恢复输入	模拟通过	2026-12-19-crush-102-control.tsv L49。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。
+Windows 笔记本	Windows 台式机	Tailscale	整屏控制	撤权	停止输入和画面传输	模拟通过	2026-12-19-crush-102-control.tsv L49。实机加密中继，合成 JPEG 与模拟键鼠，停测服模拟断网。

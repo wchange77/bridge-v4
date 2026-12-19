@@ -9,9 +9,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 NEXT = HERE.parents[1]
 sys.path.insert(0, str(NEXT / 'catalog'))
-from crush_catalog import git, pack_files
+from crush_catalog import NET_KIT, git, pack_files
 
-REV = '56dc5cbef20f6d28c8a9846881df0dc3e7532a39'
+REV = NET_KIT['core']
 PUBLIC = 'https://github.com/wchange77/workstation-net-kit'
 ADAPTER = (
     'README.md', 'README.zh-CN.md', 'THIRD-PARTY-LICENSES.txt', 'assets/icon.png',

@@ -1,0 +1,389 @@
+{
+  "version": "1.0.2",
+  "environment": "Ubuntu x86_64, Xvfb, bwrap, synthetic profiles",
+  "artifactsSha256": {
+    "linux/app.asar": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+    "linux/bridge": "53949eb6571fd139dbbb5dec8c1165b92b3b4ddb1b14fbe13630a7e986ab539f",
+    "bridge_1.0.2_amd64.deb": "4327f28114a5c37057fef670db4cfa23590adfc5387232700ec647eed435df6d",
+    "crush-control-1.0.0.zip": "ab044407dc6ac43a9825ee0d50e99016cd9bb3183ab3e4ae11093a86822f3adb",
+    "crush-messages-1.0.0.zip": "cb5cbf4372fb470cf454d4c4672d8faa710ad21f7c0ad493abf762f072135e31",
+    "crush-orca-1.0.0.zip": "a1e1723c5a3f00edc56a2f4ca24c1b1f280b2f6adfe182dd46c63710c43f4c18",
+    "crush-runtime-1.0.0.zip": "517aa97faabcfc5633807f35f4bd7ffdd3980b608fae02201af45929637dffbe",
+    "crush-vessel-1.0.0.zip": "e5046b995eb5a52be7a150171e7cec5f46c34ab189880ca4edca49ca91059e8b",
+    "crush-workflow-1.0.0.zip": "1b16cb04e7051c9e6cf93509050c019f90d6ad49e0e9f943d58e769c9720b87e"
+  },
+  "testsSha256": {
+    "tests/cross-device/message-driver.cjs": "565ee7abfc23cc5cde8da3e2cd263047ef696f53b157cfb65e90bd54af1686ab",
+    "tests/cross-device/message-fixture.cjs": "41142c92ae51c4c29daac25297a6aa2f5a17ed356dd41de484e8930bc8208e20",
+    "tests/cross-device/message-worker.cjs": "d086b22643d46d50332f7794b0fcabe82a052014c9ed0a5c4c0c296dd6839bef",
+    "tests/cross-device/vessel-fixture.cjs": "d3965727bde465462fa482e1d9e042362f42820de45ce0230033507615e326d2",
+    "tests/cross-device/workflow-fixture.cjs": "1d9660d28a3865f3bbb8fc8d2d7c4be89fdfcfcfda19903e9334b2ae1a5000b3",
+    "tests/fixture.cjs": "d498682b45ca3c91579f71253c2f2835180f996cdb6798b8fa0126c7dbed62a6",
+    "tests/native/driver-fixtures.cjs": "433bda9a7921886fcd7287b6f11cc53327dab3f919831d46bd7468bc98a35b8e",
+    "tests/packaged-catalog.cjs": "062fcbc30b2cefcee8eb85f5c1bbaf11cbf5d6f149f352a00a3d3b627476b4d1",
+    "tests/packaged-control-title.cjs": "5d9ba2acdff8a678eeb2b9feeb048138b1478af32261a13a2b7ad74f573557f9",
+    "tests/packaged-control.cjs": "3fbe205a212b8ef9720837fb8d6cc049db2d26da5cfa0e8226aefbcbe0ca97df",
+    "tests/packaged-history.cjs": "d8d14cae50ea8673a0b6e013e4c77c37b9e5cd6b7f477545417b47538804a78c",
+    "tests/packaged-history.sh": "0a20d5b2d4a9714d3ce2458d8ba94760d4bc3af5259ef3b5256c23f7e48b19f1",
+    "tests/packaged-management.cjs": "95074e62e38c977f87d79c66a5c19ed4143cc44e46f5579fe108e135fd1fa279",
+    "tests/packaged-messages.cjs": "d918ef965b08bca286f073c2b9f3fe20085eb01e0e51ca31c80a92cb1f3a60d8",
+    "tests/packaged-pair.cjs": "32f3dd33c9eb9a7873d794c185a92eac8d61b384e51e0c02240d8ae3495f9247",
+    "tests/packaged-vessel.cjs": "70617ce66ccb6e3f96ccf457265bcc61b1d86c811de2c140893ce324a74b6f67",
+    "tests/packaged-workflow.cjs": "a12a486c9036580fc48aea8d7ea8793f0880c58b0f04844d678699125a32ad90",
+    "tests/packaged_summary.py": "14c50ab697c6a2a7fcb1c39e2ead15d8b9d6b41a16968e9dbe02ee4299e64b64",
+    "tests/resident-plugins.cjs": "adc3f2b2377af3ddcdedd48b7caa3580896387d07b157f538364fefeda1d1f5d",
+    "tests/settings-plugins.cjs": "39a05541fe2f9843b0a4931e03b09862cc8d06d518033e8bc72e24ee506f096b"
+  },
+  "passed": 44,
+  "passedByArea": {
+    "升级和恢复": [
+      "baseline",
+      "upgrade-0511",
+      "upgrade",
+      "upgrade-065",
+      "upgrade-070",
+      "upgrade-075",
+      "upgrade-080",
+      "upgrade-085",
+      "upgrade-090",
+      "upgrade-095",
+      "upgrade-099",
+      "rollback-0510",
+      "rollback-095",
+      "rollback-099",
+      "upgrade-active",
+      "pending"
+    ],
+    "本机对话和引擎": [
+      "native",
+      "pi",
+      "archive",
+      "changed",
+      "no-schema",
+      "mismatch",
+      "logout",
+      "logout-zero",
+      "switch",
+      "review",
+      "draft",
+      "restart",
+      "busy",
+      "features"
+    ],
+    "插件及设置": [
+      "resident",
+      "plugins",
+      "management",
+      "catalog",
+      "settings",
+      "settings-context",
+      "settings-plugins"
+    ],
+    "任务和消息": [
+      "vessel",
+      "messages"
+    ],
+    "工程协作": [
+      "workflow"
+    ],
+    "远程终端和整屏": [
+      "control",
+      "control-pair",
+      "control-direct"
+    ],
+    "空闲退出": [
+      "idle"
+    ]
+  },
+  "idleSamples": [
+    {
+      "cpuSeconds": 0.01,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 15,
+      "rssSumMiB": 2233.4,
+      "seconds": 0
+    },
+    {
+      "cpuSeconds": 0.29,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1904.8,
+      "seconds": 10
+    },
+    {
+      "cpuSeconds": 0.39,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1904.8,
+      "seconds": 20
+    },
+    {
+      "cpuSeconds": 1,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1754.6,
+      "seconds": 30
+    },
+    {
+      "cpuSeconds": 1.19,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1753,
+      "seconds": 40
+    },
+    {
+      "cpuSeconds": 1.27,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1751,
+      "seconds": 50
+    },
+    {
+      "cpuSeconds": 1.46,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1743.6,
+      "seconds": 60
+    },
+    {
+      "cpuSeconds": 1.57,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1743.4,
+      "seconds": 70
+    },
+    {
+      "cpuSeconds": 1.66,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1743,
+      "seconds": 80
+    },
+    {
+      "cpuSeconds": 1.78,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1744.1,
+      "seconds": 90
+    },
+    {
+      "cpuSeconds": 1.86,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1734.7,
+      "seconds": 100
+    },
+    {
+      "cpuSeconds": 1.95,
+      "loaded": [
+        "bridge-agy",
+        "bridge-codex",
+        "bridge-deepseek",
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 13,
+      "rssSumMiB": 1734.8,
+      "seconds": 110
+    },
+    {
+      "cpuSeconds": 2.05,
+      "loaded": [
+        "bridge-gemini",
+        "crush-net-kit"
+      ],
+      "processes": 10,
+      "rssSumMiB": 1414.1,
+      "seconds": 120
+    },
+    {
+      "cpuSeconds": 2.12,
+      "loaded": [
+        "crush-net-kit"
+      ],
+      "processes": 9,
+      "rssSumMiB": 1304.2,
+      "seconds": 130
+    }
+  ],
+  "rollbacks": {
+    "rollback-0510": {
+      "boots": [
+        {
+          "artifact": "1a38d8fedfd8de349d0d3b3b7089a6749dd8530630865e0878442371dae256c5",
+          "phase": "app",
+          "version": "0.5.10"
+        },
+        {
+          "artifact": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+          "phase": "reopen",
+          "version": "1.0.2"
+        },
+        {
+          "artifact": "1a38d8fedfd8de349d0d3b3b7089a6749dd8530630865e0878442371dae256c5",
+          "phase": "rollback",
+          "version": "0.5.10"
+        },
+        {
+          "artifact": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+          "phase": "forward",
+          "version": "1.0.2"
+        }
+      ],
+      "schemas": [
+        177,
+        179,
+        177,
+        179
+      ]
+    },
+    "rollback-095": {
+      "boots": [
+        {
+          "artifact": "fe725e5ea9fbbda4d2f99ac4efca2f34af5bc7bbeb82157d32d5a3d161a49715",
+          "phase": "app",
+          "version": "0.9.5"
+        },
+        {
+          "artifact": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+          "phase": "reopen",
+          "version": "1.0.2"
+        },
+        {
+          "artifact": "fe725e5ea9fbbda4d2f99ac4efca2f34af5bc7bbeb82157d32d5a3d161a49715",
+          "phase": "rollback",
+          "version": "0.9.5"
+        },
+        {
+          "artifact": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+          "phase": "forward",
+          "version": "1.0.2"
+        }
+      ]
+    },
+    "rollback-099": {
+      "boots": [
+        {
+          "artifact": "03b455599a97de7d083007713b0782dde9d87f823337d7f43eb286336902b1be",
+          "phase": "app",
+          "version": "0.9.9"
+        },
+        {
+          "artifact": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+          "phase": "reopen",
+          "version": "1.0.2"
+        },
+        {
+          "artifact": "03b455599a97de7d083007713b0782dde9d87f823337d7f43eb286336902b1be",
+          "phase": "rollback",
+          "version": "0.9.9"
+        },
+        {
+          "artifact": "e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46",
+          "phase": "forward",
+          "version": "1.0.2"
+        }
+      ]
+    }
+  },
+  "inputPause": {
+    "control-direct": {
+      "case": "control-direct",
+      "frozenMs": 1150,
+      "keyPress": 1,
+      "keyRelease": 1,
+      "whilePaused": 0
+    },
+    "control-pair": {
+      "case": "control-pair",
+      "frozenMs": 1150,
+      "keyPress": 1,
+      "keyRelease": 1,
+      "whilePaused": 0
+    }
+  },
+  "titles": {
+    "control-direct": [
+      "en",
+      "zh-CN",
+      "en",
+      "zh-CN"
+    ],
+    "control-pair": [
+      "en",
+      "zh-CN",
+      "en",
+      "zh-CN"
+    ],
+    "control": [
+      "en",
+      "zh-CN"
+    ]
+  }
+}

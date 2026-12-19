@@ -1,0 +1,12 @@
+diff --git a/apps/desktop/src/renderer/features/cc-agent/WorkerTeamView.tsx b/apps/desktop/src/renderer/features/cc-agent/WorkerTeamView.tsx
+--- a/apps/desktop/src/renderer/features/cc-agent/WorkerTeamView.tsx
++++ b/apps/desktop/src/renderer/features/cc-agent/WorkerTeamView.tsx
+@@ -1084,7 +1084,7 @@
+                             {selected.member.values.selectedBotKey ? t('orca.teamView.companionBadge') : t('orca.createWorker.plainWorker')}
+                           </span>
+                         </div>
+-                        <p className="mb-4 truncate text-12 text-[var(--text-secondary)]" title={selectedDeviceName}>
++                        <p className="mb-4 shrink-0 truncate text-12 text-[var(--text-secondary)]" title={selectedDeviceName}>
+                           {selectedDeviceSubtitle}
+                         </p>
+                         {selected.favoriteIssues.length > 0 && <p role="status" className="mb-3 text-12 text-[var(--warning-fg)]">{memberIssue(selected)}</p>}

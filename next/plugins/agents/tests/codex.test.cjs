@@ -50,8 +50,24 @@ test('ignore stale, future, oversized, linked and malformed model data',async t=
 function cli() {
   const fs=require('node:fs');
   const root=process.env.HOME;
-  if(process.env.CODEX_HOME || process.env.UNRELATED)process.exit(55);
+  if(process.env.UNRELATED || process.env.DSH_HOME || process.env.GEMINI_CLI_HOME ||
+      process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY)process.exit(55);
   const arg=process.argv.slice(2);
+  if(arg[0]==='app-server' && arg[1]==='generate-json-schema') {
+    if(arg.length!==4 || arg[2]!=='--out' || process.env.CODEX_HOME!==root ||
+        process.cwd()!==root || !root.includes('crush-codex-schema-'))process.exit(58);
+    const out=arg[3];fs.mkdirSync(out);
+    if(fs.existsSync(__dirname+'/unsupported'))return;
+    if(fs.existsSync(__dirname+'/malformed')){fs.writeFileSync(out+'/ClientRequest.json','?');return;}
+    const method=fs.existsSync(__dirname+'/no-resume')?'thread/start':'thread/resume';
+    const required=fs.existsSync(__dirname+'/wrong-argument')?['id']:['threadId'];
+    fs.writeFileSync(out+'/ClientRequest.json',JSON.stringify({
+      oneOf:[{properties:{method:{enum:[method]},params:{$ref:'#/definitions/ThreadResumeParams'}}}],
+      definitions:{ThreadResumeParams:{required,properties:{threadId:{type:'string'}}}},
+    }));
+    return;
+  }
+  if((process.env.CODEX_HOME || '')!==(fs.existsSync(root+'/custom')?root+'/custom':''))process.exit(56);
   if(arg[0]==='--version'){console.log('codex-cli 9.8.7');return;}
   if(arg[0]==='login'){
     if(fs.existsSync(root+'/out')){console.error('Not logged in');process.exitCode=1;}
@@ -101,12 +117,20 @@ function cli() {
     }
   });
 }
-function launch(t,entry,args=[]) {
+function launch(t,entry,args=[],profile='',onPermission) {
   const root=temp(t);
+  if(profile==='custom') {
+    fs.mkdirSync(root+'/custom');
+    fs.mkdirSync(root+'/.codex');
+    for(const name of ['custom','.codex']) fs.writeFileSync(root+'/'+name+'/models_cache.json',
+      JSON.stringify({models:[{...item,slug:name==='custom'?'correct':'wrong'}],fetched_at:new Date().toISOString()}));
+  }
   const dir=path.join(root,'.local/bin');fs.mkdirSync(dir,{recursive:true});
   fs.writeFileSync(path.join(dir,'codex'),'#!'+process.execPath+'\n('+cli.toString()+')();',{mode:0o700});
   const child=spawn(process.execPath,[path.join(folder,entry+'.cjs'),...args],{
-    env:{HOME:root,PATH:dir,UNRELATED:'suppressed',CODEX_HOME:'/not-an-app-home'},cwd:root,stdio:['pipe','pipe','pipe'],
+    env:{HOME:root,PATH:dir,UNRELATED:'suppressed',DSH_HOME:root,GEMINI_CLI_HOME:root,
+      OPENAI_API_KEY:'fixture',ANTHROPIC_API_KEY:'fixture',...(profile?{CODEX_HOME:root+'/'+profile}:{})},
+    cwd:root,stdio:['pipe','pipe','pipe'],
   });
   t.after(()=>{if(child.exitCode===null)child.kill();});
   const pending=new Map(),updates=[];
@@ -119,7 +143,8 @@ function launch(t,entry,args=[]) {
   createInterface({input:child.stdout}).on('line',s=>{
     const msg=JSON.parse(s);
     if(msg.method==='session/request_permission') {
-      write({id:msg.id,result:{outcome:{outcome:'cancelled'}}});return;
+      const outcome=onPermission?onPermission(root):{outcome:'cancelled'};
+      write({id:msg.id,result:{outcome}});return;
     }
     if(msg.method)updates.push(msg.params.update);
     else {pending.get(msg.id)?.(msg);pending.delete(msg.id);}
@@ -127,6 +152,46 @@ function launch(t,entry,args=[]) {
   return {root,request,write,updates,stop,end:()=>child.stdin.end()};
 }
 const posix={skip:process.platform==='win32'?'uses POSIX fixture executables':false,timeout:12000};
+test('a signed-in CLI without verified thread/resume only supports new sessions',posix,async t=>{
+  const app=launch(t,'acp',[],'custom');
+  fs.writeFileSync(app.root+'/.local/bin/no-resume','');
+  const capabilities=(await app.request('initialize')).result.agentCapabilities;
+  assert.equal(capabilities.loadSession,false);
+  assert.equal(capabilities.sessionCapabilities.resume,undefined);
+  assert.equal((await app.request('session/resume',{sessionId:'thread-001',cwd:app.root})).error.code,-32601);
+  assert.equal((await app.request('session/load',{sessionId:'thread-001',cwd:app.root})).error.code,-32601);
+  assert.ok((await app.request('session/new',{cwd:app.root})).result);
+  app.end();assert.equal(await app.stop,0);
+  for (const key of ['unsupported','malformed','wrong-argument']) {
+    const c=launch(t,'worker');
+    fs.writeFileSync(c.root+'/.local/bin/'+key,'');
+    const {result}=await c.request('engine/detect');
+    assert.equal(result.available,true);
+    assert.equal(result.resumeMethod,undefined);
+    c.end();assert.equal(await c.stop,0);
+  }
+});
+test('custom profile owns detection, models and app-server, without leaking the path',posix,async t=>{
+  const c=launch(t,'worker',[],'custom');
+  const answer=await c.request('engine/detect');
+  assert.equal(answer.result.resumeMethod,'thread/resume');
+  assert.deepEqual(answer.result.models.map(m=>m.id),['correct']);
+  assert(!JSON.stringify(answer).includes(c.root));
+  c.end();assert.equal(await c.stop,0);
+  const resume=launch(t,'acp',[],'custom');
+  const cwd=path.join(resume.root,'project');fs.mkdirSync(cwd);
+  await resume.request('initialize');
+  assert.ok((await resume.request('session/resume',{sessionId:'thread-001',cwd})).result);
+  resume.end();assert.equal(await resume.stop,0);
+});
+test('an invalid explicit profile cannot silently fall back to the default login',posix,async t=>{
+  const c=launch(t,'worker',[],'not-an-app-home');
+  const answer=await c.request('engine/detect');
+  assert.equal(answer.result.available,false);
+  assert.equal(answer.result.reason,'profile-unavailable');
+  assert(!JSON.stringify(answer).includes(c.root));
+  c.end();assert.equal(await c.stop,0);
+});
 test('status is sanitized and native login loss clears advertised models',posix,async t=>{
   const c=launch(t,'worker');
   const good=await c.request('engine/detect');
@@ -138,6 +203,50 @@ test('status is sanitized and native login loss clears advertised models',posix,
   assert.equal((await c.request('engine/detect',{program:'other'})).error.code,-32602);
   c.end();assert.equal(await c.stop,0);
 });
+test('a fresh login check is required for later prompts on a live desktop ACP channel',posix,async t=>{
+  const c=launch(t,'acp');
+  try{
+    const sessionId='thread-001',cwd=path.join(c.root,'project');
+    fs.mkdirSync(cwd);
+    assert.ok((await c.request('initialize')).result);
+    assert.ok((await c.request('session/new',{cwd})).result);
+    fs.writeFileSync(path.join(c.root,'out'),'');
+    const reply=await c.request('session/prompt',{sessionId,prompt:[{type:'text',text:'fixture'}]});
+    assert.equal(reply.error?.code,-32000);
+    assert.equal(fs.existsSync(path.join(c.root,'policies')),false);
+  }finally{c.end();await c.stop;}
+});
+for(const change of ['none','logout','replaced'])test('one desktop approval rechecks current access: '+change,posix,async t=>{
+  let requests=0;
+  const c=launch(t,'acp',[],'',root=>{
+    requests++;
+    if(change==='logout')fs.writeFileSync(root+'/out','');
+    if(change==='replaced'){
+      fs.renameSync(root+'/project',root+'/original');
+      fs.mkdirSync(root+'/project');
+    }
+    return {outcome:'selected',optionId:'allow'};
+  });
+  try{
+    const sessionId='thread-001',cwd=path.join(c.root,'project');fs.mkdirSync(cwd);
+    await c.request('initialize');
+    assert.ok((await c.request('session/new',{cwd})).result);
+    assert.ok((await c.request('session/set_mode',{sessionId,modeId:'acceptEdits'})).result);
+    const reply=await c.request('session/prompt',{sessionId,prompt:[{type:'text',text:'permission'}]});
+    assert.equal(requests,1);
+    if(change==='replaced'){
+      // The outer desktop lease stops the channel before forwarding the reply.
+      assert.equal(reply.error?.data?.kind,'unknown');
+      assert.equal(await c.stop,1);
+      assert.equal(fs.existsSync(c.root+'/decision'),false);
+      return;
+    }
+    assert.equal(fs.readFileSync(c.root+'/decision','utf8'),change==='none'?'accept':'decline');
+    assert.equal(reply.error,undefined);
+    assert.equal(reply.result.stopReason,'end_turn');
+  }finally{c.end();await c.stop;}
+});
+
 for(const mode of ['new','resume'])test('local '+mode+', pagination, model changes, streaming and cancellation',posix,async t=>{
   const c=launch(t,'acp');
   assert.equal((await c.request('initialize')).result.protocolVersion,1);

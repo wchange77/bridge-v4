@@ -55,19 +55,18 @@ function binding() {
   return {base:origin(target),auth};
 }
 
-function connect() {
-  const {base,auth}=binding();
+function connect({base,auth}=binding()) {
   // Fixed routes only. No redirects, cookies, proxies or caller-provided hosts.
   return (route, method='GET', body) => new Promise((resolve,reject)=>{
     const transport=base.protocol==='https:'?https:http;
-    const req=transport.request(new URL(route,base),{method,agent:false,
+    const req=transport.request(new URL(route,base),{method,agent:false,rejectUnauthorized:true,
       headers:{Authorization:'Bearer '+auth,'X-Bridge':'1',Accept:'application/json',
         ...(body ? {'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)} : {})}},response=>{
       const fail=(code)=>{response.destroy();reject(Error(code));};
-      if (response.statusCode!==200) return fail(response.statusCode===404?'unsupported':'denied');
+      if (response.statusCode!==200) return fail(response.statusCode===404?'unsupported':response.statusCode>=500?'connection':'denied');
       const data=[];let size=0;
       response.on('data',buf=>{
-        if((size+=buf.length)>524288) return fail('invalid');
+        if((size+=buf.length)>(route==='/api/vessel/control'?692224:524288)) return fail('invalid');
         data.push(buf);
       });
       response.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(data).toString('utf8')))}catch{reject(Error('invalid'))}});
@@ -191,4 +190,182 @@ async function onlineDevices(request=connect()) {
   return devices(state.devices).filter(d=>d.name!==state.current && !d.current && /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(d.name))
     .map(d=>d.name);
 }
-module.exports={read,handle,normalize,origin,share,seatFingerprint,onlineDevices};
+
+// Only the trusted desktop and the independent vessel client use this link.
+// It is deliberately absent from the plugin RPC and BroadcastChannel.
+function runLink(){return authorizedLink('runs');}
+function controlLink(){return authorizedLink('control');}
+function authorizedLink(service){
+  const first=binding();
+  const {base}=first;
+  if(base.protocol!=='https:'&&!['127.0.0.1','[::1]'].includes(base.hostname))throw Error('transport');
+  return async payload=>{
+    const current=binding();
+    if(current.base.href!==first.base.href||current.auth!==first.auth)throw Error('denied');
+    const response=await connect(current)('/api/vessel/'+service,'POST',JSON.stringify(payload));
+    const latest=binding();
+    if(latest.base.href!==first.base.href||latest.auth!==first.auth)throw Error('denied');
+    if(response?.schema!=='crush.'+service+'/1'||!response.data||typeof response.data!=='object')throw Error('invalid');
+    return response.data;
+  };
+}
+
+const fields=['from','to','project','repo','source'];
+const runId=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
+const offerId=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+function runRoute(input){
+  const device=s=>valid(s)&&/^[a-z][a-z0-9_-]{1,31}$/.test(s);
+  if(!input||!device(input.from)||!device(input.to)||input.from===input.to||!valid(input.project)||
+      input.project.length<2||input.project.length>80||!valid(input.repo)||input.repo.length<2||
+      !['codex','claude'].includes(input.source))throw Error('invalid');
+  return Object.fromEntries(fields.map(k=>[k,input[k]]));
+}
+function receipt(input,expected){
+  const {id,status,created,updated}=input??{};
+  if(!runId(id)||(expected!==undefined&&expected!==id)||
+      !['queued','preparing','running','done','cancelled','rejected','unknown','expired'].includes(status)||
+      !Number.isSafeInteger(created)||!Number.isSafeInteger(updated)||created<0||updated<created||updated>8640000000000000)
+    throw Error('invalid');
+  return {id,status,created,updated};
+}
+function senderRequest(input){
+  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('invalid');
+  const {op,id,text,offer}=input;
+  const keys=names=>{
+    if(Object.keys(input).length!==names.length||!names.every(k=>Object.hasOwn(input,k)))throw Error('invalid');
+  };
+  if(op==='run-list'){keys(['op']);return {op:'list'};}
+  if(!['run-recent','run-get','run-submit','run-cancel'].includes(op))throw Error('invalid');
+  const route=runRoute(input);
+  const action={op:op.slice(4)},allowed=['op',...fields];
+  if(op!=='run-recent'){
+    if(!runId(id))throw Error('invalid');
+    action.id=id;allowed.push('id');
+  }
+  if(op==='run-submit'){
+    if(!offerId(offer)||typeof text!=='string'||!text.trim()||Buffer.byteLength(text)>8192||
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u.test(text)||
+        !text.isWellFormed())throw Error('invalid');
+    Object.assign(action,{text,offer});allowed.push('text','offer');
+  }
+  keys(allowed);
+  return {op:'run',route,action};
+}
+async function runAction(input,send,confirm){
+  try{
+    const payload=senderRequest(input);
+    const request=send??runLink();
+    if(payload.action?.op==='submit'&&(!confirm||await confirm({...payload.route,id:payload.action.id,
+        text:payload.action.text,offer:payload.action.offer})!==true))throw Error('cancelled');
+    const data=await request(payload);
+    if(payload.op==='list'){
+      if(!Array.isArray(data?.routes)||data.routes.length>64||data.ttl!==45)throw Error('invalid');
+      const seen=new Set();
+      const routes=data.routes.map(row=>{
+        const route=runRoute(row.route),key=JSON.stringify(route);
+        if(seen.has(key)||!['sender','worker'].includes(row.side)||typeof row.online!=='boolean'||
+            (row.online?!offerId(row.offer):row.offer!==null))throw Error('invalid');
+        seen.add(key);
+        return {route,side:row.side,online:row.online,offer:row.offer};
+      });
+      return {ok:true,data:{routes,ttl:data.ttl}};
+    }
+    const action=payload.action;
+    if(action.op==='recent'){
+      if(!Array.isArray(data?.runs)||data.runs.length>50)throw Error('invalid');
+      return {ok:true,data:{runs:data.runs.map(item=>receipt(item))}};
+    }
+    if(action.op==='submit'){
+      if(typeof data?.duplicate!=='boolean')throw Error('invalid');
+      return {ok:true,data:{duplicate:data.duplicate,receipt:receipt(data.receipt,action.id)}};
+    }
+    const row=receipt(data,action.id);
+    if(action.op==='cancel'&&row.status!=='cancelled')throw Error('invalid');
+    return {ok:true,data:row};
+  }catch(e){
+    return {ok:false,error:['denied','invalid','timeout','cancelled','transport','unsupported','connection'].includes(e.message)
+      ?e.message:'unavailable'};
+  }
+}
+// Private process-to-process channel. These methods are not plugin tools.
+function packet(key,tag,data,open=false){
+  if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))throw Error('invalid');
+  const crypto=require('node:crypto');
+  const aad=Buffer.from('crush-messages/1/'+tag);
+  if(open){
+    if(!Buffer.isBuffer(data)||data.length<30)throw Error('invalid');
+    const d=crypto.createDecipheriv('aes-256-gcm',Buffer.from(key,'hex'),data.subarray(0,12));
+    d.setAAD(aad);
+    d.setAuthTag(data.subarray(-16));
+    return JSON.parse(Buffer.concat([d.update(data.subarray(12,-16)),d.final()]).toString('utf8'));
+  }
+  const iv=crypto.randomBytes(12);
+  const c=crypto.createCipheriv('aes-256-gcm',Buffer.from(key,'hex'),iv);
+  c.setAAD(aad);
+  return Buffer.concat([iv,c.update(JSON.stringify(data),'utf8'),c.final(),c.getAuthTag()]);
+}
+
+function desktopLink(service){
+  const root=path.join(fs.realpathSync(os.homedir()),'.crush-runtime');
+  const stat=fs.lstatSync(root);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||(process.getuid&&(stat.uid!==process.getuid()||(stat.mode&0o077))))throw Error('denied');
+  const active=[];
+  for(const file of fs.readdirSync(root)){
+    const match=/^(?:control|messages|workflow)-([1-9][0-9]{0,9})-([a-f0-9]{32})\.ipc$/.exec(file);
+    if(!file.startsWith(service+'-'))continue;
+    if(!match)continue;
+    try{process.kill(Number(match[1]),0);}catch(e){if(e.code==='ESRCH')continue;throw Error('denied');}
+    const target=path.join(root,file);
+    if(fs.lstatSync(target).nlink!==1)throw Error('denied');
+    const row=JSON.parse(loadLocal(target,1024,true));
+    if(row.version!==1||row.id!==match[2]||row.pid!==Number(match[1])||
+      !Number.isInteger(row.port)||row.port<1||row.port>65535||!offerId(row.key))throw Error('invalid');
+    active.push(row);
+  }
+  if(active.length!==1)throw Error('inactive');
+  return active[0];
+}
+
+async function gatewayCall(kind,input,current){
+  if(!['desktop','im','plugin'].includes(kind))throw Error('denied');
+  return localCall('messages',kind,input,current);
+}
+function controlCall(input,current){return localCall('control','control',input,current);}
+function workflowCall(input,current){return localCall('workflow','workflow',input,current);}
+async function localCall(service,kind,input,current){
+  const control=service==='control';
+  if(typeof current!=='function'||!current())throw Error('denied');
+  const tag=service==='messages'?'':service+'/';
+  const link=desktopLink(service),id=require('node:crypto').randomBytes(16).toString('hex');
+  const data=packet(link.key,tag+'request',{id,kind,input,now:Date.now()});
+  if(data.length>(control?524288:16384))throw Error('invalid');
+  const response=await new Promise((resolve,reject)=>{
+    const req=http.request({hostname:'127.0.0.1',port:link.port,agent:false,path:'/local',method:'POST',
+      headers:{'Content-Type':'application/octet-stream','Content-Length':data.length}},res=>{
+      if(res.statusCode!==200){res.destroy();reject(Error('denied'));return;}
+      const bytes=[];let length=0;
+      res.on('error',()=>reject(Error('connection')));
+      res.on('data',chunk=>{
+        if((length+=chunk.length)>524288){res.destroy();reject(Error('invalid'));}
+        else bytes.push(chunk);
+      });
+      res.on('end',()=>resolve(Buffer.concat(bytes)));
+    });
+    const timeout=setTimeout(()=>req.destroy(Error('timeout')),control?6500:18000);
+    const watch=setInterval(()=>{try{if(current())return;}catch{}req.destroy(Error('denied'));},100);
+    req.on('error',e=>reject(Error(['denied','timeout'].includes(e.message)?e.message:'connection')));
+    req.once('close',()=>{clearInterval(watch);clearTimeout(timeout);});
+    try{
+      if(current()){req.end(data);return;}
+    }catch{}
+    req.destroy(Error('denied'));
+  });
+  if(!current())throw Error('denied');
+  const after=desktopLink(service);
+  if(after.id!==link.id||after.key!==link.key||after.port!==link.port)throw Error('denied');
+  const value=packet(link.key,tag+'response/'+id,response,true);
+  if(value?.ok!==true)throw Error(typeof value?.error==='string'?value.error:'invalid');
+  return value.data;
+}
+module.exports={read,handle,normalize,origin,share,seatFingerprint,onlineDevices,runLink,runAction,runRoute,receipt,
+  packet,gatewayCall,controlLink,controlCall,workflowCall};

@@ -14,7 +14,7 @@
 
 ## 网页与消息接口
 
-Cindy 的 `message.menu` 可以打开任务页。v0.1.174 的 `pluginUiSelection` 只从当前任务区返回选文，消息菜单本身不保证传递整条消息，也不包含浏览器网页选区。Gemini 等网页可先复制再粘贴。
+Cindy 的 `message.menu` 可以打开任务页。v0.1.184 的 `pluginUiSelection` 只在选区两端都属于当前任务时返回选文，最多保留 128,000 个 UTF-16 代码单元，消息菜单本身不保证传递整条消息，也不包含浏览器网页选区。Gemini 等网页可先复制再粘贴。
 
 舰桥 0.5.0 在浏览器工具栏加入「保存选文到对话库」。点击后只把非编辑区的选文和来源类别传给当前插件的确认页面，插件不获取网页控制权。可以修改或取消，点击「确认保存」后才会写库。原版宿主仍支持手动粘贴。
 
@@ -25,6 +25,6 @@ node --test test.cjs
 node browser.test.cjs
 ```
 
-使用 Node 22.13+。浏览器夹具需本地 Playwright 与 Chromium。夹具使用合成数据、真实 SQLite 和模拟宿主传输。另已使用 v0.1.174 的清单校验器和隔离 GhostManager 验证导入、启停、重新加载和卸载。模型、账号和真实对话未参与测试。
+使用 Node 22.13+。浏览器夹具需本地 Playwright 与 Chromium。夹具使用合成数据、真实 SQLite 和模拟宿主传输。另已使用 v0.1.184 的清单校验器和隔离 GhostManager 验证导入、启停、重新加载和卸载。模型、账号和真实对话未参与测试。
 
-参考 [宿主持久化作品库](https://github.com/makecindy/cindy/blob/v0.1.174/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-files-and-library.md)、[插件页面与入口](https://github.com/makecindy/cindy/blob/v0.1.174/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-host-ui.md)。
+参考 [宿主持久化作品库](https://github.com/makecindy/cindy/blob/v0.1.184/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-files-and-library.md)、[插件页面与入口](https://github.com/makecindy/cindy/blob/v0.1.184/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-host-ui.md)。

@@ -1,6 +1,6 @@
 # crush · 本机 Agent 插件
 
-适配 Cindy v0.1.174 的五个独立插件。只安装需要的包。每个引擎使用本机已有的命令与原生配置，安装插件不会安装第三方 CLI。
+0.6.5 包含适配 Cindy v0.1.184 的五个独立插件。只安装需要的包。每个引擎使用本机已有的命令与原生配置，安装插件不会安装第三方 CLI。
 
 | 目录 | 入口 | 行为 |
 |---|---|---|
@@ -24,7 +24,29 @@ Antigravity 先通过本机协议检查状态，已授权时使用 `agy models` 
 
 DeepSeek 先在隔离目录核对当前命令是否支持重定向会话记录。验证通过且本机网络就绪后，使用临时目录取得当前登录可见的分组。探测不发送聊天内容。旧版命令无法安全获取分组时只显示能核实的能力。
 
-模型名称后面的「桌面登录」和「API」代表两种不同的授权。前者优先选择 Flash，后者需要另行配置且可能按量计费。显式选择优先于默认值。宿主保留完整的服务商和模型标识，并在发送前向原生程序确认选择。Mac 可从「最近会话」预览本机记录，导入由用户逐条选择。
+模型名称后面的「桌面登录」和「API」代表两种不同的授权。前者优先选择 Flash，后者需要另行配置且可能按量计费。显式选择优先于默认值。宿主保留完整的服务商和模型标识，并在发送前向原生程序确认选择。Mac 上的 DeepSeek 历史保留在原私有环境，通用会话列表和远端导入都不展示。
+
+## 桌面和独立服务
+
+桌面原生对话通过每个插件自己的 ACP 入口接入[本机运行核心](../../docs/runtime/README.md)。主进程从当前用户的会话行推导绑定。界面只能提交本机对话标识和核对过的修订号，无法指定底层线程或配置目录。能力栏展示已获批准的原生程序、配置类型和恢复方法，打开能力栏不会发送指令。
+
+同一会话正在执行时，独立服务和桌面不能重复接管。如果进程中断或回复无法确认，先核对原记录和文件变更。再点「我已核对结果」和「确认已核对，恢复输入」。等待期间禁止后台续跑，核对本身不会再次投递消息。
+
+独立服务按启动参数加载同一批原生驱动，另含受限的 ZCode 文本适配器。Claude 在该服务内使用原生 CLI。ZCode 本轮没有增加桌面随附包。Pi 保持独立可选，原生对话失败时不会转交给它。
+
+## 配置与恢复
+
+| 原生程序 | 独立目录 | 恢复证据 |
+|---|---|---|
+| Codex | `CODEX_HOME` | 本机登录、离线协议中声明 `thread/resume` 和 `threadId`，恢复时核对返回的线程 ID |
+| Gemini CLI | `GEMINI_CLI_HOME` | 只使用原生 ACP 声明的 `session/resume` 或 `session/load` |
+| Antigravity | `ANTIGRAVITY_HOME` | 只采用原配置协商的 ACP 能力 |
+| DeepSeek | `DSH_HOME` | 核对原生 ID、ACP 能力及桌面授权分组 |
+| Claude | `CLAUDE_CONFIG_DIR` | 使用原终端入口，通用导入只作本机归档 |
+
+宿主按插件版本摘要、授权和启用状态核对本机入口。一个引擎只能继承自己的配置目录。路径必须是本机已有的绝对目录。显式目录失效时不再尝试另一份默认登录。终端中的 Cage、ReClaude 等入口继续遵循原生环境。
+
+「最近会话」预览不启动模型。导入按设备、引擎、配置和原生 ID 区分同名记录。插件已停用、配置已变更、登录失效或恢复能力未确认时，先在原设备修复并重新检测。归档可以查阅，不能直接启动模型。未经明确选择，不会把历史内容交给另一引擎。
 
 环境变量保持白名单。原生子进程可接收 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY、NO_PROXY 和对应的小写名称。先使用已有显式代理配置。未设置代理且启用了网络巡线时，只有通过验证的本机回环地址能作为自动代理来源。桥接器不代替用户进行工具审批。Windows 直接使用已识别的官方启动器和 Node 可执行程序。
 
@@ -32,7 +54,7 @@ Claude 面板只核对入口文件存在性。舰桥首页的「本机工具」�
 
 ## 验证
 
-修改 `src/` 或 `build.py` 后重新生成插件目录。打包白名单只包含插件本身，不收集宿主文件。执行以下测试。
+修改 `src/`、`build.py`、`package_layout.py` 或共用的 `../../packages/` 和 `../../adapters/` 后重新生成插件目录。打包白名单只包含插件本身，不收集宿主文件。执行以下测试。
 
 ```sh
 python3 -B build.py --pack
@@ -42,4 +64,4 @@ CINDY_SOURCE=/path/to/cindy node tests/host-smoke.cjs
 
 前一组测试使用临时模拟命令，验证固定参数、原生字节流、权限与取消消息、额外参数拒绝和状态发布，POSIX 可执行文件用例仅在 Linux 和 macOS 运行。可指定 `CINDY_VALIDATOR` 为已构建的清单校验模块。最后一条需要已安装依赖的 Cindy 源码，在临时目录中运行官方插件管理器，不修改客户端。
 
-[执行引擎协议](https://github.com/makecindy/cindy/blob/v0.1.174/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-harnesses.md) · [插件 Node 进程](https://github.com/makecindy/cindy/blob/v0.1.174/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-node-worker.md)
+[执行引擎协议](https://github.com/makecindy/cindy/blob/v0.1.184/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-harnesses.md) · [插件 Node 进程](https://github.com/makecindy/cindy/blob/v0.1.184/apps/desktop/resources/system-skills/cindy-plugin-creator/references/plugin-node-worker.md)

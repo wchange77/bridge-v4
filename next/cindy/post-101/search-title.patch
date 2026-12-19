@@ -1,0 +1,49 @@
+diff --git a/apps/desktop/src/renderer/features/cc-agent/sidebar/ConversationSearchBox.tsx b/apps/desktop/src/renderer/features/cc-agent/sidebar/ConversationSearchBox.tsx
+--- a/apps/desktop/src/renderer/features/cc-agent/sidebar/ConversationSearchBox.tsx
++++ b/apps/desktop/src/renderer/features/cc-agent/sidebar/ConversationSearchBox.tsx
+@@ -1634,6 +1634,24 @@
+   const [editValue, setEditValue] = useState('');
+   const committedRef = useRef(false);
+   const rowButtonRef = useRef<HTMLButtonElement>(null);
++  const [tipAnchor, setTipAnchor] = useState<HTMLButtonElement | null>(null);
++  const [tipSide, setTipSide] = useState<'right' | 'bottom'>('bottom');
++
++  useEffect(() => {
++    const win = tipAnchor?.ownerDocument.defaultView;
++    if (!tipAnchor || !win) return;
++    // Radix can flip left/right, but neither side fits when the result fills the window.
++    // Reserve the tooltip's 500px maximum plus its offset and a small edge gap.
++    const place = () => setTipSide(win.innerWidth - tipAnchor.getBoundingClientRect().right >= 512 ? 'right' : 'bottom');
++    place();
++    win.addEventListener('resize', place);
++    const observer = new ResizeObserver(place);
++    observer.observe(tipAnchor);
++    return () => {
++      observer.disconnect();
++      win.removeEventListener('resize', place);
++    };
++  }, [tipAnchor]);
+   const dragStartTargetRef = useRef<Element | null>(null);
+   const draggingActiveRef = useRef(false);
+   const onDragSessionEndRef = useRef(onDragSessionEnd);
+@@ -1937,14 +1955,18 @@
+       ) : (
+         <Tip
+           text={tooltip}
+-          side="right"
++          side={tipSide}
+           delay={250}
+           controlledOpen={menuPos !== null || isDragging ? false : undefined}
+           resetHoverOnControlChange
+-          contentClassName="max-w-[500px] break-words"
++          contentClassName="max-w-[min(500px,calc(100vw-16px))] break-normal [overflow-wrap:anywhere]"
+         >
+           <button
+             ref={rowButtonRef}
++            onPointerEnter={(event) => setTipAnchor(event.currentTarget)}
++            onPointerLeave={() => setTipAnchor(null)}
++            onFocus={(event) => setTipAnchor(event.currentTarget)}
++            onBlur={() => setTipAnchor(null)}
+             type="button"
+             {...dragProps}
+             onMouseDown={preventMiddleClickAutoscroll}

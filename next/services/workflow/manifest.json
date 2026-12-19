@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "id": "crush-workflow",
+  "kind": "service",
+  "launch": "on-demand",
+  "worker": null,
+  "idle": "until-disabled",
+  "idleSeconds": null,
+  "minimum": "0.8.5",
+  "platforms": ["linux", "darwin", "win32"],
+  "surfaces": ["desktop", "cli"],
+  "capabilities": ["lead", "worker", "worktree", "review", "recovery", "manual-gate", "test-receipts"],
+  "permissions": ["network:loopback", "network:authorized-vessel", "storage:local-profile", "workspace:public"],
+  "dependencies": ["bridge-vessel"],
+  "tools": [],
+  "data": "local-profile",
+  "health": "passive"
+}
