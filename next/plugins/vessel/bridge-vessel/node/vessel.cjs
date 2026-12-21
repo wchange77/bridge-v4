@@ -5,6 +5,7 @@ const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
 const https = require('node:https');
+const {createHash} = require('node:crypto');
 
 function loadLocal(file, maxBytes, sensitive) {
   if (!path.isAbsolute(file)) throw Error('configuration');
@@ -99,6 +100,77 @@ function devices(rows) {
     return {name,current,age};
   });
 }
+function workspaceDevices(snapshot) {
+  if(snapshot?.schema!=='bridge.workspace/1'||typeof snapshot.version!=='string'||
+    !/^\d+\.\d+\.\d+$/.test(snapshot.version)||!valid(snapshot.current))throw Error('invalid');
+  return devices(snapshot.devices);
+}
+function failure(error) {
+  if(error?.code==='ENOENT')return 'missing';
+  return ['denied','timeout','unsupported','connection'].includes(error?.message)?error.message:'unavailable';
+}
+function checkedPresence(snapshot,post) {
+  const peers=workspaceDevices(snapshot);
+  const self=peers.filter(row=>row.current);
+  if(self.length!==1||self[0].name!==snapshot.current||new Set(peers.map(row=>row.name)).size!==peers.length)
+    throw Error('invalid');
+  // The server timestamps a successful registration with the snapshot clock.
+  // A full device table can still contain our earlier visit without renewing it.
+  if(post&&self[0].age!==0)throw Error('invalid');
+  return peers;
+}
+
+// A directory read may refresh the list but cannot register this desktop.
+// Keep only an in-memory comparison value, never the original bearer token.
+function bindingKey({base,auth}) {
+  return createHash('sha256').update(base.href).update('\0').update(auth).digest('hex');
+}
+function directoryView(key,self,version) {
+  const current=()=>{
+    try {return bindingKey(binding())===key;} catch {return false;}
+  };
+  async function read(active) {
+    if(!active())throw Error('inactive');
+    const now=binding();
+    if(bindingKey(now)!==key)throw Error('denied');
+    const snapshot=await connect(now)('/api/vessel/workspace','GET');
+    if(!active())throw Error('inactive');
+    if(!current())throw Error('denied');
+    const peers=checkedPresence(snapshot,false);
+    if(snapshot.current!==self||snapshot.version!==version)throw Error('invalid');
+    return peers;
+  }
+  return {current,read};
+}
+
+// Desktop-only. Keep both requests on one binding. A legacy project list is
+// useful for browsing but cannot acknowledge this device's heartbeat.
+async function desktopPresence(current,accept) {
+  if(typeof current!=='function'||!current())throw Error('inactive');
+  try {
+    const pinned=binding();
+    const request=connect(pinned);
+    const stillBound=()=>{
+      if(!current())throw Error('inactive');
+      const now=binding();
+      if(now.base.href!==pinned.base.href||now.auth!==pinned.auth)throw Error('denied');
+    };
+    const route='/api/vessel/workspace';
+    const pulse=await request(route,'POST');
+    stillBound();
+    const peers=checkedPresence(pulse,true);
+    const sample=await request(route,'GET');
+    stillBound();
+    checkedPresence(sample,false);
+    if(sample.current!==pulse.current||sample.version!==pulse.version)throw Error('invalid');
+    const count=normalize(sample.projects).length;
+    if(typeof accept==='function')accept(directoryView(bindingKey(pinned),pulse.current,pulse.version));
+    return {status:'online',verified:true,peers:peers.length,version:pulse.version,count};
+  } catch(error) {
+    if(!current())throw Error('inactive');
+    return {status:failure(error),verified:false};
+  }
+}
 async function read(kind, platform=process.platform, request=null, project) {
   const empty=status=>({status,projects:[]});
   if(!['vessel/list','vessel/check','vessel/pulse','vessel/team'].includes(kind))return empty('unsupported');
@@ -130,15 +202,13 @@ async function read(kind, platform=process.platform, request=null, project) {
       return {status:platform==='darwin'?'summary':'ok',projects:platform==='darwin'?[]:rows,
         device:{count:rows.length,version:'基础接口',peers:[]}};
     }
-    if(snapshot?.schema!=='bridge.workspace/1'||!/^\d+\.\d+\.\d+$/.test(snapshot.version)||!valid(snapshot.current))throw Error('invalid');
-    const peers=devices(snapshot.devices);
+    const peers=workspaceDevices(snapshot);
     if(pulse)return {status:'online',peers:peers.length,version:snapshot.version};
     const rows=normalize(snapshot.projects);
     const device={version:snapshot.version,count:rows.length,peers:platform==='darwin'?[]:peers,online:peers.length};
     return {status:platform==='darwin'?'summary':'verified',projects:platform==='darwin'?[]:rows,device};
   } catch(e) {
-    const status=e.code==='ENOENT'?'missing':['denied','timeout','unsupported','connection'].includes(e.message)?e.message:'unavailable';
-    return empty(status);
+    return empty(failure(e));
   }
 }
 async function handle(row, handler=read) {
@@ -367,5 +437,5 @@ async function localCall(service,kind,input,current){
   if(value?.ok!==true)throw Error(typeof value?.error==='string'?value.error:'invalid');
   return value.data;
 }
-module.exports={read,handle,normalize,origin,share,seatFingerprint,onlineDevices,runLink,runAction,runRoute,receipt,
+module.exports={read,handle,normalize,origin,share,seatFingerprint,onlineDevices,desktopPresence,runLink,runAction,runRoute,receipt,
   packet,gatewayCall,controlLink,controlCall,workflowCall};

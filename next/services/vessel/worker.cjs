@@ -222,7 +222,7 @@ class Receiver {
       check(!this.#stopping&&(!previous||previous===key),'denied');
       const turn=await this.#call('turn/send',{key,requestId:requestId(id,'send'),text,write:false});
       if(turn.status==='done'&&!turn.duplicate){
-        if(message)this.#delivery.complete(id);
+        if(message){this.#verify();this.#delivery.complete(id,this.#project);}
         if(this.#workflow)await this.#workflow.complete(id,key,this.#worker);
       }
     }catch(error){

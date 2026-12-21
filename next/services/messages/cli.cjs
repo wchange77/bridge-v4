@@ -15,7 +15,7 @@ const usage=[
   'node messages.cjs describe',
   'node messages.cjs init --room NAME --project PROJECT --repo REPO --from DEVICE --to DEVICE --source codex|claude',
   'node messages.cjs info --room NAME',
-  'node messages.cjs receive --room NAME --workspace ABSOLUTE --public [--share-answer]',
+  'node messages.cjs receive --room NAME --workspace ABSOLUTE --public [--share-answer [--share-workspace]]',
   'node messages.cjs serve --room NAME [--mobile PORT [--origin https://HOST [--cloud]]] [--desktop view|read|send] [--im CHANNELS] [--stdio]',
   'node messages.cjs plugin --channel CHANNEL < verified-event.json',
   'CHANNELS: '+supported.join(','),
@@ -27,7 +27,7 @@ function parse(args){
   const [command,...rest]=args;
   const required={'--help':[],describe:[],init:['room','from','to','repo','project','source'],info:['room'],
     receive:['room','workspace','public'],serve:['room'],plugin:['channel']};
-  const optional={receive:['share-answer'],serve:['mobile','origin','cloud','desktop','im','stdio']};
+  const optional={receive:['share-answer','share-workspace'],serve:['mobile','origin','cloud','desktop','im','stdio']};
   check(Object.hasOwn(required,command));
   const allowed=new Set([...required[command],...optional[command]??[]]);
   const data={command};
@@ -36,7 +36,7 @@ function parse(args){
     check(/^--[a-z]+(-[a-z]+)?$/.test(token));
     const key=token.slice(2);
     check(allowed.delete(key));
-    if(['public','share-answer','cloud','stdio'].includes(key))data[key]=true;
+    if(['public','share-answer','share-workspace','cloud','stdio'].includes(key))data[key]=true;
     else{
       const value=rest.shift();
       check(typeof value==='string'&&value&&!value.startsWith('--'));
@@ -44,7 +44,7 @@ function parse(args){
     }
   }
   check(required[command].every(k=>Object.hasOwn(data,k)));
-  if(command==='receive')check(path.isAbsolute(data.workspace));
+  if(command==='receive')check(path.isAbsolute(data.workspace)&&(!data['share-workspace']||data['share-answer']));
   if(command==='plugin')check(supported.includes(data.channel));
   if(command==='serve'){
     check(data.mobile||data.desktop||data.im);
@@ -128,7 +128,10 @@ async function main(args=process.argv.slice(2)){
     const {command,room:name,...route}=options;
     const room=command==='init'?initRoom(name,route):new Room(name);
     if(command==='receive'){
-      const delivery=new Delivery(room,options['share-answer']);
+      const shareStatus=options['share-workspace']===true;
+      check(!shareStatus||room.route.source==='codex','denied');
+      const project=shareStatus?new (require('../workflow/project.cjs').Project)(options.workspace):undefined;
+      const delivery=new Delivery(room,options['share-answer'],project);
       try{
         return await receive({root:options.workspace,publicOnly:true,route:room.route,delivery});
       }catch(error){delivery.close();throw error;}

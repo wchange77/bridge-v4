@@ -120,6 +120,7 @@ class ViewerGate{
   #displayed;
   #sent;
   #epoch;
+  #retiredScreen;
   #frames=new Map();
   #armed=false;
   #arming=false;
@@ -136,7 +137,12 @@ class ViewerGate{
     this.#displayed=this.#sent=this.#active=null;
   }
   pause(){
-    if(this.#displayed)this.#release={epoch:this.#epoch,proof:this.#displayed,action:'release',events:[]};
+    if(this.#displayed){
+      this.#release={epoch:this.#epoch,proof:this.#displayed,action:'release',events:[]};
+      // An in-flight screen from this epoch cannot authorize another arm.
+      // Before the first presentation no release is sent, so keep that epoch usable.
+      if(this.#source==='screen')this.#retiredScreen=this.#epoch;
+    }
     this.#clear();
   }
   get armed(){
@@ -151,12 +157,13 @@ class ViewerGate{
     check(id(epoch)&&id(proof)&&flag(armed)&&!this.#frames.has(proof));
     sample(this.#source,frame);
     const now=this.#now();
+    if(epoch===this.#epoch&&this.#displayed&&!fresh(this.#frames.get(this.#displayed),now))this.pause();
+    if(epoch===this.#retiredScreen)return null;
     if(epoch!==this.#epoch){
       this.#clear();
       this.#epoch=epoch;
       this.#release=null;
     }
-    if(this.#displayed&&!fresh(this.#frames.get(this.#displayed),now))this.pause();
     if(this.#armed&&!armed)this.#clear();
     if(armed&&this.#arming&&this.#sent){
       this.#armed=true;this.#arming=false;

@@ -10,6 +10,13 @@ mkdir -p "$d"/{DEBIAN,usr/share/applications,usr/lib,usr/bin,usr/share/icons/hic
 cp -a build-100/linux-shell "$d/usr/lib/bridge-vessel"
 ln -s ../lib/bridge-vessel/bridge-vessel "$d/usr/bin/bridge-vessel"
 cp build-100/linux-shell/resources/icon.png "$d/usr/share/icons/hicolor/512x512/apps/bridge-vessel.png"
+# Only public assets in this new package. Source checkouts may use umask 077.
+assets="$d/usr/lib/bridge-vessel/resources"
+for file in bridge-connector.cjs Cindy-LICENSE Cindy-NOTICE crush-tray.png companion-preset-avatars/cindy.png \
+    app-icons/{cat,mark-dark,mark-light,wordmark-dark,wordmark-light}.png; do
+  [[ -f "$assets/$file" && ! -L "$assets/$file" && "$(realpath "$assets/$file")" == "$(realpath "$assets")/$file" ]]
+  chmod 0644 "$assets/$file"
+done
 chmod -R go-w "$d/usr"
 chmod 4755 "$d/usr/lib/bridge-vessel/chrome-sandbox"
 cat > "$d/DEBIAN/control" <<EOF

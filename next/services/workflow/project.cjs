@@ -147,6 +147,44 @@ class Project{
     settings(root,meta,this.#checked);
     return checkout(root,meta,this.#checked);
   }
+  localOverview(){
+    // The root is selected on this machine. No filenames or file contents in this projection.
+    const head=this.check(),root=this.base.root;
+    const sample=()=>git(root,['status','--porcelain=v2','--branch','--no-renames','-z',
+      '--untracked-files=normal','--ignore-submodules=none'],12000,true);
+    const output=sample(),rows=output.split('\0');
+    check(rows.pop()===''&&rows.shift()==='# branch.oid '+head,'stale');
+    const ref=rows.shift();
+    check(ref?.startsWith('# branch.head '),'mismatch');
+    const branch=ref.slice('# branch.head '.length);
+    check(branch.length>0&&branch.length<=1024&&!/[\p{Cc}\p{Cf}\ufffd]/u.test(branch),'mismatch');
+    let ahead=null,behind=null,changed=0,untracked=0;
+    for(const row of rows){
+      if(row.startsWith('# branch.ab ')){
+        const counts=/^# branch\.ab \+(\d+) -(\d+)$/.exec(row);
+        check(counts&&ahead===null,'mismatch');
+        ahead=Number(counts[1]);behind=Number(counts[2]);
+        check(Number.isSafeInteger(ahead)&&Number.isSafeInteger(behind),'mismatch');
+      }else if(row.startsWith('1 '))changed++;
+      else if(row.startsWith('? '))untracked++;
+      else check(row.startsWith('# branch.upstream '),'mismatch');
+    }
+    // Show availability of the two conventional, tracked files. No content or paths leave this process.
+    const tracked=new Set(git(root,['ls-files','-z','--','docs/HANDOFF.md','docs/log.tsv'],4500,true).split('\0'));
+    const present=name=>{
+      if(!tracked.has('docs/'+name))return false;
+      const dir=path.join(root,'docs');
+      try{
+        if(!fs.lstatSync(dir).isDirectory())return false;
+        const stat=fs.lstatSync(path.join(dir,name));
+        return stat.isFile()&&stat.nlink===1;
+      }catch(error){if(error.code==='ENOENT')return false;throw new Fault('denied');}
+    };
+    const handoff=present('HANDOFF.md'),decisions=present('log.tsv');
+    check(this.check()===head&&sample()===output,'stale');
+    return {head,branch:branch==='(detached)'?null:branch,ahead,behind,
+      dirty:changed+untracked>0,changed,untracked,handoff,decisions};
+  }
   inspect(){
     return state(this.base.root,this.check());
   }

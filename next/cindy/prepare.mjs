@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '5703027da876b87484cb7f8fc37086b9fae8e332';
-const expectedTree = '91a1177fc9913457c10cbad678551b1a6b70ac70';
+const expectedTree = '42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy-100');
@@ -44,7 +44,9 @@ if (fresh) {
   git('apply', '--index', '--unidiff-zero', patch);
   mkdirSync(path.join(dest, sdk), { recursive: true });
   for (const {input, file} of sdkInputs) {
-    copyFileSync(input, path.join(dest, file), constants.COPYFILE_EXCL);
+    const baseline = file.endsWith('/component-revisions.json')
+      ? fileURLToPath(new URL('./post-104/component-102.json', import.meta.url)) : input;
+    copyFileSync(baseline, path.join(dest, file), constants.COPYFILE_EXCL);
     git('add', '--', file);
   }
   const portrait = 'apps/desktop/src/renderer/assets/bot-presets/crush.png';
@@ -173,6 +175,10 @@ if (fresh) {
     git('apply', '--index', '--whitespace=error-all', fix);
     git('diff', '--cached', '--check', '2e2ff6c7ae9e32f99e4430912c73553e2a1cf49b');
   }
+  if (git('write-tree') !== '91a1177fc9913457c10cbad678551b1a6b70ac70') throw Error('Wrong 1.0.2 baseline');
+  const daily = fileURLToPath(new URL('./post-104/daily.patch', import.meta.url));
+  git('apply', '--check', '--index', '--whitespace=error-all', daily);
+  git('apply', '--index', '--whitespace=error-all', daily);
 }
 for (const {input, file} of sdkInputs) {
   const target = path.join(dest, file);

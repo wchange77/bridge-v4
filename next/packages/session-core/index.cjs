@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const fs=require('node:fs');
 const path=require('node:path');
 const {LedgerDatabase,privateDirectory}=require('./ledger.cjs');
-const {id,check,checkKey,digest,nativeId}=require('../protocol/index.cjs');
+const {Fault,id,check,checkKey,digest,nativeId}=require('../protocol/index.cjs');
 const {scope,workspace}=require('./identity.cjs');
 
 const SCHEMA=[
@@ -27,6 +27,7 @@ function directoryKey(location){
   return digest(['dir-v1',String(stat.dev),String(stat.ino)]);
 }
 const HANDOFF_TTL=24*60*60*1000;
+const DRAFT_LIMIT=32;
 const ticketOf=value=>digest(['request',id(value)]);
 function receipt(row,duplicate=false){
   return {status:row.status,kind:row.kind,...(row.key?{key:row.key}:{}),
@@ -188,32 +189,56 @@ class Journal{
   }
   // A draft reserves the existing device-wide ticket without acquiring a
   // session, storing the selection or starting a worker. The client keeps the text.
-  saveDraft({requestId,from,fromBound,key,bound,signature}){
+  saveDraft(item){
+    const [result]=this.saveDrafts([item]);
+    if(result instanceof Fault)throw result;
+    return result;
+  }
+  // Share the durable commit for adjacent reservations. A rejected item must
+  // not leave repairs or expiry changes behind. SQLite errors abort the group.
+  saveDrafts(items,verify){
+    check(Array.isArray(items)&&items.length>0&&items.length<=DRAFT_LIMIT,'overflow');
+    return this.#transaction(()=>items.map((item,index)=>{
+      const grouped=items.length>1;
+      if(grouped)this.#sql('SAVEPOINT draft_item').run();
+      let row;
+      try{
+        verify?.(index);
+        row=this.#reserveDraft(item);
+      }catch(error){
+        if(!grouped||!(error instanceof Fault)||error.kind==='state')throw error;
+        this.#sql('ROLLBACK TO draft_item').run();
+        this.#sql('RELEASE draft_item').run();
+        return error;
+      }
+      if(grouped)this.#sql('RELEASE draft_item').run();
+      // Observing an expired reservation must persist its expiry even though
+      // the caller receives a stale result.
+      return row.status==='draft'?{status:'draft',expires:row.updated+HANDOFF_TTL}:new Fault('stale');
+    }));
+  }
+  #reserveDraft({requestId,from,fromBound,key,bound,signature}){
     const ticket=ticketOf(requestId);
     check(/^[a-f0-9]{64}$/.test(signature));
-    const row=this.#transaction(()=>{
-      const sender=this.#session(checkKey(from)),receiver=this.#session(checkKey(key));
-      check(sender?.scope===fromBound&&receiver?.scope===bound,'missing');
-      check(sender.project===receiver.project&&sender.source!==receiver.source,'mismatch');
-      for(const session of [sender,receiver]){
-        check(session.state!=='unknown','unknown');
-        check(session.state==='ready'&&(!session.owner||session.owner===this.#owner),'occupied');
-      }
-      const old=this.#operation(ticket);
-      if(old){
-        check(old.kind==='handoff'&&old.scope===bound&&old.key===key&&old.signature===signature,'conflict');
-        return old;
-      }
-      const now=Date.now();
-      this.#sql("UPDATE operations SET status='expired' WHERE key=? AND status='draft' AND (updated<=? OR updated>?)")
-        .run(key,now-HANDOFF_TTL,now);
-      check(this.#sql("SELECT count(*) AS n FROM operations WHERE key=? AND status='draft'").get(key).n<32,'overflow');
-      this.#sql("INSERT INTO operations VALUES (?,?,'handoff',?,?,NULL,NULL,'draft',?)")
-        .run(ticket,bound,signature,key,now);
-      return {status:'draft',updated:now};
-    });
-    check(row.status==='draft','stale');
-    return {status:'draft',expires:row.updated+HANDOFF_TTL};
+    const sender=this.#session(checkKey(from)),receiver=this.#session(checkKey(key));
+    check(sender?.scope===fromBound&&receiver?.scope===bound,'missing');
+    check(sender.project===receiver.project&&sender.source!==receiver.source,'mismatch');
+    for(const session of [sender,receiver]){
+      check(session.state!=='unknown','unknown');
+      check(session.state==='ready'&&(!session.owner||session.owner===this.#owner),'occupied');
+    }
+    const old=this.#operation(ticket);
+    if(old){
+      check(old.kind==='handoff'&&old.scope===bound&&old.key===key&&old.signature===signature,'conflict');
+      return old;
+    }
+    const now=Date.now();
+    this.#sql("UPDATE operations SET status='expired' WHERE key=? AND status='draft' AND (updated<=? OR updated>?)")
+      .run(key,now-HANDOFF_TTL,now);
+    check(this.#sql("SELECT count(*) AS n FROM operations WHERE key=? AND status='draft'").get(key).n<DRAFT_LIMIT,'overflow');
+    this.#sql("INSERT INTO operations VALUES (?,?,'handoff',?,?,NULL,NULL,'draft',?)")
+      .run(ticket,bound,signature,key,now);
+    return {status:'draft',updated:now};
   }
   discardDraft(requestId,bound){
     return this.#transaction(()=>{
@@ -319,4 +344,4 @@ class Journal{
     }finally{this.#db.close();this.#closed=true;}
   }
 }
-module.exports={Journal,privateDirectory};
+module.exports={Journal,privateDirectory,DRAFT_LIMIT};

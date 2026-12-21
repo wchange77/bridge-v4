@@ -4,7 +4,7 @@ const {check}=require('../../packages/protocol/index.cjs');
 const {runLink,workflowCall}=require('../../plugins/vessel/bridge-vessel/node/vessel.cjs');
 const {parse:parseVessel,serve}=require('../vessel/cli.cjs');
 const {LocalPort}=require('../vessel/port.cjs');
-const {publicUser}=require('./project.cjs');
+const {Project,publicUser}=require('./project.cjs');
 const {Lead}=require('./lead.cjs');
 const {receiver}=require('./remote.cjs');
 const {bridgeIssue,label,hash}=require('./contract.cjs');
@@ -12,6 +12,7 @@ const {bridgeIssue,label,hash}=require('./contract.cjs');
 const usage=[
   'node workflow.cjs lead --public --workspace ABSOLUTE --project PROJECT --repo REPO --allow codex,claude [--vessel] [--allow-edits] [--review-diff] [--test-suite FILE --test-sha256 HEX]',
   'node workflow.cjs work --public --workspace ABSOLUTE --project PROJECT --repo REPO --from DEVICE --to DEVICE --source codex|claude [--review-diff] [--test-suite FILE --test-sha256 HEX]',
+  'node workflow.cjs workspace --public --workspace ABSOLUTE (local metadata only)',
   'node workflow.cjs status',
   'node workflow.cjs describe',
   'Verification nodes require a locally trusted absolute .test.cjs file outside the checkout and its SHA-256.',
@@ -37,6 +38,11 @@ function parse(args){
   }
   const reviewDiff=rest.includes('--review-diff');
   if(reviewDiff)rest.splice(rest.indexOf('--review-diff'),1);
+  if(command==='workspace'){
+    check(!reviewDiff&&rest.length===3&&rest[0]==='--public'&&rest[1]==='--workspace'&&
+      path.isAbsolute(rest[2])&&path.resolve(rest[2])===rest[2],'denied');
+    return {command,root:rest[2]};
+  }
   if(command==='work'){
     const result=parseVessel([command,...rest]);
     check((result.route.source==='claude')===reviewDiff,'denied');
@@ -96,6 +102,7 @@ async function main(args=process.argv.slice(2)){
     if(options.command==='describe')return write({...require('./manifest.json'),
       version:require('../../adapters/builtins.json').version});
     publicUser();
+    if(options.command==='workspace')return write(new Project(options.root).localOverview());
     if(options.command==='work')return await serve(options,receiver);
     if(options.command==='lead')return await leadService(options);
     const {run,history}=await workflowCall({op:'status'},()=>true);

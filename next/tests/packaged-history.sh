@@ -11,17 +11,24 @@ mkdir -p "$HERE/.work/qa"
 dir=$(mktemp -d "$HERE/.work/qa/desktop.XXXXXXXX")
 echo "Fixture results: $dir"
 mkdir -p "$dir/results"
-if [[ $# != 1 || ! "$1" =~ ^(native|pending|pi|idle|resident|vessel|control|control-pair|control-direct|workflow|messages|archive|changed|no-schema|mismatch|logout|logout-zero|switch|review|draft|restart|busy|features|settings|settings-context|settings-plugins|plugins|management|catalog|upgrade|upgrade-0511|upgrade-065|upgrade-070|upgrade-075|upgrade-080|upgrade-085|upgrade-090|upgrade-095|upgrade-099|rollback-0510|rollback-095|rollback-099|upgrade-active|baseline)$ ]]; then
-  echo 'Choose native, pending, pi, idle, resident, vessel, control, control-pair, control-direct, workflow, messages, archive, changed, no-schema, mismatch, logout, logout-zero, switch, review, draft, restart, busy, features, settings, settings-context, settings-plugins, plugins, management, catalog, upgrade, upgrade-0511, upgrade-065, upgrade-070, upgrade-075, upgrade-080, upgrade-085, upgrade-090, upgrade-095, upgrade-099, rollback-0510, rollback-095, rollback-099, upgrade-active or baseline' >&2
+if [[ $# != 1 || ! "$1" =~ ^(native|pending|pi|idle|resident|vessel|control|control-pair|control-direct|workflow|messages|archive|changed|no-schema|mismatch|logout|logout-zero|switch|review|draft|restart|busy|features|settings|settings-context|settings-plugins|plugins|management|catalog|upgrade|upgrade-0511|upgrade-065|upgrade-070|upgrade-075|upgrade-080|upgrade-085|upgrade-090|upgrade-095|upgrade-099|rollback-0510|rollback-095|rollback-099|rollback-102|upgrade-active|baseline)$ ]]; then
+  echo 'Choose native, pending, pi, idle, resident, vessel, control, control-pair, control-direct, workflow, messages, archive, changed, no-schema, mismatch, logout, logout-zero, switch, review, draft, restart, busy, features, settings, settings-context, settings-plugins, plugins, management, catalog, upgrade, upgrade-0511, upgrade-065, upgrade-070, upgrade-075, upgrade-080, upgrade-085, upgrade-090, upgrade-095, upgrade-099, rollback-0510, rollback-095, rollback-099, rollback-102, upgrade-active or baseline' >&2
   exit 2
 fi
 extra=()
+if [[ "${CRUSH_QA_LAUNCH_PROOF:-}" == 1 ]]; then
+  extra+=(--setenv CRUSH_QA_LAUNCH_PROOF 1)
+fi
 if [[ "$1" == baseline || "$1" == rollback-0510 ]];then
   old=${CRUSH_QA_PREVIOUS_0510:-/usr/lib/bridge-vessel}
   test "$(sha256sum "$old/resources/app.asar" | cut -d' ' -f1)" = 1a38d8fedfd8de349d0d3b3b7089a6749dd8530630865e0878442371dae256c5
   extra+=(--ro-bind "$old" /opt/previous)
 elif [[ "$1" == management ]];then
   extra+=(--ro-bind "$HERE/tests/packaged-management.cjs" /qa/packaged-management.cjs)
+elif [[ "$1" == rollback-102 ]];then
+  old="$HERE/.work/build-base102/linux-shell"
+  test "$(sha256sum "$old/resources/app.asar" | cut -d' ' -f1)" = e71cc56605a93852b531357874dc452674ca1d0a21d2bdb1fb1aaf2da2a6df46
+  extra+=(--ro-bind "$old" /opt/previous --ro-bind "$HERE/tests/preview103/profiles.cjs" /qa/profiles.cjs)
 elif [[ "$1" == upgrade-099 || "$1" == rollback-099 ]];then
   old="$HERE/.work/build-099/linux-shell"
   test "$(sha256sum "$old/resources/app.asar" | cut -d' ' -f1)" = 03b455599a97de7d083007713b0782dde9d87f823337d7f43eb286336902b1be

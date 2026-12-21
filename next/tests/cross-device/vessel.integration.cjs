@@ -8,6 +8,47 @@ const options={timeout:45000};
 const {from,to}=route;
 const pulse={op:'pulse',worker,ready:true};
 
+test('desktop heartbeat checks the same device across readback, restart and revocation',options,async t=>{
+  const f=await fleet(t);
+  function beat(peer){
+    const p=peer.run(`
+      const {desktopPresence}=require('/bundle/plugins/vessel/bridge-vessel/node/vessel.cjs');
+      const assert=require('node:assert/strict');
+      let view;
+      desktopPresence(()=>true,reader=>{view=reader;}).then(async value=>{
+        if(value.verified){
+          assert.equal(view.current(),true);
+          const rows=await view.read(()=>true);
+          assert.equal(rows.length,value.peers);
+          assert.equal(rows.filter(r=>r.current).length,1);
+          for(const row of rows)assert.deepEqual(Object.keys(row).sort(),['age','current','name']);
+          await assert.rejects(view.read(()=>false),/inactive/);
+        }else assert.equal(view,undefined);
+        console.log(JSON.stringify(value));
+      });
+    `);
+    assert.equal(p.status,0);
+    return JSON.parse(p.stdout);
+  }
+  const first=beat(f.sender);
+  assert.match(first.version,/^\d+\.\d+\.\d+$/);
+  const version=first.version;
+  assert.deepEqual(first,{status:'online',verified:true,version,peers:1,count:1});
+  assert.deepEqual(beat(f.receiver),{...first,peers:2});
+  assert.deepEqual(beat(f.sender),{...first,peers:2});
+  await f.stop();
+  assert.deepEqual(beat(f.sender),{status:'connection',verified:false});
+  await f.start();
+  assert.deepEqual(beat(f.sender),first);
+  delete f.links.tokens[sha(f.credentials[from])];
+  write(f.sessions,f.links);
+  assert.deepEqual(beat(f.sender),{status:'denied',verified:false});
+  assert.equal(beat(f.receiver).verified,true);
+  assert.equal(turns(f.receiver),0);
+  assert.equal(turns(f.sender),0);
+  t.diagnostic('verified isolated vessel '+version);
+});
+
 test('two isolated devices deliver one task exactly once through the native runtime',options,async t=>{
   const f=await fleet(t);
   const offline=invoke(f.sender,['list']);

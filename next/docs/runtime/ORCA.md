@@ -1,6 +1,6 @@
 # 可选 Orca 工程审查
 
-`crush-orca-1.0.0.zip` 独立包含 [工作流](WORKFLOW.md) 和外部 Orca 接口。未启用时直接用 `workflow.cjs`，普通对话和 Cindy 团队不会启动 Orca。外部 Orca 本身需另外安装。命令只接受本机操作者传入的绝对路径，不接受网页、设备任务或模型指定的程序。先核对安装来源和包内校验表，再检查本机版本支持的命令。
+`crush-orca-1.0.1.zip` 独立包含 [工作流](WORKFLOW.md) 和外部 Orca 接口。未启用时直接用 `workflow.cjs`，普通对话和 Cindy 团队不会启动 Orca。外部 Orca 本身需另外安装。命令只接受本机操作者传入的绝对路径，不接受网页、设备任务或模型指定的程序。先核对安装来源和包内校验表，再检查本机版本支持的命令。
 
 ```sh
 node orca.cjs inspect --orca-bin /absolute/orca

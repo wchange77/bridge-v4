@@ -1,7 +1,7 @@
 'use strict';
 // Called only inside tests/packaged-history.sh. All fixtures live in a fresh tmpfs.
 if (process.env.HOME !== '/home/test' || __filename !== '/qa/probe.cjs' ||
-    !['archive','native','pending','pi','idle','resident','vessel','control','control-pair','control-direct','workflow','messages','settings','settings-context','settings-plugins','changed','no-schema','mismatch','logout','logout-zero','switch','features','review','draft','restart','busy','plugins','management','catalog','upgrade','upgrade-0511','upgrade-065','upgrade-070','upgrade-075','upgrade-080','upgrade-085','upgrade-090','upgrade-095','upgrade-099','rollback-0510','rollback-095','rollback-099','upgrade-active','baseline'].includes(process.argv[2])) throw Error('Use packaged-history.sh');
+    !['archive','native','pending','pi','idle','resident','vessel','control','control-pair','control-direct','workflow','messages','settings','settings-context','settings-plugins','changed','no-schema','mismatch','logout','logout-zero','switch','features','review','draft','restart','busy','plugins','management','catalog','upgrade','upgrade-0511','upgrade-065','upgrade-070','upgrade-075','upgrade-080','upgrade-085','upgrade-090','upgrade-095','upgrade-099','rollback-0510','rollback-095','rollback-099','rollback-102','upgrade-active','baseline'].includes(process.argv[2])) throw Error('Use packaged-history.sh');
 const {chromium}=require('playwright-core');
 const {spawn}=require('node:child_process');
 const {DatabaseSync}=require('node:sqlite');
@@ -10,10 +10,11 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const home='/home/test', profile=home+'/isolated-codex',user=home+'/.config/BridgeVessel', workspace=home+'/public-repo';
 assert.equal(process.env.HOME,home);assert.equal(process.env.CODEX_HOME,profile);
 const scenario=process.argv[2];
-const desktopVersion=require('./cindy/version.json').desktop;
+const {desktop:desktopVersion,agents:componentVersion}=require('./cindy/version.json');
 assert.match(desktopVersion,/^\d+\.\d+\.\d+$/);
-const upgrading=['upgrade','upgrade-0511','upgrade-065','upgrade-070','upgrade-075','upgrade-080','upgrade-085','upgrade-090','upgrade-095','upgrade-099','rollback-0510','rollback-095','rollback-099','upgrade-active','baseline'].includes(scenario);
-const previousVersion=['upgrade-099','rollback-099'].includes(scenario)?'0.9.9':['upgrade-095','rollback-095'].includes(scenario)?'0.9.5':scenario==='upgrade-090'?'0.9.0':scenario==='upgrade-085'?'0.8.5':scenario==='upgrade-080'?'0.8.0':scenario==='upgrade-075'?'0.7.5':scenario==='upgrade-070'?'0.7.0':scenario==='upgrade-065'?'0.6.5':scenario==='upgrade-0511'?'0.5.11':['baseline','rollback-0510'].includes(scenario)?'0.5.9':'0.6.0';
+assert.match(componentVersion,/^\d+\.\d+\.\d+$/);
+const upgrading=['upgrade','upgrade-0511','upgrade-065','upgrade-070','upgrade-075','upgrade-080','upgrade-085','upgrade-090','upgrade-095','upgrade-099','rollback-0510','rollback-095','rollback-099','rollback-102','upgrade-active','baseline'].includes(scenario);
+const previousVersion=scenario==='rollback-102'?'1.0.0':['upgrade-099','rollback-099'].includes(scenario)?'0.9.9':['upgrade-095','rollback-095'].includes(scenario)?'0.9.5':scenario==='upgrade-090'?'0.9.0':scenario==='upgrade-085'?'0.8.5':scenario==='upgrade-080'?'0.8.0':scenario==='upgrade-075'?'0.7.5':scenario==='upgrade-070'?'0.7.0':scenario==='upgrade-065'?'0.6.5':scenario==='upgrade-0511'?'0.5.11':['baseline','rollback-0510'].includes(scenario)?'0.5.9':'0.6.0';
 const isArchive=scenario==='archive'||scenario==='no-schema';
 fs.writeFileSync('/results/scenario',scenario,{flag:'wx'});
 const seedId='01a12345-2345-7456-9734-123456789abc';
@@ -371,11 +372,14 @@ async function launch(reopen=false,phase=reopen?'reopen':'app'){
  browser=await until(async()=>{if(app.exitCode!==null)throw Error('early desktop exit');try{return await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:1800});}catch{}},26000,'debug port');
  page=await until(async()=>{for(const p of browser.contexts().flatMap(c=>c.pages()))if(await p.locator('[data-crush-native],[data-bridge-ready],[data-testid=create-agent-brand-lockup],[data-crush-readonly-import],[data-crush-review]').count())return p;},62000,'workspace');
  console.log('qa-app-boot',await page.locator('[data-crush-native]').count());
- if(scenario.startsWith('rollback-')){
+ if(scenario.startsWith('rollback-')||process.env.CRUSH_QA_LAUNCH_PROOF==='1'){
    const version=await page.evaluate(()=>window.electronAPI.appDisplayVersion);
    const file=previous?'/opt/previous/resources/app.asar':'/opt/crush/resources/app.asar';
    const artifact=require('node:child_process').execFileSync('/usr/bin/sha256sum',[file],{encoding:'utf8'}).split(' ')[0];
    boots.push({phase,version,artifact});
+   if(process.env.CRUSH_QA_LAUNCH_PROOF==='1'){
+     fs.writeFileSync('/results/launch-'+phase+'.json',JSON.stringify({phase,version,artifact}),{flag:'wx'});
+   }
  }
  await page.screenshot({path:'/results/'+(phase==='app'?'boot':phase)+'.png'});
 }
@@ -658,7 +662,7 @@ async function checkActiveUpgrade(original,roster,read) {
     assert.equal(status(result,panel),'deferred');
     assert.equal(status(result,engine),'updated');
     assert.equal(await version(panel),'0.6.0');
-    assert.equal(await version(engine),'1.0.0');
+    assert.equal(await version(engine),componentVersion);
     assert.equal(status(await read('retry'),panel),'deferred');
     console.log('qa-update-deferred');
   }finally{
@@ -666,7 +670,7 @@ async function checkActiveUpgrade(original,roster,read) {
     await lease.dispose();
   }
   assert.equal(status(await read('retry'),panel),'updated');
-  assert.equal(await version(panel),'1.0.0');
+  assert.equal(await version(panel),componentVersion);
   assert.deepEqual(binding(),original);
   await page.evaluate(()=>window.electronAPI.crushNative.refresh(true));
   await until(()=>observations().filter(it=>it.key==='schema'&&it.valid).length>before,30000,'refreshed Codex probe');
@@ -714,6 +718,7 @@ async function checkPlugins() {
     await page.locator('[data-chat-composer-stack]').waitFor({timeout:15000});
     return original;
   }
+  const saved=scenario==='rollback-102'?require('./profiles.cjs')({user,recordSchema,roster}):null;
   let original;
   if (upgrading) {
     await waitInstalled();
@@ -731,7 +736,9 @@ async function checkPlugins() {
       }
     }
     fs.writeFileSync(user+'/upgrade-fixture','keep me',{flag:'wx'});
+    if(saved)await saved.captureRoster();
     await stopDesktop();
+    if(saved)saved.backup();
     if(scenario==='rollback-0510')snapshotOldPreferences();
     await launch(true);
     await until(() => {
@@ -741,8 +748,14 @@ async function checkPlugins() {
     assert.equal(fs.readFileSync(user+'/upgrade-fixture','utf8'),'keep me');
   }
   const read = (op='read') => page.evaluate(op => window.electronAPI.crushPlugins(op), op);
-  await until(async () => (await read().catch(()=>null))?.changes.length === 8,55000,'status');
+  await until(async () => (await read().catch(()=>null))?.changes.length === 9,55000,'status');
   const result = await read();
+  assert.equal(result.changes.filter(r=>r.id!=='crush-kanban').length,8);
+  assert.deepEqual(result.changes.filter(r=>r.id==='crush-kanban'),[{id:'crush-kanban',status:'installed'}]);
+  assert.deepEqual(await page.evaluate(()=>window.electronAPI.ghosts.listSync().ghosts
+    .filter(g=>g.manifest.id==='crush-kanban')
+    .map(g=>[g.manifest.version,g.enabled,g.approval?.state,g.installedPackageSha256])),
+    [['2.2.0',true,'approved','29bb18a5069fe8c9945b14df57c6ca9ac193881ea3cb5957016b46e7aa6916a2']]);
   console.log('qa-plugins',result.changes.map(r=>r.id+'='+r.status).join(' '));
   assert.equal(result.unreadable,0);
   assert(!JSON.stringify(result).includes(home));
@@ -754,7 +767,7 @@ async function checkPlugins() {
     const now = await roster();
     if(scenario==='rollback-0510'){
       assert.equal(now.length,7);
-      assert.equal(now.filter(g=>g.version==='1.0.0').length,4);
+      assert.equal(now.filter(g=>g.version===componentVersion).length,4);
       original=await importNative();
       const ordered=rows=>rows.slice().sort((a,b)=>a.id.localeCompare(b.id));
       const expected=ordered(await roster());
@@ -805,7 +818,7 @@ async function checkPlugins() {
     if(scenario==='baseline'){
       assert.equal(now.length,8);
       assert(now.every(g=>g.enabled));
-      assert.equal(now.filter(g=>g.version==='1.0.0').length,6);
+      assert.equal(now.filter(g=>g.version===componentVersion).length,6);
       assert.equal(result.changes.filter(g=>g.status==='updated').length,6);
       assert.equal(result.changes.filter(g=>g.status==='current').length,2);
       console.log('CRUSH_QA_OK baseline migrated all eight bundled components from 0.5.10');
@@ -817,7 +830,7 @@ async function checkPlugins() {
     const gemini=now.find(g=>g.id==='bridge-gemini');
     assert.equal(gemini.version,previousVersion);assert(!gemini.enabled);
     for(const id of ['bridge-codex','bridge-claude','bridge-deepseek','bridge-vessel']){
-      assert.equal(now.find(g=>g.id===id).version,'1.0.0');
+      assert.equal(now.find(g=>g.id===id).version,componentVersion);
       assert.equal(result.changes.find(g=>g.id===id).status,'updated');
     }
     assert.equal(result.changes.find(g=>g.id==='bridge-gemini').status,'disabled');
@@ -828,17 +841,18 @@ async function checkPlugins() {
     await page.locator('[data-chat-composer-stack]').waitFor({timeout:15000});
     await page.getByText('QA synthetic reply',{exact:true}).first().waitFor({timeout:10000});
     assert(!observations().some(o=>o.key==='thread/start'||o.key==='turn/start'));
-    if(['rollback-095','rollback-099'].includes(scenario)){
+    if(scenario.startsWith('rollback-')){
       const ordered=rows=>rows.slice().sort((a,b)=>a.id.localeCompare(b.id));
       const expected=ordered(now);
-      for(const [phase,version] of [['rollback',previousVersion],['forward',desktopVersion]]){
+      for(const [phase,version] of [['rollback',saved?'1.0.2':previousVersion],['forward',desktopVersion]]){
         await stopDesktop();
+        if(saved)saved.switchProfile(phase);
         await launch(true,phase);
         await until(()=>{
           try{return JSON.parse(fs.readFileSync(user+'/bridge-health.json','utf8')).version===version;}
           catch{return false;}
         },65000,phase+' desktop');
-        await until(async()=>(await read().catch(()=>null))?.changes.length===8,55000,phase+' component scan');
+        await until(async()=>(await read().catch(()=>null))?.changes.length===(phase==="rollback" ? 8 : 9),55000,phase+' component scan');
         assert.equal(fs.readFileSync(user+'/upgrade-fixture','utf8'),'keep me');
         assert.deepEqual(binding(),original);
         const view=await read('retry');
@@ -846,9 +860,10 @@ async function checkPlugins() {
         assert.equal(view.changes.find(r=>r.id==='bridge-gemini').status,'disabled');
         assert.equal(view.changes.find(r=>r.id==='bridge-agy').status,'removed');
         for(const id of ['bridge-codex','bridge-claude','bridge-deepseek','bridge-vessel']){
-          assert.equal(view.changes.find(r=>r.id===id).status,phase==='rollback'?'foreign':'current');
+          assert.equal(view.changes.find(r=>r.id===id).status,phase==='rollback'&&!saved?'foreign':'current');
         }
-        assert.deepEqual(ordered(await roster()),expected);
+        if(phase==='rollback'&&saved)await saved.verifyRoster();
+        else assert.deepEqual(ordered(await roster()),expected);
         await page.evaluate(localId=>{location.hash='#/cc-agent/'+localId;},original.localId);
         await page.locator('[data-chat-composer-stack]').waitFor({timeout:20000});
         await page.getByText('QA synthetic reply',{exact:true}).first().waitFor({timeout:12000});
@@ -864,11 +879,16 @@ async function checkPlugins() {
     const applied = await read('retry');
     const updated = await roster();
     assert.equal(applied.changes.find(g=>g.id==='bridge-gemini').status,'updated');
-    assert(updated.some(g=>g.id==='bridge-gemini' && g.enabled && g.version==='1.0.0'));
+    assert(updated.some(g=>g.id==='bridge-gemini' && g.enabled && g.version===componentVersion));
     assert(!updated.some(g=>g.id==='bridge-agy'));
     assert.deepEqual(binding(),original);
     assert(!observations().some(o=>o.key==='thread/start'||o.key==='turn/start'));
-    if(['rollback-095','rollback-099'].includes(scenario))fs.writeFileSync('/results/roundtrip.json',JSON.stringify(boots),{flag:'wx'});
+    if(saved){
+      saved.verifyBackups();
+      assert.deepEqual(schemas,[179,179,179,179]);
+      fs.writeFileSync('/results/schemas.json',JSON.stringify(schemas),{flag:'wx'});
+    }
+    if(scenario.startsWith('rollback-'))fs.writeFileSync('/results/roundtrip.json',JSON.stringify(boots),{flag:'wx'});
     console.log('CRUSH_QA_OK',scenario,'retained conversation, binding, disable, uninstall and explicit update after reactivation from',previousVersion);
     return;
   }
@@ -885,7 +905,7 @@ async function checkPlugins() {
   await panel.getByRole('button',{name:'运行状态'}).click({timeout:8000});
   const rows=panel.getByRole('listitem');
   await until(async()=>await rows.count()===result.plugins.length,9000,'state rows');
-  for(const [area,amount] of [['模型与智能体',5],['设备与网络',2],['工作区',1],['全部',8]]) {
+  for(const [area,amount] of [['模型与智能体',5],['设备与网络',2],['工作区',1],['全部',9]]) {
     const filter=catalog.getByRole('button',{name:area+' · '+amount,exact:true});
     await filter.click({timeout:6500});
     await until(async()=>await rows.count()===amount,4000,'filter '+area);
@@ -929,7 +949,7 @@ async function checkPlugins() {
   await changePlugin('bridge-history','uninstall');
   await stopDesktop();
   await launch(true);
-  await until(async () => (await read().catch(()=>null))?.changes.length === 8,55000,'restart status');
+  await until(async () => (await read().catch(()=>null))?.changes.length === 9,55000,'restart status');
   assert.equal((await read()).changes.find(g=>g.id==='bridge-history').status,'removed');
   assert(!(await roster()).some(g=>g.id==='bridge-history'));
   console.log('CRUSH_QA_OK plugins passive status, controls, disable, enable and persistent uninstall');

@@ -1,8 +1,10 @@
 from pathlib import Path
 import json,os,plistlib,subprocess,struct,uuid
+from mac_helper_plists import prepare_helpers
 version=json.loads(Path(__file__).with_name('version.json').read_text(encoding='utf-8'))['desktop']
 os.chdir(Path(__file__).resolve().parent.parent/'.work')
-p=Path('build-100/mac-shell/舰桥.app/Contents')
+p=Path('build-100').resolve(strict=True)/'mac-shell/舰桥.app/Contents'
+prepare_helpers(p)
 f=p/'Info.plist'
 meta=plistlib.loads(f.read_bytes())
 meta.update(CFBundleName='crush',CFBundleDisplayName='crush · 舰桥',CFBundleShortVersionString=version,CFBundleVersion=version,CFBundleIdentifier='work.bridge.vessel',CFBundleExecutable='BridgeVessel',CFBundleIconFile='bridge.icns')
@@ -52,9 +54,4 @@ f.write_bytes(plistlib.dumps(meta))
 data=(p/'Resources/icon.png').read_bytes()
 icon=b'ic09'+struct.pack('>I',len(data)+8)+data
 (p/'Resources/bridge.icns').write_bytes(b'icns'+struct.pack('>I',len(icon)+8)+icon)
-for sub in (p/'Frameworks').glob('Electron Helper*.app/Contents/Info.plist'):
- d=plistlib.loads(sub.read_bytes())
- d['CFBundleIdentifier']=d['CFBundleIdentifier'].replace('com.github.Electron','work.bridge.vessel')
- d['CFBundleDisplayName']=d['CFBundleDisplayName'].replace('Electron','舰桥') if 'CFBundleDisplayName' in d else '舰桥 Helper'
- sub.write_bytes(plistlib.dumps(d))
 print('macOS prepared',digest[:12])

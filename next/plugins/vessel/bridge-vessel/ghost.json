@@ -3,7 +3,7 @@
   "id": "bridge-vessel",
   "name": "crush · 舰艇",
   "description": "局域网和 Tailscale 工作区。查看在线设备、项目权限和共享任务的用法。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minCindyVersion": "0.1.174",
   "entry": "main.js",
   "launch": "on-demand",

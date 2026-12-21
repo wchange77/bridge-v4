@@ -494,3 +494,60 @@ test('an unknown local result, even on rejoin, cannot be converted into a new tu
 });
 
 require('./message-endpoints.cjs');
+
+const {workspaceRequest}=require('/bundle/services/messages/delivery.cjs');
+test('workspace summary requires both receive options and a locally selected root',()=>{
+  const {parse}=require('/bundle/services/messages/cli.cjs');
+  const args=['receive','--public','--room','demo','--workspace','/public','--share-workspace'];
+  assert.throws(()=>parse(args));
+  assert.throws(()=>parse([...args,'--share-answer','--workspace','/other']));
+  assert.equal(parse([...args,'--share-answer'])['share-workspace'],true);
+});
+
+test('a confirmed desktop request returns the executing checkout, never model text or filenames',options,async t=>{
+  const f=await setup(t,{skipWorker:true});
+  const peer=f.receiver;
+  const git=(...args)=>require('node:child_process').execFileSync('/usr/bin/git',
+    ['-c','user.name=Demo','-c','user.email=demo@example.invalid',...args],
+    {cwd:peer.workspace,env:peer.env,encoding:'utf8'}).trim();
+  git('init','-q','-b','public-demo');
+  const doc=path.join(peer.workspace,'docs');
+  fs.mkdirSync(doc);
+  fs.writeFileSync(path.join(doc,'HANDOFF.md'),'hidden project memory');
+  git('add','docs');git('commit','-qm','demo');
+  const head=git('rev-parse','HEAD');
+  fs.appendFileSync(path.join(doc,'HANDOFF.md'),' change');
+  fs.writeFileSync(path.join(peer.workspace,'unshared.txt'),'no upload');
+  const worker=runner(peer,'workspace');
+  assert.equal((await worker.step()).ready,true);
+  const desktop=f.grant('desktop','send'),view=f.grant('mobile','view');
+  const ask=async (lease,reply=true)=>{
+    const draft=await f.preview(workspaceRequest,nonce(),lease,reply);
+    await f.confirm(draft,lease);
+    await worker.step();
+    return f.call(query(draft.id),lease);
+  };
+  const first=await ask(desktop);
+  assert.equal(first.status,'done');
+  assert.equal(first.answer,['原机 Git 摘要','分支 public-demo','提交 '+head,
+    '已改 1 · 未跟踪 1','项目交接 有 · 决策记录 未检测到'].join('\n'));
+  assert.equal((await f.call(query(first.id),view)).answer,undefined);
+  assert.equal((await f.call(query(first.id),desktop)).answer,first.answer);
+  assert.equal((await ask(desktop,false)).answer,null);
+  assert.doesNotMatch((await ask(f.lease)).answer,/原机 Git 摘要/);
+  git('config','filter.unsafe.clean','exit 22');
+  assert.match((await ask(desktop)).answer,/无法核对/);
+  await f.gateway.revoke(desktop);
+  await assert.rejects(f.call(query(first.id),desktop),issue('denied'));
+  await worker.stop();
+});
+test('workspace summary stays off when only ordinary text replies were permitted',options,async t=>{
+  const f=await setup(t);
+  const desktop=f.grant('desktop','send');
+  const draft=await f.preview(workspaceRequest,nonce(),desktop);
+  await f.confirm(draft,desktop);
+  await f.worker.step();
+  const row=await f.call(query(draft.id),desktop);
+  assert.match(row.answer,/没有开启项目摘要/);
+  assert.doesNotMatch(row.answer,/原机 Git 摘要/);
+});

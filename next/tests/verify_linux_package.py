@@ -30,6 +30,8 @@ def check(shell, entries):
         path = PurePosixPath(entry.name)
         if path.is_absolute() or '..' in path.parts:
             raise ValueError('Invalid package path')
+        if prefix in path.parents and entry.isdir() and entry.mode & 0o005 != 0o005:
+            raise ValueError('Inaccessible package directory: ' + str(path))
         if entry.isdir() or prefix not in path.parents:
             continue
         name = path.relative_to(prefix).as_posix()
@@ -46,6 +48,13 @@ def check(shell, entries):
         if not entry.isfile() or entry.size != src.stat().st_size:
             raise ValueError('Changed file type or length: ' + name)
         mode = 0o4755 if name == 'chrome-sandbox' else (src.stat().st_mode & 0o755)
+        if name in {'resources/' + x for x in (
+                'bridge-connector.cjs', 'Cindy-LICENSE', 'Cindy-NOTICE', 'crush-tray.png', 'companion-preset-avatars/cindy.png',
+                'app-icons/cat.png', 'app-icons/mark-dark.png', 'app-icons/mark-light.png',
+                'app-icons/wordmark-dark.png', 'app-icons/wordmark-light.png')}:
+            mode = 0o644
+        if entry.mode & 0o004 == 0:
+            raise ValueError('Inaccessible installed file: ' + name)
         if entry.mode != mode:
             raise ValueError('Changed package mode: ' + name)
         with src.open('rb') as original, entries.extractfile(entry) as packed:

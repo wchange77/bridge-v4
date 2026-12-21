@@ -2,7 +2,7 @@
 const {randomUUID}=require('node:crypto');
 const {VERSION,Fault,check,only,id,checkKey,digest}=require('../../packages/protocol/index.cjs');
 const {Approvals,assertLocal,exposure,writeMode}=require('../../packages/permissions/index.cjs');
-const {Journal}=require('../../packages/session-core/index.cjs');
+const {Journal,DRAFT_LIMIT}=require('../../packages/session-core/index.cjs');
 const {identity,workspace,verifyBinding,scope}=require('../../packages/session-core/identity.cjs');
 const {Registry}=require('../../packages/plugin-sdk/index.cjs');
 const {AgentAdapter}=require('../../packages/agent-core/index.cjs');
@@ -15,6 +15,7 @@ function selection(text){
 class Runtime{
   #sessions=new Map();
   #proposals=new Map();
+  #draftWrites;
   #attachment=0;
   #authorized=new Map();
   #owners=new Map();
@@ -226,6 +227,38 @@ class Runtime{
     }
     return this.registry.list().find(e=>e.source===source)?.active?result:{status:action==='remove'?'removed':'disabled'};
   }
+  // Keep only reservation metadata for this turn of the event loop. No text,
+  // approval or driver action is retained. A different method is a barrier.
+  #saveDraft(item,receipt){
+    return new Promise((resolve,reject)=>{
+      const pending=this.#draftWrites??=[];
+      pending.push({item,receipt,resolve,reject});
+      if(pending.length===1)queueMicrotask(()=>{
+        if(this.#draftWrites===pending)this.#flushDrafts();
+      });
+      if(pending.length===DRAFT_LIMIT)this.#flushDrafts();
+    });
+  }
+  #flushDrafts(){
+    const pending=this.#draftWrites;
+    if(!pending)return;
+    this.#draftWrites=undefined;
+    try{
+      const results=this.journal.saveDrafts(pending.map(row=>row.item),index=>{
+        const {item,receipt}=pending[index];
+        // The profile may have changed while waiting for the database lock.
+        check(this.#context(receipt.from).bound===item.fromBound&&
+          this.#context(receipt.to).bound===item.bound,'mismatch');
+      });
+      for(const [index,result]of results.entries()){
+        const row=pending[index];
+        if(result instanceof Fault)row.reject(result);
+        else row.resolve({...result,...row.receipt});
+      }
+    }catch(error){
+      for(const row of pending)row.reject(error);
+    }
+  }
   #draft(p,save){
     only(p,['source','target','from','to','text','requestId']);
     const {source,target,from,to,text,requestId}=p;
@@ -235,8 +268,8 @@ class Runtime{
     const characters=selection(text);
     const hash=digest(['handoff-draft-v1',id(requestId),a.bound,checkKey(from),b.bound,checkKey(to),text]);
     if(save){
-      const saved=this.journal.saveDraft({requestId,from,fromBound:a.bound,key:to,bound:b.bound,signature:hash});
-      return {...saved,requestId,hash,from:source,to:target,characters};
+      return this.#saveDraft({requestId,from,fromBound:a.bound,key:to,bound:b.bound,signature:hash},
+        {requestId,hash,from:source,to:target,characters});
     }
     const record=this.journal.find(requestId,b.bound,hash);
     check(record?.status==='draft'&&record.kind==='handoff'&&record.key===to,'stale');
@@ -275,6 +308,7 @@ class Runtime{
   async dispatch(method,p,context){
     assertLocal(context);
     check(!this.#closed,'disconnected');
+    if(method!=='handoff/save')this.#flushDrafts();
     switch(method){
       case 'runtime/list':
         only(p,[]);return {protocol:VERSION,private:this.isPrivate,adapters:this.registry.list()};
@@ -344,6 +378,9 @@ class Runtime{
   }
   detach(){
     this.#attachment++;
+    const pending=this.#draftWrites;
+    this.#draftWrites=undefined;
+    if(pending)for(const row of pending)row.reject(new Fault('disconnected'));
     this.approvals.cancel();
     for(const item of this.#proposals.values())clearTimeout(item.timer);
     this.#proposals.clear();

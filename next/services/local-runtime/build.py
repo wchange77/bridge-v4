@@ -110,6 +110,7 @@ def assemble():
             raise ValueError('Vessel connector differs from the approved plugin')
     write_bundle('vessel',version,vessel)
     messages=dict(vessel)
+    messages['services/workflow/project.cjs']=local('services/workflow/project.cjs')
     view='packages/plugin-sdk/shared-view.cjs'
     messages[view]=local(view)
     messages['MESSAGES.md']=local('docs/runtime/MESSAGES.md')

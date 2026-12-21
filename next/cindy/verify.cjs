@@ -33,6 +33,10 @@ assert.equal(app.version,require("./version.json").desktop);
 assert.match(app.crushBuild.id,/^[a-f0-9]{12}$/);
 assert(Number.isFinite(Date.parse(app.crushBuild.created)));
 if (platform === "mac") {
+  const contents = path.join(fs.realpathSync(path.join(next, ".work/build-100")), "mac-shell", "舰桥.app", "Contents");
+  const python = process.platform === "win32" ? "python" : "python3";
+  require("node:child_process").execFileSync(python, ["-I", "-B", path.join(__dirname, "mac_helper_plists.py"), contents],
+    { stdio: "pipe", timeout: 20000 });
   require("./mac-helpers.cjs").verify(path.join(source, "apps/desktop/native"), path.join(resources, "tools"));
   assert.equal(app.main, ".vite/build/index.js");
   const rel = "node_modules/node-pty/prebuilds/" + options.mac + "/spawn-helper";

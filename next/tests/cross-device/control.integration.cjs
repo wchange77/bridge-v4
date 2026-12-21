@@ -179,6 +179,73 @@ for(const source of ['terminal','screen']){
   }
 }
 
+for(const direct of [false,true]){
+  for(const phase of ['exchange','idle interval']){
+    test('before input, a screen times out during '+(phase==='exchange'?'an exchange':'an idle interval')+' over '+(direct?'direct':'relay'),opts,async t=>{
+      const f=await setup(t,['screen']);
+      let clock=Date.now(),transit=0,exchanges=0,closes=0;
+      const now=()=>({wall:clock,mono:clock});
+      // Advance only the disposable Station clock. The kernel still checks the
+      // real grant, the matching short codes and each individual exchange.
+      const viewer=async body=>{
+        const reply=await f.viewer(body);
+        if(body.action?.op==='close')closes++;
+        if(body.action?.op==='exchange'){
+          exchanges++;
+          clock+=transit;
+          transit=0;
+        }
+        return reply;
+      };
+      const p=await pair(t,{...f,viewer},'screen',false,{now,address:direct?await port():null});
+      const first=await picture(p,frame,clock);
+      const presented=await p.viewerTick({shown:first.proof});
+      assert(presented.active&&!presented.armed&&!presented.arming&&!presented.files);
+      const gap=ms=>{if(phase==='exchange')transit=ms;else clock+=ms;};
+      const limit=phase==='exchange'?1200:2800;
+      gap(limit-1);
+      const live=await p.viewerTick();
+      assert(live.active&&!live.armed&&!live.arming);
+      assert.equal(closes,0);
+      const before=exchanges;
+      gap(limit);
+      await assert.rejects(p.viewerTick(),{kind:'timeout'});
+      assert.equal(exchanges,before+(phase==='exchange'?1:0));
+      assert.equal(closes,1);
+      // No implicit reconnection, replay or second close on a stale tick.
+      await assert.rejects(p.viewerTick(),{kind:'stale'});
+      assert.equal(exchanges,before+(phase==='exchange'?1:0));
+      assert.equal(closes,1);
+      await assert.rejects(p.hostTick());
+    });
+  }
+  test('a slow authorization round trip ends an unarmed screen over '+(direct?'direct':'relay'),opts,async t=>{
+    const f=await setup(t,['screen']);
+    let stall=false,stalled=0,closed=0;
+    const viewer=async body=>{
+      const result=await f.viewer(body);
+      if(body.action?.op==='close')closed++;
+      if(stall&&body.action?.op==='exchange'){
+        stalled++;
+        await delay(1250);
+      }
+      return result;
+    };
+    const p=await pair(t,{...f,viewer},'screen',false,{address:direct?await port():null});
+    const first=await picture(p);
+    const shown=await p.viewerTick({shown:first.proof});
+    assert(shown.active&&!shown.armed&&!shown.arming&&!shown.files);
+    stall=true;
+    const start=performance.now();
+    await assert.rejects(p.viewerTick(),{kind:'timeout'});
+    assert(performance.now()-start>=1200);
+    await assert.rejects(p.viewerTick(),{kind:'stale'});
+    assert.equal(stalled,1);
+    assert.equal(closed,1);
+    await assert.rejects(p.hostTick());
+  });
+}
+
 test('a stalled image while network heartbeats continue releases the host and requires a new paint and arm',opts,async t=>{
   const f=await setup(t);
   let mono=0,wall=Date.now();

@@ -45,8 +45,11 @@ Paint ==
   ELSE /\ frame' = "fresh"
        /\ UNCHANGED <<epoch, allowed, armed, poll, arm, queued, missed, invalid, replay, resumed>>
 
+\* ViewerGate can receive an earlier screen while a release is in transit,
+\* or after a valid new frame. Neither arrival may replace the current slot.
 OldPaint ==
-  /\ frame = "none" /\ frame' = IF Fault = "oldPaint" THEN "old" ELSE "none"
+  /\ epoch > 0 /\ ~armed /\ frame \in {"none", "fresh"}
+  /\ frame' = IF Fault = "oldPaint" THEN "old" ELSE frame
   /\ UNCHANGED <<epoch, allowed, armed, poll, arm, queued, missed, invalid, replay, resumed>>
 
 Request ==

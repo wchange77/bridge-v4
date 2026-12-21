@@ -1,8 +1,8 @@
-# crush · 舰桥与舰艇 1.0.2
+# crush · 舰桥与舰艇 1.0.4
 
 舰桥是桌面，舰艇是局域网服务。首次启动进入本机工作区，没有产品账号或云主机选项。已有工作区、已安装插件及对话库使用稳定的存储标识。系统的 SSH 授权和模型服务的第三方登录仍由原工具管理。
 
-[下载 1.0.2](https://github.com/wchange77/bridge-v4/releases/tag/v1.0.2) · [安装与校验](docs/runtime/INSTALL.md) · [升级与回退](docs/runtime/UPGRADE.md) · [测试报告](reports/2026-12-19-crush-102.md)
+[下载 1.0.4](https://github.com/wchange77/bridge-v4/releases/tag/v1.0.4) · [安装与校验](docs/runtime/INSTALL.md) · [升级与回退](docs/runtime/UPGRADE.md) · [测试报告](reports/2026-12-21-crush-104.md)
 
 从 0.5.10 升级前请保留独立的恢复点。新版桌面首次打开数据库时会迁移结构，回退时必须恢复旧版专用的用户数据副本。
 
@@ -96,6 +96,6 @@ python3 -B next/tests/check_matrix.py
 bash next/cindy/desktop.sh
 ```
 
-`next/out/` 默认生成八个随附包、独立的 `crush-runtime-1.0.0.zip` 和含协作接收程序的 `crush-vessel-1.0.0.zip`。跨端对话和远程控制分别选用 `crush-messages-1.0.0.zip` 和 `crush-control-1.0.0.zip`。工程协作用 `crush-workflow-1.0.0.zip`，需要外部审查时可选已包含工作流的 `crush-orca-1.0.0.zip`。Pi 放在 `next/out/optional/`，与首启清单分开。开发启动和系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
+`next/out/` 默认生成八个随附包、独立的 `crush-runtime-1.0.1.zip` 和含协作接收程序的 `crush-vessel-1.0.1.zip`。跨端对话和远程控制分别选用 `crush-messages-1.0.1.zip` 和 `crush-control-1.0.1.zip`。工程协作用 `crush-workflow-1.0.1.zip`，需要外部审查时可选已包含工作流的 `crush-orca-1.0.1.zip`。Pi 放在 `next/out/optional/`，与首启清单分开。开发启动和系统安装使用不同的本机目录。随附组件自动初始化和舰艇市场需要使用[打包版](cindy/BUILD.md)。
 
-[插件宿主](docs/runtime/PLUGINS.md) · [上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [跨设备验收表](reports/device-matrix.tsv) · [1.0.2 验证](reports/2026-12-19-crush-102.md) · [八大项目融合验收](reports/fusion-acceptance.md)
+[插件宿主](docs/runtime/PLUGINS.md) · [上游和改动](cindy/README.md) · [交接](docs/HANDOFF.md) · [功能核对](reports/feature-check.tsv) · [跨设备验收表](reports/device-matrix.tsv) · [1.0.4 验证](reports/2026-12-21-crush-104.md) · [八大项目融合验收](reports/fusion-acceptance.md)

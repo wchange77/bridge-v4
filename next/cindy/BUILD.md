@@ -4,7 +4,7 @@
 
 ## 编译
 
-1.0.2 沿用 `.work/cindy-100` 和 `.work/build-100` 作为构建路径。请用新的工作目录，保留先前构建和回退副本。当前派生树为 `91a1177fc9913457c10cbad678551b1a6b70ac70`。桌面 1.0.2 和独立运行组件 1.0.0 都由 [version.json](version.json) 指定。分发包另经 [release-files.cjs](release-files.cjs) 过滤依赖测试夹具。
+1.0.4 沿用 `.work/cindy-100` 和 `.work/build-100` 作为构建路径。请用新的工作目录，保留先前构建和回退副本。当前派生树为 `42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb`。桌面 1.0.4 和独立运行组件 1.0.1 都由 [version.json](version.json) 指定。分发包另经 [release-files.cjs](release-files.cjs) 过滤依赖测试夹具。
 
 先按[开发说明](../README.md)准备 Cindy 0.1.184、Node.js 22.22.3、pnpm 11.28.9 和 Git LFS 平台资源。源码目录为 `next/.work/cindy-100`，与 0.6.0 的 `next/.work/cindy` 分开。准备脚本校验固定提交、完整应用后的目录树与共享 SDK 字节。然后运行以下命令。
 
@@ -38,15 +38,15 @@ python3 -B next/tests/recovery/compatibility.py "$HISTORY_ZIPS"
 
 单个失败时用 `--only` 定位。全量回放还逐个启动实际压缩包中的四个网关。请同时核对[桌面与账本恢复边界](../docs/runtime/UPGRADE.md)。
 
-### 复核 1.0.2
+### 复核 1.0.4
 
-准备并编译当前版本后，按 [README](../README.md) 运行定向测试。`python3 -B next/tests/check_matrix.py --verify-candidate "$BRIDGE"` 核对当前五份跨设备记录、服务包和实测内核。完整检查还需要当前平台的原生测试依赖。`--plan` 以 1.0.0 为增量基线。若当前对象库没有对应树，请将其独立工作副本放入 `next/.work/baselines/cindy-100`。`--plan-all` 无需历史对象。
+用新的工作副本运行 `node next/cindy/prepare.mjs`。先重建 1.0.2 基线，再按摘要应用 [1.0.4 补丁](post-104/daily.patch)。生成的桌面树必须为 `42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb`。公开构建不包含看板娘媒体和角色压缩包。各平台分别核对资源、原生模块和应用摘要，参见[本版记录](../reports/2026-12-21-crush-104.md)。
 
-执行 `packaged-history.sh rollback-0510` 或 `baseline` 时，若系统已升级，请将 `CRUSH_QA_PREVIOUS_0510` 指向经核验的 0.5.10 解包应用目录，脚本仍核对原始归档摘要。当前版本的[实测范围](../reports/2026-12-19-crush-102.md)另列。
+历史 `check_matrix.py` 和回退样例用的是当时的归档摘要。重测时保留原样例，使用隔离的公开项目、测试身份与新的输出路径。
 
 ### 历史 1.0.0 候选
 
-本小节的 `acceptance.py` 和 612 项输入只适用于历史 1.0.0 的完整快照。1.0.2 源码包保留了历史测试所需的脱敏基线，不能在本版本上签发旧候选结论。
+本小节的 `acceptance.py` 和 612 项输入只适用于历史 1.0.0 的完整快照。1.0.4 源码包保留了历史测试所需的脱敏基线，不能在本版本上签发旧候选结论。
 
 在 Git 根目录执行。离线核对需要本次候选的公开报告、项目源码和同版舰艇源码。第二条另查当前构建目录中的三平台应用、六个服务包、Linux 舰艇二进制、设置清单及 Cindy 派生树。
 
@@ -69,7 +69,7 @@ Host 的 SSH 目录写入保护会检查从目标目录到根目录的挂载链�
 
 ```sh
 python3 -B next/services/local-runtime/build.py
-node next/out/runtime-1.0.0/runtime.cjs --help
+node next/out/runtime-1.0.1/runtime.cjs --help
 node --test --test-concurrency=4 next/tests/contracts/*.test.cjs next/tests/native/*.test.cjs next/tests/recovery/*.test.cjs next/tests/performance/*.test.cjs
 ```
 
@@ -77,7 +77,7 @@ node --test --test-concurrency=4 next/tests/contracts/*.test.cjs next/tests/nati
 
 ## 跨端消息
 
-除标准版和舰艇接收程序外，`pack.py` 还生成可独立选用的 `crush-messages-1.0.0.zip`。消息包包含舰艇客户端及其运行核心、消息服务、手机网页、服务说明和校验清单。桌面首次启动不运行消息服务。按[跨端对话](../docs/runtime/MESSAGES.md)单独启用需要的入口。
+除标准版和舰艇接收程序外，`pack.py` 还生成可独立选用的 `crush-messages-1.0.1.zip`。消息包包含舰艇客户端及其运行核心、消息服务、手机网页、服务说明和校验清单。桌面首次启动不运行消息服务。按[跨端对话](../docs/runtime/MESSAGES.md)单独启用需要的入口。
 
 在下节构建 Linux 舰艇并创建临时目录 `$run` 之后，用以下命令检查隔离服务、浏览器和已组装的桌面。浏览器测试需要本机安装 Chrome、OpenSSL 和锁定的 Playwright Core。HTTPS 用例在隔离网络中使用一次性证书和测试域名。最后一个命令只运行两个本地临时客户端，不计入四机验收。
 
@@ -85,7 +85,7 @@ node --test --test-concurrency=4 next/tests/contracts/*.test.cjs next/tests/nati
 CRUSH_QA_SUITE=messages bash next/tests/cross-device/vessel.sh "$bridge"
 CRUSH_QA_SUITE=mobile bash next/tests/cross-device/vessel.sh "$bridge"
 CRUSH_QA_VESSEL="$bridge" bash next/tests/packaged-history.sh messages
-messages=next/out/crush-messages-1.0.0.zip
+messages=next/out/crush-messages-1.0.1.zip
 python3 -B next/tests/cross-device/message_matrix.py --loopback --vessel "$bridge" \
   --package "$messages" --sha256 "$EXPECTED_MESSAGES_SHA256" --output "$run/loop.tsv"
 ```
@@ -149,10 +149,10 @@ node next/tests/cross-device/provider-page.mjs --browser /opt/google/chrome/chro
 
 ## 独立远控与页面
 
-`pack.py` 生成 `crush-control-1.0.0.zip`，终端、整屏和文件许可相互独立。服务需用户显式启动。先按下一节构建隔离舰艇并设置 `bridge`，用固定 Node.js 版本执行以下命令。
+`pack.py` 生成 `crush-control-1.0.1.zip`，终端、整屏和文件许可相互独立。服务需用户显式启动。先按下一节构建隔离舰艇并设置 `bridge`，用固定 Node.js 版本执行以下命令。
 
 ```sh
-node next/out/control-1.0.0/control.cjs describe
+node next/out/control-1.0.1/control.cjs describe
 node --test next/tests/control/*.test.cjs
 CRUSH_QA_SUITE=control bash next/tests/cross-device/vessel.sh "$bridge"
 CRUSH_QA_VESSEL="$bridge" bash next/tests/packaged-history.sh control
@@ -170,8 +170,8 @@ node next/tests/cross-device/control-page.mjs --browser /opt/google/chrome/chrom
 `pack.py` 将 [工作流](../docs/runtime/WORKFLOW.md) 和 [Orca](../docs/runtime/ORCA.md) 打成两个独立包。后者包含完整工作流。执行以下命令前，先按下一节设置隔离的 `bridge`。用例使用本机临时 Git 仓库、模拟原生 CLI 和模拟外部审查，不访问真实模型或现有 Orca 终端。
 
 ```sh
-node next/out/workflow-1.0.0/workflow.cjs describe
-node next/out/orca-1.0.0/orca.cjs describe
+node next/out/workflow-1.0.1/workflow.cjs describe
+node next/out/orca-1.0.1/orca.cjs describe
 node --test next/tests/workflow/*.test.cjs
 CRUSH_QA_SUITE=workflow bash next/tests/cross-device/vessel.sh "$bridge"
 CRUSH_QA_VESSEL="$bridge" bash next/tests/packaged-history.sh workflow
@@ -185,7 +185,7 @@ CRUSH_QA_VESSEL="$bridge" bash next/tests/packaged-history.sh workflow
 
 ## 舰艇任务协作
 
-`pack.py` 还会生成独立的 `crush-vessel-1.0.0.zip`。包内的运行核心与标准版相同，另有 5 个文件，提供经核对的舰艇连接组件、接收程序、命令行和操作说明。服务端是独立的 Rust 可执行文件。运行方式和边界见[舰艇任务协作](../docs/runtime/VESSEL.md)。
+`pack.py` 还会生成独立的 `crush-vessel-1.0.1.zip`。包内的运行核心与标准版相同，另有 5 个文件，提供经核对的舰艇连接组件、接收程序、命令行和操作说明。服务端是独立的 Rust 可执行文件。运行方式和边界见[舰艇任务协作](../docs/runtime/VESSEL.md)。
 
 以下命令在已准备好锁定依赖的 Linux 上运行。使用 Rust 1.97、Node.js 22.22.3、bubblewrap 和临时目录。成品演练还需要已组装的 Linux 包、Xvfb、D-Bus、Playwright Core 和 xdotool。
 
@@ -202,7 +202,7 @@ CRUSH_QA_VESSEL="$bridge" bash next/tests/packaged-history.sh vessel
 
 ```bash
 set -e
-client=next/out/crush-vessel-1.0.0.zip
+client=next/out/crush-vessel-1.0.1.zip
 mkdir -p next/.work/validation
 run=$(mktemp -d next/.work/validation/flows.XXXXXXXX)
 peers=(--mac "$MAC_ALIAS" --mac-scratch "$MAC_TEMP"
@@ -211,13 +211,13 @@ peers=(--mac "$MAC_ALIAS" --mac-scratch "$MAC_TEMP"
 args=(--vessel "$bridge" --package "$client" --sha256 "$EXPECTED_CLIENT_SHA256" "${peers[@]}")
 python3 -B next/tests/cross-device/task_matrix.py "${args[@]}" --output "$run/tasks.tsv"
 python3 -B next/tests/cross-device/vessel_partition.py "${args[@]}" --output "$run/partitions.tsv"
-messages=next/out/crush-messages-1.0.0.zip
+messages=next/out/crush-messages-1.0.1.zip
 python3 -B next/tests/cross-device/message_matrix.py --vessel "$bridge" --package "$messages" \
   --sha256 "$EXPECTED_MESSAGES_SHA256" "${peers[@]}" --output "$run/messages.tsv"
-control=next/out/crush-control-1.0.0.zip
+control=next/out/crush-control-1.0.1.zip
 python3 -B next/tests/cross-device/control_matrix.py --vessel "$bridge" --package "$control" \
   --sha256 "$EXPECTED_CONTROL_SHA256" "${peers[@]}" --output "$run/control.tsv"
-workflow=next/out/crush-workflow-1.0.0.zip
+workflow=next/out/crush-workflow-1.0.1.zip
 python3 -B next/tests/cross-device/workflow_matrix.py --vessel "$bridge" --package "$workflow" \
   --sha256 "$EXPECTED_WORKFLOW_SHA256" "${peers[@]}" --output "$run/workflow.tsv"
 python3 -B next/tests/check_matrix.py --check-workflows "$run/workflow.tsv" \
