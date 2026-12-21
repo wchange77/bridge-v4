@@ -38,9 +38,7 @@ Object.assign(process.env, {
   VITE_CINDY_AUTH_REGION: "global",
   CINDY_AUTH_REGION: "global",
   BRIDGE_BUILTINS: JSON.stringify(packages),
-  BRIDGE_CONNECTOR_SHA: sum(
-    path.join(next, "plugins/vessel/bridge-vessel/node/vessel.cjs"),
-  ),
+  BRIDGE_CONNECTOR_SHA: crypto.createHash("sha256").update(require("./desktop-connector.cjs")()).digest("hex"),
 });
 const desktop = path.join(base, "apps/desktop");
 process.chdir(desktop);

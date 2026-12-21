@@ -1,8 +1,8 @@
-# Crush 1.0.4 维护交接
+# Crush 1.0.5 维护交接
 
 ## 运行和开发版本
 
-- 桌面 1.0.4，以 Cindy 0.1.184 为基线。舰艇内核 1.0.0，六个独立组件 1.0.1。见[安装与校验](runtime/INSTALL.md)、[构建](../cindy/BUILD.md)及[架构取舍](architecture/CRUSH-INTEGRATION.md)。
+- 桌面 1.0.5，以 Cindy 0.1.184 为基线。舰艇内核 1.0.0，六个独立组件 1.0.1。见[安装与校验](runtime/INSTALL.md)、[构建](../cindy/BUILD.md)及[架构取舍](architecture/CRUSH-INTEGRATION.md)。
 - 使用同一对话入口。原生引擎优先，Pi 按需安装。每个插件保留独立停用和卸载入口。
 
 ## 会话、数据和设备
@@ -12,7 +12,9 @@
 
 ## 验证
 
-- [版本报告](../reports/2026-12-21-crush-104.md)列出构建证据、复测和局限。[八大项目融合验收表](../reports/fusion-acceptance.md)按能力记录入口、结果与下一步。
+- [新电脑接入](../README.md#新电脑接入)使用已绑定设备。权限检查不修改配置，在线登记需另行选择和确认。后续见[待开发清单](BACKLOG.md)。
+
+- [版本报告](../reports/2026-12-22-crush-105.md)列出构建证据、复测和局限。[八大项目融合验收表](../reports/fusion-acceptance.md)按能力记录入口、结果与下一步。
 - [工程协作](runtime/WORKFLOW.md)中要求实测的任务必须有匹配的执行证据。明确区分分析和实测。
 
 ## 下一步

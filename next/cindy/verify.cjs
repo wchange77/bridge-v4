@@ -56,7 +56,7 @@ assert(origins.length>0);
 assert(origins.every(x=>new URL(x).hostname.endsWith(".bridge.invalid")));
 assert(!fs.existsSync(path.join(resources,"bridge-endpoint.json")));
 assert.equal(digest(read(path.join(resources,"bridge-connector.cjs"))),
-  digest(read(path.join(next,"plugins/vessel/bridge-vessel/node/vessel.cjs"))));
+  digest(require("./desktop-connector.cjs")()));
 const issued=read(path.join(next,"out/SHA256SUMS")).toString().trim().split(/\r?\n/);
 assert.equal(issued.length,7+Number(issued.some(row=>row.endsWith("  crush-net-kit-1.2.1.crush"))));
 const dir=path.join(resources,"bridge-plugins");

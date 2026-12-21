@@ -1,0 +1,77 @@
+diff --git a/apps/desktop/scripts/fixtures/tooltip-after-menu-close/tooltip-after-menu-close.tsx b/apps/desktop/scripts/fixtures/tooltip-after-menu-close/tooltip-after-menu-close.tsx
+index 1f13b450130bf61fce539db4c585f25ed4eb06dd..7e6a9383a1f2cdcb942166f6fa24e169d8e93870 100644
+--- a/apps/desktop/scripts/fixtures/tooltip-after-menu-close/tooltip-after-menu-close.tsx
++++ b/apps/desktop/scripts/fixtures/tooltip-after-menu-close/tooltip-after-menu-close.tsx
+@@ -36,7 +36,7 @@ mountPage({
+   render: () => (
+     <div className="flex h-screen w-full flex-col gap-6 bg-content-area p-6 text-13 text-foreground">
+       <div className="flex items-center gap-2">
+-        <span className="text-sm font-medium">看一下这个游戏</span>
++        <span data-testid="before-menu" tabIndex={-1} className="text-sm font-medium">看一下这个游戏</span>
+         <MoreMenu />
+       </div>
+       <p className="max-w-[420px] text-text-secondary">
+diff --git a/apps/desktop/scripts/fixtures/tooltip-after-menu-close/ui-page.mjs b/apps/desktop/scripts/fixtures/tooltip-after-menu-close/ui-page.mjs
+index d125e029852af1cd300c614a66d8bb87611cffb3..d3f90177e33a85365739be636b9c96855ad53df5 100644
+--- a/apps/desktop/scripts/fixtures/tooltip-after-menu-close/ui-page.mjs
++++ b/apps/desktop/scripts/fixtures/tooltip-after-menu-close/ui-page.mjs
+@@ -58,11 +58,14 @@ export default {
+     await ui.capture('after-outside-click');
+     if (phantom) throw new Error('菜单关闭后没有悬停也弹出了提示');
+ 
+-    await page.evaluate(() => {
+-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+-    });
++    // A bare blur leaves Chromium's sequential focus anchor on the last
++    // button. Start before it so the next Tab stays inside the document.
++    await page.getByTestId('before-menu').focus();
+     await page.keyboard.press('Tab');
+     await page.waitForTimeout(600);
++    if (!await page.evaluate(() => document.hasFocus() && document.activeElement?.getAttribute('aria-label') === 'more')) {
++      throw new Error('按 Tab 后焦点没有移到更多操作按钮');
++    }
+     const keyboardTip = await tooltipVisible();
+     await ui.capture('keyboard-focus');
+     if (!keyboardTip) throw new Error('键盘焦点没有弹出提示');
+diff --git a/apps/desktop/src/renderer/features/bots/BotAvatar.tsx b/apps/desktop/src/renderer/features/bots/BotAvatar.tsx
+index daf5374cd9f3d25facd86b587404dad691a656ea..4266097d69f7ee75caeb5d61c02820c939f5a324 100644
+--- a/apps/desktop/src/renderer/features/bots/BotAvatar.tsx
++++ b/apps/desktop/src/renderer/features/bots/BotAvatar.tsx
+@@ -195,7 +195,13 @@ function ProfileAvatar({ bot, size = 'md', className, motion }: BotAvatarProps)
+       ) : glyph ? (
+         <span className="leading-none" style={{ fontSize: GLYPH_FONT_SIZE }}>{glyph}</span>
+       ) : (
+-        <span className="font-medium leading-none text-[var(--text-primary)]" style={{ fontSize: GLYPH_FONT_SIZE }}>{initial}</span>
++        <span className="font-medium leading-none text-[var(--text-primary)]" style={{
++          fontSize: GLYPH_FONT_SIZE,
++          // At the minimum font size a compact cluster has little headroom
++          // for tall CJK ascents. Keep the readable size and use the lower gap.
++          translate: /\p{Script=Han}/u.test(initial)
++            ? '0 clamp(0px, 1.8em - 100cqmin, 1px)' : undefined,
++        }}>{initial}</span>
+       )}
+     </span>
+   );
+diff --git a/apps/desktop/src/renderer/quota-tray-panel.tsx b/apps/desktop/src/renderer/quota-tray-panel.tsx
+index 6e5723dd87a08bc8f6099765b4017bb97d7b9014..7151da9a42f6506f4491680fff5358e8b31905fb 100644
+--- a/apps/desktop/src/renderer/quota-tray-panel.tsx
++++ b/apps/desktop/src/renderer/quota-tray-panel.tsx
+@@ -135,8 +135,16 @@ function Card({ view, now, hidden }: { view: MenubarView; now: number; hidden: b
+     const timer = setTimeout(() => setLeaving(null), PAGE_SLIDE_MS);
+     return () => clearTimeout(timer);
+   }, [leaving, page]);
+-  const measure = () => window.quotaTray.resize(Math.ceil([inner.current, header.current, footer.current]
+-    .reduce((height, element) => height + (element?.getBoundingClientRect().height ?? 0), 0)));
++  const measure = () => {
++    // The window follows the border box. The three measured children exclude
++    // the frame, whose fractional CSS border snaps differently at each DPI.
++    const panel = main.current?.parentElement;
++    const frame = panel ? getComputedStyle(panel) : null;
++    const edges = frame ? parseFloat(frame.borderTopWidth) + parseFloat(frame.borderBottomWidth) : 0;
++    const content = [inner.current, header.current, footer.current]
++      .reduce((sum, el) => sum + (el?.getBoundingClientRect().height ?? 0), 0);
++    window.quotaTray.resize(Math.ceil(content + edges));
++  };
+   useLayoutEffect(() => {
+     const observer = new ResizeObserver(measure);
+     for (const element of [inner.current, header.current, footer.current]) if (element) observer.observe(element);

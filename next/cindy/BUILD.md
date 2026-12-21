@@ -4,7 +4,7 @@
 
 ## 编译
 
-1.0.4 沿用 `.work/cindy-100` 和 `.work/build-100` 作为构建路径。请用新的工作目录，保留先前构建和回退副本。当前派生树为 `42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb`。桌面 1.0.4 和独立运行组件 1.0.1 都由 [version.json](version.json) 指定。分发包另经 [release-files.cjs](release-files.cjs) 过滤依赖测试夹具。
+1.0.5 沿用 `.work/cindy-100` 和 `.work/build-100` 作为构建路径。请用新的工作目录，保留先前构建和回退副本。当前派生树为 `958ac619b956c8e2c05cce01991a655453e1079b`。桌面 1.0.5 和独立运行组件 1.0.1 都由 [version.json](version.json) 指定。分发包另经 [release-files.cjs](release-files.cjs) 过滤依赖测试夹具。
 
 先按[开发说明](../README.md)准备 Cindy 0.1.184、Node.js 22.22.3、pnpm 11.28.9 和 Git LFS 平台资源。源码目录为 `next/.work/cindy-100`，与 0.6.0 的 `next/.work/cindy` 分开。准备脚本校验固定提交、完整应用后的目录树与共享 SDK 字节。然后运行以下命令。
 
@@ -38,15 +38,15 @@ python3 -B next/tests/recovery/compatibility.py "$HISTORY_ZIPS"
 
 单个失败时用 `--only` 定位。全量回放还逐个启动实际压缩包中的四个网关。请同时核对[桌面与账本恢复边界](../docs/runtime/UPGRADE.md)。
 
-### 复核 1.0.4
+### 复核 1.0.5
 
-用新的工作副本运行 `node next/cindy/prepare.mjs`。先重建 1.0.2 基线，再按摘要应用 [1.0.4 补丁](post-104/daily.patch)。生成的桌面树必须为 `42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb`。公开构建不包含看板娘媒体和角色压缩包。各平台分别核对资源、原生模块和应用摘要，参见[本版记录](../reports/2026-12-21-crush-104.md)。
+用新的工作副本运行 `node next/cindy/prepare.mjs`。先重建 1.0.2 基线，依次应用 [1.0.4 补丁](post-104/daily.patch)、[界面修正](post-105/ui.patch)和[接入检查](post-105/access.patch)。生成的桌面树必须为 `958ac619b956c8e2c05cce01991a655453e1079b`。公开构建不包含看板娘媒体和角色压缩包。各平台分别核对资源、原生模块和应用摘要，参见[本版记录](../reports/2026-12-21-crush-104.md)。
 
 历史 `check_matrix.py` 和回退样例用的是当时的归档摘要。重测时保留原样例，使用隔离的公开项目、测试身份与新的输出路径。
 
 ### 历史 1.0.0 候选
 
-本小节的 `acceptance.py` 和 612 项输入只适用于历史 1.0.0 的完整快照。1.0.4 源码包保留了历史测试所需的脱敏基线，不能在本版本上签发旧候选结论。
+本小节的 `acceptance.py` 和 612 项输入只适用于历史 1.0.0 的完整快照。1.0.5 源码包保留了历史测试所需的脱敏基线，不能在本版本上签发旧候选结论。
 
 在 Git 根目录执行。离线核对需要本次候选的公开报告、项目源码和同版舰艇源码。第二条另查当前构建目录中的三平台应用、六个服务包、Linux 舰艇二进制、设置清单及 Cindy 派生树。
 

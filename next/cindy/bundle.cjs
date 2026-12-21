@@ -96,10 +96,7 @@ async function prepare(stage) {
   // code that reads it. It cannot retain a stale installation's file permissions.
   fs.writeFileSync(p.join(dep, "bridge-endpoint.json"), JSON.stringify(endpoints));
   del(p.join(out, "bridge-endpoint.json"));
-  copy(
-    "../plugins/vessel/bridge-vessel/node/vessel.cjs",
-    p.join(out, "bridge-connector.cjs"),
-  );
+  fs.writeFileSync(p.join(out, "bridge-connector.cjs"), require("./desktop-connector.cjs")(), {flag:"wx"});
   const logo = await sharp(Buffer.from(icon)).resize(512, 512).png().toBuffer();
   fs.writeFileSync(p.join(out, "icon.png"), logo);
   fs.writeFileSync(p.join(out, "icon-dock.png"), logo);

@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const source = 'https://github.com/makecindy/cindy.git';
 const revision = '5703027da876b87484cb7f8fc37086b9fae8e332';
-const expectedTree = '42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb';
+const expectedTree = '958ac619b956c8e2c05cce01991a655453e1079b';
 const root = fileURLToPath(new URL('../.work/', import.meta.url));
 const patch = fileURLToPath(new URL('./bridge-personal.patch', import.meta.url));
 const dest = path.join(root, 'cindy-100');
@@ -179,6 +179,12 @@ if (fresh) {
   const daily = fileURLToPath(new URL('./post-104/daily.patch', import.meta.url));
   git('apply', '--check', '--index', '--whitespace=error-all', daily);
   git('apply', '--index', '--whitespace=error-all', daily);
+  if (git('write-tree') !== '42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb') throw Error('Wrong 1.0.4 baseline');
+  for (const name of ['ui.patch', 'access.patch']) {
+    const fix = fileURLToPath(new URL('./post-105/' + name, import.meta.url));
+    git('apply', '--check', '--index', '--whitespace=error-all', fix);
+    git('apply', '--index', '--whitespace=error-all', fix);
+  }
 }
 for (const {input, file} of sdkInputs) {
   const target = path.join(dest, file);

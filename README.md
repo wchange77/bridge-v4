@@ -1,29 +1,35 @@
-# crush · 舰桥和舰艇
+# Crush · 舰桥与舰艇
 
-<img src="next/assets/crush.png" width="96" alt="crush 小海豹" />
+**舰桥**装在电脑上，用来和 AI 对话、查看代码、打开终端。**舰艇**是自己管理的协作服务，负责确认设备身份、项目权限和任务进度。只在一台电脑上工作，装舰桥就够了。
 
-**一个桌面工作区，一台常驻的局域网服务器。** 从对话开始，在同一个窗口打开网页、终端、插件和项目。设备通过已有授权互认，不需要注册 crush 账号。
+[下载 1.0.5](https://github.com/wchange77/bridge-v4/releases/tag/v1.0.5) · [安装与升级](next/README.md#安装与升级) · [新电脑接入](next/README.md#新电脑接入) · [一键权限诊断](next/README.md#一键权限诊断)
 
-- **舰桥** 管理本机对话、模型、内嵌网页、终端、任务和独立插件。
-- **舰艇** 提供项目、权限、在线设备、共享任务和 Git 插件市场。可通过局域网或受信任的 Tailscale 网络连接。
-- **插件** 在「工具台」直接使用，在「管理」核对权限，在「舰艇市场」按用途挑选。未登记的草稿不自动分发。
+| 电脑 | 下载哪个文件 |
+| --- | --- |
+| Windows x64 | [ZIP 压缩包](https://github.com/wchange77/bridge-v4/releases/download/v1.0.5/crush-1.0.5-windows-x64-unsigned.zip) |
+| Apple 芯片 Mac | [macOS 压缩包](https://github.com/wchange77/bridge-v4/releases/download/v1.0.5/crush-1.0.5-macos-arm64-unsigned.tar.gz) |
+| Ubuntu x86-64 | [DEB 安装包](https://github.com/wchange77/bridge-v4/releases/download/v1.0.5/bridge_1.0.5_amd64.deb) |
 
-[开始使用和构建](next/README.md) · [局域网协作](next/docs/LAN.md) · [插件市场](next/catalog/README.md) · [功能核对表](next/reports/feature-check.tsv) · [验证结果](next/reports/2026-12-15-lan.md)
+Windows 包未签名，Mac 包尚未使用 Developer ID 签名或公证。下载后请核对 [SHA-256 清单](https://github.com/wchange77/bridge-v4/releases/download/v1.0.5/SHA256SUMS)，遵循系统安全提示。
 
-## 下载 1.0.4
+## 第一次使用
 
-[发布页与校验文件](https://github.com/wchange77/bridge-v4/releases/tag/v1.0.4) · [升级与回退](next/docs/runtime/UPGRADE.md) · [测试范围](next/reports/2026-12-21-crush-104.md) · [八大项目融合验收](next/reports/fusion-acceptance.md)
+**只用本机**　打开舰桥，在输入框下方选择已登录的引擎，发一条消息。如果没有可用引擎，先在本机安装并登录所选工具。舰桥不会替你开通模型服务。
 
-Ubuntu x86-64 使用 deb。macOS Apple 芯片和 Windows x64 提供未签名归档。升级前退出舰桥，保留原应用和原用户的数据快照。桌面 1.0.4、独立服务 1.0.1 和插件各自编号。自管舰艇可单独部署，保留局域网和可选 Tailscale 接入。
+**加入已有舰艇**　连上局域网或已信任的 Tailscale 网络。请管理员为这台电脑单独绑定设备，只开放要用的公开项目。在侧栏点「本机设备与插件 → 设备 → 加入舰艇与权限检查」，再点「检查权限」。看到项目后，核对执行端和可用操作。Mac 在这里仅显示项目数量。不要复制其他电脑的绑定文件。
 
-## 在另一台设备接续
+检查发现在线登记失效时，可选中「重新登记本机」并确认修复。系统权限、项目授权和模型登录仍需分别处理。
 
-先为公开项目设置方向和成员权限。接收端启用[跨端对话及项目摘要](next/docs/runtime/MESSAGES.md)后，在「设置 → 共享任务 → 跨端对话」选择 Codex 和可发送的房间，点「查询原机项目状态」。核对草稿再发送。回复包含原机分支、提交、变更数量以及交接文件是否存在。继续在同一会话发消息，任务留在原工作目录。断线先查原回执。
+## 在 Ubuntu 上接着看台式机的代码
 
-公开安装包不含看板娘角色素材。已获批的本机插件保留原选择。桌面包没有受信任的发行签名，macOS 归档尚未公证。
+假设你在 Windows 台式机改了一个文件，又新增了一个还没交给 Git 跟踪的文件。现在想从 Ubuntu 接着问原来的 Codex。
 
-## 来源
+1. 台式机保持在线，按[跨端对话说明](next/docs/runtime/MESSAGES.md)开放该公开项目，允许 Ubuntu 发送消息，并允许分享回复和项目状态。
+2. 在 Ubuntu 打开「设置 → 共享任务 → 跨端对话」。核对项目、执行端和「Codex 只读模式」。点「查询原机项目状态」会先填入草稿。点「核对并发送」并确认后，才会使用一次台式机的 Codex。
+3. 回复里可以核对分支、提交、已改文件数 1 和未跟踪文件数 1。看到「继续原会话」后，可在同一页追问。断线时点「查询原回执」，避免重复执行。
 
-crush 桌面和舰艇插件基于 [Cindy v0.1.184](next/cindy/README.md) 二次开发（Based on Cindy）。项目由本仓库独立维护，与上游没有官方隶属关系，未使用原作者背书。保留上游 [Apache 2.0 许可](next/cindy/LICENSE)、[NOTICE](next/cindy/NOTICE) 和适用的第三方声明。
+工作目录和原会话仍在台式机，Ubuntu 可以查看已授权的消息和回复。Ubuntu 无需安装同一个模型，也无需开启整屏控制。终端、整屏、手机和 IM 都要另行配置和授权。
 
-当前开发入口是 `next/` 和 `rust/kernel/`。早期桌面代码只作工程参考，不参与当前产品运行。旧发行记录见[历史分支](https://github.com/wchange77/bridge-v4/tree/release/bridge-v0.4.5)。
+[更多使用场景](next/README.md#常用入口) · [架构](next/docs/runtime/ARCHITECTURE.md) · [验收记录](next/reports/fusion-acceptance.md) · [开发计划](next/docs/BACKLOG.md)
+
+Crush 基于 [Cindy v0.1.184](next/cindy/README.md) 二次开发，由本仓库独立维护。保留 [Apache 2.0 许可](next/cindy/LICENSE)、[NOTICE](next/cindy/NOTICE) 和第三方声明。

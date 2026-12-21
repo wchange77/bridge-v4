@@ -1,0 +1,558 @@
+diff --git a/apps/desktop/src/main/__tests__/deviceAccess.test.ts b/apps/desktop/src/main/__tests__/deviceAccess.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..40da37e98541bf34e0e8eeeafce5951d0869d766
+--- /dev/null
++++ b/apps/desktop/src/main/__tests__/deviceAccess.test.ts
+@@ -0,0 +1,84 @@
++import {describe,expect,it,vi} from 'vitest';
++import {createDeviceAccess,type DeviceAdapter,type Directory} from '../deviceAccess';
++function fixture() {
++  let active=true, registered=false, entry={}, allowed=true;
++  const owner={};
++  const project={project_id:'demo',repo:'examples/test',access:'ro' as const};
++  const route={project:'demo',repo:'examples/test',source:'codex',online:true,to:'original',role:'read',text:'hidden'};
++  const approve=vi.fn(async(_valid:()=>boolean,_destination:string)=>allowed);
++  const read=vi.fn(async()=>[{name:'example',age:0,current:true}]);
++  const install=vi.fn((_v:Directory)=>{registered=true;entry={};});
++  const current=()=>active;
++  const ctx={owner,active:current,healthy:()=>registered,available:()=>!registered,network:()=>'checked' as const,
++    registration:()=>entry,approve,install};
++  const adapter:DeviceAdapter={
++    inspectDevice:vi.fn(async()=>({status:'verified' as const,current,target:'https://10.0.0.4',summary:false,projects:[project],count:1})),
++    gatewayCall:vi.fn(async()=>route),
++    desktopPresence:vi.fn(async(_active,accept)=>{accept({current,read});return {status:'online',verified:true};})
++  };
++  const run=createDeviceAccess();
++  const inspect=()=>run({op:'access-check',address:''},adapter,ctx);
++  const preview=async()=>{
++    const result=await inspect();
++    if(!result.ok || !('repair' in result.data) || !result.data.repair) throw Error('no preview');
++    return result.data.repair;
++  };
++  const renew=(plan:string)=>run({op:'access-renew',plan},adapter,ctx);
++  return {approve,install,read,inspect,preview,renew,run,adapter,ctx,route,
++    revoke:()=>{active=false;},cancel:()=>{allowed=false;},change:()=>{entry={};}};
++}
++describe('local device access',()=>{
++  it('only reads during preview, omits message text and never routes a same-name copy',async()=>{
++    const f=fixture();
++    const first=await f.inspect();
++    expect(first).toMatchObject({ok:true,data:{route:{to:'original',role:'read'},registered:false}});
++    expect(JSON.stringify(first)).not.toContain('hidden');
++    expect(f.adapter.gatewayCall).toHaveBeenCalledWith('desktop',{op:'state'},expect.any(Function));
++    f.route.repo='another/test';
++    expect(JSON.stringify(await f.inspect())).not.toContain('original');
++    expect(f.approve).not.toHaveBeenCalled();
++    expect(f.adapter.desktopPresence).not.toHaveBeenCalled();
++  });
++  it('does not fall back to other connections or read messages on denial',async()=>{
++    const f=fixture();f.adapter.inspectDevice=async()=>({status:'denied'});
++    expect(await f.inspect()).toMatchObject({data:{status:'denied'}});
++    expect(f.adapter.gatewayCall).not.toHaveBeenCalled();
++    expect(await f.renew('forged')).toMatchObject({ok:false});
++  });
++  it('requires a native confirmation and a fresh authorized directory, then stops offering repair',async()=>{
++    const f=fixture();const id=await f.preview();
++    expect(await f.renew(id)).toMatchObject({ok:true,data:{refreshed:true}});
++    expect(f.approve).toHaveBeenCalledTimes(1);expect(f.read).toHaveBeenCalledTimes(1);
++    expect(f.install).toHaveBeenCalledTimes(1);
++    expect(await f.renew(id)).toMatchObject({ok:false});
++    expect(JSON.stringify(await f.inspect())).not.toContain('repair');
++    expect(f.adapter.desktopPresence).toHaveBeenCalledTimes(1);
++  });
++  it.each(['cancel','change','revoke','timeout','denied','after-consent','during-read','older-plan','expiration','wrong-window','restart'])('leaves prior state untouched on %s',async scenario=>{
++    const f=fixture();const id=await f.preview();
++    const spy=vi.spyOn(Date,'now');
++    try {
++      if(scenario==='change')f.change();
++      if(scenario==='revoke')f.revoke();
++      if(scenario==='cancel')f.cancel();
++      if(scenario==='timeout')f.read.mockRejectedValue(Error('timeout'));
++      if(scenario==='denied')f.adapter.inspectDevice=async()=>({status:'denied'});
++      if(scenario==='after-consent')f.approve.mockImplementation(async()=>{f.change();return true;});
++      if(scenario==='during-read')f.read.mockImplementation(async()=>{f.revoke();return [];});
++      if(scenario==='older-plan')await f.inspect();
++      if(scenario==='expiration')spy.mockReturnValue(Date.now()+47000);
++      const answer=scenario==='wrong-window'||scenario==='restart' ?
++        await (scenario==='restart'?createDeviceAccess():f.run)({op:'access-renew',plan:id},f.adapter,{...f.ctx,owner:scenario==='restart'?f.ctx.owner:{}}):
++        await f.renew(id);
++      expect(answer.ok).toBe(false);
++      expect(f.install).not.toHaveBeenCalled();
++      if(!['during-read','timeout'].includes(scenario))expect(f.adapter.desktopPresence).not.toHaveBeenCalled();
++    }finally{spy.mockRestore();}
++  });
++  it('cannot race a second native prompt',async()=>{
++    const f=fixture();const id=await f.preview();
++    const first=f.renew(id);
++    expect(await f.renew(id)).toEqual({ok:false,error:'busy'});
++    await first;expect(f.install).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/apps/desktop/src/main/bridgeDesktop.ts b/apps/desktop/src/main/bridgeDesktop.ts
+index cd37ad40f276a3607abe299e8b6692cfdc78749a..9719e27814db819ec23cdeeda29851dbd7dcd711 100644
+--- a/apps/desktop/src/main/bridgeDesktop.ts
++++ b/apps/desktop/src/main/bridgeDesktop.ts
+@@ -1,6 +1,7 @@
+ import { app, BrowserWindow, ipcMain, session } from 'electron';
+ import { bindOverlayWindow } from './overlay/windowOverlayProtocol.js';
+ import { confirmCrushAction } from './security/crushNativeConsent.js';
++import { createDeviceAccess, type Inspection } from './deviceAccess.js';
+ import { attachBridgePeers } from './bridgePeers.js';
+ import { crushPluginState, getGhostNodeRuntimeBroker, probeCrushEngine, updateCrushBundleLocked } from './cindy-brain/index.js';
+ import { localCapabilities, nativeOutcome } from './crushRuntime.js';
+@@ -271,6 +272,7 @@ export function registerBridgeLocal(getManager: () => GhostManager,
+   session.defaultSession.webRequest.onBeforeRequest({
+     urls: ['*://*.cindy.app/*','*://*.cindy.com.cn/*','*://*.cindy.cn/*','*://*.bridge.invalid/*'],
+   }, (_request, reply) => reply({ cancel: true }));
++  const access = createDeviceAccess();
+   const workspace = async (input: unknown, event?: Electron.IpcMainInvokeEvent): Promise<unknown> => {
+     if (!app.isPackaged || isDeviceLinkInvoke() || getActiveAppSession().mode !== 'local' || isAppSessionBoundaryPending()) {
+       return {ok:false, error:'unavailable'};
+@@ -282,6 +284,35 @@ export function registerBridgeLocal(getManager: () => GhostManager,
+       return await component.run(async current => {
+         const adapter = await loadConnector(current);
+         const op = (input as {op?: unknown} | null)?.op;
++        if (op === 'access-check' || op === 'access-renew') {
++          if (!event) return {ok:false,error:'inactive'};
++          const frame = event.senderFrame;
++          const win = BrowserWindow.fromWebContents(event.sender);
++          if (!win || !frame) return {ok:false,error:'inactive'};
++          const live = () => owner() && current() && !isDeviceLinkInvoke() && !frame.isDestroyed() &&
++            !event.sender.isDestroyed() && event.sender.mainFrame === frame && !win.isDestroyed() && win.isVisible();
++          const healthy = () => Boolean(registration?.view && registration.status === 'online' &&
++            registration.active() && registration.view.current() && Date.now()>=registration.at && Date.now()-registration.at<75000);
++          return access(input as Record<string,unknown>, adapter, {
++            owner:frame, active:live, registration:()=>registration, healthy,
++            network:()=>{
++              const sample=readCrushNetwork();
++              if (!sample.checks || sample.at > Date.now() || Date.now()-sample.at>75000) return 'unverified';
++              return sample.source==='blocked' ? 'blocked' : 'checked';
++            },
++            available:()=>Boolean(presenceTimer && !pulseRunning && registration &&
++              ['connection','missing','timeout','unavailable'].includes(registration.status)),
++            approve:(active,target)=>confirmCrushAction(win,active,{
++              kind:'directory',message:'更新本机的舰艇在线状态？',action:'重新登记并核对',
++              detail:target+'\n只提交本机心跳，重新读取在线设备。通过复查才替换本机临时列表。不会更改绑定、项目授权或系统权限。',
++            }),
++            install:view=>{
++              const generation=presenceGeneration;
++              registration={status:'online',at:Date.now(),view,
++                active:()=>owner() && current() && generation===presenceGeneration};
++            },
++          });
++        }
+         if (typeof op === 'string' && (op.startsWith('run-') || op.startsWith('message-') || op.startsWith('control-') || op.startsWith('workflow-'))) {
+           if (!event || !current()) return { ok: false, error: 'inactive' };
+           const frame = event.senderFrame;
+@@ -439,6 +470,7 @@ async function loadConnector(current: () => boolean) {
+   const digest = createHash('sha256').update(await fs.readFile(file)).digest('hex');
+   if (digest !== process.env.BRIDGE_CONNECTOR_SHA || !current()) throw Error('inactive');
+   return createRequire(file)(file) as {
++    inspectDevice(address:string,active:()=>boolean):Promise<Inspection>;
+     share(payload: unknown): Promise<unknown>;
+     workflowCall(payload: object, current: () => boolean): Promise<unknown>;
+     controlCall(payload: object, current: () => boolean): Promise<unknown>;
+diff --git a/apps/desktop/src/main/deviceAccess.ts b/apps/desktop/src/main/deviceAccess.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..374f47c12ec43b3e288379d954177439d72088b3
+--- /dev/null
++++ b/apps/desktop/src/main/deviceAccess.ts
+@@ -0,0 +1,101 @@
++import { randomUUID } from 'node:crypto';
++import type { DeviceReport, Direction } from '../shared/bridgeAccess.js';
++
++type Verified = Required<Pick<DeviceReport,'projects'|'summary'|'target'|'count'>> & {status:'verified';current():boolean};
++export type Inspection = Verified | {status:Exclude<DeviceReport['status'],'verified'>};
++export interface Directory {
++  current():boolean;
++  read(active:()=>boolean):Promise<{name:string;age:number;current:boolean}[]>;
++}
++export interface DeviceAdapter {
++  inspectDevice(address:string, active:()=>boolean):Promise<Inspection>;
++  gatewayCall(kind:'desktop',payload:unknown,current:()=>boolean):Promise<unknown>;
++  desktopPresence(active:()=>boolean, accept:(view:Directory)=>void):Promise<{status:string;verified:boolean}>;
++}
++interface Context {
++  owner:object;
++  active():boolean;
++  network():DeviceReport['network'];
++  registration():object|undefined;
++  healthy():boolean;
++  available():boolean;
++  approve(active:()=>boolean,target:string):Promise<boolean>;
++  install(view:Directory):void;
++}
++type Plan = {id:string; until:number; current:()=>boolean; target:string};
++type Reply = {ok:false; error:string}|{ok:true; data:DeviceReport|{refreshed:true}};
++const failed=(error:string):Reply=>({ok:false,error});
++
++function routeOf(value:unknown,check:Verified):Direction|undefined {
++  if (!value || typeof value!=='object' || check.summary) return;
++  const {project,repo,to,source,role,online}=value as Direction;
++  if (!check.projects.some(p=>p.project_id===project && p.repo===repo) ||
++      typeof to!=='string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(to) ||
++      (source!=='codex' && source!=='claude') || !['send','view','read'].includes(role) ||
++      typeof online!=='boolean') return;
++  return {project,repo,to,source,role,online};
++}
++
++// The preview is scoped to a single local renderer and expires on a binding,
++// actor, registration or plugin change. No capability is ever sent to the UI.
++export function createDeviceAccess() {
++  const plans=new WeakMap<object,Plan>();
++  const busy=new WeakSet<object>();
++  return async function deviceAccess(input:Record<string,unknown>,adapter:DeviceAdapter,ctx:Context):Promise<Reply> {
++    if (!ctx.active()) return failed('inactive');
++    if (busy.has(ctx.owner)) return failed('busy');
++    const previous=plans.get(ctx.owner);
++    plans.delete(ctx.owner);
++    const exact=(key:string)=>Object.keys(input).length===2 && Object.hasOwn(input,key);
++    busy.add(ctx.owner);
++    try {
++      if (input.op==='access-check' && exact('address') && typeof input.address==='string' && input.address.length<=200) {
++        const initial=ctx.registration();
++        const check=await adapter.inspectDevice(input.address,ctx.active);
++        if (!ctx.active()) return failed('inactive');
++        const status=check.status;
++        const summary:DeviceReport={status,network:ctx.network(),registered:false};
++        if (check.status!=='verified') return {ok:true,data:summary};
++        if (!check.current()) return failed('inactive');
++        const {target,count,projects}=check;
++        const current=()=>ctx.active() && check.current() && ctx.registration()===initial;
++        if (!check.summary && projects.length) {
++          try {
++            const state=await adapter.gatewayCall('desktop',{op:'state'},current);
++            summary.route=routeOf(state,check);
++          } catch {/* The independently installed message service is optional. */}
++        }
++        if (!current()) return failed('stale');
++        summary.registered=ctx.healthy();
++        if (!summary.registered && ctx.available()) {
++          const id=randomUUID();
++          plans.set(ctx.owner,{id,until:Date.now()+45000,current,target});
++          summary.repair=id;
++        }
++        return {ok:true,data:{...summary,target,count,projects,summary:check.summary}};
++      }
++      if (input.op!=='access-renew' || !exact('plan') || !previous || input.plan!==previous.id) return failed('stale');
++      const valid=()=>ctx.active() && previous.current() && Date.now()<previous.until &&
++        ctx.available() && !ctx.healthy();
++      if (!valid()) return failed('stale');
++      if (!await ctx.approve(valid,previous.target)) return failed('cancelled');
++      if (!valid()) return failed('stale');
++      // Prepare a replacement off to the side. Keep the old unavailable
++      // directory untouched until the exact new binding passes a live GET.
++      const fresh=await adapter.inspectDevice(previous.target,valid);
++      if (fresh.status!=='verified' || !fresh.current() || !valid()) return failed('stale');
++      let draft:Directory|undefined;
++      const result=await adapter.desktopPresence(valid,view=>{draft=view;});
++      if (!result.verified || result.status!=='online' || !draft || !valid() || !draft.current()) return failed('unverified');
++      const candidate=draft;
++      await candidate.read(()=>valid() && candidate.current());
++      if (!valid() || !candidate.current()) return failed('stale');
++      ctx.install(candidate);
++      return {ok:true,data:{refreshed:true}};
++    } catch {
++      return failed('unverified');
++    } finally {
++      busy.delete(ctx.owner);
++    }
++  };
++}
+diff --git a/apps/desktop/src/main/security/crushNativeConsent.ts b/apps/desktop/src/main/security/crushNativeConsent.ts
+index fc570f5ff638ac0c44173f706af7e630a235a200..0175380a741597c18235e116830609a1255ee985 100644
+--- a/apps/desktop/src/main/security/crushNativeConsent.ts
++++ b/apps/desktop/src/main/security/crushNativeConsent.ts
+@@ -4,11 +4,12 @@ type Prompt = {
+   message: string;
+   detail: string;
+ } & (
+-  | { kind: 'workflow' | 'control'; action: string }
++  | { kind: 'workflow' | 'control' | 'directory'; action: string }
+   | { kind: 'message' | 'task' | 'plugin' }
+ );
+ 
+ const titles = {
++  directory: '核对舰艇连接',
+   workflow: '确认工程协作',
+   control: '远程控制',
+   task: '确认协作执行',
+diff --git a/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx b/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx
+index c98c069652e1b783d77eda307dbd794e307c7172..0d5f7c1ec9768ae2a503ad2abe1dcd6e73ad95f1 100644
+--- a/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx
++++ b/apps/desktop/src/renderer/components/branding/CrushStatusTabs.tsx
+@@ -14,6 +14,7 @@ import { CrushNetworkLine } from './CrushNetworkLine';
+ import { CrushVesselAccess } from './CrushVesselAccess';
+ 
+ const PluginView = lazy(() => import('@/cindy-brain/PluginUiView').then(m=>({default:m.PluginUiView})));
++const DeviceAccess = lazy(() => import('./DeviceAccess').then(m=>({default:m.DeviceAccess})));
+ const rowStyle = 'rounded-lg bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] px-3 py-2 hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
+ const strip = (name:string) => name.replace(/^crush\s*[·:—-]?\s*/i,'').trim();
+ 
+@@ -33,6 +34,7 @@ export function CrushStatusTabs({children, peers, sessionId, close, deviceMenu=f
+   const approved=ghosts.filter(g=>g.enabled && g.approval.state==='approved');
+   const base=useId();
+   const [selection, setSelection] = useState(deviceMenu?'devices':'tasks');
++  const [checkingAccess,setCheckingAccess]=useState(false);
+   const [hover, setHover] = useState('');
+   const tabs = useRef<HTMLDivElement>(null);
+   const entries = useMemo(() => ghosts.flatMap(ghost => {
+@@ -116,6 +118,12 @@ export function CrushStatusTabs({children, peers, sessionId, close, deviceMenu=f
+         })}
+       </div>}
+       {current==='devices' && <div className="flex flex-col gap-2 p-3">
++        <button type="button" className={rowStyle} aria-expanded={checkingAccess}
++          onClick={()=>setCheckingAccess(value=>!value)}>加入舰艇与权限检查</button>
++        {checkingAccess && <Suspense fallback={<p>正在打开检查工具…</p>}>
++          <DeviceAccess local={close} open={()=>{close();navigate('/settings?tab=shared-tasks');}}
++            network={network?()=>setSelection(network.key):undefined}/>
++        </Suspense>}
+         <div className="text-[var(--text-secondary)]">其他在线设备 · {peers.length}</div>
+         {deviceMenu && <div className={rowStyle}>本机 · {connected?'已连接舰艇':'舰艇暂不可用'}</div>}
+         {window.electronAPI?.platform === 'darwin' && !connected && <CrushVesselAccess/>}
+diff --git a/apps/desktop/src/renderer/components/branding/DeviceAccess.tsx b/apps/desktop/src/renderer/components/branding/DeviceAccess.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d78fa559aab34c990c22adc609df9fa289fb297
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/branding/DeviceAccess.tsx
+@@ -0,0 +1,146 @@
++import {useEffect,useId,useRef,useState} from 'react';
++import type {DeviceReport, JoinState} from '../../../shared/bridgeAccess';
++
++const action='rounded-lg border border-[var(--border-default)] px-3 py-2 text-xs font-medium hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:opacity-50';
++const primary=action+' bg-[var(--accent-cta-bg)] text-[var(--accent-pure-cta-fg)] hover:bg-[var(--accent-hover)]';
++const hint:Record<JoinState,string>={
++  verified:'成员和设备已核实', missing:'未发现本机授权。请管理员为这台设备单独绑定公开项目，再重新检查。',
++  mismatch:'填写的地址与本机已绑定的舰艇不符。请先向管理员核对，本次未向该地址发送请求。',
++  denied:'舰艇拒绝了本机访问。请核对成员和设备是否仍有授权。',
++  inactive:'本机身份或插件已变化。请确认舰艇插件已获批准并启用。',
++  connection:'未连上舰艇。请检查网络巡线和系统的本地网络许可。', timeout:'连接超时，保留原有绑定。请稍后复查。',
++  unsupported:'当前服务不支持此检查。',unavailable:'无法核实本机授权。原有设置已保留。',
++};
++const notices:Record<string,string>={
++  stale:'状态已变化或预览已过期，请重新检查。',cancelled:'已取消。原有设置保持不变。',
++  busy:'仍在核对，请稍后重试。',unverified:'新列表未通过复查，未替换原列表。',
++  inactive:hint.inactive, unavailable:hint.unavailable,
++};
++const labels={ro:'只读',handback:'可交卷',merge:'可合并',owner:'项目管理'};
++// Build a support summary from fixed labels only. Never serialize a report,
++// an endpoint, project or device names, or even the temporary plan id.
++function supportText(report:DeviceReport) {
++  return [
++    '舰桥设备检查',
++    hint[report.status],
++    '网络巡线 '+(report.network==='checked'?'有近期检查':report.network==='blocked'?'受阻':'待核实'),
++    '在线登记 '+(report.registered?'已核实':report.repair?'可更新':'待核实'),
++    '项目权限 '+(report.status==='verified'?(report.count?'有授权':'未授权'):'待核实'),
++    '对话方向 '+(report.route?(report.route.online?'在线':'离线'):'待核实'),
++    '沙箱、技能与 MCP 需另行检查。未请求远程控制。',
++  ].join('\n');
++}
++type Result={ok:boolean;error?:string;data?:DeviceReport|{refreshed:true}};
++async function call(input:Record<string,unknown>){
++  const reply=await window.electronAPI?.bridgeWorkspace?.(input) as Result|undefined;
++  if (!reply?.ok || !reply.data) throw Error(reply?.error||'unavailable');
++  return reply.data;
++}
++export function DeviceAccess({local,open,network}:{local:()=>void;open:()=>void;network?:()=>void}){
++  const [address,setAddress]=useState('');
++  const [report,setReport]=useState<DeviceReport>();
++  const [project,setProject]=useState('');
++  const [notice,setNotice]=useState('');
++  const [busy,setBusy]=useState(false);
++  const [selected,setSelected]=useState(false);
++  const count=useRef(0);
++  const running=useRef(false);
++  const base=useId();
++  useEffect(()=>{
++    const invalidate=()=>{
++      count.current++;
++      running.current=false;
++      setBusy(false);setReport(undefined);setSelected(false);setProject('');
++      setNotice('连接或页面状态已变化，请重新检查。');
++    };
++    const visibility=()=>{if(document.hidden)invalidate();};
++    window.addEventListener('offline',invalidate);
++    document.addEventListener('visibilitychange',visibility);
++    const timeout=report?window.setTimeout(invalidate,45000):undefined;
++    return ()=>{
++      window.removeEventListener('offline',invalidate);
++      document.removeEventListener('visibilitychange',visibility);
++      clearTimeout(timeout);
++    };
++  },[report]);
++  useEffect(()=>()=>{count.current++;},[]);
++  const run=async (plan?:string)=>{
++    if (running.current || (plan && (!selected || plan!==report?.repair)))return;
++    running.current=true;
++    const ticket=++count.current;
++    setBusy(true);setNotice('');setReport(undefined);setProject('');setSelected(false);
++    try{
++      if(plan){
++        await call({op:'access-renew',plan});
++        if(ticket!==count.current)return;
++      }
++      const snapshot=await call({op:'access-check',address:address.trim()});
++      if(ticket!==count.current)return;
++      if(!('status' in snapshot) || !Object.hasOwn(hint,snapshot.status))throw Error('unavailable');
++      setReport(snapshot);
++      if(snapshot.projects?.length===1)setProject(snapshot.projects[0].project_id);
++      if(plan)setNotice(snapshot.registered?'新列表已重新核实。':'复查未通过，请保留当前设置。');
++    }catch(error){
++      if(ticket===count.current)setNotice(notices[error instanceof Error?error.message:'']||hint.unavailable);
++    }finally{
++      if(ticket===count.current){running.current=false;setBusy(false);}
++    }
++  };
++  const item=report?.projects?.find(x=>x.project_id===project);
++  const route=report?.route;
++  const linked=!!(route && item && route.project===item.project_id && route.repo===item.repo);
++  const verified=report?.status==='verified';
++  return <section className="space-y-3 rounded-xl border border-[var(--border-default)] p-3 text-xs leading-relaxed" aria-labelledby={base}>
++    <h3 className="font-medium" id={base}>加入已有舰艇</h3>
++    <p>仅使用本机时可以跳过。加入前，请管理员核对设备和要开放的公开项目。</p>
++    <label className="block">舰艇地址（可选）
++      <input type="url" autoComplete="off" spellCheck={false} maxLength={200} value={address} disabled={busy}
++        onChange={e=>{setAddress(e.target.value);setReport(undefined);setNotice('');setSelected(false);setProject('');}}
++        className="mt-1 block w-full rounded-lg border border-[var(--border-default)] bg-transparent px-2 py-2"
++        placeholder="留空使用已绑定地址" />
++    </label>
++    <p>手填地址只用于比对本机绑定。检查不会修改设置、请求权限或调用模型。</p>
++    <div className="flex flex-wrap gap-2">
++      <button type="button" className={primary} disabled={busy} onClick={()=>void run()}>{busy?'正在核实…':report?'重新检查':'检查权限'}</button>
++      <button type="button" className={action} disabled={busy} onClick={local}>只用本机</button>
++      {network && <button type="button" className={action} disabled={busy} onClick={network}>网络巡线</button>}
++    </div>
++    {notice && <p role="status">{notice}</p>}
++    {report && <>
++      <p role="status" className="break-words">{hint[report.status]}{verified && <><br/>{report.target}</>}</p>
++      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
++        <dt>网络巡线</dt><dd>{report.network==='checked'?'已有近期检查':report.network==='blocked'?'连接受阻':'暂无近期检查'}</dd>
++        <dt>舰艇服务</dt><dd>{verified?'可访问':'无法核实'}</dd>
++        <dt>在线登记</dt><dd>{report.registered?'已核实':report.repair?'需要更新':'无法核实'}</dd>
++        <dt>项目权限</dt><dd>{verified?(report.count?report.count+' 个已授权项目':'尚无授权项目'):'无法核实'}</dd>
++        <dt>执行端沙箱</dt><dd>需在执行端核实</dd>
++        <dt>技能与 MCP</dt><dd>需按实际引擎分别检查</dd>
++        <dt>远程控制</dt><dd>另行授权，接续对话不需要</dd>
++      </dl>
++      <details>
++        <summary className="cursor-pointer">查看脱敏摘要</summary>
++        <textarea readOnly rows={7} aria-label="脱敏摘要" className="mt-2 block w-full rounded-lg border bg-transparent p-2"
++          value={supportText(report)} onFocus={e=>e.currentTarget.select()}/>
++        <p>选中后可复制。摘要不含地址、设备名和项目名。</p>
++      </details>
++      {report.summary && <p>当前设备仅显示项目数量。</p>}
++      {report.projects && report.projects.length>0 && <label className="block">选择要继续的项目
++        <select className="mt-1 block w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-2 py-1.5"
++          value={project} onChange={e=>setProject(e.target.value)}>
++          <option value="">选择项目</option>
++          {report.projects.map(p=><option key={p.project_id} value={p.project_id}>{p.project_id} / {p.repo}</option>)}
++        </select>
++      </label>}
++      {item && <p className="break-words">{item.access?labels[item.access]:'项目操作权限待核实'} · {linked && route
++        ? route.to+' · '+(route.online?'执行端在线':'执行端离线')+' · '+(route.role==='send'?'可核对后发送':route.role==='read'?'可阅读对话':'仅查看状态')
++        :'未核实此项目的对话方向，请先检查消息服务和发送授权。'}</p>}
++      {linked && <button type="button" className={action} onClick={open}>打开共享任务</button>}
++      {report.repair && <div className="space-y-2 border-t border-[var(--border-default)] pt-2">
++        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={selected}
++          onChange={e=>setSelected(e.target.checked)}/>重新登记本机，刷新在线设备列表</label>
++        <p>会向已绑定的舰艇发送一次心跳，其他已授权设备可见。仅在复查成功后替换本机临时列表。失败保留原列表，权限不变。</p>
++        <button type="button" className={action} disabled={!selected || busy} onClick={()=>void run(report.repair)}>修复已选项</button>
++      </div>}
++    </>}
++  </section>;
++}
+diff --git a/apps/desktop/src/renderer/components/branding/__tests__/DeviceAccess.test.tsx b/apps/desktop/src/renderer/components/branding/__tests__/DeviceAccess.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..69da53cef5129f291f518d10bcd15b16df9b45e2
+--- /dev/null
++++ b/apps/desktop/src/renderer/components/branding/__tests__/DeviceAccess.test.tsx
+@@ -0,0 +1,55 @@
++// @vitest-environment jsdom
++import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
++import {afterEach,expect,it,vi} from 'vitest';
++import {DeviceAccess} from '../DeviceAccess';
++afterEach(()=>{cleanup();vi.unstubAllGlobals();});
++function setup(){
++  const call=vi.fn();
++  vi.stubGlobal('electronAPI',{bridgeWorkspace:call});
++  const local=vi.fn(),open=vi.fn();
++  render(<DeviceAccess local={local} open={open}/>);
++  return {local,open,call};
++}
++const report={status:'verified',target:'https://10.0.0.4',count:1,registered:false,repair:'pending',
++  projects:[{project_id:'demo',repo:'public/x',access:'ro'}],
++  route:{project:'demo',repo:'public/x',role:'read',to:'ubuntu',online:true}};
++it('the local route has no side effects',()=>{
++  const {local,call}=setup();
++  fireEvent.click(screen.getByText('只用本机'));
++  expect(local).toHaveBeenCalledOnce();expect(call).not.toHaveBeenCalled();
++});
++it('exports only known labels and never a raw report or repair token',async()=>{
++  const {call}=setup();
++  call.mockResolvedValueOnce({ok:true,data:{...report,secret:'ignored-private-value'}});
++  fireEvent.click(screen.getByText('检查权限'));
++  fireEvent.click(await screen.findByText('查看脱敏摘要'));
++  const text=(screen.getByLabelText('脱敏摘要') as HTMLTextAreaElement).value;
++  expect(text).toContain('项目权限 有授权');
++  expect(text).not.toMatch(/10\.0|demo|public|ubuntu|pending|ignored-private-value/);
++  expect(call).toHaveBeenCalledTimes(1);
++});
++it('checks only after a click, requires an explicit selection and rechecks after a repair',async()=>{
++  const {call}=setup();
++  call.mockResolvedValueOnce({ok:true,data:report}).mockResolvedValueOnce({ok:true,data:{refreshed:true}})
++    .mockResolvedValueOnce({ok:true,data:{...report,registered:true,repair:undefined}});
++  fireEvent.click(screen.getByText('检查权限'));
++  await screen.findByText(/可阅读对话/);
++  const fix=screen.getByText('修复已选项') as HTMLButtonElement;
++  expect(fix.disabled).toBe(true);
++  fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(fix);
++  await screen.findByText('新列表已重新核实。');
++  expect(call.mock.calls.map(x=>x[0].op)).toEqual(['access-check','access-renew','access-check']);
++  expect(screen.queryByText('修复已选项')).toBeNull();
++});
++it('drops the old project on denial, offline or edited address',async()=>{
++  const {call}=setup();call.mockResolvedValue({ok:true,data:report});
++  fireEvent.click(screen.getByText('检查权限'));await screen.findByText('打开共享任务');
++  fireEvent.change(screen.getByPlaceholderText('留空使用已绑定地址'),{target:{value:'https://10.0.0.7'}});
++  expect(screen.queryByRole('combobox')).toBeNull();
++  fireEvent.click(screen.getByText('检查权限'));await screen.findByText('打开共享任务');
++  fireEvent(window,new Event('offline'));expect(screen.queryByRole('combobox')).toBeNull();
++  call.mockResolvedValue({ok:true,data:{status:'denied'}});
++  fireEvent.click(screen.getByText('检查权限'));
++  await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('舰艇拒绝'));
++  expect(screen.queryByText('打开共享任务')).toBeNull();
++});
+diff --git a/apps/desktop/src/shared/bridgeAccess.ts b/apps/desktop/src/shared/bridgeAccess.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..018a308b0f8671863b5f94859e6f6de90ee542a9
+--- /dev/null
++++ b/apps/desktop/src/shared/bridgeAccess.ts
+@@ -0,0 +1,14 @@
++export type DeviceProject = { project_id:string; repo:string; access?:'ro'|'handback'|'merge'|'owner' };
++export type JoinState = 'verified'|'missing'|'denied'|'mismatch'|'inactive'|'connection'|'timeout'|'unavailable'|'unsupported';
++export type Direction = { project:string; repo:string; to:string; role:'view'|'read'|'send'; online:boolean; source:'codex'|'claude' };
++export interface DeviceReport {
++  status: JoinState;
++  network: 'blocked'|'checked'|'unverified';
++  registered: boolean;
++  target?:string;
++  count?:number;
++  projects?:DeviceProject[];
++  summary?:boolean;
++  route?:Direction;
++  repair?:string;
++}
+diff --git a/apps/desktop/src/shared/overlay/windowOverlays.ts b/apps/desktop/src/shared/overlay/windowOverlays.ts
+index 05051cc418824888f2df1724427f18b03fdb5cd7..29998af6dabb4373206f077520f037d4b7066392 100644
+--- a/apps/desktop/src/shared/overlay/windowOverlays.ts
++++ b/apps/desktop/src/shared/overlay/windowOverlays.ts
+@@ -4,7 +4,7 @@ import { installedGhostStoragePart, isPluginInstanceKey, LOCAL_PLUGIN_NAMESPACE
+ 
+ export type OverlaySpec = {
+   id: string; version: string; sha256: string; index: string; slot: string;
+-  portraits?: Readonly<Record<string, { label: string; framing?: number[] }>>;
++  portraits?: Readonly<Partial<Record<string, { label: string; framing?: number[] }>>>;
+ };
+ export const overlayRegistry: readonly OverlaySpec[] = registry;
+ 

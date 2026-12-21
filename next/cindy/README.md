@@ -1,6 +1,6 @@
 # 上游源码和个人版改动
 
-桌面 1.0.4 使用[固定基线与补丁](prepare.mjs)生成源码树 `42ffb15a9f957b7205a3a9bd8a7c4933b2602ccb`。在本机执行前检查 `version.json`，桌面和独立运行组件分别编号。分发阶段由 [release-files.cjs](release-files.cjs) 排除依赖中的测试密钥夹具，宿主代码和第三方声明保留。
+桌面 1.0.5 使用[固定基线与补丁](prepare.mjs)生成源码树 `958ac619b956c8e2c05cce01991a655453e1079b`。在本机执行前检查 `version.json`，桌面和独立运行组件分别编号。分发阶段由 [release-files.cjs](release-files.cjs) 排除依赖中的测试密钥夹具，宿主代码和第三方声明保留。
 
 crush · 舰桥基于 Cindy 二次开发。舰艇插件和桌面共用界面与插件机制，舰艇服务由独立的 Rust 进程运行。打包版使用独立的 BridgeVessel 数据目录，关闭上游市场同步、日志上传和自动写入全局技能。[本地组装方法](BUILD.md)。
 
